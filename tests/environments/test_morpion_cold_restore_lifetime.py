@@ -57,7 +57,9 @@ def test_cold_restore_releases_old_graph_before_reader(
         AnemoneMorpionSearchRunnerArgs(runtime_checkpoint_format=checkpoint_format)
     )
     checkpoint = tmp_path / (
-        "checkpoint.sharded" if checkpoint_format == "sharded" else "checkpoint.json.zst"
+        "checkpoint.sharded"
+        if checkpoint_format == "sharded"
+        else "checkpoint.json.zst"
     )
     runner.load_or_create(None, None)
     runner.grow(2)
