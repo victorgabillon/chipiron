@@ -364,6 +364,10 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         SearchArgs caused structural duplication on the restored tree, so the
         persisted-tree path keeps the base restore args stable and updates only
         the supported live runtime knobs afterward.
+
+        Cold replacement releases the previous runtime before allocating its
+        successor. A failed load leaves no previous runtime available as a
+        fallback; recovery must reload the persisted checkpoint.
         """
         resolved_runtime_config = (
             self._last_applied_runtime_config
@@ -374,7 +378,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         resolved_bundle_path = (
             None if model_bundle_path is None else Path(model_bundle_path)
         )
-        self._reset_growth_state_eviction_runtime()
+        self.discard_uncommitted_runtime()
+        # Phase hooks retain bound runtime methods in reference cycles. Collect
+        # before reconstruction, even if a receipt session already discarded
+        # the runner's reference; post-load collection is too late for that tree.
+        gc.collect()
         LOGGER.info(
             "[search] selector=%s opening_type=%s opening_expansion=%s",
             _selector_family_name(self._args.search_args),
