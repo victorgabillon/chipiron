@@ -411,6 +411,7 @@ def test_changed_attempt_or_source_never_commits(
         path.write_bytes(content)
         assert path.read_bytes() == content
         witness.update(
+            injected=True,
             path=str(path.relative_to(tmp_path)),
             before_sha256=hashlib.sha256(before).hexdigest(),
             after_sha256=hashlib.sha256(content).hexdigest(),
@@ -478,6 +479,9 @@ def test_changed_attempt_or_source_never_commits(
                 state,
                 latest_runtime_checkpoint_path=initial.latest_runtime_checkpoint_path,
             )
+            witness["injected"] = (
+                state.latest_runtime_checkpoint_path == witness["after"]
+            )
         elif change == "model":
             witness.update(
                 field="model_pins[0].sha256",
@@ -486,6 +490,7 @@ def test_changed_attempt_or_source_never_commits(
             )
             assert witness["before"] != witness["after"]
             self.model_pins[0]["sha256"] = "0" * 64
+            witness["injected"] = self.model_pins[0]["sha256"] == witness["after"]
         elif change == "transfer":
             witness.update(
                 field="closed_validation.manifest_sha256",
@@ -494,6 +499,9 @@ def test_changed_attempt_or_source_never_commits(
             )
             assert witness["before"] != witness["after"]
             self.closed_validation["manifest_sha256"] = "0" * 64
+            witness["injected"] = (
+                self.closed_validation["manifest_sha256"] == witness["after"]
+            )
         return original(self, state, **kwargs)
 
     monkeypatch.setattr(pub.DurableGenerationPublication, "prepare_capsule", prepare)
@@ -503,7 +511,7 @@ def test_changed_attempt_or_source_never_commits(
     # In particular, FileNotFoundError from an obsolete staging path cannot pass.
     with pytest.raises(ValueError) as refusal:
         run_closed_publication(args, runner)
-    assert witness and runner.apply_calls == 1 and not commits
+    assert witness.get("injected") is True and runner.apply_calls == 1 and not commits
     assert paths.run_state_path.read_bytes() == previous
     reloaded = load_bootstrap_run_state(paths.run_state_path)
     assert reloaded == initial
