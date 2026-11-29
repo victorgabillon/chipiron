@@ -1,5 +1,8 @@
 """Live runtime contracts fail before mutation and preserve real accepted retries."""
 
+import json
+import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,6 +15,7 @@ from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     committed_evaluator,
+    growth_tree_ownership,
     publication_records,
 )
 from chipiron.environments.morpion.bootstrap.pipeline.stages import (
@@ -160,6 +164,66 @@ def test_incomplete_activation_runtime_preserves_scientific_workspace(
         activation.activate_model(paths, request)
     assert runtime.calls == []
     assert _inventory(paths.work_dir) == before
+
+
+def test_activation_refusal_preserves_tree_lock_between_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal never unlinks a live lease or splits ownership across two inodes."""
+    local_leaderboard(monkeypatch, tmp_path)
+    _, paths, _ = setup_activation(tmp_path / "workspace")
+    state = load_bootstrap_run_state(paths.run_state_path)
+    delegate, effective = activation._runner(paths, state)
+    runtime = DelegatedRuntime(delegate, damaged="save_checkpoint", damage="absent")
+    request = activation.prepare_model_activation_request(paths, training_generation=1)
+    monkeypatch.setattr(activation, "_runner", lambda *_: (runtime, effective))
+    lock = paths.pipeline_dir / ".growth_tree_owner.lock"
+    code = """
+import json, sys
+from pathlib import Path
+from chipiron.environments.morpion.bootstrap.bootstrap_paths import MorpionBootstrapPaths
+from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+    GrowthOwnershipBlockingIOError, growth_tree_ownership,
+)
+paths = MorpionBootstrapPaths.from_work_dir(Path(sys.argv[1]))
+try:
+    with growth_tree_ownership(paths):
+        result = "acquired"
+except GrowthOwnershipBlockingIOError:
+    result = "contended"
+lock = paths.pipeline_dir / ".growth_tree_owner.lock"
+print(json.dumps({"result": result, "inode": lock.stat().st_ino}))
+"""
+
+    def probe() -> dict[str, Any]:
+        """Probe the same lease from an independently opened file descriptor."""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(paths.work_dir)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        return json.loads(result.stdout)
+
+    with growth_tree_ownership(paths):
+        inode = lock.stat().st_ino
+        before = _inventory(paths.work_dir)
+        with pytest.raises(ValueError, match="complete model activation runtime"):
+            activation.activate_model(paths, request)
+        assert _inventory(paths.work_dir) == before and not runtime.calls
+        assert lock.stat().st_ino == inode
+        assert probe() == {"result": "contended", "inode": inode}
+    assert probe() == {"result": "acquired", "inode": inode}
+    assert _inventory(paths.work_dir) == before
+    (tmp_path / "activation-lock-refusal.json").write_text(
+        json.dumps({
+            "inode": inode,
+            "held": "contended",
+            "released": "acquired",
+            "workspace_unchanged": True,
+        })
+    )
 
 
 @pytest.mark.fast

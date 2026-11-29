@@ -20,6 +20,9 @@ from chipiron.environments.morpion.bootstrap.continuous_lifecycle import (
     close_admission,
     resume_owned,
 )
+from chipiron.environments.morpion.bootstrap.dashboard.performance_view import (
+    load_performance_summary,
+)
 from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
     load_dashboard_snapshot,
 )
@@ -122,6 +125,15 @@ def test_admission_closure_during_search_prevents_stale_growth(tmp_path: Path) -
         assert discarded["source_generation"] == 2
         assert discarded["candidate_generation"] == 3
         assert discarded["elapsed_s"] > 0 and discarded["cpu_s"] >= 0
+        performance = load_performance_summary(paths.work_dir)
+        assert max(row["Generation"] for row in performance.generations) == 2
+        [cost] = [
+            row
+            for row in performance.timeline
+            if row["Stage"] == "growth_attempt" and row["Outcome"] == "discarded"
+        ]
+        assert cost["Elapsed (s)"] == discarded["elapsed_s"]
+        assert cost["Process CPU (s)"] == discarded["cpu_s"]
         finished(start("cold"))
         assert load_bootstrap_run_state(tmp_path / "c72-cold-state.json") == closed
     with growth_receipt_ownership(paths):
@@ -137,6 +149,14 @@ def test_admission_closure_during_search_prevents_stale_growth(tmp_path: Path) -
         finished(growth)
         accepted = load_bootstrap_run_state(paths.run_state_path)
         assert accepted.generation == 3
+        performance = load_performance_summary(paths.work_dir)
+        assert (
+            len([row for row in performance.generations if row["Generation"] == 3]) == 1
+        )
+        assert any(
+            row["Stage"] == "growth_attempt" and row["Outcome"] == "discarded"
+            for row in performance.timeline
+        )
         [event] = [
             e
             for e in load_bootstrap_history(paths.history_jsonl_path)

@@ -1,5 +1,6 @@
 """The closed-layout adapter shares one durable capsule/receipt transaction."""
 
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -9,6 +10,9 @@ import pytest
 
 from chipiron.environments.morpion.bootstrap import (
     generation_publication as publication,
+)
+from chipiron.environments.morpion.bootstrap import (
+    load_bootstrap_run_state,
 )
 from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     receipt_ledger,
@@ -29,6 +33,11 @@ from chipiron.environments.morpion.bootstrap.pv_family_targets import (
 )
 from chipiron.environments.morpion.bootstrap.sharded_training_reader import (
     ShardedTrainingGenerationView,
+)
+from tests.environments.morpion_atomic_reevaluation_helpers import (
+    accepted,
+    publish_proposal,
+    setup_atomic,
 )
 from tests.environments.morpion_durable_closed_helpers import (
     ClosedPublicationRunner,
@@ -372,54 +381,153 @@ def test_private_and_published_uncommitted_are_invisible(
 def test_changed_attempt_or_source_never_commits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """Verify changed attempt or source never commits."""
+    """Inject into live inputs, then refuse without advancing checkpoint/receipt/cursor."""
     import chipiron.environments.morpion.bootstrap.generation_publication as pub
 
-    args, paths, initial = setup_closed_baseline(tmp_path)
-    publish_scientific_patch(paths)
+    args, paths, _ = setup_atomic(tmp_path)
+    publish_proposal(paths, identifier="accepted-before-corruption")
+    initial = run_closed_publication(args, ClosedPublicationRunner())
+    assert accepted(initial) is not None and receipt_ledger(initial)
+    pending = publish_proposal(paths, identifier="must-not-be-accepted")
     previous = paths.run_state_path.read_bytes()
-    original = pub.DurableGenerationPublication.publish
+    checkpoint = tmp_path / initial.latest_runtime_checkpoint_path
+    checkpoint_bytes = checkpoint.read_bytes()
+    pending_bytes = paths.pipeline_reevaluation_patch_path.read_bytes()
+    original = pub.DurableGenerationPublication.prepare_capsule
+    witness: dict[str, Any] = {}
+    commits: list[int] = []
+    actual_publish = pub.DurableGenerationPublication.publish
 
-    def publish(self: Any, state: Any, **kwargs: Any) -> Any:
-        """Publish."""
+    def observe_publish(self: Any, state: Any, **kwargs: Any) -> Any:
+        """Count attempts to enter the final publication boundary."""
+        commits.append(state.generation)
+        return actual_publish(self, state, **kwargs)
+
+    def mutate_file(path: Path, content: bytes) -> None:
+        """Missing/moved files are fixture errors, never scientific refusals."""
+        assert path.is_file()
+        before = path.read_bytes()
+        assert before != content
+        path.write_bytes(content)
+        assert path.read_bytes() == content
+        witness.update(
+            path=str(path.relative_to(tmp_path)),
+            before_sha256=hashlib.sha256(before).hexdigest(),
+            after_sha256=hashlib.sha256(content).hexdigest(),
+        )
+
+    def prepare(self: Any, state: Any, **kwargs: Any) -> Any:
+        """Mutate private inputs before sealing, or the committed source after sealing."""
         source = tmp_path / state.latest_tree_snapshot_path
+        assert source.is_file() and source.parent.parent == self.staging
+        assert self._sealed is None
+        witness.update(change=change, phase="before-seal")
+        if change == "source":
+            result = original(self, state, **kwargs)
+            assert self._sealed is not None and not source.exists()
+            sealed = tmp_path / self._sealed[0].latest_tree_snapshot_path
+            assert sealed.is_file() and "/objects/" in str(sealed)
+            source = tmp_path / initial.latest_tree_snapshot_path
+            witness.update(phase="after-seal-before-acceptance", sealed=str(sealed))
+            data = json.loads(source.read_text())
+            witness.update(
+                field="producer.identity.revision",
+                before=data["producer"]["identity"]["revision"],
+                after="tampered-parent",
+            )
+            assert witness["before"] != witness["after"]
+            data["producer"]["identity"]["revision"] = witness["after"]
+            mutate_file(source, json.dumps(data).encode())
+            return result
         if change in {"record", "new_record", "updates"}:
             path = source.parent / (
                 "updates.jsonl" if change == "updates" else "records.jsonl"
             )
             rows = path.read_text().splitlines()
-            i = 1 if change == "new_record" else len(rows) - 1
+            node_id = "new" if change == "new_record" else "root"
+            i = next(
+                i
+                for i, raw in enumerate(rows)
+                if json.loads(raw).get("node_id") == node_id
+            )
             row = json.loads(rows[i])
-            row["unexpected"] = True
+            field = "node_id" if change == "updates" else "creation_generation"
+            witness.update(node_id=node_id, field=field, before=row[field])
+            row[field] = "foreign-root" if change == "updates" else row[field] + 1
+            witness["after"] = row[field]
             rows[i] = json.dumps(row)
-            path.write_text("\n".join(rows) + "\n")
+            mutate_file(path, ("\n".join(rows) + "\n").encode())
         elif change in {"producer", "codec"}:
             data = json.loads(source.read_text())
             if change == "producer":
+                witness.update(field="producer.identity.revision")
                 data["producer"]["identity"]["revision"] = "different"
             else:
+                witness.update(field="producer.state_ref_contract")
                 data["producer"]["state_ref_contract"] = "unknown"
-            source.write_text(json.dumps(data))
+            mutate_file(source, json.dumps(data).encode())
         elif change == "checkpoint":
+            witness.update(
+                field="latest_runtime_checkpoint_path",
+                before=state.latest_runtime_checkpoint_path,
+                after=initial.latest_runtime_checkpoint_path,
+            )
+            assert witness["before"] != witness["after"]
+            assert (tmp_path / witness["before"]).is_file() and checkpoint.is_file()
             state = replace(
                 state,
                 latest_runtime_checkpoint_path=initial.latest_runtime_checkpoint_path,
             )
         elif change == "model":
+            witness.update(
+                field="model_pins[0].sha256",
+                before=self.model_pins[0]["sha256"],
+                after="0" * 64,
+            )
+            assert witness["before"] != witness["after"]
             self.model_pins[0]["sha256"] = "0" * 64
-        elif change == "source":
-            with (tmp_path / initial.latest_tree_snapshot_path).open("ab") as f:
-                f.write(b" ")
         elif change == "transfer":
+            witness.update(
+                field="closed_validation.manifest_sha256",
+                before=self.closed_validation["manifest_sha256"],
+                after="0" * 64,
+            )
+            assert witness["before"] != witness["after"]
             self.closed_validation["manifest_sha256"] = "0" * 64
         return original(self, state, **kwargs)
 
-    monkeypatch.setattr(pub.DurableGenerationPublication, "publish", publish)
+    monkeypatch.setattr(pub.DurableGenerationPublication, "prepare_capsule", prepare)
+    monkeypatch.setattr(pub.DurableGenerationPublication, "publish", observe_publish)
     runner = ClosedPublicationRunner()
     runner.grow_delta = 1
-    with pytest.raises((ValueError, OSError)):
+    # In particular, FileNotFoundError from an obsolete staging path cannot pass.
+    with pytest.raises(ValueError) as refusal:
         run_closed_publication(args, runner)
+    assert witness and runner.apply_calls == 1 and not commits
     assert paths.run_state_path.read_bytes() == previous
+    reloaded = load_bootstrap_run_state(paths.run_state_path)
+    assert reloaded == initial
+    assert checkpoint.read_bytes() == checkpoint_bytes
+    assert receipt_ledger(reloaded) == receipt_ledger(initial)
+    assert pending.patch_id not in receipt_ledger(reloaded)
+    assert accepted(reloaded) == accepted(initial)
+    assert paths.pipeline_reevaluation_patch_path.read_bytes() == pending_bytes
+    assert not paths.pipeline_reevaluation_cursor_path.exists()
+    (tmp_path / "corruption-refusal.json").write_text(
+        json.dumps(
+            {
+                **witness,
+                "error_type": type(refusal.value).__name__,
+                "error": str(refusal.value),
+                "previous_generation": initial.generation,
+                "authority_sha256": hashlib.sha256(previous).hexdigest(),
+                "checkpoint_sha256": hashlib.sha256(checkpoint_bytes).hexdigest(),
+                "accepted_cursor": accepted(reloaded),
+                "publish_calls": commits,
+            },
+            indent=2,
+        )
+    )
 
 
 def test_unchanged_canonical_checks_are_reused(
