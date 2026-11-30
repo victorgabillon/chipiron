@@ -431,9 +431,25 @@ def activate_model(
 
     require_managed_execution(paths)
     request = copy.deepcopy(request)
-    with growth_receipt_ownership(paths):
+    from .generation_publication_io import growth_tree_ownership
+
+    # Capability admission is read-only, including when the stable tree lease
+    # does not exist yet. Never create then unlink a lock to undo a rejection.
+    captured = load_bootstrap_run_state(paths.run_state_path)
+    digest = object_digest(request)
+    runtime = None
+    measurement = optional_measurement()
+    if not any(
+        record.get("activation_request_sha256") == digest
+        for record in publication_records(captured.metadata)
+    ):
+        runtime = _runner(paths, captured)
+        require(
+            supports_runtime_capability(runtime[0], ModelActivationRuntime),
+            "Activation requires a complete model activation runtime.",
+        )
+    with growth_tree_ownership(paths), growth_receipt_ownership(paths):
         state = load_bootstrap_run_state(paths.run_state_path)
-        digest = object_digest(request)
         records = publication_records(state.metadata)
         matching = [r for r in records if r.get("activation_request_sha256") == digest]
         require(len(matching) <= 1, "Duplicate committed activation request.")
@@ -467,6 +483,14 @@ def activate_model(
             == object_digest(_request(paths, state, request["training_generation"])),
             "Stale or conflicting model activation request.",
         )
+        require(
+            runtime is not None
+            and captured.metadata.get(BOOTSTRAP_EFFECTIVE_RUNTIME_METADATA_KEY)
+            == state.metadata.get(BOOTSTRAP_EFFECTIVE_RUNTIME_METADATA_KEY),
+            "Activation runtime admission changed before ownership.",
+        )
+        assert runtime is not None
+        runner, effective = runtime
         from .continuous_publication import enabled as continuous_enabled
         from .learning_schedule import window
 
@@ -474,7 +498,6 @@ def activate_model(
             from .learning_worker import monitored_identity
 
             monitored_identity()
-        measurement = optional_measurement()
         timing = ActivationPhaseTiming({
             "activation_request_sha256": digest,
             "attempt_id": request["accepted_training"]["attempt_id"],
@@ -493,11 +516,6 @@ def activate_model(
         committed = False
         total: dict[str, object] = {}
         with timing.phase("setup"):
-            runner, effective = _runner(paths, state)
-            require(
-                supports_runtime_capability(runner, ModelActivationRuntime),
-                "Activation requires a complete model activation runtime.",
-            )
             head = publication_records(state.metadata)[-1]
             producer = dict(head["scientific_identity"]["producer"]["identity"])
             session = GrowthPatchReceiptSession(
