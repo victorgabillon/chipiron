@@ -151,7 +151,7 @@ pytest==9.2.0
 pytest-cov==7.1.0
 pytest-xdist==3.8.0
 python-dateutil==3.0.0
-python-discovery==1.6.7
+python-discovery==1.9.0
 python-dotenv==1.2.4
 python-multipart==0.0.32
 pytokens==0.4.1
