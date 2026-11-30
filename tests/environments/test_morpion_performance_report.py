@@ -109,6 +109,7 @@ def test_accepted_training_96_nested_layout_and_read_only(
 
 def test_overlap_nested_and_unattributed_time(tmp_path: Path) -> None:
     """Compute interval unions and worker overlap without adding child durations."""
+    write(tmp_path, "pipeline/generation_000001/manifest.json", {"generation": 1})
     observation(
         tmp_path,
         1,
@@ -260,6 +261,7 @@ def test_activation_receipt_refresh_and_stage_total(tmp_path: Path) -> None:
 
 def test_default_missing_round_and_nonfinite_artifacts(tmp_path: Path) -> None:
     """Completed legacy projections do not imply complete timing evidence."""
+    write(tmp_path, "pipeline/generation_000001/manifest.json", {"generation": 1})
     write(
         tmp_path,
         "pipeline/generation_000001/training_status.json",
