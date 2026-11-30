@@ -288,6 +288,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._args = args if args is not None else AnemoneMorpionSearchRunnerArgs()
         self._prediction_origins: GrowthPredictionOrigins | None = None
         self._runtime: object | None = None
+        self._runtime_collection_pending = False
         self._random_generator = Random(self._args.random_seed)
         self._dynamics = MorpionDynamics()
         self._state_codec = ChipironMorpionStateCheckpointCodec(
@@ -364,6 +365,10 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         SearchArgs caused structural duplication on the restored tree, so the
         persisted-tree path keeps the base restore args stable and updates only
         the supported live runtime knobs afterward.
+
+        Cold replacement releases the previous runtime before allocating its
+        successor. A failed load leaves no previous runtime available as a
+        fallback; recovery must reload the persisted checkpoint.
         """
         resolved_runtime_config = (
             self._last_applied_runtime_config
@@ -374,7 +379,13 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         resolved_bundle_path = (
             None if model_bundle_path is None else Path(model_bundle_path)
         )
-        self._reset_growth_state_eviction_runtime()
+        self.discard_uncommitted_runtime()
+        # Receipt sessions can drop _runtime before this call while phase-hook
+        # cycles still retain its graph. Remember the discard across that gap,
+        # but do not add an old-graph collection on a new runner's first load.
+        if self._runtime_collection_pending:
+            gc.collect()
+            self._runtime_collection_pending = False
         LOGGER.info(
             "[search] selector=%s opening_type=%s opening_expansion=%s",
             _selector_family_name(self._args.search_args),
@@ -1760,6 +1771,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
 
     def discard_uncommitted_runtime(self) -> None:
         """Require a cold restore after an aborted checkpoint/patch transaction."""
+        if self._runtime is not None:
+            self._runtime_collection_pending = True
         self._runtime = None
         self._prediction_origins = None
         self._current_evaluator_bundle_path = None
