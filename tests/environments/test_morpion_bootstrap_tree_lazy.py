@@ -373,19 +373,42 @@ def test_stale_run_state_reference_is_visible(tmp_path: Path) -> None:
 def test_native_tree_inspection_action_preserves_navigation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real Streamlit button reaches the existing board and navigation controls."""
-    _create_runtime_checkpoint(tmp_path)
+    """Real reruns retain consent only for the explicitly requested checkpoint."""
+    checkpoint = _create_runtime_checkpoint(tmp_path)
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     monkeypatch.setattr(history_view, "load_saved_tree_statistics", forbidden)
     monkeypatch.setattr(section, "render_clickable_morpion_board", lambda **kw: None)
     app = _app(tmp_path).run()
     app.radio(key="bootstrap_operator_page").set_value("Tree").run()
+    assert "Go to root" not in {b.label for b in app.button}
     next(b for b in app.button if b.label == "Load checkpoint inspector").click().run()
     assert not app.exception, [e.message for e in app.exception]
     assert {"Go to root", "Go to parent"} <= {b.label for b in app.button}
     assert any(m.label == "Stored direct value" for m in app.metric)
+    reader = tree_inspector.read_inspection_checkpoint
     monkeypatch.setattr(tree_inspector, "read_inspection_checkpoint", forbidden)
     next(b for b in app.button if b.label == "Go to root").click().run()
     assert not app.exception, [e.message for e in app.exception]
+    next(b for b in app.button if b.label == "Refresh").click().run()
+    assert not app.exception, [e.message for e in app.exception]
+    assert "Go to root" in {b.label for b in app.button}
+
+    paths.runtime_checkpoint_path_for_generation(2).write_bytes(checkpoint.read_bytes())
+    next(b for b in app.button if b.label == "Refresh").click().run()
+    assert not app.exception, [e.message for e in app.exception]
+    assert any("Checkpoint changed" in message.value for message in app.info)
+    assert "Go to root" not in {b.label for b in app.button}
+    app.run()
+    assert not app.exception, [e.message for e in app.exception]
+    assert "Go to root" not in {b.label for b in app.button}
+
+    monkeypatch.setattr(tree_inspector, "read_inspection_checkpoint", reader)
+    next(b for b in app.button if b.label == "Load checkpoint inspector").click().run()
+    assert not app.exception, [e.message for e in app.exception]
+    assert "Go to root" in {b.label for b in app.button}
+    assert app.session_state[f"morpion_bootstrap_inspection::{paths.work_dir}"] == (
+        tree_inspector.checkpoint_inspection_identity(paths)
+    )
 
 
 def test_unavailable_export_preserves_linoo_without_reload(

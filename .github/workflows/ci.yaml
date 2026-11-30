@@ -160,6 +160,14 @@ jobs:
         run: |
           make test-fast PYTHON=.tox/py314/bin/python TEST_ARGS=--junitxml=.ci-reports/fast.xml
           cp .ci-reports/tests.json .ci-reports/fast-tests.json
+      - name: Dashboard installed-package regression
+        if: matrix.lane == 'pr'
+        env:
+          PYTEST_PLUGINS: scripts.ci_test_metrics
+          CI_TEST_METRICS_OUTPUT: .ci-reports/dashboard-tests.json
+        run: |
+          .tox/py314/bin/python -c 'import streamlit; from chipiron.environments.morpion.bootstrap.dashboard.app import run_dashboard_app; print("Dashboard Streamlit:", streamlit.__version__, streamlit.__file__); print("Dashboard entry:", run_dashboard_app.__module__)'
+          .tox/py314/bin/python -m pytest --no-cov -n 0 tests/environments/test_morpion_bootstrap_operator_ui.py tests/environments/test_morpion_bootstrap_tree_lazy.py --junitxml=.ci-reports/dashboard.xml
       - name: PR installed-package regression lane
         if: matrix.lane == 'pr'
         timeout-minutes: 60
