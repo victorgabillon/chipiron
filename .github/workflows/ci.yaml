@@ -74,7 +74,7 @@ jobs:
       - name: Install pinned quality tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install tox==4.67.4 build==1.6.1
+          python -m pip install tox==4.67.16 build==1.6.1
       - name: Verify toolchain and formatting
         timeout-minutes: 15
         run: python -m tox -e tooling,ruff
@@ -125,7 +125,7 @@ jobs:
       - name: Install pinned quality tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install tox==4.67.4 build==1.6.1
+          python -m pip install tox==4.67.16 build==1.6.1
       - name: Prepare exact scientific dependency source
         run: python .github/scripts/scientific_ci.py prepare
       - name: Build installed test environment
@@ -249,7 +249,7 @@ jobs:
       - name: Install pinned quality tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install tox==4.67.4 build==1.6.1
+          python -m pip install tox==4.67.16 build==1.6.1
       - name: Prepare exact scientific dependency source
         run: python .github/scripts/scientific_ci.py prepare
       - name: Build installed static environment

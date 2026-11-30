@@ -350,7 +350,7 @@ reportMissingModuleSource = false
 #################### TOX ####################
 
 [tool.tox]
-min_version = "4.67.4"
+min_version = "4.67.16"
 env_list = ["tooling", "py314", "ruff", "static"]
 isolated_build = true
 

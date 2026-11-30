@@ -40,7 +40,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-xinerama0 libx11-xcb-dev
 
-      - run: python -m pip install -U pip tox==4.67.4 build==1.6.1
+      - run: python -m pip install -U pip tox==4.67.16 build==1.6.1
       - name: Verify toolchain and formatting
         timeout-minutes: 15
         run: python -m tox -q -e tooling,ruff
