@@ -83,6 +83,8 @@ def test_cold_restore_releases_old_graph_before_reader(
     try:
         if discard_first:
             runner.discard_uncommitted_runtime()
+            runner.discard_uncommitted_runtime()
+            assert runner.profile_runtime_root() is None
         # The hooks' bound-method cycles survive without automatic collection.
         assert all(reference() is not None for reference in old)
         if missing:
@@ -103,6 +105,65 @@ def test_cold_restore_releases_old_graph_before_reader(
         gc.collect()
         if automatic_gc:
             gc.enable()
+
+
+@pytest.mark.parametrize("kind", ["fresh", "json-zst", "sharded"])
+def test_first_load_does_not_collect_an_old_graph(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """A new runner has nothing to collect before creation or checkpoint decoding."""
+    checkpoint = None
+    if kind != "fresh":
+        checkpoint = tmp_path / (
+            "checkpoint.sharded" if kind == "sharded" else "checkpoint.json.zst"
+        )
+        seed = AnemoneMorpionSearchRunner(
+            AnemoneMorpionSearchRunnerArgs(runtime_checkpoint_format=kind)
+        )
+        seed.load_or_create(None, None)
+        seed.grow(2)
+        seed.save_checkpoint(checkpoint)
+        seed.discard_uncommitted_runtime()
+        del seed
+        gc.collect()
+
+    runner = AnemoneMorpionSearchRunner()
+    method = (
+        "_create_fresh_runtime" if kind == "fresh" else "_load_runtime_from_checkpoint"
+    )
+    real_construct = getattr(runner, method)
+    real_collect = gc.collect
+    collections = 0
+    constructions = 0
+
+    def observed_collect(*args: Any, **kwargs: Any) -> int:
+        nonlocal collections
+        collections += 1
+        return real_collect(*args, **kwargs)
+
+    def observed_construct(*args: Any, **kwargs: Any) -> Any:
+        nonlocal constructions
+        constructions += 1
+        assert collections == 0
+        return real_construct(*args, **kwargs)
+
+    monkeypatch.setattr(gc, "collect", observed_collect)
+    monkeypatch.setattr(runner, method, observed_construct)
+    try:
+        # Repeated no-op session cleanup must not invent an old runtime.
+        runner.discard_uncommitted_runtime()
+        runner.discard_uncommitted_runtime()
+        runner.load_or_create(checkpoint, None)
+        assert constructions == 1
+        assert runner.current_tree_size() > 0
+        if kind != "fresh":
+            # Existing post-decode payload cleanup is still exercised.
+            assert collections >= 1
+    finally:
+        runner.discard_uncommitted_runtime()
+        real_collect()
 
 
 def test_fresh_replacement_releases_old_graph(
