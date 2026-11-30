@@ -18,7 +18,9 @@ from .derived.provenance import atomic_json, inside
 from .generation_publication_io import (
     ATTEMPT_MARKER,
     PUBLICATION_KEY,
+    GenerationPublicationError,
     artifact_digest,
+    artifact_stat_identity,
     capsule_lease,
     capsule_path,
     capsule_seal,
@@ -53,6 +55,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .bootstrap_paths import MorpionBootstrapPaths
+    from .checkpoint_patch_receipts import CheckpointPatchReceipt, PendingPatch
+    from .continuous_transitions import Frame
+    from .prediction_origin_tracking import GrowthPredictionOrigins
     from .run_state import MorpionBootstrapRunState
 
 
@@ -261,6 +266,17 @@ class DurableGenerationPublication:
             else (1 if scientific_v2_producer is None else 2)
         )
         self._source_pin = ExitStack()
+        self._attempt_pin = ExitStack()
+        self._sealed_identity: dict[str, tuple[int, ...]] | None = None
+        self._sealed: (
+            tuple[MorpionBootstrapRunState, dict[str, Any], dict[str, int] | None]
+            | None
+        ) = None
+        self._capsule_input: (
+            tuple[MorpionBootstrapRunState | None, MorpionBootstrapRunState] | None
+        ) = None
+        self._captured_config: bytes | None = None
+        self._captured_frame: Frame | None = None
         self.closed_validation: dict[str, Any] = {}
         self.producer = (
             None if scientific_v2_producer is None else dict(scientific_v2_producer)
@@ -275,11 +291,22 @@ class DurableGenerationPublication:
         self.evaluator_contract = False
         self.active_evaluator: dict[str, Any] | None = None
         self.activation: dict[str, Any] | None = None
+        self.genesis_activation_policy: dict[str, Any] | None = None
+        self.prediction_origins: GrowthPredictionOrigins | None = None
+        self.prediction_pending: PendingPatch | None = None
+        self.prediction_receipt: CheckpointPatchReceipt | None = None
 
     def start(self, generation: int) -> None:
         """Reserve a unique private attempt; incomplete attempts are never discovery."""
         self.identifier = uuid.uuid4().hex
         self.staging = self.root / "staging" / self.identifier
+        self._sealed = None
+        self._sealed_identity = None
+        self._capsule_input = None
+        self._attempt_pin.close()
+        self._attempt_pin.enter_context(
+            capsule_lease(self.paths.work_dir, self.identifier, version=self.version)
+        )
         self.staging.mkdir(parents=True)
         (self.root / "objects").mkdir(exist_ok=True)
         (self.root / "trash").mkdir(exist_ok=True)
@@ -295,7 +322,10 @@ class DurableGenerationPublication:
             },
         )
         config_copy = self.staging / "bootstrap_config.json"
-        _copy_artifact(self.paths.bootstrap_config_path, config_copy)
+        if self._captured_config is None:
+            _copy_artifact(self.paths.bootstrap_config_path, config_copy)
+        else:
+            config_copy.write_bytes(self._captured_config)
         require(
             hashlib.sha256(config_copy.read_bytes().removesuffix(b"\n")).hexdigest()
             == self.config_hash,
@@ -317,6 +347,10 @@ class DurableGenerationPublication:
             "Run state differs from its committed publication head.",
         )
         descriptor = validate_capsule(self.paths.work_dir, head)
+        if "prediction_lineage" in descriptor:
+            from .prediction_origin_publication import read_prediction_evidence
+
+            read_prediction_evidence(self.paths.work_dir, head, descriptor)
         if state.metadata[PUBLICATION_KEY].get("evaluator_contract") is not None:
             from .generation_publication_io import committed_evaluator
 
@@ -477,22 +511,27 @@ class DurableGenerationPublication:
                 "generation": receipt["evaluator_generation"],
                 "name": receipt["evaluator_name"],
             })
-        state = self.publish(state, baseline=True)
+        state = self.publish(state, previous=None, baseline=True)
         save_bootstrap_run_state(state, self.paths.run_state_path, durable=True)
         self.state = state
         return state
 
+    def capture_source(self, state: MorpionBootstrapRunState) -> None:
+        """Pin the admitted source before releasing shared publication ownership."""
+        from .continuous_publication import enabled, load_frame
+
+        self._source_pin.close()
+        head = publication_records(state.metadata)[-1]
+        self._source_pin.enter_context(
+            capsule_lease(self.paths.work_dir, head["id"], version=self.version)
+        )
+        self._captured_config = self.paths.bootstrap_config_path.read_bytes()
+        self._captured_frame = load_frame(self.paths, state) if enabled(state) else None
+        self.state = state
+
     def begin_cycle(self, model: dict[str, Any] | None) -> Path | None:
         """Create private per-cycle model state; an unsaved cycle remains an orphan."""
         assert self.state is not None
-        if self.version == 3:
-            self.close()
-            assert self.state.latest_tree_snapshot_path is not None
-            self._source_pin.enter_context(
-                generation_read_pin(
-                    inside(self.paths.work_dir, self.state.latest_tree_snapshot_path)
-                )
-            )
         self.start(self.state.generation + 1)
         return None if model is None else self.freeze_model(model)
 
@@ -538,15 +577,25 @@ class DurableGenerationPublication:
             sharded_tree_snapshot_dir=destination,
         )
 
-    def publish(
-        self, state: MorpionBootstrapRunState, *, baseline: bool = False
-    ) -> MorpionBootstrapRunState:
-        """Publish complete dependencies; only a later durable run-state write commits."""
+    def prepare_capsule(
+        self,
+        state: MorpionBootstrapRunState,
+        *,
+        previous: MorpionBootstrapRunState | None,
+        baseline: bool = False,
+    ) -> tuple[MorpionBootstrapRunState, dict[str, int] | None]:
+        """Seal and validate private bytes before shared acceptance; keep them pinned."""
+        require(self._sealed is None, "Capsule was already prepared.")
         assert self.staging is not None and self.identifier is not None
         from .continuous_publication import prepare_publication_owned
 
+        self._capsule_input = previous, state
         state, continuous_source = prepare_publication_owned(
-            self.paths, self.state, state, self.activation
+            self.paths,
+            previous,
+            state,
+            self.activation,
+            captured_frame=self._captured_frame,
         )
         if (
             self.version == 1
@@ -571,11 +620,14 @@ class DurableGenerationPublication:
             )
             validate_v1_export(export)
             self.sharded_path = export
-        previous = (
-            [] if self.state is None else publication_records(self.state.metadata)
-        )
+        history = [] if previous is None else publication_records(previous.metadata)
         scientific_identity = None
         canonical_validation = None
+        prediction_reference = None
+        require(
+            self.prediction_origins is None or self.version == 3,
+            "Prediction origins require closed publication.",
+        )
         if self.version in (2, 3):
             from .scientific_generation_publication import (
                 validate_closed_export,
@@ -587,7 +639,7 @@ class DurableGenerationPublication:
                 and isinstance(state.generation, int)
                 and not isinstance(state.generation, bool)
                 and state.generation
-                == (1 if not previous else previous[-1]["generation"] + 1),
+                == (1 if not history else history[-1]["generation"] + 1),
                 "Scientific publication requires consecutive generations.",
             )
             require(
@@ -610,6 +662,33 @@ class DurableGenerationPublication:
                 checkpoint.is_relative_to(self.staging),
                 "Checkpoint escaped private scientific attempt.",
             )
+            if self.prediction_origins is not None:
+                from .prediction_origin_publication import seal_prediction_origins
+
+                assert state.latest_runtime_checkpoint_path is not None
+                prediction_reference = seal_prediction_origins(
+                    self.prediction_origins,
+                    self,
+                    inside(self.paths.work_dir, state.latest_runtime_checkpoint_path),
+                    pending=self.prediction_pending,
+                    receipt=self.prediction_receipt,
+                )
+                # C3 alone retains its homogeneous historical source contract.
+                # The combined fresh rolling/tracked path admits mixed targets.
+                if (
+                    state.metadata.get("atomic_reevaluation", {}).get("schema_version")
+                    == 3
+                ):
+                    from .scientific_generation_publication import (
+                        bind_mixed_closed_source,
+                    )
+
+                    bind_mixed_closed_source(
+                        self.sharded_path,
+                        staging=self.staging,
+                        prediction_lineage=prediction_reference,
+                        validated=self.closed_validation,
+                    )
             validate = (
                 validate_closed_export
                 if self.version == 3
@@ -623,12 +702,12 @@ class DurableGenerationPublication:
                 checkpoint=checkpoint,
                 config_hash=self.config_hash,
                 work_dir=self.paths.work_dir,
-                parent=None if not previous else previous[-1],
+                parent=None if not history else history[-1],
                 **({"validated": self.closed_validation} if self.version == 3 else {}),
             )
-            if previous:
-                assert self.state is not None
-                parent = self.validate_state(self.state)
+            if history:
+                assert previous is not None
+                parent = self.validate_state(previous)
                 # Preserve the exact committed prefix, even if an adapter replaces
                 # a linked inode privately instead of using the v2 writer.
                 for entry in parent["files"]:
@@ -643,7 +722,7 @@ class DurableGenerationPublication:
                             "Scientific committed prefix changed in private attempt.",
                         )
                 initial = read_object(
-                    inside(self.paths.work_dir, previous[0]["descriptor_path"])
+                    inside(self.paths.work_dir, history[0]["descriptor_path"])
                 )
                 if self.evaluator_contract:
                     require(
@@ -656,7 +735,16 @@ class DurableGenerationPublication:
                         self.model_pins == initial["model_pins"],
                         "Scientific publication model epoch changed; explicit new lineage required.",
                     )
-        parent_id = None if not previous else previous[-1]["id"]
+        if history:
+            parent_descriptor = read_committed_descriptor(
+                self.paths.work_dir, history[-1]
+            )
+            require(
+                "prediction_lineage" not in parent_descriptor
+                or self.prediction_origins is not None,
+                "Tracked publication cannot drop prediction evidence.",
+            )
+        parent_id = None if not history else history[-1]["id"]
         files = [p for p in sorted(self.staging.rglob("*")) if p.is_file()]
         require(
             not any(p.is_symlink() for p in self.staging.rglob("*")),
@@ -688,6 +776,14 @@ class DurableGenerationPublication:
                 scientific_identity=scientific_identity,
                 canonical_validation=canonical_validation,
             )
+        if self.genesis_activation_policy is not None:
+            require(
+                not previous and prediction_reference is not None,
+                "Activation mode requires fresh tracked genesis.",
+            )
+            descriptor["activation_policy"] = dict(self.genesis_activation_policy)
+        if prediction_reference is not None:
+            descriptor["prediction_lineage"] = prediction_reference
         if continuous_source is not None:
             descriptor["continuous_source"] = continuous_source
         if state.metadata.get("experiment_termination") is not None:
@@ -755,17 +851,81 @@ class DurableGenerationPublication:
                 publication_version=self.version,
                 scientific_identity=scientific_identity,
             )
+        if prediction_reference is not None:
+            record["prediction_lineage"] = prediction_reference
         if self.activation is not None:
             record["activation_request_sha256"] = self.activation["request_sha256"]
         if continuous_source is not None:
             record["continuous_source"] = continuous_source
         if self.version == 3:
-            validate_capsule(self.paths.work_dir, record)
+            sealed = validate_capsule(self.paths.work_dir, record)
+            if prediction_reference is not None:
+                from .prediction_origin_publication import read_prediction_evidence
+
+                read_prediction_evidence(self.paths.work_dir, record, sealed)
+        self._sealed = state, record, continuous_source
+        self._sealed_identity = artifact_stat_identity(final)
+        return state, continuous_source
+
+    def publish(
+        self,
+        state: MorpionBootstrapRunState,
+        *,
+        previous: MorpionBootstrapRunState | None,
+        baseline: bool = False,
+    ) -> MorpionBootstrapRunState:
+        """Publish complete dependencies; only a later durable run-state write commits."""
+        assert self.staging is not None and self.identifier is not None
+        from .continuous_publication import prepare_publication_owned
+
+        if self._sealed is None:
+            state, continuous_source = self.prepare_capsule(
+                state, previous=previous, baseline=baseline
+            )
+        elif self._capsule_input == (previous, state):
+            # Activation still owns publication throughout. Reuse its one
+            # transition, never resolve a promotion twice while sealing.
+            state, _, continuous_source = self._sealed
+        else:
+            state, continuous_source = prepare_publication_owned(
+                self.paths, previous, state, self.activation
+            )
+        assert self._sealed is not None
+        sealed_state, record, captured_continuous_source = self._sealed
+        if (
+            artifact_stat_identity(
+                capsule_path(self.paths.work_dir, record["id"], self.version)
+            )
+            != self._sealed_identity
+        ):
+            # Another reader may add a hardlink to immutable shared bytes,
+            # changing ctime without changing content. Reauthenticate the exact
+            # sealed inventory in that case; never treat stat data as authority.
+            try:
+                validate_capsule(self.paths.work_dir, record)
+            except GenerationPublicationError as error:
+                message = "Prepared capsule changed after validation."
+                raise GenerationPublicationError(message) from error
+        history = [] if previous is None else publication_records(previous.metadata)
+        require(
+            record["parent_id"] == (None if not history else history[-1]["id"])
+            and state.generation == sealed_state.generation
+            and state.cycle_index == sealed_state.cycle_index
+            and continuous_source == captured_continuous_source,
+            "Prepared capsule no longer belongs to the accepted Growth source.",
+        )
+        # Only physical output pointers come from the sealed private result.
+        # The metadata/history below always comes from current owned authority.
+        state = replace(
+            state,
+            latest_runtime_checkpoint_path=sealed_state.latest_runtime_checkpoint_path,
+            latest_tree_snapshot_path=sealed_state.latest_tree_snapshot_path,
+        )
         metadata = dict(state.metadata)
         metadata[PUBLICATION_KEY] = {
             "schema_version": self.version,
             "head_id": self.identifier,
-            "generations": [*previous, record],
+            "generations": [*history, record],
             **({"evaluator_contract": 1} if self.evaluator_contract else {}),
         }
         from .learning_schedule import on_publication
@@ -774,12 +934,12 @@ class DurableGenerationPublication:
             from .continuous_publication import on_publication_owned
 
             return on_publication_owned(
-                self.paths, self.state, replace(state, metadata=metadata)
+                self.paths, previous, replace(state, metadata=metadata)
             )
 
         return on_publication(
             self.paths,
-            self.state,
+            previous,
             replace(state, metadata=metadata),
             self.active_evaluator,
             self.activation,
@@ -795,6 +955,7 @@ class DurableGenerationPublication:
     def close(self) -> None:
         """Release the predecessor only after validation/commit or failed invocation."""
         self._source_pin.close()
+        self._attempt_pin.close()
 
     def retention_roots(self, state: MorpionBootstrapRunState) -> set[Path]:
         """Conservatively pin all committed capsules and legacy provenance inputs."""
@@ -846,17 +1007,7 @@ class DurableGenerationPublication:
             for path in sorted(directory.iterdir()):
                 if path.name in committed_ids:
                     continue
-                if not path.is_dir() or path.is_symlink() or len(path.name) != 32:
-                    continue
-                marker = path / ATTEMPT_MARKER
-                if marker.is_file():
-                    ownership = read_object(marker)
-                    require(
-                        (ownership.get("protocol"), ownership.get("id"))
-                        == (PUBLICATION_KEY, path.name),
-                        "Unrecognized orphan ownership evidence.",
-                    )
-                elif directory.name != "trash" or any(path.iterdir()):
+                if len(path.name) != 32:
                     continue
                 try:
                     with capsule_lease(
@@ -866,6 +1017,21 @@ class DurableGenerationPublication:
                         nonblocking=True,
                         version=self.version,
                     ):
+                        # A pinned producer can relocate staging while publication
+                        # is unlocked. Inspect only after owning its stable ID and
+                        # rechecking the location returned by the directory scan.
+                        if not path.is_dir() or path.is_symlink():
+                            continue
+                        marker = path / ATTEMPT_MARKER
+                        if marker.is_file():
+                            ownership = read_object(marker)
+                            require(
+                                (ownership.get("protocol"), ownership.get("id"))
+                                == (PUBLICATION_KEY, path.name),
+                                "Unrecognized orphan ownership evidence.",
+                            )
+                        elif directory.name != "trash" or any(path.iterdir()):
+                            continue
                         trash = self.root / "trash" / path.name
                         if path != trash:
                             publish_directory_if_absent(

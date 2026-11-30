@@ -37,6 +37,7 @@ from .derived.provenance import inside
 from .generation_publication_io import (
     file_digest,
     object_digest,
+    publication_records,
     read_committed_descriptor,
     read_object,
     sync_directory,
@@ -191,8 +192,18 @@ def prepare_publication_owned(
     previous: MorpionBootstrapRunState | None,
     proposed: MorpionBootstrapRunState,
     activation: dict[str, Any] | None,
+    *,
+    captured_frame: transitions.Frame | None = None,
 ) -> tuple[MorpionBootstrapRunState, dict[str, int] | None]:
-    """Bind new source clocks before the scientific descriptor is sealed."""
+    """Bind source clocks using owned authority or its captured ordinary frame.
+
+    Only ordinary private preparation may use the captured frame. Acceptance
+    rechecks current authority; activation and genesis remain entirely owned.
+    """
+    require(
+        captured_frame is None or (previous is not None and activation is None),
+        "Only ordinary Growth may prepare from captured continuous authority.",
+    )
     marker = proposed.metadata.get("continual_learning", {})
     if marker.get("schema_version") != 4:
         require(KEY not in proposed.metadata, "Continuous state lacks fresh context4.")
@@ -204,13 +215,25 @@ def prepare_publication_owned(
         )
         expected = context(paths, proposed)
         frame = transitions.initialize(
-            expected.workspace_epoch_sha256, expected.config_sha256
+            expected.workspace_epoch_sha256,
+            expected.config_sha256,
+            policy=Policy.from_metadata(
+                read_object(paths.bootstrap_config_path)["metadata"][
+                    "learning_schedule"
+                ]
+            ),
         )
         proposed = replace(
             proposed, metadata={**proposed.metadata, KEY: frame.state.to_metadata()}
         )
     else:
-        frame = load_frame(paths, previous)
+        frame = captured_frame or load_frame(paths, previous)
+        require(
+            frame.state.to_metadata() == previous.metadata.get(KEY)
+            and frame.context.config_sha256
+            == previous.metadata.get("bootstrap_config_hash"),
+            "Captured continuous authority differs from its computation source.",
+        )
         require(
             proposed.metadata.get(KEY) == previous.metadata.get(KEY),
             "Publication changed continuous authority before fencing.",
@@ -261,6 +284,100 @@ def prepare_publication_owned(
         "cycle": cycle(proposed),
         "incumbent_epoch": frame.state.incumbent_epoch,
     }
+
+
+def validate_growth_authority(
+    paths: MorpionBootstrapPaths,
+    captured: MorpionBootstrapRunState,
+    latest: MorpionBootstrapRunState,
+) -> None:
+    """Authenticate current worker slots without restoring captured scheduling state."""
+    from .continuous_contract import ReadyRecord, Retirement
+
+    if not enabled(captured):
+        require(not enabled(latest), "Growth continuous protocol changed.")
+        return
+    before, current = load_frame(paths, captured), load_frame(paths, latest)
+    require(
+        before.context == current.context
+        and before.state.incumbent_epoch == current.state.incumbent_epoch
+        and current.state.revision >= before.state.revision
+        and current.state.last_accepted_round >= before.state.last_accepted_round
+        and current.state.last_consumed_generation
+        >= before.state.last_consumed_generation,
+        "Growth continuous prerequisite changed or worker authority moved backward.",
+    )
+    require(
+        current.state == before.state or current.state.revision > before.state.revision,
+        "Changed continuous authority did not advance its revision.",
+    )
+    slot_records(paths, current)
+    for old, new in zip(
+        publication_records(captured.metadata),
+        publication_records(latest.metadata),
+        strict=True,
+    ):
+        for value in new.get("continuous_admissions", [])[
+            len(old.get("continuous_admissions", [])) :
+        ]:
+            admission = read_ref(paths, Ref.from_metadata(value))
+            job = read_record(
+                paths,
+                Ref.from_metadata(admission["continuous_admission"]),
+                current.context,
+            )
+            require(
+                isinstance(job, JobRecord)
+                and job.payload.source == source(paths, latest, new["generation"])
+                and admission["generation"] == new["generation"],
+                "Growth worker admission belongs to another source.",
+            )
+        for value in new.get("continuous_dispositions", [])[
+            len(old.get("continuous_dispositions", [])) :
+        ]:
+            record = read_record(paths, Ref.from_metadata(value), current.context)
+            require(
+                isinstance(record, ControlRecord)
+                and isinstance(record.payload, Disposition)
+                and disposition_generation(paths, current, record.payload)
+                == new["generation"],
+                "Growth worker disposition has no authenticated proof for its generation.",
+            )
+        if "continuous_ready" in new and "continuous_ready" not in old:
+            ready = read_record(
+                paths, Ref.from_metadata(new["continuous_ready"]), current.context
+            )
+            require(
+                isinstance(ready, ReadyRecord)
+                and ready.payload.source == source(paths, latest, new["generation"])
+                and ready.payload.accepted_dataset.to_metadata()
+                == new.get("accepted_dataset"),
+                "Growth Ready proof lost its accepted scientific input.",
+            )
+        for value in new.get("continuous_consumed", [])[
+            len(old.get("continuous_consumed", [])) :
+        ]:
+            proof = read_ref(paths, Ref.from_metadata(value))
+            job = read_record(paths, Ref.from_metadata(proof["job"]), current.context)
+            require(
+                set(proof) == {"job_id", "job", "ready"}
+                and isinstance(job, JobRecord)
+                and job.payload.id == proof["job_id"]
+                and job.payload.ready == Ref.from_metadata(new["continuous_ready"])
+                and proof["ready"] == new["continuous_ready"]
+                and job.payload.source == source(paths, latest, new["generation"]),
+                "Growth consumed-input proof lost its admitted job or Ready.",
+            )
+        if "continuous_retirement" in new and "continuous_retirement" not in old:
+            retired = read_record(
+                paths, Ref.from_metadata(new["continuous_retirement"]), current.context
+            )
+            require(
+                isinstance(retired, ControlRecord)
+                and isinstance(retired.payload, Retirement)
+                and retired.payload.ready == Ref.from_metadata(new["continuous_ready"]),
+                "Growth retirement proof lost its Ready identity.",
+            )
 
 
 def on_publication_owned(
@@ -691,16 +808,12 @@ def apply_owned(
     return updated
 
 
-def attach_disposition(
-    paths: MorpionBootstrapPaths,
-    state: MorpionBootstrapRunState,
-    disposition: Disposition,
-) -> MorpionBootstrapRunState:
-    """Attach mandatory proof to its source record, in the same owned save."""
+def disposition_generation(
+    paths: MorpionBootstrapPaths, frame: transitions.Frame, disposition: Disposition
+) -> int:
+    """Resolve the source once for both attachment and acceptance validation."""
     from .continuous_contract import Opportunity, ReadyRecord
-    from .generation_publication_io import PUBLICATION_KEY
 
-    frame = load_frame(paths, state)
     subject = disposition.subject
     if isinstance(subject, Source):
         generation = subject.generation
@@ -715,6 +828,19 @@ def attach_disposition(
             )
             assert isinstance(record.payload, Opportunity)
             generation = record.payload.generation
+    return generation
+
+
+def attach_disposition(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    disposition: Disposition,
+) -> MorpionBootstrapRunState:
+    """Attach mandatory proof to its source record, in the same owned save."""
+    from .generation_publication_io import PUBLICATION_KEY
+
+    frame = load_frame(paths, state)
+    generation = disposition_generation(paths, frame, disposition)
     ref = put_record(paths, ControlRecord(frame.context, disposition)).to_metadata()
     publication = state.metadata[PUBLICATION_KEY]
     records = []
@@ -740,7 +866,6 @@ def next_learning_debt(
 ) -> Debt | None:
     """Roll acceptance to the oldest outstanding offer, including coalesced ancestors."""
     from .continuous_contract import ReadyRecord
-    from .generation_publication_io import publication_records
 
     frame = load_frame(paths, state)
     sources = [frame.state.pending_source] if frame.state.pending_source else []

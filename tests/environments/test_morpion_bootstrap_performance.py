@@ -135,6 +135,11 @@ def test_tiny_pipeline_metrics_and_scientific_parity(
     observed, observed_calls = _tiny_pipeline(tmp_path / "observed")
     summary = load_performance_summary(tmp_path / "observed")
     [row] = summary.generations
+    assert row["Generation"] == 1
+    assert any(
+        r["Stage"] == "growth_attempt" and r["Generation"] == 0
+        for r in summary.timeline
+    )
     for stage in ("growth", "checkpoint", "export", "dataset", "training", "cycle"):
         assert row[f"{stage} (s)"] >= 0
     assert row["Nodes"] == 5
@@ -170,6 +175,76 @@ def test_tiny_pipeline_metrics_and_scientific_parity(
     assert (tmp_path / "plain/rows/generation_000001.jsonl").read_bytes() == (
         tmp_path / "observed/rows/generation_000001.jsonl"
     ).read_bytes()
+    (tmp_path / "scientific-parity.json").write_text(
+        json.dumps({
+            "data_equal": True,
+            "results_equal": True,
+            "selected_equal": True,
+            "selected": observed["selected"],
+            "evaluators": sorted(observed["results"]),
+            "published_generations": [row["Generation"]],
+        })
+    )
+
+
+@pytest.mark.parametrize("authority", ["durable", "ordinary", "legacy"])
+def test_attempt_costs_do_not_publish_generation_rows(
+    tmp_path: Path, authority: str
+) -> None:
+    """Discarded and preparatory costs survive without promoting an unpublished G3."""
+    directory = tmp_path / "pipeline/generation_000002"
+    directory.mkdir(parents=True)
+    (directory / "manifest.json").write_text(
+        json.dumps({"metadata": {"tree": {"node_count": 20}}})
+    )
+    if authority != "legacy":
+        metadata = (
+            {"durable_generation_publication_v1": {"generations": [{"generation": 2}]}}
+            if authority == "durable"
+            else {}
+        )
+        (tmp_path / "run_state.json").write_text(
+            json.dumps({"generation": 2, "metadata": metadata})
+        )
+    for generation, start, end in ((0, 1, 4), (2, 5, 9)):
+        persist_stage_measurement(
+            tmp_path,
+            generation,
+            "growth_attempt",
+            {
+                "started_unix_s": start,
+                "finished_unix_s": end,
+                "elapsed_s": end - start,
+                "cpu_s": 1,
+                "source_generation": generation,
+                "candidate_generation": generation + 1,
+                "outcome": "discarded",
+                "reason": "source_changed",
+            },
+        )
+    persist_stage_measurement(
+        tmp_path,
+        3,
+        "growth",
+        {
+            "started_unix_s": 10,
+            "finished_unix_s": 11,
+            "elapsed_s": 1,
+            "node_count_after": 999,
+        },
+    )
+    summary = load_performance_summary(tmp_path)
+    [row] = summary.generations
+    assert row["Generation"] == 2 and row["Nodes"] == 20
+    attempts = [r for r in summary.timeline if r["Stage"] == "growth_attempt"]
+    assert len(attempts) == 2
+    assert all(
+        r["Outcome"] == "discarded" and r["Wait reason"] == "source_changed"
+        for r in attempts
+    )
+    assert sum(r["Process CPU (s)"] for r in attempts) == 2
+    assert summary.diagnostics["covered_interval_s"] == 8
+    assert summary.diagnostics["observed_span_s"] == 10
 
 
 def test_summary_partial_legacy_and_overlap(tmp_path: Path) -> None:
@@ -201,6 +276,9 @@ def test_summary_partial_legacy_and_overlap(tmp_path: Path) -> None:
         "dataset",
         {"started_unix_s": 6, "finished_unix_s": 16, "elapsed_s": 10},
     )
+    published = tmp_path / "pipeline/generation_000039"
+    published.mkdir()
+    (published / "manifest.json").write_text('{"generation": 39}')
     summary = load_performance_summary(tmp_path)
     assert summary.generations[-1]["Timeline span (s)"] == 15
     assert len(summary.timeline) == 2

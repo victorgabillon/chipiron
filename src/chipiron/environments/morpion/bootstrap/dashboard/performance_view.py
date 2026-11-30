@@ -53,6 +53,20 @@ def _maximum(values: list[object]) -> float | None:
     return max(numbers) if numbers else None
 
 
+def _published_generation(
+    reader: EvidenceReader, generation: int, manifest: dict[str, Any]
+) -> bool:
+    """Observations alone cannot publish progress, including a source-only attempt."""
+    if "durable_generation_publication_v1" in mapping(reader.authority.get("metadata")):
+        return generation in reader.publications
+    head = reader.authority.get("generation")
+    if isinstance(head, int) and not isinstance(head, bool):
+        return 0 < generation <= head
+    # Legacy workspaces have only their published discovery manifests. A private
+    # metrics directory is still insufficient evidence for a progression row.
+    return bool(manifest)
+
+
 def load_performance_summary(work_dir: Path) -> PerformanceSummary:
     """Join independent worker observations by generation, without loading a tree."""
     warnings: list[str] = []
@@ -103,6 +117,7 @@ def load_performance_summary(work_dir: Path) -> PerformanceSummary:
     generations: list[dict[str, Any]] = []
     evaluators: list[dict[str, Any]] = []
     timeline: list[dict[str, Any]] = []
+    all_records: list[dict[str, Any]] = []
     for name in names[-MAX_GENERATIONS:]:
         try:
             generation = int(name.removeprefix("generation_"))
@@ -230,6 +245,7 @@ def load_performance_summary(work_dir: Path) -> PerformanceSummary:
             or "unavailable"
         )
         timeline.extend(timeline_rows(records, warnings))
+        all_records.extend(records)
         results = mapping(training.get("evaluator_results"))
         for evaluator in sorted(set(results) | set(evaluator_records)):
             result = mapping(results.get(evaluator))
@@ -260,7 +276,8 @@ def load_performance_summary(work_dir: Path) -> PerformanceSummary:
                 if training.get("selected_evaluator_name")
                 else None,
             })
-        generations.append(row)
+        if _published_generation(reader, generation, manifest):
+            generations.append(row)
     timeline.extend(timeline_rows(reader.records[None], warnings))
     timeline.sort(
         key=lambda row: (
@@ -269,9 +286,7 @@ def load_performance_summary(work_dir: Path) -> PerformanceSummary:
             row["Measurement"],
         )
     )
-    all_records = [
-        record for row in generations for record in reader.records[row["Generation"]]
-    ] + reader.records[None]
+    all_records.extend(reader.records[None])
     diagnostics = interval_summary(all_records)
     diagnostics["incomplete_attempts"] = sum(
         a["evidence_status"] == "incomplete" for a in reader.attempts
@@ -308,29 +323,33 @@ def render_performance(st: Any, work_dir: Path) -> None:
         "Seconds and MiB. Missing measurements are N/A. RSS is a process lifetime high water mark; CUDA peaks cover each evaluator/inference window and exclude other processes. Cycle is Growth's cycle only. Stages overlap: their sum is not end-to-end time. Timeline span covers recorded endpoints only; unrecorded waits and incomplete attempts can extend it. It is not a causal critical path."
     )
     if not summary.generations:
-        st.info("No persisted performance evidence yet.")
-        return
-    st.dataframe(
-        pd.DataFrame(summary.generations).style.format(na_rep="N/A", precision=3),
-        hide_index=True,
-        width="stretch",
-    )
-    chart_data = pd.DataFrame(summary.generations).apply(pd.to_numeric, errors="coerce")
-    axis = st.selectbox("Scaling axis", ["Generation", "Nodes", "Dataset rows"])
-    st.line_chart(
-        chart_data,
-        x=axis,
-        y=[f"{stage} (s)" for stage in STAGES if stage != "cycle"],
-    )
-    left, right = st.columns(2)
-    with left:
+        st.info(
+            "No published generation performance yet; retained attempts are shown below."
+        )
+    else:
+        st.dataframe(
+            pd.DataFrame(summary.generations).style.format(na_rep="N/A", precision=3),
+            hide_index=True,
+            width="stretch",
+        )
+        chart_data = pd.DataFrame(summary.generations).apply(
+            pd.to_numeric, errors="coerce"
+        )
+        axis = st.selectbox("Scaling axis", ["Generation", "Nodes", "Dataset rows"])
         st.line_chart(
             chart_data,
-            x="Nodes",
-            y=["RSS process peak (MiB)", "GPU allocated peak (MiB)"],
+            x=axis,
+            y=[f"{stage} (s)" for stage in STAGES if stage != "cycle"],
         )
-    with right:
-        st.line_chart(chart_data, x="Nodes", y="Nodes/s")
+        left, right = st.columns(2)
+        with left:
+            st.line_chart(
+                chart_data,
+                x="Nodes",
+                y=["RSS process peak (MiB)", "GPU allocated peak (MiB)"],
+            )
+        with right:
+            st.line_chart(chart_data, x="Nodes", y="Nodes/s")
     st.subheader("Per-evaluator training")
     if summary.evaluators:
         st.dataframe(

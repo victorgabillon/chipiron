@@ -26,6 +26,7 @@ from .sharded_training_v2_contract import (
     CLOSED_LAYOUT,
     CONTRACT,
     KIND,
+    MIXED_SOURCE_CONTRACT,
     VERSION,
 )
 
@@ -84,6 +85,16 @@ class GenerationPublicationError(ValueError):
     """Missing transaction evidence or a conflicting immutable artifact."""
 
 
+class GrowthSourceChangedError(GenerationPublicationError):
+    """A private computation lost its prerequisite; retry from current authority."""
+
+
+def require_growth_source(condition: bool, message: str) -> None:
+    """Distinguish an invalidated computation from corrupt scientific evidence."""
+    if not condition:
+        raise GrowthSourceChangedError(message)
+
+
 def require(condition: bool, message: str) -> None:
     """Reject ambiguity before applying, acknowledging or deleting scientific data."""
     if not condition:
@@ -104,18 +115,68 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def artifact_stat_identity(path: Path) -> dict[str, tuple[int, ...]]:
+    """Fence a pinned, already hashed private artifact without rereading payloads.
+
+    Private artifacts have one writer. Include directory membership and nanosecond
+    change times so a replaced, added, removed or modified entry cannot use its
+    earlier validation. This is volatile evidence, never a recovery authority.
+    """
+    result: dict[str, tuple[int, ...]] = {}
+    for entry in [path, *sorted(path.rglob("*"))] if path.is_dir() else [path]:
+        require(not entry.is_symlink(), "Symlinked prepared publication artifact.")
+        value = entry.stat()
+        result[entry.relative_to(path).as_posix()] = (
+            value.st_dev,
+            value.st_ino,
+            value.st_mode,
+            value.st_size,
+            value.st_mtime_ns,
+            value.st_ctime_ns,
+        )
+    return result
+
+
 class GrowthOwnershipBlockingIOError(BlockingIOError):
     """The stable Growth lease was unavailable before entering its owned body."""
 
 
 @contextmanager
+def growth_tree_ownership(paths: MorpionBootstrapPaths) -> Iterator[None]:
+    """Own the live tree, before shared publication ownership; never wait for it.
+
+    Dataset, Training and Reevaluation publishers do not acquire this lease.
+    Growth and activation always acquire tree -> publication -> capsule pins.
+    Collectors take only publication and nonblocking exclusive capsule pins.
+    """
+    import fcntl
+
+    paths.pipeline_dir.mkdir(parents=True, exist_ok=True)
+    with (paths.pipeline_dir / ".growth_tree_owner.lock").open("a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise GrowthOwnershipBlockingIOError(*exc.args) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+@contextmanager
 def growth_receipt_ownership(
-    paths: MorpionBootstrapPaths, *, create: bool = True, wait: bool = False
+    paths: MorpionBootstrapPaths,
+    *,
+    create: bool = True,
+    wait: bool = False,
+    wait_until: float | None = None,
 ) -> Iterator[None]:
     """Keep the stable kernel lock; optionally wait a bounded time for publication.
 
     Learning workers can wait at admission/commit without repeating computation.
     Growth remains nonblocking. Waiting neither owns nor changes authority.
+    An admitted publisher may supply its authenticated original job deadline;
+    this consumes that allowance rather than starting another admission timeout.
     """
     import fcntl
 
@@ -127,6 +188,11 @@ def growth_receipt_ownership(
     require(
         math.isfinite(timeout) and 0 <= timeout <= 600, "Invalid ownership wait budget."
     )
+    require(
+        wait_until is None
+        or (wait and math.isfinite(wait_until) and not isinstance(wait_until, bool)),
+        "Invalid ownership wait deadline.",
+    )
     if create:
         paths.pipeline_dir.mkdir(parents=True, exist_ok=True)
     path = paths.pipeline_dir / ".growth_patch_consumer.lock"
@@ -135,16 +201,23 @@ def growth_receipt_ownership(
     with path.open("a+" if create else "rb") as lock:
         started_unix_s = time.time()
         started = time.monotonic()
+        deadline = started + timeout if wait_until is None else wait_until
         contended = False
         while True:
             try:
+                if wait_until is not None and time.monotonic() >= deadline:
+                    message = "Original publication ownership deadline exhausted."
+                    raise GrowthOwnershipBlockingIOError(message)
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError as exc:
                 if not contended:
-                    LOGGER.info("[ownership] contention timeout_seconds=%.3f", timeout)
+                    LOGGER.info(
+                        "[ownership] contention timeout_seconds=%.3f",
+                        deadline - started,
+                    )
                     contended = True
-                remaining = timeout - (time.monotonic() - started)
+                remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     if create:
                         observe_ownership(
@@ -301,6 +374,16 @@ def publication_records(metadata: dict[str, Any]) -> list[dict[str, Any]]:
             "Duplicate publication root.",
         )
         if RETIRED_PAYLOAD_KEY in record:
+            # Read only the cursor here: transaction validation itself reads roots.
+            transaction = metadata.get("atomic_reevaluation", {})
+            cursor = transaction.get("accepted_cursor")
+            require(
+                transaction.get("schema_version") != 3
+                or cursor is None
+                or cursor.get("next_node_cursor") is None
+                or cursor.get("tree_generation") != generation,
+                "Cannot retire an incomplete rolling Reevaluation source.",
+            )
             # Do not call window(): it validates publication_records in turn.
             for window_key in ("learning_window_v1", "learning_window_v2"):
                 active_window = metadata.get(window_key, {}).get("active")
@@ -592,6 +675,24 @@ def validate_capsule(
                 )
     if version in (2, 3) and not retired:
         validate_committed_identity(work_dir, root, record, descriptor)
+    if "prediction_lineage" in descriptor or "prediction_lineage" in record:
+        reference = descriptor.get("prediction_lineage")
+        require(
+            isinstance(reference, dict)
+            and reference == record.get("prediction_lineage"),
+            "Prediction reference differs from its committed capsule.",
+        )
+        assert isinstance(reference, dict)
+        inventory = {entry["path"]: entry["sha256"] for entry in entries}
+        for key, digest_key in (
+            ("path", "sha256"),
+            ("evidence_path", "evidence_sha256"),
+        ):
+            require(
+                isinstance(reference.get(key), str)
+                and inventory.get(reference[key]) == reference.get(digest_key),
+                "Prediction reference is not bound to the capsule inventory.",
+            )
     return descriptor
 
 
@@ -865,6 +966,23 @@ def validate_committed_identity(
 ) -> None:
     """Bind managed reader sources to the sealed checkpoint/scientific identity."""
     identity = record["scientific_identity"]
+    mixed = identity.get("scientific_contract") == MIXED_SOURCE_CONTRACT
+    if mixed:
+        # Deferred: the reader calls this owner only after module initialization.
+        from chipiron.environments.morpion.learning.mixed_source import (  # pylint: disable=cyclic-import
+            SOURCE_POLICY,
+            validate_mixed_reference,
+        )
+
+        validate_mixed_reference(identity.get("prediction_lineage"))
+        require(
+            record.get("publication_version") == 3
+            and identity.get("source_policy") == SOURCE_POLICY
+            and identity["prediction_lineage"]
+            == record.get("prediction_lineage")
+            == descriptor.get("prediction_lineage"),
+            "Mixed scientific identity lacks committed write evidence.",
+        )
     path = inside(work_dir, record["tree_snapshot_path"])
     require(
         path.is_relative_to(root)
@@ -880,7 +998,7 @@ def validate_committed_identity(
         == (
             CLOSED_KIND if record.get("publication_version") == 3 else KIND,
             VERSION,
-            CONTRACT,
+            MIXED_SOURCE_CONTRACT if mixed else CONTRACT,
         ),
         "Unsupported committed scientific identity.",
     )
@@ -888,6 +1006,13 @@ def validate_committed_identity(
         # The seal binds a descriptor already checked by the scientific reader.
         # Compare its declared hashes to this freshly verified inventory.
         header = read_object(path)
+        if mixed:
+            require(
+                header.get("scientific_contract") == MIXED_SOURCE_CONTRACT
+                and header.get("source_policy") == identity["source_policy"]
+                and header.get("prediction_lineage") == identity["prediction_lineage"],
+                "Mixed source header differs from committed identity.",
+            )
         require(
             header["generation"] == record["generation"]
             and header["producer"] == identity["producer"],

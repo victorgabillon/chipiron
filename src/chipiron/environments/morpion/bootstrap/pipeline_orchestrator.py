@@ -656,8 +656,21 @@ def run_next_pipeline_dataset_stage_once(
 
     if paths.run_state_path.exists():
         from .continuous_publication import reconcile_freshness
+        from .generation_publication_io import GrowthOwnershipBlockingIOError
 
-        reconcile_freshness(paths)
+        try:
+            reconcile_freshness(paths)
+        except GrowthOwnershipBlockingIOError:
+            # Admission never acquired the lease. Re-enter through the ordinary
+            # persistent poll; do not bypass reconciliation or select stale work.
+            observe_wait(paths.work_dir, "dataset", "ownership_contended", None)
+            LOGGER.info("[pipeline] dataset_worker_idle reason=ownership_contended")
+            return MorpionPipelineWorkerResult(
+                stage="dataset",
+                generation=None,
+                ran_stage=False,
+                reason="ownership_contended",
+            )
         reconcile(paths, args)
     manifests = load_available_pipeline_manifests(paths)
     latest_dataset = _latest_dataset_summary(paths, manifests)
@@ -813,11 +826,22 @@ def run_next_pipeline_training_stage_once(
     if paths.run_state_path.exists() and continuous_enabled(
         load_bootstrap_run_state(paths.run_state_path)
     ):
-        from .promotion import service
+        from .promotion import PromotionAdmissionContendedError, service
 
-        compared = service(
-            paths, args, ttl_seconds=claim_ttl_seconds, owner=claim_owner
-        )
+        try:
+            compared = service(
+                paths, args, ttl_seconds=claim_ttl_seconds, owner=claim_owner
+            )
+        except PromotionAdmissionContendedError:
+            # Return to the existing persistent poll; reload authority next time.
+            observe_wait(paths.work_dir, "training", "ownership_contended", None)
+            LOGGER.info("[pipeline] training_worker_idle reason=ownership_contended")
+            return MorpionPipelineWorkerResult(
+                stage="training",
+                generation=None,
+                ran_stage=False,
+                reason="ownership_contended",
+            )
         if compared is not None:
             return MorpionPipelineWorkerResult(
                 stage="training", generation=compared, ran_stage=True, reason=None
