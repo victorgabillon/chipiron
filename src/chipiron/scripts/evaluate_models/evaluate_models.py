@@ -3,7 +3,7 @@
 Saves the evaluation results to a YAML file.
 """
 
-import datetime
+import datetime as dt
 import os
 import time
 from dataclasses import asdict, dataclass
@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any, cast
 import dacite
 import torch
 import yaml
-from coral.chi_nn import ChiNN
 from torch.utils.data import DataLoader
 
 from chipiron.environments.chess.players.evaluators.boardevaluators.datasets.datasets import (
@@ -34,6 +33,9 @@ from chipiron.learning.supervised import (
     SupervisedBatch,
     evaluate_regression_batch,
 )
+from chipiron.learning.supervised.regression import (
+    scalar_loss_from_regression_metrics as _scalar_loss_from_regression_metrics,
+)
 from chipiron.models.model_bundle import (
     ModelBundleRef,
     ResolvedModelBundle,
@@ -42,16 +44,17 @@ from chipiron.models.model_bundle import (
 from chipiron.players.boardevaluators.neural_networks.model_bundle_runtime import (
     load_nn_architecture_args_from_bundle,
 )
-from chipiron.utils import MyPath
 from chipiron.utils.path_runtime import get_default_output_dir
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from coral.chi_nn import ChiNN
     from coral.neural_networks import NNBWStateEvaluator
     from torch import Tensor
 
     from chipiron.environments.chess.types import ChessState
+    from chipiron.utils import MyPath
 
 
 class EvaluationReportError(yaml.YAMLError):
@@ -71,7 +74,7 @@ class ModelEvaluation:
     """Represents a model evaluation."""
 
     evaluation: float
-    time_of_evaluation: datetime.datetime
+    time_of_evaluation: dt.datetime
     number_of_model_parameters: int
 
 
@@ -140,46 +143,6 @@ def _compute_evaluation_loss_on_dataset(
             absolute_error_sum=absolute_error_sum,
             target_count=target_count,
         ),
-    )
-
-
-def _scalar_loss_from_regression_metrics(
-    *,
-    criterion: torch.nn.Module,
-    metrics: RegressionBatchMetricSums,
-) -> float:
-    """Convert regression sums back to the configured scalar criterion."""
-    if metrics.target_count == 0:
-        return 0.0
-    if isinstance(criterion, torch.nn.MSELoss):
-        if criterion.reduction == "sum":
-            return metrics.squared_error_sum
-        if criterion.reduction == "mean":
-            return metrics.squared_error_sum / metrics.target_count
-        if criterion.reduction == "none":
-            raise _unreduced_loss_reconstruction_error("MSELoss")
-    if isinstance(criterion, torch.nn.L1Loss):
-        if criterion.reduction == "sum":
-            return metrics.absolute_error_sum
-        if criterion.reduction == "mean":
-            return metrics.absolute_error_sum / metrics.target_count
-        if criterion.reduction == "none":
-            raise _unreduced_loss_reconstruction_error("L1Loss")
-    raise _unsupported_loss_reconstruction_error()
-
-
-def _unreduced_loss_reconstruction_error(loss_name: str) -> TypeError:
-    """Return a clear error for unreduced criterion reconstruction."""
-    return TypeError(
-        f"Cannot reconstruct unreduced {loss_name} from aggregate regression metrics."
-    )
-
-
-def _unsupported_loss_reconstruction_error() -> TypeError:
-    """Return a clear error for unsupported criterion reconstruction."""
-    return TypeError(
-        "Model evaluation can only reconstruct scalar losses for MSELoss or "
-        "L1Loss from common regression metric sums."
     )
 
 
@@ -317,7 +280,7 @@ def evaluate_models(
             number_of_model_parameters: int = count_parameters(nn_board_evaluator.net)
             model_evaluation = ModelEvaluation(
                 evaluation=evalu,
-                time_of_evaluation=datetime.datetime.now(),
+                time_of_evaluation=dt.datetime.now(),
                 number_of_model_parameters=number_of_model_parameters,
             )
             evaluated_models[model_hash_key] = model_evaluation

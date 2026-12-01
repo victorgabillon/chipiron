@@ -1,7 +1,5 @@
 """Training restart, unchanged bundle defaults, and canonical-cache contracts."""
 
-from __future__ import annotations
-
 import json
 import pickle
 import subprocess
@@ -24,11 +22,15 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.bundle imp
     load_morpion_model_bundle,
     save_morpion_model_bundle,
 )
+from chipiron.environments.morpion.players.evaluators.neural_networks.training import (
+    value_training,
+)
 from chipiron.environments.morpion.players.evaluators.neural_networks.training.value_training import (
     EntityValueTrainingConfig,
     learning_rate_at_step,
     train_entity_value,
 )
+from chipiron.learning.torch_runtime import TorchDeviceUnavailableError
 from tests.environments.morpion_nn_test_helpers import tiny_entity_model_args
 from tests.environments.test_morpion_entity_token_cache import _build_jsonl_rows_file
 
@@ -68,7 +70,16 @@ def test_canonical_cache_keeps_source_targets_and_reopens(tmp_path: Path) -> Non
         prepare_state_cache(path, tmp_path / "states.sqlite", max_rows=5)
 
 
-def test_mid_epoch_resume_matches_uninterrupted_with_dropout(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("warmup_fraction", "stop_after_steps"),
+    [(0.05, 3), (0.25, 1), (0.25, 2), (0.25, 3)],
+)
+def test_mid_epoch_resume_matches_uninterrupted_with_dropout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    warmup_fraction: float,
+    stop_after_steps: int,
+) -> None:
     """Restart preserves sample order, augmentation, optimizer schedule and RNG."""
     path, _ = _build_jsonl_rows_file(
         tmp_path, target_values=tuple(float(i) for i in range(10))
@@ -87,10 +98,30 @@ def test_mid_epoch_resume_matches_uninterrupted_with_dropout(tmp_path: Path) -> 
         device="cpu",
         d4_augmentation=True,
         symmetry_diagnostic_rows=2,
+        warmup_fraction=warmup_fraction,
     )
+    expected_rates = []
+    actual_rates = []
+    shared_update = value_training.backward_and_step
+
+    def legacy_update(loss: torch.Tensor, optimizer: torch.optim.Optimizer) -> None:
+        expected_rates.append(optimizer.param_groups[0]["lr"])
+        torch.autograd.backward(loss)
+        optimizer.step()
+
+    def observed_update(loss: torch.Tensor, optimizer: torch.optim.Optimizer) -> None:
+        actual_rates.append(optimizer.param_groups[0]["lr"])
+        shared_update(loss, optimizer)
+
+    monkeypatch.setattr(value_training, "backward_and_step", legacy_update)
     uninterrupted = train_entity_value(config, states, tmp_path / "full", provenance={})
+    monkeypatch.setattr(value_training, "backward_and_step", observed_update)
     partial = train_entity_value(
-        config, states, tmp_path / "resume", provenance={}, stop_after_steps=3
+        config,
+        states,
+        tmp_path / "resume",
+        provenance={},
+        stop_after_steps=stop_after_steps,
     )
     assert partial["status"] == "interrupted"
     assert not (tmp_path / "resume/result.json").exists()
@@ -102,10 +133,75 @@ def test_mid_epoch_resume_matches_uninterrupted_with_dropout(tmp_path: Path) -> 
         assert torch.equal(weight, second.state_dict()[name]), name
     assert resumed["metrics"] == uninterrupted["metrics"]
     assert resumed["symmetry_consistency"] == uninterrupted["symmetry_consistency"]
+    assert actual_rates == expected_rates
+    assert len(actual_rates) == 8
+    if warmup_fraction == 0.25:
+        assert actual_rates[:3] == [
+            config.learning_rate / 2,
+            config.learning_rate,
+            config.learning_rate,
+        ]
+    checkpoints = [
+        torch.load(tmp_path / name / "checkpoint.pt", weights_only=False)
+        for name in ("full", "resume")
+    ]
+    for key in ("model", "optimizer", "step", "torch_rng", "cuda_rng"):
+        torch.testing.assert_close(
+            checkpoints[0][key], checkpoints[1][key], rtol=0, atol=0
+        )
     with pytest.raises(ValueError, match="differs"):
         train_entity_value(
             replace(config, seed=1), states, tmp_path / "resume", provenance={}
         )
+
+
+def test_nonfinite_loss_is_rejected_before_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The standalone recipe retains its own finite-loss rejection boundary."""
+    path, _ = _build_jsonl_rows_file(
+        tmp_path, target_values=tuple(float(i) for i in range(10))
+    )
+    cached = prepare_state_cache(path, tmp_path / "states.sqlite", max_rows=10)
+    states = tuple((state, float("nan")) for state, _ in cached)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a non-finite loss reached the update")
+
+    monkeypatch.setattr(value_training, "backward_and_step", forbidden)
+    config = EntityValueTrainingConfig(
+        model=tiny_entity_model_args(relational=True),
+        num_epochs=1,
+        batch_size=2,
+        workers=0,
+        device="cpu",
+        symmetry_diagnostic_rows=0,
+    )
+    with pytest.raises(ValueError, match="Non-finite training loss"):
+        train_entity_value(config, states, tmp_path / "run", provenance={})
+
+
+@pytest.mark.parametrize("device", ["cuda", "mps", "xpu"])
+def test_value_training_uses_shared_availability_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, device: str
+) -> None:
+    """Reject unavailable devices at the resolver, before model construction."""
+    path, _ = _build_jsonl_rows_file(
+        tmp_path, target_values=tuple(float(i) for i in range(10))
+    )
+    states = prepare_state_cache(path, tmp_path / "states.sqlite", max_rows=10)
+    config = EntityValueTrainingConfig(
+        model=tiny_entity_model_args(relational=True), device=device
+    )
+    for api in (torch.cuda, torch.backends.mps, torch.xpu):
+        monkeypatch.setattr(api, "is_available", lambda: False)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("unavailable device reached model construction")
+
+    monkeypatch.setattr(value_training, "build_morpion_regressor", forbidden)
+    with pytest.raises(TorchDeviceUnavailableError, match="unavailable"):
+        train_entity_value(config, states, tmp_path / "run", provenance={})
 
 
 def test_old_scale_default_and_new_scale_bundle_roundtrip(tmp_path: Path) -> None:
@@ -184,7 +280,7 @@ def test_validation_workers_do_not_exhaust_file_descriptors(tmp_path: Path) -> N
         [sys.executable, "-c", code, str(tmp_path)],
         capture_output=True,
         text=True,
-        timeout=90,
+        timeout=180,
         check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr

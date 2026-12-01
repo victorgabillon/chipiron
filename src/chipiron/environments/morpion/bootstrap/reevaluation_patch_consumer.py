@@ -1,17 +1,20 @@
 """Consumption helpers for singleton Morpion reevaluation patches."""
 
-from __future__ import annotations
-
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from .performance import StageMeasurement, persist_stage_measurement
 from .pipeline_artifacts import (
     MissingMorpionPipelineArtifactError,
     delete_reevaluation_patch,
     load_reevaluation_patch,
 )
 from .pipeline_memory import log_pipeline_memory
+from .runtime_capabilities import (
+    ReevaluationPatchRuntime,
+    supports_runtime_capability,
+)
 
 if TYPE_CHECKING:
     from .bootstrap_paths import MorpionBootstrapPaths
@@ -75,15 +78,24 @@ def apply_pending_reevaluation_patch_to_runner(
     *,
     paths: MorpionBootstrapPaths,
     runner: object,
+    delete_after_apply: bool = True,
+    patch_snapshot: MorpionReevaluationPatch | None = None,
 ) -> MorpionReevaluationPatchConsumptionResult:
     """Apply and delete one pending reevaluation patch if it exists."""
+    if delete_after_apply and paths.run_state_path.is_file():
+        from .run_state import load_bootstrap_run_state
+
+        state = load_bootstrap_run_state(paths.run_state_path)
+        if "checkpoint_bound_reevaluation_v1" in state.metadata:
+            message = "Checkpoint-bound patches require committed identity-checked acknowledgement."
+            raise RuntimeError(message)
     patch_path = paths.pipeline_reevaluation_patch_path
     log_pipeline_memory(
         stage="reevaluation",
         event="start",
         patch_path=patch_path,
     )
-    if not patch_path.exists():
+    if patch_snapshot is None and not patch_path.exists():
         LOGGER.debug("[reevaluation-patch] missing path=%s", str(patch_path))
         log_pipeline_memory(
             stage="reevaluation",
@@ -100,7 +112,7 @@ def apply_pending_reevaluation_patch_to_runner(
         )
 
     try:
-        patch = load_reevaluation_patch(patch_path)
+        patch = patch_snapshot or load_reevaluation_patch(patch_path)
     except MissingMorpionPipelineArtifactError:
         LOGGER.debug("[reevaluation-patch] missing path=%s", str(patch_path))
         log_pipeline_memory(
@@ -123,8 +135,7 @@ def apply_pending_reevaluation_patch_to_runner(
         rows=len(patch.rows),
     )
 
-    apply_patch = getattr(runner, "apply_reevaluation_patch", None)
-    if not callable(apply_patch):
+    if not supports_runtime_capability(runner, ReevaluationPatchRuntime):
         raise _missing_runner_patch_hook_error()
 
     LOGGER.info(
@@ -132,8 +143,11 @@ def apply_pending_reevaluation_patch_to_runner(
         patch.patch_id,
         len(patch.rows),
     )
+    measurement = StageMeasurement()
     try:
-        applied_count = _resolve_applied_count(patch, apply_patch(patch))
+        applied_count = _resolve_applied_count(
+            patch, runner.apply_reevaluation_patch(patch)
+        )
     except Exception:
         LOGGER.exception(
             "[reevaluation-patch] apply_fail patch_id=%s rows=%s",
@@ -142,10 +156,27 @@ def apply_pending_reevaluation_patch_to_runner(
         )
         raise
 
+    observation = measurement.finish()
     apply_metrics = getattr(runner, "last_reevaluation_patch_apply_metrics", None)
     if callable(apply_metrics):
         apply_metrics = apply_metrics()
-    delete_reevaluation_patch(patch_path)
+    persist_stage_measurement(
+        paths.work_dir,
+        patch.tree_generation
+        if patch.tree_generation is not None
+        else patch.evaluator_generation,
+        "patch_apply",
+        {
+            **observation,
+            "patch_id": patch.patch_id,
+            "model_generation": patch.evaluator_generation,
+            "rows_requested": len(patch.rows),
+            "rows_applied": applied_count,
+            "counts": apply_metrics if isinstance(apply_metrics, dict) else {},
+        },
+    )
+    if delete_after_apply:
+        delete_reevaluation_patch(patch_path)
     LOGGER.info(
         "[reevaluation-patch] apply_done patch_id=%s applied=%s missing=%s recomputed=%s selector_invalidated=%s",
         patch.patch_id,

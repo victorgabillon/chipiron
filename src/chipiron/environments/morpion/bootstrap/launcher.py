@@ -1,16 +1,17 @@
 """Canonical human/operator launcher for one persistent Morpion bootstrap run."""
 # pylint: disable=too-many-lines
 
-from __future__ import annotations
-
 import argparse
+import json
 import logging
 import os
 import shlex
 import sys
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal, cast
 
 from .bootstrap_args import MorpionBootstrapArgs
@@ -25,7 +26,10 @@ from .config import (
     MorpionBootstrapSearchConfig,
     bootstrap_config_from_args,
     load_bootstrap_config,
+    preserve_legacy_generated_epochs,
+    preserve_saved_generated_epochs,
     save_bootstrap_config,
+    validate_explicit_epoch_requests,
     validate_stage_bootstrap_config_compatibility,
 )
 from .control import (
@@ -71,6 +75,7 @@ from .runtime.runner import (
     default_search_args,
 )
 from .runtime.runtime_control import apply_runtime_control_to_runner_args
+from .runtime_performance import WorkerObservation
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -186,6 +191,17 @@ class MorpionBootstrapLauncherArgs:
     pipeline_stage: MorpionPipelineStage = "loop"
     pipeline_generation: int | None = None
     reevaluation_max_nodes_per_patch: int = 10_000
+    scientific: bool = False
+    scientific_operation: str | None = None
+    scientific_config: Path | None = None
+    seed_model: Path | None = None
+    activation_request: Path | None = None
+    initial_nodes: int = 100
+    reader_cache_dir: Path | None = None
+    continual_policy: object | None = None
+    cluster_script: Path | None = None
+    dataset_streaming_sharded_reader: bool = False
+    reevaluation_streaming_sharded_reader: bool = False
     verbose_checkpoint_logs: bool = False
     training_export_mode_explicit: bool = False
     rollout_config_explicit: bool = False
@@ -197,6 +213,9 @@ class MorpionBootstrapLauncherArgs:
     print_startup_summary: bool = True
     print_dashboard_hint: bool = True
     quiet_worker_startup: bool = False
+    persistent_worker: bool = False
+    worker_poll_seconds: int = 5
+    worker_max_jobs: int | None = None
 
     @property
     def work_dir(self) -> Path:
@@ -246,6 +265,47 @@ def run_morpion_bootstrap_experiment(
     This launcher is the canonical human/operator entrypoint for one real
     Morpion bootstrap experiment backed by the Anemone search runner.
     """
+    if (
+        launcher_args.bootstrap_args.learning_schedule is not None
+        and not launcher_args.scientific
+    ):
+        from .generation_publication_io import require
+
+        require(False, "Bounded learning requires the scientific launcher.")
+    from .execution_profile import launcher_execution
+
+    with launcher_execution(launcher_args) as configured:
+        return _run_morpion_bootstrap_experiment(configured)
+
+
+def _run_morpion_bootstrap_experiment(
+    launcher_args: MorpionBootstrapLauncherArgs,
+) -> (
+    MorpionBootstrapRunState
+    | MorpionPipelineGenerationManifest
+    | MorpionPipelineOrchestratorResult
+    | MorpionPipelineWorkerResult
+    | MorpionReevaluationWorkerResult
+):
+    """Execute while the public caller owns the complete model lifetime."""
+    if launcher_args.scientific:
+        os.environ["MORPION_LEADERBOARD_PATH"] = str(
+            launcher_args.work_dir / "leaderboard.jsonl"
+        )
+    if launcher_args.scientific_operation is not None:
+        return _scientific_operation(launcher_args)
+    if launcher_args.scientific:
+        from .generation_publication_io import require
+
+        require(
+            launcher_args.pipeline_stage != "loop",
+            "Scientific workers require an explicit pipeline stage.",
+        )
+        paths = MorpionBootstrapPaths.from_work_dir(launcher_args.work_dir)
+        require(
+            paths.run_state_path.is_file(),
+            "Scientific run requires explicit initialization; restore never falls back to fresh search.",
+        )
     if not launcher_args.quiet_worker_startup:
         LOGGER.info("[launcher] startup_start work_dir=%s", str(launcher_args.work_dir))
     startup_status = _collect_launcher_startup_status(launcher_args)
@@ -299,12 +359,67 @@ def run_morpion_bootstrap_experiment(
                 _growth_effective_max_cycles(launcher_args, default=1),
             ),
         )
+    if launcher_args.scientific:
+        from .generation_publication_io import (
+            PUBLICATION_KEY,
+            committed_evaluator,
+            publication_records,
+            require,
+        )
+
+        state = load_bootstrap_run_state(startup_status.paths.run_state_path)
+        committed_evaluator(startup_status.paths.work_dir, state)
+        require(
+            state.metadata.get(PUBLICATION_KEY, {}).get("evaluator_contract") == 1,
+            "Scientific launcher requires the complete activation protocol.",
+        )
+        if launcher_args.pipeline_stage == "growth":
+            producer = publication_records(state.metadata)[-1]["scientific_identity"][
+                "producer"
+            ]["identity"]
+            return run_pipeline_growth_stage(
+                startup_status.resolved_bootstrap_args,
+                _build_launcher_runner(startup_status),
+                max_cycles=cast(
+                    "int", _growth_effective_max_cycles(launcher_args, default=1)
+                ),
+                checkpoint_bound_receipts=True,
+                durable_generation_publication=True,
+                scientific_v2_producer=producer,
+                closed_scientific_snapshot=True,
+            )
     if launcher_args.pipeline_stage == "reevaluation":
+        if launcher_args.scientific:
+            return run_morpion_reevaluation_worker_once(
+                startup_status.resolved_bootstrap_args,
+                max_nodes_per_patch=launcher_args.reevaluation_max_nodes_per_patch,
+                use_streaming_sharded_reader=True,
+                allow_scientific_v2=True,
+                reader_cache_dir=launcher_args.reader_cache_dir,
+            )
+        if launcher_args.reevaluation_streaming_sharded_reader:
+            return run_morpion_reevaluation_worker_once(
+                startup_status.resolved_bootstrap_args,
+                max_nodes_per_patch=launcher_args.reevaluation_max_nodes_per_patch,
+                use_streaming_sharded_reader=True,
+            )
         return run_morpion_reevaluation_worker_once(
             startup_status.resolved_bootstrap_args,
             max_nodes_per_patch=launcher_args.reevaluation_max_nodes_per_patch,
         )
     if launcher_args.pipeline_stage == "dataset_worker":
+        if launcher_args.scientific:
+            return run_next_pipeline_dataset_stage_once(
+                startup_status.resolved_bootstrap_args,
+                use_streaming_sharded_reader=True,
+                allow_scientific_v2=True,
+                reader_cache_dir=launcher_args.reader_cache_dir,
+            )
+        if launcher_args.dataset_streaming_sharded_reader:
+            return run_next_pipeline_dataset_stage_once(
+                startup_status.resolved_bootstrap_args,
+                use_streaming_sharded_reader=True,
+            )
         return run_next_pipeline_dataset_stage_once(
             startup_status.resolved_bootstrap_args
         )
@@ -313,6 +428,22 @@ def run_morpion_bootstrap_experiment(
             startup_status.resolved_bootstrap_args
         )
     if launcher_args.pipeline_stage == "dataset":
+        if launcher_args.scientific:
+            assert launcher_args.pipeline_generation is not None
+            return run_pipeline_dataset_stage(
+                startup_status.resolved_bootstrap_args,
+                generation=launcher_args.pipeline_generation,
+                use_streaming_sharded_reader=True,
+                allow_scientific_v2=True,
+                reader_cache_dir=launcher_args.reader_cache_dir,
+            )
+        if launcher_args.dataset_streaming_sharded_reader:
+            assert launcher_args.pipeline_generation is not None
+            return run_pipeline_dataset_stage(
+                startup_status.resolved_bootstrap_args,
+                generation=launcher_args.pipeline_generation,
+                use_streaming_sharded_reader=True,
+            )
         assert launcher_args.pipeline_generation is not None
         return run_pipeline_dataset_stage(
             startup_status.resolved_bootstrap_args,
@@ -332,6 +463,212 @@ def run_morpion_bootstrap_experiment(
         runner,
         max_cycles=cast("int", _growth_effective_max_cycles(launcher_args, default=1)),
     )
+
+
+def _scientific_args(
+    args: MorpionBootstrapArgs, config: MorpionBootstrapConfig
+) -> MorpionBootstrapArgs:
+    """Use the explicit persisted experiment configuration, preserving stage limits."""
+    from .execution_profile import args_with_policy
+
+    if (
+        args.dataset_target_source is not None
+        and args.dataset_target_source != config.dataset.target_source
+    ):
+        raise ValueError(  # noqa: TRY003
+            "Dataset target policy changed on resume; start a new experiment."
+        )
+    validate_explicit_epoch_requests(args, config)
+    args = args_with_policy(args, config)
+    from dataclasses import asdict
+
+    from chipiron.environments.morpion.learning.target_confidence import (
+        validate_confidence_policy,
+    )
+
+    from .generation_publication_io import require
+    from .learning_policy import policy_from_metadata
+
+    require(
+        config.pipeline_mode == "artifact_pipeline"
+        and config.runtime.runtime_checkpoint_format == "sharded"
+        and config.training_export_mode == "sharded"
+        and not config.runtime.growth_skip_training_export,
+        "Scientific experiment requires sharded checkpoints and closed exports.",
+    )
+    require(
+        not config.search.rollout.enabled
+        or config.search.rollout.max_extra_steps is not None,
+        "Scientific activation requires bounded rollout.",
+    )
+    validate_confidence_policy("selected_value_v2", config.dataset.family_target_policy)
+    from .learning_schedule import schedule_from_metadata
+
+    schedule = schedule_from_metadata(config.metadata)
+    require(
+        args.learning_schedule is None or args.learning_schedule == schedule,
+        "Learning schedule changed on resume.",
+    )
+    policy = policy_from_metadata(config.metadata)
+    training_settings = (
+        config.metadata.get("continual_training_settings", {})
+        if policy is not None
+        else {}
+    )
+    require(
+        isinstance(training_settings, dict)
+        and (
+            policy is None
+            or set(training_settings)
+            == {
+                "shuffle",
+                "training_max_rows",
+                "training_row_chunk_size",
+                "skip_evaluator_diagnostics",
+                "evaluator_diagnostics_max_rows",
+            }
+        ),
+        "Incomplete persisted continual training settings.",
+    )
+    assert isinstance(training_settings, dict)
+    return replace(
+        _bootstrap_args_with_persisted_config(args, persisted_config=config),
+        **asdict(config.runtime),
+        dataset_confidence_policy="selected_value_v2",
+        validation_fraction=config.validation_fraction,
+        validation_seed=config.validation_seed,
+        training_device=config.training_device,
+        continual_learning=policy,
+        learning_schedule=schedule,
+        **training_settings,
+    )
+
+
+def _parsed_continual_policy(parsed: argparse.Namespace) -> object:
+    """Resolve the small policy dataclass only for explicit fresh preparation."""
+    from dataclasses import fields
+
+    from .learning_policy import MorpionContinualLearningPolicy
+
+    return MorpionContinualLearningPolicy(**{
+        field.name: getattr(parsed, field.name)
+        if getattr(parsed, field.name) is not None
+        else getattr(MorpionContinualLearningPolicy(), field.name)
+        for field in fields(MorpionContinualLearningPolicy)
+    })
+
+
+def _scientific_operation(
+    args: MorpionBootstrapLauncherArgs,
+) -> MorpionBootstrapRunState:
+    """Expose existing genesis/activation authority without another coordinator."""
+    from .generation_publication_io import (
+        PUBLICATION_KEY,
+        committed_evaluator,
+        publication_records,
+        require,
+    )
+    from .model_activation import activate_model, prepare_model_activation_request
+
+    require(args.scientific, "Scientific operations require --scientific.")
+    paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
+    if args.scientific_operation in {"prepare-continuous", "run-continuous"}:
+        from .continual_operator import (
+            prepare_continual_experiment,
+            run_monitored_continual_experiment,
+        )
+        from .learning_policy import MorpionContinualLearningPolicy
+
+        if args.scientific_operation == "prepare-continuous":
+            require(
+                isinstance(args.continual_policy, MorpionContinualLearningPolicy),
+                "Explicit continual policy required.",
+            )
+            assert isinstance(args.continual_policy, MorpionContinualLearningPolicy)
+            return prepare_continual_experiment(
+                args.bootstrap_args, args.continual_policy
+            )
+        require(
+            args.cluster_script is not None, "run-continuous requires --cluster-script."
+        )
+        assert args.cluster_script is not None
+        from .learning_schedule import schedule_from_metadata
+
+        persisted = schedule_from_metadata(
+            load_bootstrap_config(paths.bootstrap_config_path).metadata
+        )
+        require(
+            args.bootstrap_args.learning_schedule is None
+            or args.bootstrap_args.learning_schedule == persisted,
+            "Learning schedule changed on resume.",
+        )
+        return run_monitored_continual_experiment(paths, args.cluster_script)
+    if args.scientific_operation == "initialize":
+        from .scientific_publication_initialization import (
+            initialize_scientific_experiment,
+        )
+
+        require(
+            args.scientific_config is not None and args.seed_model is not None,
+            "Initialization requires --scientific-config and --seed-model.",
+        )
+        assert args.scientific_config is not None and args.seed_model is not None
+        config = load_bootstrap_config(args.scientific_config)
+        return initialize_scientific_experiment(
+            _scientific_args(args.bootstrap_args, config),
+            config,
+            seed_model=args.seed_model,
+            initial_nodes=args.initial_nodes,
+        )
+    if args.scientific_operation == "prepare-activation":
+        require(
+            args.pipeline_generation is not None
+            and args.activation_request is not None,
+            "Preparation requires --pipeline-generation and --activation-request.",
+        )
+        assert (
+            args.pipeline_generation is not None and args.activation_request is not None
+        )
+        request = prepare_model_activation_request(
+            paths, training_generation=args.pipeline_generation
+        )
+        # A request is an explicit operator input, never overwritten or automatically submitted.
+        with args.activation_request.open("x") as handle:
+            json.dump(request, handle, indent=2)
+            handle.write("\n")
+    elif args.scientific_operation == "activate":
+        require(
+            args.activation_request is not None,
+            "Activation requires --activation-request.",
+        )
+        assert args.activation_request is not None
+        activate_model(paths, json.loads(args.activation_request.read_text()))
+    state = load_bootstrap_run_state(paths.run_state_path)
+    from .managed_sessions import status_summary
+
+    model, _ = committed_evaluator(paths.work_dir, state)
+    print(
+        json.dumps(
+            {
+                "workspace": str(paths.work_dir),
+                "generation": state.generation,
+                "unique_nodes": state.tree_size_at_last_save,
+                "experiment_termination": state.metadata.get("experiment_termination"),
+                "managed_session": status_summary(paths),
+                "completed_learning_rounds": sum(
+                    "accepted_training" in r
+                    for r in publication_records(state.metadata)
+                ),
+                "head": state.metadata[PUBLICATION_KEY]["head_id"],
+                "model": model,
+                "publications": publication_records(state.metadata),
+                "reevaluation": state.metadata.get("atomic_reevaluation"),
+                "pending_patch": paths.pipeline_reevaluation_patch_path.exists(),
+            },
+            indent=2,
+        )
+    )
+    return state
 
 
 def _growth_effective_max_cycles(
@@ -400,6 +737,14 @@ def _collect_launcher_startup_status(
 
     if config_exists:
         bootstrap_config = load_bootstrap_config(paths.bootstrap_config_path)
+        if launcher_args.scientific:
+            validate_explicit_epoch_requests(
+                launcher_args.bootstrap_args, bootstrap_config
+            )
+            resolved_bootstrap_args = _scientific_args(
+                requested_bootstrap_args, bootstrap_config
+            )
+            requested_bootstrap_args = resolved_bootstrap_args
         if not launcher_args.training_export_mode_explicit:
             requested_bootstrap_args = replace(
                 requested_bootstrap_args,
@@ -431,6 +776,10 @@ def _collect_launcher_startup_status(
                 ),
             )
         requested_config = bootstrap_config_from_args(requested_bootstrap_args)
+        if requested_bootstrap_args.uses_generated_epoch_defaults:
+            requested_config = preserve_saved_generated_epochs(
+                requested_config, bootstrap_config
+            )
         bootstrap_config = _adopt_growth_rollout_config_if_requested(
             persisted_config=bootstrap_config,
             requested_config=requested_config,
@@ -455,6 +804,15 @@ def _collect_launcher_startup_status(
         )
     else:
         bootstrap_config = bootstrap_config_from_args(requested_bootstrap_args)
+        if requested_bootstrap_args.uses_generated_epoch_defaults and (
+            run_state_exists or history_exists or latest_status_exists
+        ):
+            bootstrap_config = preserve_legacy_generated_epochs(bootstrap_config)
+            resolved_bootstrap_args = replace(
+                resolved_bootstrap_args,
+                evaluators_config=bootstrap_config.evaluators,
+                evaluator_family_preset=None,
+            )
         save_bootstrap_config(bootstrap_config, paths.bootstrap_config_path)
 
     control = load_bootstrap_control(paths.control_path)
@@ -621,6 +979,7 @@ def _bootstrap_args_with_persisted_config(
         min_visit_count=persisted_config.dataset.min_visit_count,
         max_rows=persisted_config.dataset.max_rows,
         use_backed_up_value=persisted_config.dataset.use_backed_up_value,
+        dataset_target_source=persisted_config.dataset.target_source,
         dataset_family_target_policy=persisted_config.dataset.family_target_policy,
         dataset_family_prediction_blend=persisted_config.dataset.family_prediction_blend,
         evaluator_update_policy=persisted_config.evaluator_update_policy,
@@ -815,17 +1174,23 @@ def _render_launcher_startup_summary(
         f"evaluator family preset: {_render_evaluator_family_line(startup_status)}",
         f"configured evaluators: {evaluators}",
         f"forced evaluator control: {_render_optional_text(startup_status.control.force_evaluator)}",
-        "tree_branch_limit: "
-        f"{resolved_tree_branch_limit} "
-        f"(baseline {baseline_tree_branch_limit}, control override {control_fragment})",
-        "rollout: "
-        f"enabled={startup_status.bootstrap_config.search.rollout.enabled} "
-        f"max_extra_steps={startup_status.bootstrap_config.search.rollout.max_extra_steps} "
-        f"action_selector_kind={startup_status.bootstrap_config.search.rollout.action_selector_kind} "
-        f"random_seed={startup_status.bootstrap_config.search.rollout.random_seed} "
-        f"stop_on_existing_node={startup_status.bootstrap_config.search.rollout.stop_on_existing_node}",
-        "dashboard: "
-        f"{'requested via separate process hint' if dashboard_requested else 'available via separate process'}",
+        (
+            "tree_branch_limit: "
+            f"{resolved_tree_branch_limit} "
+            f"(baseline {baseline_tree_branch_limit}, control override {control_fragment})"
+        ),
+        (
+            "rollout: "
+            f"enabled={startup_status.bootstrap_config.search.rollout.enabled} "
+            f"max_extra_steps={startup_status.bootstrap_config.search.rollout.max_extra_steps} "
+            f"action_selector_kind={startup_status.bootstrap_config.search.rollout.action_selector_kind} "
+            f"random_seed={startup_status.bootstrap_config.search.rollout.random_seed} "
+            f"stop_on_existing_node={startup_status.bootstrap_config.search.rollout.stop_on_existing_node}"
+        ),
+        (
+            "dashboard: "
+            f"{'requested via separate process hint' if dashboard_requested else 'available via separate process'}"
+        ),
         "paths:",
         f"  config: {startup_status.paths.bootstrap_config_path}",
         f"  control: {startup_status.paths.control_path}",
@@ -894,10 +1259,7 @@ def _latest_training_artifact_path(
 
 def _render_dashboard_hint(work_dir: Path, *, requested_open: bool) -> str:
     """Render the exact dashboard command for the current work directory."""
-    command = (
-        "python -m chipiron.environments.morpion.bootstrap.dashboard.app "
-        f"--work-dir {shlex.quote(str(work_dir))}"
-    )
+    command = f"chipiron-bootstrap dashboard --work-dir {shlex.quote(str(work_dir))}"
     heading = (
         "Dashboard requested: start it in a separate terminal for this work dir."
         if requested_open
@@ -916,6 +1278,60 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--work-dir", required=True, type=Path)
+    parser.add_argument("--persistent-worker", action="store_true")
+    parser.add_argument("--worker-poll-seconds", type=_parse_positive_int, default=5)
+    parser.add_argument("--worker-max-jobs", type=_parse_positive_int, default=None)
+    parser.add_argument(
+        "--execution-profile", choices=["existing", "strict_math"], default=None
+    )
+    parser.add_argument(
+        "--torch-intra-op-threads", type=_parse_positive_int, default=None
+    )
+    parser.add_argument(
+        "--torch-inter-op-threads", type=_parse_positive_int, default=None
+    )
+    parser.add_argument(
+        "--scientific",
+        action="store_true",
+        help="Explicit closed scientific experiment protocol; never automatic activation.",
+    )
+    parser.add_argument(
+        "--scientific-operation",
+        choices=[
+            "initialize",
+            "inspect",
+            "prepare-activation",
+            "activate",
+            "prepare-continuous",
+            "run-continuous",
+        ],
+    )
+    parser.add_argument(
+        "--scientific-config",
+        type=Path,
+        help="Existing bootstrap configuration for fresh scientific initialization.",
+    )
+    parser.add_argument(
+        "--seed-model",
+        type=Path,
+        help="Complete initial model bundle; copied into the new workspace.",
+    )
+    parser.add_argument("--activation-request", type=Path)
+    parser.add_argument("--initial-nodes", type=_parse_positive_int, default=100)
+    from .continual_operator import add_continual_arguments
+
+    add_continual_arguments(parser)
+    parser.add_argument(
+        "--training-device",
+        type=str,
+        default="auto",
+        help="Torch training device; scoped transformer CPU threads require explicit cpu.",
+    )
+    parser.add_argument(
+        "--reader-cache-dir",
+        type=Path,
+        help="Caller-owned cache; never grants shared-cache deletion authority.",
+    )
     parser.add_argument(
         "--evaluator-family",
         type=str,
@@ -982,6 +1398,12 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-depth", type=int, default=None)
     parser.add_argument("--min-visit-count", type=int, default=None)
     parser.add_argument("--max-rows", type=int, default=None)
+    parser.add_argument(
+        "--dataset-target-source",
+        choices=("effective", "tree", "direct"),
+        default=None,
+        help="Exact Anemone value slot for a scientific experiment; no fallback. New scientific preparation defaults to effective.",
+    )
     parser.add_argument(
         "--use-backed-up-value",
         action=argparse.BooleanOptionalAction,
@@ -1269,6 +1691,16 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         help="Minimum estimated RAM headroom for candidate checkpoint load.",
     )
     parser.add_argument(
+        "--dataset-streaming-sharded-reader",
+        action="store_true",
+        help="Opt in to bounded Dataset extraction for supported sharded JSONL exports.",
+    )
+    parser.add_argument(
+        "--reevaluation-streaming-sharded-reader",
+        action="store_true",
+        help="Opt in to bounded indexed sharded Reevaluation (legacy formats/evaluators fall back).",
+    )
+    parser.add_argument(
         "--reevaluation-max-nodes-per-patch",
         type=int,
         default=10_000,
@@ -1475,23 +1907,65 @@ def launcher_args_from_cli(
     )
     parser = build_launcher_argument_parser()
     parsed = parser.parse_args(argv_list)
+    legacy_target_explicit = any(
+        a.split("=", 1)[0] in ("--use-backed-up-value", "--no-use-backed-up-value")
+        for a in argv_list
+    )
+    if parsed.dataset_target_source is not None:
+        if not parsed.scientific or legacy_target_explicit:
+            parser.error(
+                "--dataset-target-source requires --scientific and excludes --[no-]use-backed-up-value"
+            )
+    elif (
+        parsed.scientific_operation == "prepare-continuous"
+        and not legacy_target_explicit
+    ):
+        parsed.dataset_target_source = "effective"
+    if parsed.dataset_target_source is not None:
+        parsed.use_backed_up_value = None
     quiet_worker_startup = (
         parsed.quiet_worker_startup
         or os.environ.get("MORPION_SUPERVISED_WORKER") == "1"
     )
-    _validate_pipeline_stage_cli(
-        parser=parser,
-        pipeline_mode=parsed.pipeline_mode,
-        pipeline_stage=parsed.pipeline_stage,
-        pipeline_generation=parsed.pipeline_generation,
-        growth_additional_branch_budget=parsed.growth_additional_branch_budget,
-        growth_save_and_exit=parsed.growth_save_and_exit,
-        diagnostic_stop_after_growth=parsed.diagnostic_stop_after_growth,
-        tree_branch_limit_explicit=tree_branch_limit_explicit,
-    )
+    if parsed.scientific:
+        parsed.pipeline_mode = "artifact_pipeline"
+    if parsed.scientific_operation == "prepare-continuous":
+        if not any(a.startswith("--max-growth-steps-per-cycle") for a in argv_list):
+            parsed.max_growth_steps_per_cycle = 32
+        if not rollout_config_explicit:
+            parsed.rollout_after_opening = True
+            parsed.rollout_max_extra_steps = 2
+    if parsed.scientific_operation is None:
+        _validate_pipeline_stage_cli(
+            parser=parser,
+            pipeline_mode=parsed.pipeline_mode,
+            pipeline_stage=parsed.pipeline_stage,
+            pipeline_generation=parsed.pipeline_generation,
+            growth_additional_branch_budget=parsed.growth_additional_branch_budget,
+            growth_save_and_exit=parsed.growth_save_and_exit,
+            diagnostic_stop_after_growth=parsed.diagnostic_stop_after_growth,
+            tree_branch_limit_explicit=tree_branch_limit_explicit,
+        )
+    from .continuous_contract import Policy
+    from .generation_publication_io import read_object
+    from .learning_schedule import BoundedGrowthWindow, ReadyBoundedGrowthWindow
+
     bootstrap_args = MorpionBootstrapArgs(
+        learning_schedule=Policy.from_metadata(
+            read_object(parsed.continuous_pipeline_policy)
+        )
+        if parsed.continuous_pipeline_policy is not None
+        else ReadyBoundedGrowthWindow(parsed.ready_growth_max_cycles)
+        if parsed.ready_growth_max_cycles is not None
+        else BoundedGrowthWindow(parsed.growth_lookahead_cycles)
+        if parsed.growth_lookahead_cycles is not None
+        else None,
         work_dir=parsed.work_dir,
+        execution_profile=parsed.execution_profile,
+        torch_intra_op_threads=parsed.torch_intra_op_threads,
+        torch_inter_op_threads=parsed.torch_inter_op_threads,
         evaluator_family_preset=parsed.evaluator_family,
+        training_device=parsed.training_device,
         max_growth_steps_per_cycle=parsed.max_growth_steps_per_cycle,
         save_after_seconds=parsed.save_after_seconds,
         save_after_tree_growth_factor=parsed.save_after_tree_growth_factor,
@@ -1500,6 +1974,10 @@ def launcher_args_from_cli(
         min_visit_count=parsed.min_visit_count,
         max_rows=parsed.max_rows,
         use_backed_up_value=parsed.use_backed_up_value,
+        dataset_target_source=parsed.dataset_target_source,
+        dataset_confidence_policy="selected_value_v2"
+        if parsed.dataset_target_source is not None
+        else "legacy_v1",
         evaluator_update_policy=parsed.evaluator_update_policy,
         pipeline_mode=parsed.pipeline_mode,
         training_export_mode=parsed.training_export_mode,
@@ -1595,10 +2073,23 @@ def launcher_args_from_cli(
     )
     return MorpionBootstrapLauncherArgs(
         bootstrap_args=bootstrap_args,
+        continual_policy=_parsed_continual_policy(parsed)
+        if parsed.scientific_operation == "prepare-continuous"
+        else None,
+        cluster_script=parsed.cluster_script,
+        scientific=parsed.scientific,
+        scientific_operation=parsed.scientific_operation,
+        scientific_config=parsed.scientific_config,
+        seed_model=parsed.seed_model,
+        activation_request=parsed.activation_request,
+        initial_nodes=parsed.initial_nodes,
+        reader_cache_dir=parsed.reader_cache_dir,
         max_cycles=parsed.max_cycles,
         pipeline_stage=cast("MorpionPipelineStage", parsed.pipeline_stage),
         pipeline_generation=parsed.pipeline_generation,
         reevaluation_max_nodes_per_patch=parsed.reevaluation_max_nodes_per_patch,
+        dataset_streaming_sharded_reader=parsed.dataset_streaming_sharded_reader,
+        reevaluation_streaming_sharded_reader=parsed.reevaluation_streaming_sharded_reader,
         verbose_checkpoint_logs=parsed.verbose_checkpoint_logs,
         training_export_mode_explicit=training_export_mode_explicit,
         rollout_config_explicit=rollout_config_explicit,
@@ -1616,6 +2107,9 @@ def launcher_args_from_cli(
         if quiet_worker_startup
         else parsed.print_dashboard_hint,
         quiet_worker_startup=quiet_worker_startup,
+        persistent_worker=parsed.persistent_worker,
+        worker_poll_seconds=parsed.worker_poll_seconds,
+        worker_max_jobs=parsed.worker_max_jobs,
     )
 
 
@@ -1626,21 +2120,72 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     launcher_args = launcher_args_from_cli(argv)
+    from .execution_profile import launcher_execution
+
+    with launcher_execution(launcher_args, process_start=True) as configured:
+        if configured.persistent_worker:
+            from .persistent_worker import run_persistent_worker
+
+            return run_persistent_worker(configured)
+        return _run_launcher_cli(configured)
+
+
+def _run_launcher_cli(
+    launcher_args: MorpionBootstrapLauncherArgs, *, _job_id: int | None = None
+) -> int:
+    """Register/execute/finish under the already established process policy."""
     _configure_anemone_checkpoint_logging(
         verbose_checkpoint_logs=launcher_args.verbose_checkpoint_logs
     )
     paths = MorpionBootstrapPaths.from_work_dir(launcher_args.bootstrap_args.work_dir)
-    register_current_launcher_process(paths)
+    if launcher_args.scientific_operation == "inspect":
+        run_morpion_bootstrap_experiment(launcher_args)
+        return 0
+    if launcher_args.scientific_operation == "prepare-continuous":
+        from .generation_publication_io import require
+
+        require(
+            not paths.work_dir.exists(),
+            "Prepare into a new workspace; existing runs are read-only inputs.",
+        )
+    paths.ensure_directories()
+    if _job_id is None:
+        register_current_launcher_process(paths)
+    # Preparation must see an empty scientific workspace. Observation files are
+    # not inputs and must not cause its fresh-workspace check to reject the CLI.
+    observation = (
+        None
+        if launcher_args.scientific_operation == "prepare-continuous"
+        else WorkerObservation(
+            paths.work_dir, launcher_args.pipeline_stage, job_id=_job_id
+        )
+    )
     exit_code = 0
     try:
-        run_morpion_bootstrap_experiment(launcher_args)
+        # A single CLI call owns its readers. The supervisor passes its explicit
+        # source scope when repeated calls should reuse an index instead.
+        with (
+            TemporaryDirectory(prefix="morpion-reader-")
+            if launcher_args.scientific
+            and launcher_args.reader_cache_dir is None
+            and launcher_args.pipeline_stage
+            in {"dataset", "dataset_worker", "reevaluation"}
+            else nullcontext(None)
+        ) as directory:
+            if directory is not None:
+                launcher_args = replace(launcher_args, reader_cache_dir=Path(directory))
+                LOGGER.info("[reader-cache] private invocation scope=%s", directory)
+            run_morpion_bootstrap_experiment(launcher_args)
     except BaseException:
         exit_code = 1
         raise
     else:
         return exit_code
     finally:
-        mark_current_launcher_process_stopped(paths, exit_code=exit_code)
+        if observation is not None:
+            observation.finish(exit_code)
+        if _job_id is None:
+            mark_current_launcher_process_stopped(paths, exit_code=exit_code)
 
 
 def _resolve_run_mode(

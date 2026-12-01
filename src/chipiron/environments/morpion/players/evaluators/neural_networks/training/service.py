@@ -1,16 +1,19 @@
 """Public Morpion neural-network training services."""
 
-from __future__ import annotations
-
 import logging
 import os
 import random
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch.utils.data import DataLoader, Subset
 
+from chipiron.environments.morpion.learning import load_morpion_supervised_rows_metadata
+from chipiron.environments.morpion.learning.target_policy import (
+    training_source_binding,
+    training_target_metadata,
+)
 from chipiron.environments.morpion.players.evaluators.datasets.datasets import (
     MorpionEntityTokenSupervisedDataset,
     MorpionEntityTokenSupervisedDatasetArgs,
@@ -31,29 +34,35 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.entity_rel
 from chipiron.environments.morpion.players.evaluators.neural_networks.entity_tokens import (
     is_morpion_entity_token_model_kind,
 )
-from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
-    MorpionRegressor,
-    build_morpion_regressor,
-)
 from chipiron.learning.supervised import (
     RegressionEvaluationStats,
     TensorSupervisedBatch,
+    infer_batch_sample_count,
     move_supervised_batch_to_device,
     regression_quality_stats_to_metadata,
     train_regression_batch,
 )
+from chipiron.learning.supervised.regression import timed_torch_phase
 from chipiron.learning.timing import PhaseDurations, format_phase_durations
 from chipiron.learning.torch_runtime import (
     module_device,
     parameter_count,
     resolve_torch_device,
+    synchronize_torch_device_if_needed,
     torch_device_info,
+)
+from chipiron.learning.training_timing import (
+    TrainingTimingMode,
+    device_complete_scope,
+    synchronize_training_phases,
+    validate_training_timing_mode,
 )
 
 from .cached_index_schedule import (
     cached_index_schedule,
     split_indices_for_streaming_policy,
 )
+from .continuation import finish_training, initialize_training
 from .device_logging import log_training_device
 from .entity_token_cache import (
     MorpionEntityTokenCache,
@@ -75,6 +84,7 @@ from .flat_tensor_cache import (
     FlatTensorCache,
     flat_cache_batch,
     is_flat_morpion_training_model_kind,
+    load_flat_tensor_cache,
     load_or_materialize_flat_tensor_cache,
 )
 from .metadata import (
@@ -94,6 +104,7 @@ from .quality_diagnostics import (
 from .relational_entity_token_cache import (
     MorpionRelationalEntityTokenCache,
     load_or_materialize_relational_entity_token_cache,
+    load_relational_entity_token_cache,
     relational_entity_token_cache_batch,
 )
 from .scale_diagnostics import (
@@ -102,12 +113,18 @@ from .scale_diagnostics import (
     tensor_scale_stats,
     tensor_scale_stats_to_metadata,
 )
+from .state_split import prepare_state_split
 from .streaming import streaming_split_policy, train_streaming_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
+        MorpionRegressor,
+    )
+
     from .args import MorpionStreamingTrainingArgs, MorpionTrainingArgs
+    from .shared_preparation import _PreparedInputs
 
 LOGGER = logging.getLogger(__name__)
 REGRESSION_QUALITY_SAMPLE_MAX_ROWS = 4096
@@ -115,9 +132,26 @@ REGRESSION_QUALITY_SAMPLE_MAX_ROWS = 4096
 
 def train_morpion_regressor(
     args: MorpionTrainingArgs,
+    *,
+    timing_mode: TrainingTimingMode = "synchronized",
+) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
+    """Train with explicit operational timing and device-complete service bounds."""
+    validate_training_timing_mode(timing_mode)
+    device = resolve_torch_device(args.device)
+    synchronize_cuda = synchronize_training_phases(timing_mode, device)
+    with device_complete_scope(device):
+        return _train_morpion_regressor(args, device, synchronize_cuda, timing_mode)
+
+
+def _train_morpion_regressor(
+    args: MorpionTrainingArgs,
+    device: torch.device,
+    synchronize_cuda: bool,
+    timing_mode: TrainingTimingMode,
 ) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
     """Train a Morpion regressor on persisted supervised rows."""
     total_started_at = perf_counter()
+    args, state_split = prepare_state_split(args)
     timings = PhaseDurations()
     train_timings = PhaseDurations()
     collate_fn: Callable[[Any], Any] | None
@@ -138,6 +172,7 @@ def train_morpion_regressor(
         elif is_morpion_entity_token_model_kind(args.model_kind):
             dataset = MorpionEntityTokenSupervisedDataset(
                 MorpionEntityTokenSupervisedDatasetArgs(
+                    legacy_graph_tokens=args.legacy_graph_tokens,
                     file_name=os.fspath(args.dataset_file),
                     max_tokens=args.entity_max_tokens,
                 )
@@ -152,11 +187,18 @@ def train_morpion_regressor(
                 )
             )
             collate_fn = collate_morpion_supervised_samples
-    train_dataset, validation_dataset = _split_train_validation_dataset(
-        dataset,
-        validation_fraction=args.validation_fraction,
-        validation_seed=args.validation_seed,
-    )
+    if args.validation_indices is None:
+        train_dataset, validation_dataset = _split_train_validation_dataset(
+            dataset,
+            validation_fraction=args.validation_fraction,
+            validation_seed=args.validation_seed,
+        )
+    else:
+        train_dataset = Subset(
+            dataset,
+            [i for i in range(len(dataset)) if i not in args.validation_indices],
+        )
+        validation_dataset = Subset(dataset, sorted(args.validation_indices))
     train_loader = DataLoader(
         train_dataset,
         batch_size=args.batch_size,
@@ -166,30 +208,44 @@ def train_morpion_regressor(
 
     resolved_hidden_sizes = resolve_hidden_sizes(args)
     model_args = morpion_regressor_args_from_training_args(args)
-    device = resolve_torch_device(args.device)
-    model = build_morpion_regressor(model_args).to(device)
+    target_metadata = training_target_metadata(
+        load_morpion_supervised_rows_metadata(os.fspath(args.dataset_file))
+    )
+    model, optimizer, continuation = initialize_training(
+        model_args,
+        args.continuation,
+        output_dir=os.fspath(args.output_dir),
+        device=device,
+        learning_rate=args.learning_rate,
+        dataset_target_policy=target_metadata.get("dataset_target_policy"),
+        dataset_source_binding=training_source_binding(target_metadata),
+    )
     log_training_device(
         model=model,
         requested_device=args.device,
         resolved_device=device,
         model_kind=args.model_kind,
     )
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
     criterion = torch.nn.MSELoss()
 
     model.train()
+    optimizer_steps = 0
+    training_examples_seen = 0
     for epoch_index in range(args.num_epochs):
         epoch_timings = PhaseDurations()
         batch_count = 0
-        with epoch_timings.time_phase("epoch_total"):
+        with timed_torch_phase(epoch_timings, "epoch_total", device):
             for sample_batch in train_loader:
                 batch_count += 1
+                optimizer_steps += 1
+                training_examples_seen += infer_batch_sample_count(sample_batch)
                 train_regression_batch(
                     model=model,
                     optimizer=optimizer,
                     criterion=criterion,
                     batch=sample_batch,
                     device=device,
+                    synchronize_cuda=synchronize_cuda,
                     timings=epoch_timings,
                 )
         add_phase_durations(train_timings, epoch_timings.as_dict())
@@ -214,6 +270,7 @@ def train_morpion_regressor(
             batch_size=args.batch_size,
             collate_fn=collate_fn,
             device=device,
+            synchronize_cuda=synchronize_cuda,
         )
     LOGGER.info(
         "[train-timing] mode=in_memory-eval model_kind=%s split=train samples=%s "
@@ -235,6 +292,7 @@ def train_morpion_regressor(
                 batch_size=args.batch_size,
                 collate_fn=collate_fn,
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         LOGGER.info(
             "[train-timing] mode=in_memory-eval model_kind=%s split=validation "
@@ -293,7 +351,13 @@ def train_morpion_regressor(
         requested_device=args.device,
         resolved_device=device,
     )
+    metrics["timing_mode"] = timing_mode
     timing_metadata: dict[str, object] = {
+        "mode": timing_mode,
+        "coarse_scope": "device_complete_host_elapsed",
+        "fine_scope": "synchronized_host_spans"
+        if synchronize_cuda
+        else "host_enqueue_spans_not_gpu_durations",
         "total_s": timings.get("total"),
         "dataset_load_s": timings.get("dataset_load"),
         "train_epochs_total_s": timings.get("train_epochs_total"),
@@ -306,7 +370,18 @@ def train_morpion_regressor(
             {} if validation_stats is None else validation_stats.phase_durations
         ),
     }
-    training_metadata = {
+    continuation = finish_training(
+        model,
+        optimizer,
+        continuation,
+        output_dir=os.fspath(args.output_dir),
+        optimizer_steps=optimizer_steps,
+        training_examples_seen=training_examples_seen,
+    )
+    training_metadata: dict[str, object] = {
+        **target_metadata,
+        "continuation": continuation,
+        "state_split": state_split,
         "dataset_file": os.fspath(args.dataset_file),
         "output_dir": os.fspath(args.output_dir),
         "batch_size": args.batch_size,
@@ -355,6 +430,7 @@ def train_morpion_regressor(
             model_args=model_args,
             metadata=bundle_metadata,
         )
+    synchronize_torch_device_if_needed(device)
     timings.add_duration("total", perf_counter() - total_started_at)
     timing_metadata["bundle_save_s"] = timings.get("bundle_save")
     timing_metadata["total_s"] = timings.get("total")
@@ -381,25 +457,61 @@ def train_morpion_regressor(
 
 def train_morpion_regressor_streaming(
     args: MorpionStreamingTrainingArgs,
+    *,
+    _prepared: _PreparedInputs | None = None,
 ) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
-    """Train a Morpion regressor from row chunks without materializing all rows."""
+    """Train row chunks with captured operational timing and complete service bounds."""
+    device = resolve_torch_device(args.training_args.device)
+    synchronize_cuda = synchronize_training_phases(args.timing_mode, device)
+    with device_complete_scope(device):
+        return _train_morpion_regressor_streaming(
+            args, device, synchronize_cuda, _prepared=_prepared
+        )
+
+
+def _train_morpion_regressor_streaming(
+    args: MorpionStreamingTrainingArgs,
+    device: torch.device,
+    synchronize_cuda: bool,
+    *,
+    _prepared: _PreparedInputs | None = None,
+) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
+    """Execute the existing streaming training loop with explicit timing policy."""
+    timing_mode = args.timing_mode
     total_started_at = perf_counter()
     timings = PhaseDurations()
     train_timings = PhaseDurations()
-    training_args = args.training_args
+    training_args, state_split = (
+        prepare_state_split(args.training_args, args.max_rows)
+        if _prepared is None
+        else _prepared.prepare_split(args.training_args, args.max_rows)
+    )
     resolved_hidden_sizes = resolve_hidden_sizes(training_args)
     model_args = morpion_regressor_args_from_training_args(training_args)
-    device = resolve_torch_device(training_args.device)
-    model = build_morpion_regressor(model_args).to(device)
+    target_metadata = training_target_metadata(
+        load_morpion_supervised_rows_metadata(os.fspath(training_args.dataset_file))
+    )
+    model, optimizer, continuation = initialize_training(
+        model_args,
+        training_args.continuation,
+        output_dir=os.fspath(training_args.output_dir),
+        device=device,
+        learning_rate=training_args.learning_rate,
+        dataset_target_policy=target_metadata.get("dataset_target_policy"),
+        dataset_source_binding=training_source_binding(target_metadata),
+    )
     log_training_device(
         model=model,
         requested_device=training_args.device,
         resolved_device=device,
         model_kind=training_args.model_kind,
     )
-    optimizer = torch.optim.Adam(model.parameters(), lr=training_args.learning_rate)
     criterion = torch.nn.MSELoss()
-    split_policy = streaming_split_policy(training_args.validation_fraction)
+    split_policy = (
+        "canonical_state_sha256_v1"
+        if training_args.stable_validation_split
+        else streaming_split_policy(training_args.validation_fraction)
+    )
     flat_cache: FlatTensorCache | None = None
     entity_token_cache: MorpionEntityTokenCache | None = None
     relational_entity_token_cache: MorpionRelationalEntityTokenCache | None = None
@@ -407,10 +519,19 @@ def train_morpion_regressor_streaming(
     entity_token_cache_metadata: dict[str, object] = {"used": False}
     relational_entity_token_cache_metadata: dict[str, object] = {"used": False}
     if is_flat_morpion_training_model_kind(training_args.model_kind):
-        flat_cache = load_or_materialize_flat_tensor_cache(
-            rows_path=training_args.dataset_file,
-            row_chunk_size=args.row_chunk_size,
-            max_rows=args.max_rows,
+        flat_cache = (
+            load_or_materialize_flat_tensor_cache(
+                rows_path=training_args.dataset_file,
+                read_only=args.cache_read_only,
+                row_chunk_size=args.row_chunk_size,
+                max_rows=args.max_rows,
+            )
+            if _prepared is None
+            else load_flat_tensor_cache(
+                rows_path=training_args.dataset_file,
+                max_rows=args.max_rows,
+                _paths=_prepared.flat_paths,
+            )
         )
         flat_tensor_cache_metadata = {
             "used": True,
@@ -435,9 +556,17 @@ def train_morpion_regressor_streaming(
         relational_entity_token_cache = (
             load_or_materialize_relational_entity_token_cache(
                 rows_path=training_args.dataset_file,
+                read_only=args.cache_read_only,
                 row_chunk_size=args.row_chunk_size,
                 max_rows=args.max_rows,
                 entity_max_tokens=training_args.entity_max_tokens,
+            )
+            if _prepared is None
+            else load_relational_entity_token_cache(
+                rows_path=training_args.dataset_file,
+                max_rows=args.max_rows,
+                entity_max_tokens=training_args.entity_max_tokens,
+                _paths=_prepared.relational_paths,
             )
         )
         relational_entity_token_cache_metadata = {
@@ -473,9 +602,11 @@ def train_morpion_regressor_streaming(
     elif is_morpion_entity_token_model_kind(training_args.model_kind):
         entity_token_cache = load_or_materialize_entity_token_cache(
             rows_path=training_args.dataset_file,
+            read_only=args.cache_read_only,
             row_chunk_size=args.row_chunk_size,
             max_rows=args.max_rows,
             entity_max_tokens=training_args.entity_max_tokens,
+            legacy_graph_tokens=training_args.legacy_graph_tokens,
         )
         entity_token_cache_metadata = {
             "used": True,
@@ -523,6 +654,7 @@ def train_morpion_regressor_streaming(
         cached_row_count=cached_row_count,
         max_rows=args.max_rows,
         validation_fraction=training_args.validation_fraction,
+        validation_indices=training_args.validation_indices,
         shuffle=training_args.shuffle,
         cache_used=(
             flat_cache is not None
@@ -556,6 +688,8 @@ def train_morpion_regressor_streaming(
             prediction_stats=prediction_before_stats,
         )
 
+    optimizer_steps = 0
+    training_examples_seen = 0
     for epoch_index in range(training_args.num_epochs):
         if flat_cache is not None:
             epoch_stats = train_flat_cache_streaming_epoch(
@@ -569,6 +703,7 @@ def train_morpion_regressor_streaming(
                 epoch_index=epoch_index,
                 progress_callback=args.progress_callback,
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         elif entity_token_cache is not None:
             epoch_stats = train_entity_token_cache_streaming_epoch(
@@ -582,6 +717,7 @@ def train_morpion_regressor_streaming(
                 epoch_index=epoch_index,
                 progress_callback=args.progress_callback,
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         elif relational_entity_token_cache is not None:
             epoch_stats = train_relational_entity_token_cache_streaming_epoch(
@@ -595,6 +731,7 @@ def train_morpion_regressor_streaming(
                 epoch_index=epoch_index,
                 progress_callback=args.progress_callback,
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         else:
             epoch_stats = train_streaming_epoch(
@@ -607,7 +744,10 @@ def train_morpion_regressor_streaming(
                 epoch_index=epoch_index,
                 progress_callback=args.progress_callback,
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
+        optimizer_steps += epoch_stats.batch_count
+        training_examples_seen += epoch_stats.train_count
         add_phase_durations(train_timings, epoch_stats.phase_durations)
         timings.add_duration("train_epochs_total", epoch_stats.elapsed_seconds)
         LOGGER.info(
@@ -641,30 +781,30 @@ def train_morpion_regressor_streaming(
                 model=model,
                 args=training_args,
                 cache=flat_cache,
-                row_chunk_size=args.row_chunk_size,
                 max_rows=args.max_rows,
                 split="train",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         elif entity_token_cache is not None:
             train_stats = evaluate_entity_token_cache_streaming_metrics(
                 model=model,
                 args=training_args,
                 cache=entity_token_cache,
-                row_chunk_size=args.row_chunk_size,
                 max_rows=args.max_rows,
                 split="train",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         elif relational_entity_token_cache is not None:
             train_stats = evaluate_relational_entity_token_cache_streaming_metrics(
                 model=model,
                 args=training_args,
                 cache=relational_entity_token_cache,
-                row_chunk_size=args.row_chunk_size,
                 max_rows=args.max_rows,
                 split="train",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         else:
             train_stats = evaluate_streaming_metrics(
@@ -674,6 +814,7 @@ def train_morpion_regressor_streaming(
                 max_rows=args.max_rows,
                 split="train",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
     LOGGER.info(
         "[train-timing] mode=streaming-eval model_kind=%s split=train samples=%s "
@@ -692,30 +833,30 @@ def train_morpion_regressor_streaming(
                 model=model,
                 args=training_args,
                 cache=flat_cache,
-                row_chunk_size=args.row_chunk_size,
                 max_rows=args.max_rows,
                 split="validation",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         elif entity_token_cache is not None:
             validation_stats = evaluate_entity_token_cache_streaming_metrics(
                 model=model,
                 args=training_args,
                 cache=entity_token_cache,
-                row_chunk_size=args.row_chunk_size,
                 max_rows=args.max_rows,
                 split="validation",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         elif relational_entity_token_cache is not None:
             validation_stats = evaluate_relational_entity_token_cache_streaming_metrics(
                 model=model,
                 args=training_args,
                 cache=relational_entity_token_cache,
-                row_chunk_size=args.row_chunk_size,
                 max_rows=args.max_rows,
                 split="validation",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
         else:
             validation_stats = evaluate_streaming_metrics(
@@ -725,6 +866,7 @@ def train_morpion_regressor_streaming(
                 max_rows=args.max_rows,
                 split="validation",
                 device=device,
+                synchronize_cuda=synchronize_cuda,
             )
     LOGGER.info(
         "[train-timing] mode=streaming-eval model_kind=%s split=validation "
@@ -765,6 +907,7 @@ def train_morpion_regressor_streaming(
             cached_row_count=cached_row_count,
             max_rows=args.max_rows,
             validation_fraction=training_args.validation_fraction,
+            validation_indices=training_args.validation_indices,
             batch_size=training_args.batch_size,
             device=device,
             sample_max_rows=REGRESSION_QUALITY_SAMPLE_MAX_ROWS,
@@ -876,7 +1019,13 @@ def train_morpion_regressor_streaming(
         requested_device=training_args.device,
         resolved_device=device,
     )
+    metrics["timing_mode"] = timing_mode
     timing_metadata: dict[str, object] = {
+        "mode": timing_mode,
+        "coarse_scope": "device_complete_host_elapsed",
+        "fine_scope": "synchronized_host_spans"
+        if synchronize_cuda
+        else "host_enqueue_spans_not_gpu_durations",
         "total_s": 0.0,
         "train_epochs_total_s": timings.get("train_epochs_total"),
         "train_metrics_total_s": timings.get("train_metrics_total"),
@@ -886,7 +1035,18 @@ def train_morpion_regressor_streaming(
         "train_metrics": train_stats.phase_durations,
         "validation_metrics": validation_stats.phase_durations,
     }
-    training_metadata = {
+    continuation = finish_training(
+        model,
+        optimizer,
+        continuation,
+        output_dir=os.fspath(training_args.output_dir),
+        optimizer_steps=optimizer_steps,
+        training_examples_seen=training_examples_seen,
+    )
+    training_metadata: dict[str, object] = {
+        **target_metadata,
+        "continuation": continuation,
+        "state_split": state_split,
         "dataset_file": os.fspath(training_args.dataset_file),
         "output_dir": os.fspath(training_args.output_dir),
         "batch_size": training_args.batch_size,
@@ -947,6 +1107,7 @@ def train_morpion_regressor_streaming(
             model_args=model_args,
             metadata=bundle_metadata,
         )
+    synchronize_torch_device_if_needed(device)
     timings.add_duration("total", perf_counter() - total_started_at)
     timing_metadata["bundle_save_s"] = timings.get("bundle_save")
     timing_metadata["total_s"] = timings.get("total")
@@ -1051,6 +1212,7 @@ def _cached_training_schedule_metadata(
     cached_row_count: int,
     max_rows: int | None,
     validation_fraction: float,
+    validation_indices: frozenset[int] | None = None,
     shuffle: bool,
     cache_used: bool,
 ) -> dict[str, object]:
@@ -1066,6 +1228,7 @@ def _cached_training_schedule_metadata(
     schedule = cached_index_schedule(
         row_count=effective_row_count,
         validation_fraction=validation_fraction,
+        validation_indices=validation_indices,
     )
     return {
         "global_shuffle": True,
@@ -1084,6 +1247,7 @@ def _cached_regression_quality_metadata(
     cached_row_count: int,
     max_rows: int | None,
     validation_fraction: float,
+    validation_indices: frozenset[int] | None = None,
     batch_size: int,
     device: torch.device,
     sample_max_rows: int,
@@ -1095,11 +1259,13 @@ def _cached_regression_quality_metadata(
     train_indices = split_indices_for_streaming_policy(
         row_count=effective_row_count,
         validation_fraction=validation_fraction,
+        validation_indices=validation_indices,
         split="train",
     )
-    validation_indices = split_indices_for_streaming_policy(
+    held_out_indices = split_indices_for_streaming_policy(
         row_count=effective_row_count,
         validation_fraction=validation_fraction,
+        validation_indices=validation_indices,
         split="validation",
     )
     train_diagnostics = cached_split_regression_quality_diagnostics(
@@ -1114,7 +1280,7 @@ def _cached_regression_quality_metadata(
     validation_diagnostics = cached_split_regression_quality_diagnostics(
         model=model,
         batch_builder=batch_builder,
-        row_indices=validation_indices,
+        row_indices=held_out_indices,
         batch_size=batch_size,
         device=device,
         max_rows=sample_max_rows,
@@ -1352,10 +1518,7 @@ def _split_train_validation_dataset(
     sample_count = len(dataset)
     indices = list(range(sample_count))
     if sample_count < 2 or validation_fraction <= 0.0:
-        return cast(
-            "tuple[Subset[TensorSupervisedBatch], Subset[TensorSupervisedBatch]]",
-            (Subset(dataset, indices), Subset(dataset, [])),
-        )
+        return Subset(dataset, indices), Subset(dataset, [])
 
     rng = random.Random(validation_seed)
     rng.shuffle(indices)
@@ -1363,7 +1526,4 @@ def _split_train_validation_dataset(
     validation_count = min(sample_count - 1, validation_count)
     validation_indices = indices[:validation_count]
     train_indices = indices[validation_count:]
-    return cast(
-        "tuple[Subset[TensorSupervisedBatch], Subset[TensorSupervisedBatch]]",
-        (Subset(dataset, train_indices), Subset(dataset, validation_indices)),
-    )
+    return Subset(dataset, train_indices), Subset(dataset, validation_indices)

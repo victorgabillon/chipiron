@@ -1,13 +1,16 @@
 """Metadata and timing helpers for Morpion neural-network training."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chipiron.environments.morpion.players.evaluators.neural_networks.bundle import (
     MORPION_MANIFEST_FILE_NAME,
+)
+from chipiron.learning.torch_runtime import (
+    TORCH_EXECUTION_PROFILE_KEY,
+    torch_execution_profile_metadata,
+    validate_torch_execution_profile,
 )
 
 if TYPE_CHECKING:
@@ -50,10 +53,24 @@ def update_saved_manifest_metadata(
     metadata: dict[str, object],
 ) -> None:
     """Update a saved Morpion manifest with final post-save metadata."""
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        assert_artifact_writable,
+    )
+
     manifest_path = Path(output_dir) / MORPION_MANIFEST_FILE_NAME
+    assert_artifact_writable(manifest_path)
     with open(manifest_path, encoding="utf-8") as handle:
         manifest_payload = json.load(handle)
     if isinstance(manifest_payload, dict):
-        manifest_payload["metadata"] = metadata
-        with open(manifest_path, "w", encoding="utf-8") as handle:
+        previous = manifest_payload.get("metadata", {})
+        validate_torch_execution_profile(previous)
+        if TORCH_EXECUTION_PROFILE_KEY in metadata:
+            validate_torch_execution_profile(metadata)
+        manifest_payload["metadata"] = {
+            **metadata,
+            **torch_execution_profile_metadata(),
+        }
+        from chipiron.utils.bounded_output import output_file
+
+        with output_file(manifest_path, "w", encoding="utf-8") as handle:
             json.dump(manifest_payload, handle, indent=2, sort_keys=True)

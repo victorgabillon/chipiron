@@ -1,7 +1,5 @@
 """Packed relational entity-token cache for Morpion supervised rows."""
 
-from __future__ import annotations
-
 import json
 import os
 from dataclasses import asdict, dataclass
@@ -180,8 +178,14 @@ def load_or_materialize_relational_entity_token_cache(
     row_chunk_size: int,
     max_rows: int | None,
     entity_max_tokens: int,
+    read_only: bool = False,
 ) -> MorpionRelationalEntityTokenCache:
     """Load a valid relational cache or rebuild it from raw rows."""
+    if read_only:
+        return load_relational_entity_token_cache(
+            rows_path=rows_path, max_rows=max_rows, entity_max_tokens=entity_max_tokens
+        )
+
     paths = default_relational_entity_token_cache_paths(
         rows_path,
         entity_max_tokens=entity_max_tokens,
@@ -278,9 +282,10 @@ def load_relational_entity_token_cache(
     rows_path: str | os.PathLike[str],
     entity_max_tokens: int,
     max_rows: int | None = None,
+    _paths: MorpionRelationalEntityTokenCachePaths | None = None,
 ) -> MorpionRelationalEntityTokenCache:
     """Load one existing valid relational entity-token cache."""
-    paths = default_relational_entity_token_cache_paths(
+    paths = _paths or default_relational_entity_token_cache_paths(
         rows_path,
         entity_max_tokens=entity_max_tokens,
         max_rows=max_rows,
@@ -438,7 +443,7 @@ def _read_relational_entity_token_cache_payload(
     """Read relational cache tensors, returning ``None`` when unusable."""
     try:
         payload = _torch_load_cpu(tensor_path)
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         return None
     if not isinstance(payload, dict):
         return None
@@ -634,7 +639,10 @@ def _tensors_match_manifest(
         or str(loaded.packed_relation_triples.dtype) != manifest.relation_dtype
         or str(loaded.relation_lengths.dtype) != manifest.relation_lengths_dtype
         or str(loaded.target_tensor.dtype) != manifest.target_dtype
-        or _shape_2(loaded.packed_input_tensor) != manifest.packed_input_shape
+    ):
+        return False
+    if (
+        _shape_2(loaded.packed_input_tensor) != manifest.packed_input_shape
         or _shape_1(loaded.token_lengths) != manifest.token_lengths_shape
         or _shape_2(loaded.packed_relation_triples) != manifest.packed_relation_shape
         or _shape_1(loaded.relation_lengths) != manifest.relation_lengths_shape

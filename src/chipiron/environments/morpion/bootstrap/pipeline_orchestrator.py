@@ -1,7 +1,5 @@
 """Sequential file-driven orchestrator for the Morpion artifact pipeline."""
 
-from __future__ import annotations
-
 import json
 import logging
 import os
@@ -42,6 +40,8 @@ from .pipeline_claims import (
     load_active_pipeline_stage_claim,
     pipeline_stage_claim_is_expired,
 )
+from .run_state import MorpionBootstrapRunState
+from .runtime_performance import observe_wait
 from .training_logging import log_training_cycle_idle
 
 if TYPE_CHECKING:
@@ -49,7 +49,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .bootstrap_args import MorpionBootstrapArgs
-    from .run_state import MorpionBootstrapRunState
     from .search_runner_protocol import MorpionSearchRunner
 
 LOGGER = logging.getLogger(__name__)
@@ -211,6 +210,13 @@ def _training_selection_lower_bound_generation(
     now_unix_s: float | None,
 ) -> int:
     """Return the effective lower bound for selecting a claimable generation."""
+    from .continuous_publication import enabled as continuous_enabled
+    from .run_state import load_bootstrap_run_state
+
+    if paths.run_state_path.exists() and continuous_enabled(
+        load_bootstrap_run_state(paths.run_state_path)
+    ):
+        return lower_bound.cursor_completed_generation or 0
     if started_cursor_generation_is_safely_reclaimable(
         paths,
         manifests,
@@ -425,13 +431,52 @@ def _build_dataset_selection_diagnostics(
 def load_available_pipeline_manifests(
     paths: MorpionBootstrapPaths,
 ) -> dict[int, MorpionPipelineGenerationManifest]:
-    """Load all valid persisted manifests under the pipeline directory."""
-    return {
+    """Load advisory eligibility metadata; selected operations verify their own closure.
+
+    This is not an archive audit. Malformed manifests still fail decoding; capsule
+    integrity is checked under a lifetime pin after the existing selection rules.
+    """
+    from .dataset_publication import enabled, project_dataset
+    from .generation_publication_io import publication_records
+    from .run_state import load_bootstrap_run_state
+
+    state = (
+        load_bootstrap_run_state(paths.run_state_path)
+        if paths.run_state_path.exists()
+        else None
+    )
+    manifests = {
         generation: load_pipeline_manifest(
             paths.pipeline_manifest_path_for_generation(generation)
         )
         for generation in list_pipeline_manifest_generations(paths)
     }
+    if state is not None and enabled(state):
+        from .training_publication import enabled as training_enabled
+        from .training_publication import project_training
+
+        training = training_enabled(state)
+        for record in publication_records(state.metadata):
+            generation = record["generation"]
+            if "retired_payload_v1" in record:
+                manifests.pop(generation, None)
+                continue
+            if generation not in manifests and "accepted_dataset" not in record:
+                # Growth commits run_state before publishing its advisory manifest.
+                # An overlapping poll must defer undiscoverable pending work; the
+                # writer (or its recovery) publishes the projection. Accepted work
+                # still projects from its immutable evidence below, and selected
+                # consumers retain their ordinary pin/closure validation.
+                continue
+            manifest = project_dataset(
+                paths, state, generation, manifests.get(generation), record=record
+            )
+            manifests[generation] = (
+                project_training(paths, state, manifest, record=record)
+                if training
+                else manifest
+            )
+    return manifests
 
 
 def _recover_stale_training_states(
@@ -441,6 +486,13 @@ def _recover_stale_training_states(
     now_unix_s: float | None,
 ) -> tuple[StaleTrainingState, ...]:
     """Recover safely stale training state before selection."""
+    from .run_state import load_bootstrap_run_state
+    from .training_publication import enabled as training_enabled
+
+    if paths.run_state_path.exists() and training_enabled(
+        load_bootstrap_run_state(paths.run_state_path)
+    ):
+        return ()  # Claims can expire; legacy recovery must not unlink a replacement.
     auto_recover = _bool_env("MORPION_TRAINING_AUTO_RECOVER_STALE_CLAIMS", default=True)
     stale_grace_seconds = _int_env(
         "MORPION_TRAINING_CLAIM_STALE_GRACE_SECONDS",
@@ -582,9 +634,15 @@ def run_next_pipeline_dataset_stage_once(
     *,
     claim_ttl_seconds: float = 3600.0,
     claim_owner: str | None = None,
+    use_streaming_sharded_reader: bool = False,
+    reader_cache_dir: str | Path | None = None,
+    allow_scientific_v2: bool = False,
     now_unix_s: float | None = None,
 ) -> MorpionPipelineWorkerResult:
     """Run the latest claimable pending dataset generation once, if any."""
+    from .execution_profile import require_args_profile
+
+    require_args_profile(args, stage="dataset_worker")
     invocation_started_at = time.perf_counter()
     require_artifact_pipeline_mode(args)
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
@@ -594,8 +652,59 @@ def run_next_pipeline_dataset_stage_once(
         paths.work_dir,
         _timestamp_now_utc(),
     )
+    from .prepared_dataset import reconcile
+
+    if paths.run_state_path.exists():
+        from .continuous_publication import reconcile_freshness
+        from .generation_publication_io import GrowthOwnershipBlockingIOError
+
+        try:
+            reconcile_freshness(paths)
+        except GrowthOwnershipBlockingIOError:
+            # Admission never acquired the lease. Re-enter through the ordinary
+            # persistent poll; do not bypass reconciliation or select stale work.
+            observe_wait(paths.work_dir, "dataset", "ownership_contended", None)
+            LOGGER.info("[pipeline] dataset_worker_idle reason=ownership_contended")
+            return MorpionPipelineWorkerResult(
+                stage="dataset",
+                generation=None,
+                ran_stage=False,
+                reason="ownership_contended",
+            )
+        reconcile(paths, args)
     manifests = load_available_pipeline_manifests(paths)
     latest_dataset = _latest_dataset_summary(paths, manifests)
+    if args.continual_learning is not None:
+        manifests = {
+            g: m
+            for g, m in manifests.items()
+            if g > 1 and g % args.continual_learning.dataset_every_generations == 0
+        }
+    from .learning_schedule import selected_source, window
+    from .run_state import load_bootstrap_run_state
+
+    if paths.run_state_path.exists():
+        scheduling_state = load_bootstrap_run_state(paths.run_state_path)
+        from .continuous_publication import dispatch_generation
+        from .continuous_publication import enabled as continuous_enabled
+
+        if continuous_enabled(scheduling_state):
+            from .continuous_lifecycle import prepare_dispatch
+
+            prepare_dispatch(paths, training=False)
+            source = dispatch_generation(paths, scheduling_state, training=False)
+            manifests = {
+                g: m
+                for g, m in load_available_pipeline_manifests(paths).items()
+                if g == source
+            }
+        elif window(scheduling_state) is not None:
+            source = selected_source(scheduling_state)
+            manifests = {
+                g: m
+                for g, m in load_available_pipeline_manifests(paths).items()
+                if g == source
+            }
     LOGGER.info(
         "[pipeline] dataset_status latest_dataset_generation=%s latest_dataset_manifest=%s latest_dataset_created_at=%s latest_dataset_rows=%s",
         _render_optional_log_value(latest_dataset.generation),
@@ -615,6 +724,14 @@ def run_next_pipeline_dataset_stage_once(
         _render_generation_list(diagnostics.claimable_generations),
     )
     generation = diagnostics.selected_generation
+    observe_wait(
+        paths.work_dir,
+        "dataset",
+        ("claim_contention" if diagnostics.pending_generations else "no_input")
+        if generation is None
+        else None,
+        generation if generation is not None else diagnostics.latest_tree_generation,
+    )
     if generation is None:
         LOGGER.info(
             "[pipeline] dataset_worker_idle reason=no_claimable_generation latest_tree_generation=%s latest_dataset_generation=%s",
@@ -640,12 +757,33 @@ def run_next_pipeline_dataset_stage_once(
         paths.pipeline_manifest_path_for_generation(generation),
     )
 
+    from .continuous_resources import AdmissionDeferredError
+
     try:
-        run_pipeline_dataset_stage(
-            args,
+        if use_streaming_sharded_reader:
+            run_pipeline_dataset_stage(
+                args,
+                generation=generation,
+                claim_ttl_seconds=claim_ttl_seconds,
+                claim_owner=claim_owner,
+                use_streaming_sharded_reader=True,
+                reader_cache_dir=reader_cache_dir,
+                **({"allow_scientific_v2": True} if allow_scientific_v2 else {}),
+            )
+        else:
+            run_pipeline_dataset_stage(
+                args,
+                generation=generation,
+                claim_ttl_seconds=claim_ttl_seconds,
+                claim_owner=claim_owner,
+            )
+    except AdmissionDeferredError as exc:
+        LOGGER.info("[pipeline] Dataset admission deferred: %s", exc)
+        return MorpionPipelineWorkerResult(
+            stage="dataset",
             generation=generation,
-            claim_ttl_seconds=claim_ttl_seconds,
-            claim_owner=claim_owner,
+            ran_stage=False,
+            reason="resource_backpressure",
         )
     except Exception:  # pylint: disable=broad-exception-caught
         LOGGER.exception(
@@ -676,9 +814,38 @@ def run_next_pipeline_training_stage_once(
     now_unix_s: float | None = None,
 ) -> MorpionPipelineWorkerResult:
     """Run the latest claimable pending training generation once, if any."""
+    from .execution_profile import require_args_profile
+
+    require_args_profile(args, stage="training_worker")
     require_artifact_pipeline_mode(args)
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     paths.ensure_directories()
+    from .continuous_publication import enabled as continuous_enabled
+    from .run_state import load_bootstrap_run_state
+
+    if paths.run_state_path.exists() and continuous_enabled(
+        load_bootstrap_run_state(paths.run_state_path)
+    ):
+        from .promotion import PromotionAdmissionContendedError, service
+
+        try:
+            compared = service(
+                paths, args, ttl_seconds=claim_ttl_seconds, owner=claim_owner
+            )
+        except PromotionAdmissionContendedError:
+            # Return to the existing persistent poll; reload authority next time.
+            observe_wait(paths.work_dir, "training", "ownership_contended", None)
+            LOGGER.info("[pipeline] training_worker_idle reason=ownership_contended")
+            return MorpionPipelineWorkerResult(
+                stage="training",
+                generation=None,
+                ran_stage=False,
+                reason="ownership_contended",
+            )
+        if compared is not None:
+            return MorpionPipelineWorkerResult(
+                stage="training", generation=compared, ran_stage=True, reason=None
+            )
     manifests = load_available_pipeline_manifests(paths)
     stale_states = _recover_stale_training_states(
         paths,
@@ -690,6 +857,35 @@ def run_next_pipeline_training_stage_once(
         default=True,
     ):
         manifests = load_available_pipeline_manifests(paths)
+    if args.continual_learning is not None:
+        manifests = {
+            g: m
+            for g, m in manifests.items()
+            if g > 1 and g % args.continual_learning.training_every_generations == 0
+        }
+    from .learning_schedule import selected_source, window
+
+    if paths.run_state_path.exists():
+        scheduling_state = load_bootstrap_run_state(paths.run_state_path)
+        from .continuous_publication import dispatch_generation
+
+        if continuous_enabled(scheduling_state):
+            from .continuous_lifecycle import prepare_dispatch
+
+            prepare_dispatch(paths, training=True)
+            source = dispatch_generation(paths, scheduling_state, training=True)
+            manifests = {
+                g: m
+                for g, m in load_available_pipeline_manifests(paths).items()
+                if g == source
+            }
+        elif window(scheduling_state) is not None:
+            source = selected_source(scheduling_state)
+            manifests = {
+                g: m
+                for g, m in load_available_pipeline_manifests(paths).items()
+                if g == source
+            }
     lower_bound = _training_lower_bound(paths)
     selection_lower_bound_generation = _training_selection_lower_bound_generation(
         paths,
@@ -733,6 +929,14 @@ def run_next_pipeline_training_stage_once(
         manifests,
         lower_bound_generation=selection_lower_bound_generation,
         now_unix_s=now_unix_s,
+    )
+    observe_wait(
+        paths.work_dir,
+        "training",
+        ("claim_contention" if pending_generations else "no_input")
+        if selected_generation is None
+        else None,
+        selected_generation,
     )
     if selected_generation is None:
         log_training_cycle_idle(
@@ -778,6 +982,9 @@ def run_morpion_artifact_pipeline_once(
     max_growth_cycles: int = 1,
 ) -> MorpionPipelineOrchestratorResult:
     """Run growth, dataset, and training stages sequentially via artifacts."""
+    from .execution_profile import require_args_profile
+
+    require_args_profile(args, stage="orchestrator")
     require_artifact_pipeline_mode(args)
     if max_growth_cycles < 0:
         raise _negative_max_growth_cycles_error()

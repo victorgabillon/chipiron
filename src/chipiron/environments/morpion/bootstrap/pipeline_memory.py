@@ -1,7 +1,5 @@
 """Cheap always-on RSS checkpoints for Morpion artifact-pipeline stages."""
 
-from __future__ import annotations
-
 import logging
 import os
 import resource
@@ -11,6 +9,27 @@ from pathlib import Path
 from typing import Literal
 
 LOGGER = logging.getLogger(__name__)
+
+
+def directory_disk_usage(root: Path) -> dict[str, int]:
+    """Sample logical bytes and inode-aware allocation using the research monitor's accounting."""
+    files = 0
+    logical = 0
+    allocation: dict[tuple[int, int], int] = {}
+    for path in root.rglob("*"):
+        try:
+            if path.is_file():
+                stat = path.stat()
+                files += 1
+                logical += stat.st_size
+                allocation[stat.st_dev, stat.st_ino] = stat.st_blocks * 512
+        except FileNotFoundError:
+            continue  # Publication can atomically rename a sampled staging file.
+    return {
+        "files": files,
+        "logical_bytes": logical,
+        "allocated_bytes": sum(allocation.values()),
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +76,7 @@ def available_ram_mb() -> float | None:
     try:
         available_pages = os.sysconf("SC_AVPHYS_PAGES")
         page_size = os.sysconf("SC_PAGE_SIZE")
-    except (AttributeError, OSError, ValueError):
+    except AttributeError, OSError, ValueError:
         return None
     if available_pages <= 0 or page_size <= 0:
         return None
@@ -72,12 +91,12 @@ def current_rss_mb() -> float | None:
             resident_pages = int(statm[1])
             page_size = os.sysconf("SC_PAGE_SIZE")
             return resident_pages * page_size / (1024 * 1024)
-        except (OSError, ValueError, IndexError):
+        except OSError, ValueError, IndexError:
             pass
 
     try:
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    except (AttributeError, OSError, ValueError):
+    except AttributeError, OSError, ValueError:
         return None
     if rss <= 0:
         return None

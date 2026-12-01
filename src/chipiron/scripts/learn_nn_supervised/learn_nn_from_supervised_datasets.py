@@ -16,12 +16,9 @@ Example:
 
 """
 
-from __future__ import annotations
-
 import copy
 import logging
 import os
-import pickle
 import time
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, cast
@@ -55,21 +52,23 @@ from chipiron.environments.chess.players.evaluators.boardevaluators.neural_netwo
     create_content_to_input_from_folder,
     save_chipiron_nn_args,
 )
-from chipiron.learning import module_device
+from chipiron.learning import module_device, resolve_torch_device, torch_device_info
 from chipiron.learning.supervised import (
     RegressionBatchMetricSums,
     SupervisedBatch,
     evaluate_regression_batch,
     train_regression_batch,
 )
+from chipiron.learning.supervised.regression import (
+    scalar_loss_from_regression_metrics as _scalar_loss_from_regression_metrics,
+)
 from chipiron.scripts.learn_nn_supervised.checkpoint_helpers import (
     get_folder_training_copies_path_from,
-    get_optimizer_file_path_from,
-    get_scheduler_file_path_from,
     safe_nn_architecture_save,
     safe_nn_param_save,
     safe_nn_trainer_save,
 )
+from chipiron.scripts.learn_nn_supervised.trainer_restoration import restore_sgd_step_lr
 from chipiron.scripts.learn_nn_supervised.training_args import SupervisedTrainingArgs
 from chipiron.scripts.script_args import BaseScriptArgs
 from chipiron.utils.logger import chipiron_logger
@@ -81,7 +80,7 @@ if TYPE_CHECKING:
 
     from coral.chi_nn import ChiNN
     from coral.neural_networks import NNBWStateEvaluator
-    from torch import Tensor, nn
+    from torch import Tensor
 
     from chipiron.environments.chess.types import ChessState
     from chipiron.scripts.script import Script
@@ -145,7 +144,7 @@ class LearnNNScript:
     args: LearnNNScriptArgs
     nn_board_evaluator: NNBWStateEvaluator[ChessState]
     saving_folder: MyPath
-    criterion: nn.Module
+    criterion: torch.nn.Module
     optimizer: torch.optim.Optimizer
     scheduler: torch.optim.lr_scheduler.LRScheduler
     device: torch.device
@@ -209,9 +208,13 @@ class LearnNNScript:
             assert self.args.base_script_args.experiment_output_folder is not None
             self.saving_folder = self.args.base_script_args.experiment_output_folder
 
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = resolve_torch_device("auto")
         self.nn_board_evaluator.net.to(self.device)
-        chipiron_logger.info("Model put to device %s", self.device)
+        chipiron_logger.info(
+            "Model put to device %s: %s",
+            self.device,
+            torch_device_info(requested_device="auto", resolved_device=self.device),
+        )
         self.criterion = torch.nn.L1Loss()
         self.optimizer, self.scheduler = _create_optimizer_and_scheduler(
             args=self.args.nn_trainer_args,
@@ -554,28 +557,19 @@ def _create_optimizer_and_scheduler(
     saving_folder: MyPath,
 ) -> tuple[torch.optim.Optimizer, torch.optim.lr_scheduler.LRScheduler]:
     """Create or load optimizer/scheduler using supervised training semantics."""
-    optimizer: torch.optim.Optimizer
-    scheduler: torch.optim.lr_scheduler.LRScheduler
+    optimizer = torch.optim.SGD(
+        model.parameters(),
+        lr=args.starting_lr,
+        momentum=args.momentum_op,
+        weight_decay=0.000,
+    )
+    scheduler = torch.optim.lr_scheduler.StepLR(
+        optimizer,
+        step_size=args.scheduler_step_size,
+        gamma=args.scheduler_gamma,
+    )
     if args.reuse_existing_trainer:
-        file_optimizer_path = get_optimizer_file_path_from(folder_path=saving_folder)
-        with open(file_optimizer_path, "rb") as file_optimizer:
-            optimizer = pickle.load(file_optimizer)
-
-        file_scheduler_path = get_scheduler_file_path_from(folder_path=saving_folder)
-        with open(file_scheduler_path, "rb") as file_scheduler:
-            scheduler = pickle.load(file_scheduler)
-    else:
-        optimizer = torch.optim.SGD(
-            model.parameters(),
-            lr=args.starting_lr,
-            momentum=args.momentum_op,
-            weight_decay=0.000,
-        )
-        scheduler = torch.optim.lr_scheduler.StepLR(
-            optimizer,
-            step_size=args.scheduler_step_size,
-            gamma=args.scheduler_gamma,
-        )
+        restore_sgd_step_lr(optimizer, scheduler, saving_folder)
 
     if args.saving_intermediate_copy:
         folder_path_training_copies = get_folder_training_copies_path_from(
@@ -584,43 +578,3 @@ def _create_optimizer_and_scheduler(
         mkdir_if_not_existing(folder_path_training_copies)
 
     return optimizer, scheduler
-
-
-def _scalar_loss_from_regression_metrics(
-    *,
-    criterion: torch.nn.Module,
-    metrics: RegressionBatchMetricSums,
-) -> float:
-    """Convert regression sums back to the configured scalar criterion."""
-    if metrics.target_count == 0:
-        return 0.0
-    if isinstance(criterion, torch.nn.MSELoss):
-        if criterion.reduction == "sum":
-            return metrics.squared_error_sum
-        if criterion.reduction == "mean":
-            return metrics.squared_error_sum / metrics.target_count
-        if criterion.reduction == "none":
-            raise _unreduced_loss_reconstruction_error("MSELoss")
-    if isinstance(criterion, torch.nn.L1Loss):
-        if criterion.reduction == "sum":
-            return metrics.absolute_error_sum
-        if criterion.reduction == "mean":
-            return metrics.absolute_error_sum / metrics.target_count
-        if criterion.reduction == "none":
-            raise _unreduced_loss_reconstruction_error("L1Loss")
-    raise _unsupported_loss_reconstruction_error()
-
-
-def _unreduced_loss_reconstruction_error(loss_name: str) -> TypeError:
-    """Return a clear error for unreduced criterion reconstruction."""
-    return TypeError(
-        f"Cannot reconstruct unreduced {loss_name} from aggregate regression metrics."
-    )
-
-
-def _unsupported_loss_reconstruction_error() -> TypeError:
-    """Return a clear error for unsupported criterion reconstruction."""
-    return TypeError(
-        "Chess supervised learning can only reconstruct scalar losses for MSELoss "
-        "or L1Loss from common regression metric sums."
-    )
