@@ -23,25 +23,46 @@ def main() -> int:
         from chipiron.environments.morpion.bootstrap import generation_publication_io
 
         original_ownership = generation_publication_io.growth_receipt_ownership
+        original_accept = stages.accept_dataset
+        acceptance_reference: dict[str, Any] | None = None
+
+        def accepted(paths: Any, reference: dict[str, Any], **kwargs: Any) -> Any:
+            nonlocal acceptance_reference
+            acceptance_reference = dict(reference)
+            try:
+                return original_accept(paths, reference, **kwargs)
+            finally:
+                acceptance_reference = None
 
         @contextmanager
         def timed_ownership(*args: Any, **kwargs: Any) -> Iterator[None]:
             bounded = kwargs.get("wait_until") is not None
-            if bounded:
+            reference = acceptance_reference
+            if bounded and reference is not None:
                 (signals / "acceptance-waiting").touch()
             start = time.monotonic()
             with original_ownership(*args, **kwargs):
                 acquired = time.monotonic()
                 yield
             if bounded:
-                (signals / "acceptance-wait.json").write_text(
-                    json.dumps({
-                        "wait_s": acquired - start,
-                        "deadline": kwargs["wait_until"],
-                    })
-                )
+                observation = {
+                    "operation": "dataset_acceptance"
+                    if reference is not None
+                    else "other_bounded_publication",
+                    "reference": reference,
+                    "wait_s": acquired - start,
+                    "deadline": kwargs["wait_until"],
+                }
+                with (signals / "bounded-waits.jsonl").open("a") as stream:
+                    stream.write(json.dumps(observation) + "\n")
+                if reference is not None:
+                    # Preserve the measured acceptance; later Prepared/Ready
+                    # acquisitions must never replace it. Duplicates fail closed.
+                    with (signals / "acceptance-wait.json").open("x") as stream:
+                        json.dump(observation, stream)
 
         generation_publication_io.growth_receipt_ownership = timed_ownership
+        stages.accept_dataset = accepted
         publish = stages.publish_dataset
 
         def published(*args: Any, **kwargs: Any) -> Any:
