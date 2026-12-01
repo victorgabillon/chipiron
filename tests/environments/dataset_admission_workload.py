@@ -113,7 +113,7 @@ def main() -> int:
         "--persistent-worker",
         "--worker-max-jobs",
         "1"
-        if publication_overlap
+        if publication_overlap or sys.argv[4:] == ["single_job"]
         else {"growth": "1", "training_worker": "2"}.get(stage, "3"),
         "--worker-poll-seconds",
         "1",

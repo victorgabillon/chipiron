@@ -19,6 +19,7 @@ from chipiron.environments.morpion.learning.tree_to_dataset import (
 from .derived.provenance import atomic_json, inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
+    GrowthOwnershipBlockingIOError,
     file_digest,
     generation_read_pin,
     publish_directory_if_absent,
@@ -289,6 +290,10 @@ class DatasetAttempt:
     rows_path: Path
 
 
+class DatasetAdmissionContendedError(GrowthOwnershipBlockingIOError):
+    """Initial Dataset ownership was not acquired; no work was admitted."""
+
+
 @contextmanager
 def admit_dataset(
     paths: MorpionBootstrapPaths,
@@ -314,7 +319,13 @@ def admit_dataset(
         options["dataset_target_source"] = args.dataset_target_source
     claim_path = paths.pipeline_dataset_claim_path_for_generation(generation)
     result: DatasetAttempt | MorpionPipelineGenerationManifest
-    with growth_receipt_ownership(paths, wait=True):
+    with ExitStack() as admission_stack:
+        try:
+            admission_stack.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError as exc:
+            # Only acquisition is deferred. Transaction, extraction and
+            # publication failures retain their existing fatal behavior.
+            raise DatasetAdmissionContendedError(*exc.args) from exc
         state = load_bootstrap_run_state(paths.run_state_path)
         require(enabled(state), "Dataset publication is not enabled.")
         if state.metadata.get(PUBLICATION_KEY, {}).get("evaluator_contract"):
