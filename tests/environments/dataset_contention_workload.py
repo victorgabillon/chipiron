@@ -47,7 +47,13 @@ def main() -> int:
         return 0
 
     publish = stages.publish_dataset
+    extract = stages._run_pipeline_dataset_stage
     save = prepared._save
+
+    def extracted(*args: Any, **kwargs: Any) -> Any:
+        with (signals / "extraction-starts.jsonl").open("a") as stream:
+            stream.write(json.dumps({"generation": kwargs["generation"]}) + "\n")
+        return extract(*args, **kwargs)
 
     def published(*args: Any, **kwargs: Any) -> Any:
         result = publish(*args, **kwargs)
@@ -62,6 +68,7 @@ def main() -> int:
                 stream.write(json.dumps(args[3]) + "\n")
 
     stages.publish_dataset = published
+    stages._run_pipeline_dataset_stage = extracted
     prepared._save = saved
     if mode == "admission":
         admit = stages.admit_dataset

@@ -141,6 +141,7 @@ def test_selected_source_contention_repolls_current_state(
     frame = publication.load_frame(paths, state)
     assert frame.state.ready is not None and frame.state.dataset_job is None
     assert len((signals / "extractions.jsonl").read_text().splitlines()) == 1
+    assert len((signals / "extraction-starts.jsonl").read_text().splitlines()) == 1
     assert len((signals / "ready-commits.jsonl").read_text().splitlines()) == 1
     unpinned(paths, state)
     (tmp_path / "admission-repoll-receipt.json").write_text(
@@ -193,6 +194,7 @@ def test_preparation_waits_original_budget_without_reextraction(
     if ready_bytes is not None:
         assert ready_path.read_bytes() == ready_bytes
     assert len((signals / "extractions.jsonl").read_text().splitlines()) == 1
+    assert len((signals / "extraction-starts.jsonl").read_text().splitlines()) == 1
     assert len((signals / "ready-commits.jsonl").read_text().splitlines()) == 1
     state = load_bootstrap_run_state(paths.run_state_path)
     frame = publication.load_frame(paths, state)
