@@ -297,19 +297,16 @@ def _latest_activation_state(
         == request["config_sha256"],
         "Activation configuration changed during private computation.",
     )
-    captured = _request(paths, source, request["training_generation"])
+    transaction = transaction_state(source)
+    require(transaction is not None, "Missing activation cursor authority.")
+    assert transaction is not None
     # Only this tree owner's receipt-only drain may have advanced these fields.
     # The original request remains the committed identity, including its head.
     expected = {
         **request,
-        **{
-            key: captured[key]
-            for key in (
-                "expected_head",
-                "expected_cursor_sha256",
-                "receipt_ledger_sha256",
-            )
-        },
+        "expected_head": source.metadata[PUBLICATION_KEY]["head_id"],
+        "expected_cursor_sha256": cursor_digest(transaction["accepted_cursor"]),
+        "receipt_ledger_sha256": object_digest(source.metadata[RECEIPTS_METADATA_KEY]),
     }
     require(
         _request(paths, latest, request["training_generation"]) == expected,
