@@ -17,13 +17,44 @@ MORPION_CLUSTER_HEADLESS="${MORPION_CLUSTER_HEADLESS:-0}"
 MORPION_CLUSTER_MAX_SECONDS="${MORPION_CLUSTER_MAX_SECONDS:-42900}"
 MORPION_CLUSTER_STOP_GRACE_SECONDS="${MORPION_CLUSTER_STOP_GRACE_SECONDS:-60}"
 CLUSTER_PIDS=()
+CLUSTER_CACHE_ROOT=""
+MORPION_SCIENTIFIC="${MORPION_SCIENTIFIC:-0}"
+MORPION_USE_INSTALLED_PACKAGES="${MORPION_USE_INSTALLED_PACKAGES:-0}"
 CLUSTER_STOPPED=0
+CLUSTER_STOP_FAILED=0
+CLUSTER_WORKER_FAILED=0
+MORPION_PERSISTENT_WORKERS="${MORPION_PERSISTENT_WORKERS:-0}"
+if [[ "$MORPION_PERSISTENT_WORKERS" != "0" && "$MORPION_PERSISTENT_WORKERS" != "1" ]]; then
+  echo "MORPION_PERSISTENT_WORKERS must be 0 or 1." >&2
+  exit 1
+fi
+if [[ "$MORPION_PERSISTENT_WORKERS" == "1" &&
+      ( "$MORPION_SCIENTIFIC" != "1" || "$MORPION_CLUSTER_HEADLESS" != "1" ||
+        -z "${MORPION_RESOURCE_MONITOR_PID:-}" || -z "${MORPION_RESOURCE_MONITOR_START_TICKS:-}" ) ]]; then
+  echo "Persistent workers require the monitored scientific headless launcher." >&2
+  exit 1
+fi
+# SIGKILL is asynchronous; reserve a bounded confirmation phase after TERM grace.
+CLUSTER_KILL_CONFIRM_SECONDS=5
 
 # Run identity and local source roots.
 # MORPION_WORK_DIR is the self-contained run directory. Change it when starting
 # a different production run; keep it off old runs unless intentionally
 # resuming them.
 MORPION_WORK_DIR="${MORPION_WORK_DIR:-$HOME/oldata/victor/morpion_runs/generic_linoo_fresh_with_bigrun_models_v1}"
+
+# Refuse research destinations before shell startup can create logs or controls.
+if [[ -n "${CHIPIRON_TEST_OUTPUT_ROOT:-}" ]]; then
+  test_work_root="$(realpath -m -- "$MORPION_WORK_DIR")" || exit 1
+  for test_protected_root in "$HOME/morpion_runs" "$HOME/oldata/victor/morpion_runs" "${XDG_DATA_HOME:-$HOME/.local/share}/chipiron"; do
+    test_protected_root="$(realpath -m -- "$test_protected_root")" || exit 1
+    if [[ "$test_work_root/" == "$test_protected_root/"* ]]; then
+      echo "Protected persistence destination selected during tests: $MORPION_WORK_DIR" >&2
+      exit 1
+    fi
+  done
+fi
+# Test destination guard ends before any startup side effects.
 # Repository roots used to build worker PYTHONPATH. Override these only when
 # testing another local checkout of one dependency.
 ANEMONE_REPO_ROOT="${ANEMONE_REPO_ROOT:-$HOME/oldata/victor/anemone}"
@@ -74,7 +105,11 @@ MORPION_SEED_ACTIVE_MODEL_EVALUATOR="${MORPION_SEED_ACTIVE_MODEL_EVALUATOR:-mlp_
 
 # Crash-only supervision delays, in seconds. Increase if repeated failures are
 # noisy or external resources need longer to settle between retries.
-GROWTH_SLEEP_SECONDS=2
+GROWTH_SLEEP_SECONDS="${GROWTH_SLEEP_SECONDS:-2}"
+if [[ ! "$GROWTH_SLEEP_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "GROWTH_SLEEP_SECONDS must be a positive integer." >&2
+  exit 1
+fi
 DATASET_SLEEP_SECONDS=5
 TRAINING_SLEEP_SECONDS=5
 REEVALUATION_SLEEP_SECONDS=5
@@ -84,6 +119,9 @@ REEVALUATION_SLEEP_SECONDS=5
 # against checkpoint frequency and recovery granularity.
 GROWTH_TREE_BRANCH_LIMIT="${GROWTH_TREE_BRANCH_LIMIT:-1200000}"
 GROWTH_MAX_STEPS_PER_CYCLE="${GROWTH_MAX_STEPS_PER_CYCLE:-10}"
+if [[ "$MORPION_SCIENTIFIC" == "1" ]]; then
+  : "${MORPION_GROWTH_WORKER_MAX_CYCLES:=1}"
+fi
 MORPION_GROWTH_WORKER_MAX_CYCLES="${MORPION_GROWTH_WORKER_MAX_CYCLES:-20}"
 GROWTH_SAVE_AFTER_TREE_GROWTH_FACTOR="${GROWTH_SAVE_AFTER_TREE_GROWTH_FACTOR:-1.2}"
 GROWTH_SAVE_AFTER_SECONDS="${GROWTH_SAVE_AFTER_SECONDS:-10}"
@@ -147,8 +185,39 @@ if [[ "$MORPION_CLUSTER_HEADLESS" != "1" ]] && ! command -v gnome-terminal >/dev
   exit 1
 fi
 
+# A dead group leader does not imply that its grandchildren have stopped.
+# Zombies cannot execute or retain open files; their reaping belongs to init.
+worker_groups_running() {
+  local pid pgid state group processes
+  processes=$(ps -eo pid=,pgid=,stat=) || { echo "Cannot verify worker shutdown" >&2; exit 1; }
+  while read -r pid pgid state; do
+    case "$state" in Z*|X*) continue ;; esac
+    for group in "${CLUSTER_PIDS[@]}"; do
+      if [[ "$pgid" == "$group" ]]; then
+        echo "[CLUSTER] waiting pid=$pid pgid=$pgid state=$state" >&2
+        return 0
+      fi
+    done
+  done <<< "$processes"
+  return 1
+}
+
+# The optional resource monitor must remain alive, including its exact Linux
+# process identity. A reused PID cannot silently orphan a monitored experiment.
+resource_monitor_running() {
+  local status remainder
+  local -a fields
+  if [[ -z "${MORPION_RESOURCE_MONITOR_PID:-}" ]]; then return 0; fi
+  if ! read -r status < "/proc/$MORPION_RESOURCE_MONITOR_PID/stat"; then return 1; fi
+  remainder="${status##*) }"
+  read -r -a fields <<< "$remainder"
+  [[ "${fields[0]:-Z}" != "Z" && "${fields[0]:-X}" != "X" &&
+     -n "${MORPION_RESOURCE_MONITOR_START_TICKS:-}" &&
+     "${fields[19]:-}" == "$MORPION_RESOURCE_MONITOR_START_TICKS" ]]
+}
+
 stop_headless_workers() {
-  local pid deadline alive
+  local pid deadline alive status
   if [[ "$CLUSTER_STOPPED" == "1" ]]; then return; fi
   CLUSTER_STOPPED=1
   trap '' INT TERM
@@ -163,15 +232,65 @@ stop_headless_workers() {
     if [[ "$alive" == "0" ]]; then break; fi
     sleep 1
   done
+  if [[ -n "${MORPION_SUPERVISOR_SHUTDOWN_FD:-}" ]] && worker_groups_running; then
+    CLUSTER_STOP_FAILED=1
+  fi
   for pid in "${CLUSTER_PIDS[@]}"; do kill -KILL -- "-$pid" 2>/dev/null || true; done
-  for pid in "${CLUSTER_PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
+  deadline=$((SECONDS + CLUSTER_KILL_CONFIRM_SECONDS))
+  while worker_groups_running; do
+    if (( SECONDS >= deadline )); then
+      echo "[CLUSTER] ERROR: worker group still running after SIGKILL; shutdown unconfirmed" >&2
+      exit 1
+    fi
+    sleep 0.05
+  done
+  for pid in "${CLUSTER_PIDS[@]}"; do
+    status=0
+    wait "$pid" 2>/dev/null || status=$?
+    if [[ -n "${MORPION_SUPERVISOR_SHUTDOWN_FD:-}" && "$status" != "0" && "$status" != "143" ]]; then
+      CLUSTER_WORKER_FAILED=1
+    fi
+  done
+  echo "[CLUSTER] all worker groups stopped"
+  # Created by this supervisor only; never touch default/shared reader caches.
+  if [[ -n "$CLUSTER_CACHE_ROOT" ]]; then rm -rf -- "$CLUSTER_CACHE_ROOT"; fi
+}
+
+# Only the monitor/supervisor share this endpoint. Workers close it before exec.
+# The monitor checks the live shell identity and acknowledges BEFORE any TERM.
+supervisor_shutdown_intent() {
+  if [[ -z "${MORPION_SUPERVISOR_SHUTDOWN_FD:-}" ]]; then return 0; fi
+  "$PYTHON_BIN" -I -B -c '
+import json, os, socket, time
+from pathlib import Path
+pid=os.getppid()
+fields=Path(f"/proc/{pid}/stat").read_text().rsplit(") ",1)[1].split()
+grace=int(os.environ["MORPION_CLUSTER_STOP_GRACE_SECONDS"])
+record={"schema_version":1,"reason":"supervisor_deadline",
+ "monitor_session":os.environ["MORPION_RESOURCE_MONITOR_SESSION"],
+ "monitor_pid":int(os.environ["MORPION_RESOURCE_MONITOR_PID"]),
+ "monitor_start_ticks":os.environ["MORPION_RESOURCE_MONITOR_START_TICKS"],
+ "supervisor_pid":pid,"supervisor_start_ticks":fields[19],"supervisor_session":int(fields[3]),
+ "boot":Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+ "pid_namespace":os.readlink("/proc/self/ns/pid"),"requested_monotonic_s":time.monotonic(),
+ "limit_seconds":int(os.environ["MORPION_CLUSTER_MAX_SECONDS"]),"grace_seconds":grace}
+with socket.socket(fileno=int(os.environ["MORPION_SUPERVISOR_SHUTDOWN_FD"])) as control:
+ control.settimeout(grace+5)
+ control.sendall(json.dumps(record).encode()+b"\n")
+ acknowledgement=bytearray()
+ while len(acknowledgement)<3:
+  fragment=control.recv(3-len(acknowledgement))
+  if not fragment:raise RuntimeError("Shutdown acknowledgement closed")
+  acknowledgement.extend(fragment)
+ if acknowledgement!=b"ok\n":raise RuntimeError("Shutdown intent was not acknowledged")
+'
 }
 
 if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
   if [[ ! "$MORPION_CLUSTER_MAX_SECONDS" =~ ^[1-9][0-9]*$ ||
         ! "$MORPION_CLUSTER_STOP_GRACE_SECONDS" =~ ^[1-9][0-9]*$ ]] ||
-      (( MORPION_CLUSTER_MAX_SECONDS + MORPION_CLUSTER_STOP_GRACE_SECONDS > 43200 )); then
-    echo "Headless active time plus stop grace must be positive and at most 43200 seconds." >&2
+      (( MORPION_CLUSTER_MAX_SECONDS + MORPION_CLUSTER_STOP_GRACE_SECONDS + CLUSTER_KILL_CONFIRM_SECONDS > 43200 )); then
+    echo "Headless active time plus stop grace and kill confirmation must be positive and at most 43200 seconds." >&2
     exit 1
   fi
   command -v setsid >/dev/null || exit 1
@@ -179,9 +298,14 @@ if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
   mkdir -p "$MORPION_WORK_DIR"
   exec 9>"$MORPION_WORK_DIR/.cluster.lock"
   flock -n 9 || { echo "Cluster already running in $MORPION_WORK_DIR" >&2; exit 1; }
+  if [[ "$MORPION_SCIENTIFIC" == "1" ]]; then
+    CLUSTER_CACHE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/morpion-readers.XXXXXXXX") || exit 1
+    echo "[CLUSTER] private_reader_cache=$CLUSTER_CACHE_ROOT"
+  fi
   CLUSTER_DEADLINE=$((SECONDS + MORPION_CLUSTER_MAX_SECONDS))
-  trap 'stop_headless_workers; exit 130' INT
-  trap 'stop_headless_workers; exit 143' TERM
+  export MORPION_CLUSTER_MAX_SECONDS MORPION_CLUSTER_STOP_GRACE_SECONDS
+  trap 'stop_headless_workers; if [[ "$CLUSTER_STOP_FAILED" == "1" ]]; then exit 124; fi; if [[ "$CLUSTER_WORKER_FAILED" == "1" ]]; then exit 1; fi; exit 130' INT
+  trap 'stop_headless_workers; if [[ "$CLUSTER_STOP_FAILED" == "1" ]]; then exit 124; fi; if [[ "$CLUSTER_WORKER_FAILED" == "1" ]]; then exit 1; fi; exit 143' TERM
   trap stop_headless_workers EXIT
 fi
 
@@ -334,12 +458,46 @@ launch_worker_terminal() {
   local launcher_args="$4"
   local log_name="$5"
   local startup_message="$6"
-  local command
+  local command source_path cache_args="" cache_setup="" cache_rotate=""
+  if [[ "$MORPION_SCIENTIFIC" == "1" ]]; then
+    startup_message="[$worker_name] work_dir=$MORPION_WORK_DIR\n[$worker_name] protocol=closed-scientific-v2; configuration=bootstrap_config.json + control.json; evaluator=committed run_state; checkpoint shard rows=1024"
+  fi
+  source_path="$CORAL_REPO_ROOT/src:$ATOMHEART_REPO_ROOT/src:$ANEMONE_REPO_ROOT/src:$REPO_ROOT/src"
+  if [[ "$MORPION_USE_INSTALLED_PACKAGES" == "1" ]]; then source_path=""; fi
+  if [[ -n "$CLUSTER_CACHE_ROOT" && ( "$worker_name" == "DATASET" || "$worker_name" == "REEVALUATION" ) ]]; then
+    cache_args="--reader-cache-dir '$CLUSTER_CACHE_ROOT/$worker_name'"
+    # Both stages are synchronous, with no inference/export subprocesses. The
+    # preceding pipeline has been waited before rotating its private source scope.
+    # Dataset consumes one source once; Reevaluation retains its current source
+    # between calls (including idle/pending-patch polls).
+    cache_setup="last_source=''"
+    if [[ "$worker_name" == "REEVALUATION" ]]; then
+      cache_rotate="source=\$(\"$PYTHON_BIN\" -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"latest_tree_snapshot_path\"])' '$MORPION_WORK_DIR/run_state.json') || exit 1
+if [[ \"\$source\" != \"\$last_source\" ]]; then rm -rf -- '$CLUSTER_CACHE_ROOT/$worker_name'; last_source=\$source; fi"
+    else
+      cache_rotate="rm -rf -- '$CLUSTER_CACHE_ROOT/$worker_name'"
+    fi
+  fi
   local worker_stop_trap='echo; echo "worker stopped; terminal kept open"; exec bash'
   if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then worker_stop_trap='exit 143'; fi
+  if [[ "$MORPION_PERSISTENT_WORKERS" == "1" ]]; then
+    # One Python lifetime; failures end this group. The existing supervisor
+    # stops every group before cache cleanup or an explicit monitored restart.
+    command=$(cat <<EOF
+cd "$REPO_ROOT" &&
+export PYTHONPATH="$source_path" &&
+export MORPION_WORK_DIR="$MORPION_WORK_DIR" &&
+export MORPION_OPERATOR_RICH="$MORPION_OPERATOR_RICH" &&
+export MORPION_COLOR_RAW_LOGS="$MORPION_COLOR_RAW_LOGS" &&
+export MORPION_SUPERVISED_WORKER=1 &&
+mkdir -p "$LOG_DIR" &&
+${extra_prefix}exec "$PYTHON_BIN" -m chipiron.environments.morpion.bootstrap.launcher --work-dir "$MORPION_WORK_DIR" --persistent-worker --worker-poll-seconds "$sleep_seconds" ${launcher_args} ${cache_args} >> "$LOG_DIR/$log_name" 2>&1
+EOF
+)
+  else
   command=$(cat <<EOF
 cd "$REPO_ROOT" &&
-export PYTHONPATH="$CORAL_REPO_ROOT/src:$ATOMHEART_REPO_ROOT/src:$ANEMONE_REPO_ROOT/src:$REPO_ROOT/src:\${PYTHONPATH:-}" &&
+export PYTHONPATH="$source_path" &&
 export MORPION_WORK_DIR="$MORPION_WORK_DIR" &&
 export MORPION_OPERATOR_RICH="$MORPION_OPERATOR_RICH" &&
 export MORPION_COLOR_RAW_LOGS="$MORPION_COLOR_RAW_LOGS" &&
@@ -358,11 +516,13 @@ print("chipiron:", chipiron.__file__)
 print("coral:", coral.__file__)
 PY
 idle_checks=0
+$cache_setup
 while true; do
+  $cache_rotate
   if [[ "$worker_name" == "GROWTH" && "$MORPION_GROWTH_SHOW_RECAP" == "1" ]]; then
     "$PYTHON_BIN" -m chipiron.environments.morpion.bootstrap.growth_recap --work-dir "$MORPION_WORK_DIR" --worker-max-cycles "$MORPION_GROWTH_WORKER_MAX_CYCLES" || true
   fi
-  ${extra_prefix}"$PYTHON_BIN" -m chipiron.environments.morpion.bootstrap.launcher --work-dir "$MORPION_WORK_DIR" --pipeline-mode artifact_pipeline --training-export-mode "$TRAINING_EXPORT_MODE" ${launcher_args} 2>&1 | tee -a "$LOG_DIR/$log_name"
+  ${extra_prefix}"$PYTHON_BIN" -m chipiron.environments.morpion.bootstrap.launcher --work-dir "$MORPION_WORK_DIR" --pipeline-mode artifact_pipeline --training-export-mode "$TRAINING_EXPORT_MODE" ${launcher_args} ${cache_args} 2>&1 | tee -a "$LOG_DIR/$log_name"
   status=\${PIPESTATUS[0]}
   if [[ "$worker_name" == "GROWTH" && "\$status" -eq 0 ]] && "$PYTHON_BIN" -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); sys.exit(0 if p.is_file() and json.loads(p.read_text(encoding="utf-8")).get("metadata", {}).get("growth_status") == "growth_budget_already_exhausted" else 1)' "$MORPION_WORK_DIR/run_state.json"; then
     echo "[$worker_name] worker exited with status \$status; growth_budget_already_exhausted; not restarting"
@@ -398,9 +558,16 @@ while true; do
 done
 EOF
 )
+  fi
 
   if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
-    setsid bash -lc "$command" &
+    (
+      if [[ -n "${MORPION_SUPERVISOR_SHUTDOWN_FD:-}" ]]; then
+        exec {MORPION_SUPERVISOR_SHUTDOWN_FD}>&-
+        unset MORPION_SUPERVISOR_SHUTDOWN_FD
+      fi
+      exec setsid bash -lc "$command"
+    ) &
     CLUSTER_PIDS+=("$!")
     echo "[CLUSTER] $worker_name process_group=$!"
   else
@@ -465,6 +632,24 @@ if [[ "$MORPION_SKIP_EVALUATOR_DIAGNOSTICS" == "1" ]]; then
   TRAINING_ARGS="$TRAINING_ARGS --skip-evaluator-diagnostics"
 fi
 
+if [[ "$MORPION_SCIENTIFIC" == "1" ]]; then
+  if [[ "$MORPION_CLUSTER_HEADLESS" != "1" ]]; then
+    echo "Scientific experiments require bounded headless supervision." >&2
+    exit 1
+  fi
+  if [[ ! -f "$MORPION_WORK_DIR/run_state.json" ]]; then
+    echo "Initialize explicitly before starting scientific workers; no fresh fallback." >&2
+    exit 1
+  fi
+  # A bounded scientific invocation releases ownership regularly. Learners wait
+  # at their existing admission/publication boundaries instead of discarding work.
+  export MORPION_WORKER_OWNERSHIP_WAIT_SECONDS="${MORPION_WORKER_OWNERSHIP_WAIT_SECONDS:-60}"
+  GROWTH_ARGS="--scientific --pipeline-stage growth --max-cycles $MORPION_GROWTH_WORKER_MAX_CYCLES"
+  DATASET_ARGS="--scientific --pipeline-stage dataset_worker"
+  TRAINING_ARGS="--scientific --pipeline-stage training_worker --training-row-chunk-size $MORPION_TRAINING_ROW_CHUNK_SIZE --skip-evaluator-diagnostics"
+  REEVALUATION_ARGS="--scientific --pipeline-stage reevaluation --reevaluation-max-nodes-per-patch ${MORPION_REEVALUATION_MAX_NODES_PER_PATCH:-256}"
+fi
+
 if should_launch_worker growth; then
   launch_worker_terminal "GROWTH" "$GROWTH_SLEEP_SECONDS" "" "$GROWTH_ARGS" "growth.log" "[GROWTH] work_dir=$MORPION_WORK_DIR\n[GROWTH] anemone_repo_root=$ANEMONE_REPO_ROOT\n[GROWTH] coral_repo_root=$CORAL_REPO_ROOT\n[GROWTH] atomheart_repo_root=$ATOMHEART_REPO_ROOT\n[GROWTH] training_export_mode=$TRAINING_EXPORT_MODE\n[GROWTH] runtime_checkpoint_format=$RUNTIME_CHECKPOINT_FORMAT\n[GROWTH] min_available_ram_mb=${MORPION_MIN_AVAILABLE_RAM_MB:-disabled}\n[GROWTH] memory_profile=$MORPION_GROWTH_MEMORY_PROFILE\n[GROWTH] memory_profile_top_n=$MORPION_GROWTH_MEMORY_PROFILE_TOP_N\n[GROWTH] memory_profile_sample_nodes=$MORPION_GROWTH_MEMORY_PROFILE_SAMPLE_NODES\n[GROWTH] candidate_checkpoint_load_headroom_factor=$MORPION_CANDIDATE_CHECKPOINT_LOAD_HEADROOM_FACTOR\n[GROWTH] candidate_checkpoint_load_min_headroom_mb=$MORPION_CANDIDATE_CHECKPOINT_LOAD_MIN_HEADROOM_MB\n[GROWTH] tree_branch_limit=$GROWTH_TREE_BRANCH_LIMIT\n[GROWTH] max_growth_steps_per_cycle=$GROWTH_MAX_STEPS_PER_CYCLE\n[GROWTH] worker_max_cycles=$MORPION_GROWTH_WORKER_MAX_CYCLES\n[GROWTH] save_after_tree_growth_factor=$GROWTH_SAVE_AFTER_TREE_GROWTH_FACTOR\n[GROWTH] save_after_seconds=$GROWTH_SAVE_AFTER_SECONDS\n[GROWTH] state_eviction_policy=$MORPION_GROWTH_STATE_EVICTION_POLICY\n[GROWTH] state_eviction_payload_mode=$MORPION_GROWTH_STATE_EVICTION_PAYLOAD_MODE\n[GROWTH] state_eviction_delta_chain_max_depth=$MORPION_GROWTH_STATE_EVICTION_DELTA_CHAIN_MAX_DEPTH\n[GROWTH] state_eviction_recent_window=$MORPION_GROWTH_STATE_EVICTION_RECENT_WINDOW\n[GROWTH] state_rematerialization_cache_size=$MORPION_GROWTH_STATE_REMATERIALIZATION_CACHE_SIZE\n[GROWTH] state_eviction_scan_interval_steps=$MORPION_GROWTH_STATE_EVICTION_SCAN_INTERVAL_STEPS\n[GROWTH] state_eviction_scan_node_limit=$MORPION_GROWTH_STATE_EVICTION_SCAN_NODE_LIMIT\n[GROWTH] seed_models_from=${MORPION_SEED_MODELS_FROM_WORK_DIR:-disabled}\n[GROWTH] seed_model_param_exists=$(if [[ -f "$MODEL_PARAM_PATH" ]]; then echo yes; else echo no; fi) path=$MODEL_PARAM_PATH\n[GROWTH] rollout: enabled=$MORPION_ROLLOUT_AFTER_OPENING max_extra_steps=$MORPION_ROLLOUT_MAX_EXTRA_STEPS action_selector=$MORPION_ROLLOUT_ACTION_SELECTOR_KIND random_seed=$MORPION_ROLLOUT_RANDOM_SEED stop_on_existing_node=$MORPION_ROLLOUT_STOP_ON_EXISTING_NODE"
 fi
@@ -481,11 +666,22 @@ fi
 if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
   echo "[CLUSTER] logs=$LOG_DIR active_limit=${MORPION_CLUSTER_MAX_SECONDS}s stop_grace=${MORPION_CLUSTER_STOP_GRACE_SECONDS}s"
   next_status=$SECONDS
+  persistent_failure=0
   while (( SECONDS < CLUSTER_DEADLINE )); do
+    if ! resource_monitor_running; then
+      echo "[CLUSTER] resource monitor exited; stopping owned worker groups" >&2
+      break
+    fi
     alive=0
+    persistent_group_exited=0
     for pid in "${CLUSTER_PIDS[@]}"; do
-      if kill -0 "$pid" 2>/dev/null; then alive=1; fi
+      if kill -0 "$pid" 2>/dev/null; then alive=1; else persistent_group_exited=1; fi
     done
+    if [[ "$MORPION_PERSISTENT_WORKERS" == "1" && "$persistent_group_exited" == "1" ]]; then
+      echo "[CLUSTER] persistent worker exited; stopping all owned groups before restart" >&2
+      persistent_failure=1
+      break
+    fi
     if [[ "$alive" == "0" ]]; then break; fi
     if (( SECONDS >= next_status )); then
       echo "[CLUSTER] remaining_seconds=$((CLUSTER_DEADLINE - SECONDS)); worker logs in $LOG_DIR"
@@ -493,8 +689,21 @@ if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
     fi
     sleep 1
   done
+  if (( SECONDS >= CLUSTER_DEADLINE )) && [[ "$persistent_failure" == "0" ]]; then
+    # Do not authenticate a worker that exited before the shutdown request.
+    if [[ "$MORPION_PERSISTENT_WORKERS" == "1" ]]; then
+      for pid in "${CLUSTER_PIDS[@]}"; do
+        if ! kill -0 "$pid" 2>/dev/null; then persistent_failure=1; fi
+      done
+    fi
+    if [[ "$persistent_failure" == "0" ]]; then
+      supervisor_shutdown_intent || persistent_failure=1
+    fi
+  fi
   stop_headless_workers
   echo "[CLUSTER] stopped; inspect run_state.json, pipeline/, and logs/ for final progress"
+  if [[ "$CLUSTER_STOP_FAILED" == "1" ]]; then exit 124; fi
+  if [[ "$persistent_failure" == "1" || "$CLUSTER_WORKER_FAILED" == "1" ]]; then exit 1; fi
 elif [[ "$MORPION_CLUSTER_OPEN_STATUS" == "1" ]]; then
   launch_status_terminal
 fi

@@ -1,17 +1,36 @@
 """Shared bootstrap argument dataclass for Morpion workflows."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from pathlib import Path
+
+from chipiron.environments.morpion.learning.target_confidence import (
+    DatasetConfidencePolicy,
+)
+from chipiron.environments.morpion.learning.target_policy import (
+    TargetSource,
+    validate_target_policy,
+)
 
 from .bootstrap_errors import (
     ConflictingMorpionEvaluatorConfigurationError,
     InvalidReevaluationBlendAlphaError,
 )
-from .config import DEFAULT_MORPION_TREE_BRANCH_LIMIT, MorpionBootstrapSearchConfig
+from .config import (
+    DEFAULT_MORPION_TREE_BRANCH_LIMIT,
+    MorpionBootstrapSearchConfig,
+    MorpionGrowthStateEvictionPayloadMode,
+    MorpionGrowthStateEvictionPolicy,
+    MorpionRuntimeCheckpointFormat,
+)
 from .evaluator_config import MorpionEvaluatorsConfig, MorpionEvaluatorSpec
-from .evaluator_family import morpion_evaluators_config_from_preset
+from .evaluator_family import (
+    DEFAULT_MORPION_BOOTSTRAP_EPOCHS,
+    morpion_evaluators_config_from_preset,
+)
+from .learning_policy import (
+    MorpionContinualLearningPolicy,
+)
+from .learning_schedule import LearningSchedule
 from .pipeline_config import (
     DEFAULT_MORPION_EVALUATOR_UPDATE_POLICY,
     DEFAULT_MORPION_PIPELINE_MODE,
@@ -20,17 +39,7 @@ from .pipeline_config import (
     MorpionPipelineMode,
     MorpionTrainingExportMode,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    from .pv_family_targets import PvFamilyTargetPolicy
-
-type MorpionRuntimeCheckpointFormat = Literal["json-zst", "sharded"]
-type MorpionGrowthStateEvictionPolicy = Literal[
-    "none", "cold_expanded", "frontier_cold", "expanded"
-]
-type MorpionGrowthStateEvictionPayloadMode = Literal["anchor", "delta_when_safe"]
+from .pv_family_targets import PvFamilyTargetPolicy
 
 
 def _invalid_training_max_rows_error() -> ValueError:
@@ -224,7 +233,8 @@ class MorpionBootstrapArgs:
     min_depth: int | None = None
     min_visit_count: int | None = None
     max_rows: int | None = None
-    use_backed_up_value: bool = True
+    use_backed_up_value: bool | None = True
+    dataset_confidence_policy: DatasetConfidencePolicy = "legacy_v1"
     dataset_family_target_policy: PvFamilyTargetPolicy = "none"
     dataset_family_prediction_blend: float = 0.25
     memory_diagnostics: bool = False
@@ -240,12 +250,18 @@ class MorpionBootstrapArgs:
     tree_branch_limit: int = DEFAULT_MORPION_TREE_BRANCH_LIMIT
     reevaluation_blend_alpha: float = 1.0
     batch_size: int = 64
-    num_epochs: int = 5
+    # None means omitted; explicit one must remain distinguishable on resume.
+    num_epochs: int | None = None
     learning_rate: float = 1e-3
     shuffle: bool = True
     validation_fraction: float = 0.2
     validation_seed: int = 0
     training_device: str = "auto"
+    execution_profile: str | None = None
+    torch_intra_op_threads: int | None = None
+    torch_inter_op_threads: int | None = None
+    continual_learning: MorpionContinualLearningPolicy | None = None
+    learning_schedule: LearningSchedule | None = None
     model_kind: str = "linear"
     hidden_dim: int | None = None
     evaluator_update_policy: MorpionEvaluatorUpdatePolicy = (
@@ -290,8 +306,27 @@ class MorpionBootstrapArgs:
     growth_state_eviction_payload_mode: MorpionGrowthStateEvictionPayloadMode = "anchor"
     growth_state_eviction_delta_chain_max_depth: int = 32
 
+    dataset_target_source: TargetSource | None = None
+
+    @classmethod
+    def new_scientific(
+        cls, work_dir: str | Path, *, target_source: TargetSource = "effective"
+    ) -> MorpionBootstrapArgs:
+        """Create an explicit new learning recipe without adopting an old workspace."""
+        return cls(
+            work_dir=work_dir,
+            use_backed_up_value=None,
+            dataset_target_source=target_source,
+            dataset_confidence_policy="selected_value_v2",
+            pipeline_mode="artifact_pipeline",
+            runtime_checkpoint_format="sharded",
+            training_export_mode="sharded",
+            evaluator_update_policy="future_only",
+        )
+
     def __post_init__(self) -> None:
         """Validate cross-cutting scalar controls."""
+        validate_target_policy(self.dataset_target_source, self.use_backed_up_value)
         if not isinstance(self.diagnostic_stop_after_growth, bool):
             raise _invalid_diagnostic_stop_after_growth_error()
         if self.growth_additional_branch_budget is not None and (
@@ -421,6 +456,13 @@ class MorpionBootstrapArgs:
         ):
             raise _invalid_min_available_ram_mb_error()
 
+    @property
+    def uses_generated_epoch_defaults(self) -> bool:
+        """Whether saved or legacy epochs may replace regenerated defaults."""
+        return self.evaluators_config is None and (
+            self.evaluator_family_preset is not None or self.num_epochs is None
+        )
+
     def resolved_evaluators_config(self) -> MorpionEvaluatorsConfig:
         """Resolve the explicit or legacy single-evaluator config."""
         if (
@@ -438,7 +480,11 @@ class MorpionBootstrapArgs:
             name="default",
             model_type=self.model_kind,
             hidden_sizes=hidden_sizes,
-            num_epochs=self.num_epochs,
+            num_epochs=(
+                DEFAULT_MORPION_BOOTSTRAP_EPOCHS
+                if self.num_epochs is None
+                else self.num_epochs
+            ),
             batch_size=self.batch_size,
             learning_rate=self.learning_rate,
         )
@@ -446,3 +492,11 @@ class MorpionBootstrapArgs:
 
 
 __all__ = ["MorpionBootstrapArgs"]
+
+
+__all__ = [
+    "MorpionBootstrapArgs",
+    "MorpionGrowthStateEvictionPayloadMode",
+    "MorpionGrowthStateEvictionPolicy",
+    "MorpionRuntimeCheckpointFormat",
+]

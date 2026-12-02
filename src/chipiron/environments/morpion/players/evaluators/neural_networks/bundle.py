@@ -1,16 +1,24 @@
 """Save/load helpers for Morpion regressor bundles."""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
+from weakref import WeakKeyDictionary
 
 import torch
 
-from chipiron.learning.torch_runtime import state_dict_on_cpu
+from chipiron.environments.morpion.learning.target_policy import (
+    model_target_kind,
+    validate_model_target_kind,
+)
+from chipiron.learning.torch_runtime import (
+    TORCH_EXECUTION_PROFILE_KEY,
+    state_dict_on_cpu,
+    torch_execution_profile_metadata,
+    validate_torch_execution_profile,
+)
 
 from .entity_relations import (
     MORPION_ENTITY_RELATION_SCHEMA,
@@ -39,6 +47,8 @@ from .latent_window_features import (
     MORPION_CORRECTED_BLOCKING_PROXY_VERSION,
     MORPION_LATENT_WINDOW_PROXY_VERSION,
 )
+from .legacy_graph.config import LegacyGraphConfig, legacy_graph_config_from_dict
+from .legacy_graph.tokens import MORPION_GRAPH_TOKEN_FEATURE_NAMES
 from .model import (
     MORPION_INPUT_DIM,
     InvalidMorpionEntityTokenRegressorArgsError,
@@ -51,6 +61,24 @@ MORPION_MODEL_ARGS_FILE_NAME = "morpion_regressor_args.json"
 MORPION_MANIFEST_FILE_NAME = "morpion_manifest.json"
 MORPION_MODEL_WEIGHTS_FILE_NAME = "param.pt"
 MORPION_MODEL_READABLE_WEIGHTS_FILE_NAME = "param.json"
+_MODEL_PROFILES: WeakKeyDictionary[torch.nn.Module, dict[str, object]] = (
+    WeakKeyDictionary()
+)
+
+
+def _guard_model_profile(
+    model: torch.nn.Module, metadata: Mapping[str, object]
+) -> None:
+    """Keep runtime ownership out of state dicts while rejecting escaped models."""
+    if TORCH_EXECUTION_PROFILE_KEY not in metadata or model in _MODEL_PROFILES:
+        return
+    expected = {TORCH_EXECUTION_PROFILE_KEY: metadata[TORCH_EXECUTION_PROFILE_KEY]}
+    _MODEL_PROFILES[model] = expected
+
+    def require_profile(_module: torch.nn.Module, _inputs: object) -> None:
+        validate_torch_execution_profile(expected)
+
+    model.register_forward_pre_hook(require_profile)
 
 
 def _empty_metadata() -> dict[str, Any]:
@@ -82,6 +110,8 @@ class MorpionModelManifest:
     metadata: dict[str, Any] = field(default_factory=_empty_metadata)
     entity_relation_schema: str | None = None
     entity_relation_type_count: int | None = None
+    # Read-time provenance only; never serialize an invented declaration.
+    target_kind_declared: bool = True
 
 
 class InvalidMorpionModelBundleError(ValueError):
@@ -333,7 +363,16 @@ def save_morpion_model_bundle(
     metadata: dict[str, object] | None = None,
 ) -> None:
     """Save one Morpion model bundle with weights, args, and manifest."""
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        assert_artifact_writable,
+    )
+
+    if model in _MODEL_PROFILES:
+        validate_torch_execution_profile(_MODEL_PROFILES[model])
+    effective_metadata = _bundle_metadata(model_args, metadata)
+    _guard_model_profile(model, effective_metadata)
     bundle_dir = Path(output_dir)
+    assert_artifact_writable(bundle_dir)
     bundle_dir.mkdir(parents=True, exist_ok=True)
 
     weights_path = bundle_dir / MORPION_MODEL_WEIGHTS_FILE_NAME
@@ -341,16 +380,25 @@ def save_morpion_model_bundle(
     manifest_path = bundle_dir / MORPION_MANIFEST_FILE_NAME
     readable_weights_path = bundle_dir / MORPION_MODEL_READABLE_WEIGHTS_FILE_NAME
 
-    torch.save(state_dict_on_cpu(model), weights_path)
+    from chipiron.utils.bounded_output import active, output_file
+
+    if active(weights_path):
+        with output_file(weights_path, "wb") as stream:
+            torch.save(state_dict_on_cpu(model), stream)
+    else:
+        torch.save(state_dict_on_cpu(model), weights_path)
     model.log_readable_model_weights_to_file(str(readable_weights_path))
 
-    with open(args_path, "w", encoding="utf-8") as handle:
+    with output_file(args_path, "w", encoding="utf-8") as handle:
         json.dump(_model_args_to_dict(model_args), handle, indent=2, sort_keys=True)
 
     manifest = MorpionModelManifest(
+        target_kind=model_target_kind(effective_metadata.get("dataset_target_policy")),
         input_dim=model_args.input_dim,
         input_representation=(
-            morpion_entity_token_input_representation(
+            "graph_tokens_v1"
+            if model_args.legacy_graph_tokens is not None
+            else morpion_entity_token_input_representation(
                 model_args.global_geometry_features,
                 model_args.edge_token_mode,
                 model_args.latent_window_move_features,
@@ -371,9 +419,9 @@ def save_morpion_model_bundle(
             if is_relational_entity_token_model_kind(model_args.model_kind)
             else None
         ),
-        metadata=_bundle_metadata(model_args, metadata),
+        metadata=effective_metadata,
     )
-    with open(manifest_path, "w", encoding="utf-8") as handle:
+    with output_file(manifest_path, "w", encoding="utf-8") as handle:
         json.dump(_manifest_to_dict(manifest), handle, indent=2, sort_keys=True)
 
 
@@ -395,9 +443,17 @@ def load_morpion_model_bundle(
         ) from exc
     manifest = _load_manifest(manifest_path)
     _validate_manifest_compatibility(manifest, model_args)
+    if TORCH_EXECUTION_PROFILE_KEY in manifest.metadata:
+        validate_torch_execution_profile(manifest.metadata)
 
     model = build_morpion_regressor(model_args)
-    model.load_weights_from_file(str(weights_path))
+    if model_args.legacy_graph_tokens is not None:
+        model.load_state_dict(
+            torch.load(weights_path, map_location="cpu", weights_only=True), strict=True
+        )
+    else:
+        model.load_weights_from_file(str(weights_path))
+    _guard_model_profile(model, manifest.metadata)
     return model, model_args, manifest
 
 
@@ -416,6 +472,9 @@ def _bundle_metadata(
 ) -> dict[str, object]:
     """Return manifest metadata augmented with entity-token schema details."""
     bundle_metadata = dict(metadata) if metadata is not None else {}
+    if TORCH_EXECUTION_PROFILE_KEY in bundle_metadata:
+        validate_torch_execution_profile(bundle_metadata)
+    bundle_metadata.update(torch_execution_profile_metadata())
     bundle_metadata.update({
         "target_transform_enabled": model_args.target_transform_enabled,
         "target_mean": model_args.target_mean,
@@ -426,6 +485,13 @@ def _bundle_metadata(
         "reported_metric_scale": "original",
         "public_output_scale": "original",
     })
+    if model_args.legacy_graph_tokens is not None:
+        bundle_metadata.update({
+            "legacy_graph_tokens": model_args.legacy_graph_tokens.to_dict(),
+            "graph_token_feature_names": list(MORPION_GRAPH_TOKEN_FEATURE_NAMES),
+            "compatibility_implementation": "historical graph_tokens_v1",
+        })
+        return bundle_metadata
     if _uses_entity_token_input(model_args.model_kind):
         feature_names = morpion_entity_token_feature_names(
             model_args.global_geometry_features,
@@ -500,6 +566,13 @@ def _load_model_args(path: Path) -> MorpionRegressorArgs:
     if not _is_str_key_mapping(raw):
         raise InvalidMorpionModelBundleError.invalid_model_args_mapping(path)
     data = cast("Mapping[str, object]", raw)
+    if "legacy_graph_tokens" in data or (
+        data.get("model_kind") == "entity_token_transformer_value_net"
+        and data.get("input_dim") == 26
+        and not any(key.startswith("entity_") for key in data)
+        and (set(LegacyGraphConfig().to_dict()) - {"representation"}) <= set(data)
+    ):
+        return _load_legacy_model_args(data, path)
     allowed_fields = {
         "model_kind",
         "input_dim",
@@ -642,6 +715,7 @@ def _load_manifest(path: Path) -> MorpionModelManifest:
         input_dim=input_dim,
         input_representation=input_representation,
         target_kind=str(data.get("target_kind", "backup_value")),
+        target_kind_declared="target_kind" in data,
         model_kind=model_kind,
         feature_subset_name=feature_subset.name,
         feature_names=feature_subset.feature_names,
@@ -660,7 +734,11 @@ def _manifest_to_dict(manifest: MorpionModelManifest) -> dict[str, object]:
         "feature_schema": manifest.feature_schema,
         "input_dim": manifest.input_dim,
         "input_representation": manifest.input_representation,
-        "target_kind": manifest.target_kind,
+        **(
+            {"target_kind": manifest.target_kind}
+            if manifest.target_kind_declared
+            else {}
+        ),
         "model_kind": manifest.model_kind,
         "feature_subset_name": manifest.feature_subset_name,
         "feature_names": list(manifest.feature_names),
@@ -675,8 +753,28 @@ def _validate_manifest_compatibility(
     model_args: MorpionRegressorArgs,
 ) -> None:
     """Validate that the loaded Morpion manifest matches current code."""
+    if (
+        not manifest.target_kind_declared
+        and "dataset_target_policy" in manifest.metadata
+    ):
+        raise ValueError(  # noqa: TRY003
+            "Explicit target policy requires a declared model target kind."
+        )
+    validate_model_target_kind(manifest.target_kind, manifest.metadata)
     if manifest.game_kind != "morpion":
         raise IncompatibleMorpionModelBundleError.wrong_game_kind(manifest.game_kind)
+    if model_args.legacy_graph_tokens is not None:
+        if (
+            manifest.model_kind != model_args.model_kind
+            or manifest.input_representation != "graph_tokens_v1"
+            or manifest.input_dim != 26
+            or manifest.entity_relation_schema is not None
+            or manifest.entity_relation_type_count is not None
+        ):
+            raise IncompatibleMorpionModelBundleError.wrong_feature_schema(
+                manifest.input_representation
+            )
+        return
     if _uses_entity_token_input(model_args.model_kind):
         if manifest.model_kind != model_args.model_kind:
             raise IncompatibleMorpionModelBundleError.wrong_model_kind(
@@ -749,6 +847,7 @@ def _validate_manifest_compatibility(
 
 def _model_args_to_dict(model_args: MorpionRegressorArgs) -> dict[str, object]:
     """Serialize Morpion regressor args into JSON-friendly data."""
+    data: dict[str, object]
     target_transform_data: dict[str, object] = {}
     if (
         model_args.target_transform_enabled
@@ -760,8 +859,19 @@ def _model_args_to_dict(model_args: MorpionRegressorArgs) -> dict[str, object]:
             "target_mean": model_args.target_mean,
             "target_standard_deviation": model_args.target_standard_deviation,
         })
+    if model_args.legacy_graph_tokens is not None:
+        return {
+            "model_kind": model_args.model_kind,
+            "input_representation": "graph_tokens_v1",
+            "input_dim": 26,
+            "feature_subset_name": model_args.feature_subset_name,
+            "feature_names": list(model_args.feature_names),
+            "hidden_sizes": None,
+            "legacy_graph_tokens": model_args.legacy_graph_tokens.to_dict(),
+            **target_transform_data,
+        }
     if _uses_entity_token_input(model_args.model_kind):
-        data: dict[str, object] = {
+        data = {
             "model_kind": model_args.model_kind,
             "input_representation": morpion_entity_token_input_representation(
                 model_args.global_geometry_features,
@@ -798,7 +908,7 @@ def _model_args_to_dict(model_args: MorpionRegressorArgs) -> dict[str, object]:
                 "relation_bias_scale": model_args.relation_bias_scale,
             })
         return data
-    data: dict[str, object] = {
+    data = {
         "model_kind": model_args.model_kind,
         "input_dim": model_args.input_dim,
         "feature_subset_name": model_args.feature_subset_name,
@@ -950,3 +1060,59 @@ __all__ = [
     "load_morpion_regressor_for_inference",
     "save_morpion_model_bundle",
 ]
+
+
+def _load_legacy_model_args(
+    data: Mapping[str, object], path: Path
+) -> MorpionRegressorArgs:
+    """Recognize historical bundles without treating graph fields as entity fields."""
+    graph_fields = set(LegacyGraphConfig().to_dict()) - {"representation"}
+    common = {
+        "model_kind",
+        "input_representation",
+        "input_dim",
+        "feature_subset_name",
+        "feature_names",
+        "hidden_sizes",
+    }
+    if "legacy_graph_tokens" in data:
+        allowed = common | {
+            "legacy_graph_tokens",
+            "target_transform_enabled",
+            "target_mean",
+            "target_standard_deviation",
+        }
+        legacy = legacy_graph_config_from_dict(data["legacy_graph_tokens"])
+    else:
+        allowed = common | graph_fields
+        if not graph_fields <= set(data):
+            raise InvalidMorpionModelBundleError.invalid_model_args_mapping(path)
+        legacy = legacy_graph_config_from_dict({
+            "representation": "graph_tokens_v1",
+            **{key: data[key] for key in graph_fields},
+        })
+    if set(data) - allowed:
+        raise InvalidMorpionModelBundleError.unexpected_model_args_fields(
+            path, set(data) - allowed
+        )
+    if (
+        data.get("model_kind") != "entity_token_transformer_value_net"
+        or data.get("input_dim") != 26
+        or data.get("input_representation", "graph_tokens_v1") != "graph_tokens_v1"
+        or data.get("hidden_sizes") is not None
+    ):
+        raise InvalidMorpionModelBundleError.invalid_model_args_mapping(path)
+    subset = full_morpion_feature_subset()
+    return MorpionRegressorArgs(
+        model_kind="entity_token_transformer_value_net",
+        legacy_graph_tokens=legacy,
+        feature_subset_name=subset.name,
+        feature_names=subset.feature_names,
+        target_transform_enabled=_coerce_bool(
+            data.get("target_transform_enabled", False)
+        ),
+        target_mean=_coerce_float(data.get("target_mean", 0.0)),
+        target_standard_deviation=_coerce_float(
+            data.get("target_standard_deviation", 1.0)
+        ),
+    )

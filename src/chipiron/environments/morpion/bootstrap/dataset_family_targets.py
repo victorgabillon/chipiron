@@ -1,7 +1,5 @@
 """Dataset target smoothing helpers for Morpion bootstrap training rows."""
 
-from __future__ import annotations
-
 import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -9,6 +7,19 @@ from typing import TYPE_CHECKING
 from chipiron.environments.morpion.learning import (
     MorpionSupervisedRow,
     MorpionSupervisedRows,
+)
+from chipiron.environments.morpion.learning.target_confidence import (
+    DatasetConfidenceContext,
+    DatasetConfidenceError,
+    adjusted_confidence,
+    finalize_confidence_metadata,
+    is_certified,
+    validate_confidence_policy,
+)
+from chipiron.environments.morpion.learning.target_policy import (
+    TargetSource,
+    select_exported_target,
+    validate_target_policy,
 )
 
 from .pv_family_targets import (
@@ -20,7 +31,11 @@ from .pv_family_targets import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from anemone.training_export import TrainingNodeSnapshot, TrainingTreeSnapshot
+    from anemone.training_export import TrainingNodeSnapshot
+
+    from chipiron.environments.morpion.learning.tree_to_dataset import (
+        TrainingTreeSource,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +47,7 @@ class DatasetFamilyTargetContext:
     family_targets: PvFamilyTargets
     family_target_policy: PvFamilyTargetPolicy
     family_prediction_blend: float
+    confidence: DatasetConfidenceContext | None = None
 
     def adjust_row(self, row: MorpionSupervisedRow) -> MorpionSupervisedRow:
         """Return ``row`` with the configured family target adjustment applied."""
@@ -40,6 +56,7 @@ class DatasetFamilyTargetContext:
             raw_target=self.raw_targets.get(row.node_id, row.target_value),
             selected_child_id=self.selected_child_by_node.get(row.node_id),
             family_targets=self.family_targets,
+            scientific_confidence=self.confidence is not None,
         )
 
     def summary_for_rows(
@@ -57,11 +74,13 @@ class DatasetFamilyTargetContext:
 
 def apply_dataset_family_target_policy(
     *,
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     rows: MorpionSupervisedRows,
     family_target_policy: PvFamilyTargetPolicy,
     family_prediction_blend: float = 0.25,
-    use_backed_up_value: bool = True,
+    use_backed_up_value: bool | None = True,
+    dataset_target_source: TargetSource | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> MorpionSupervisedRows:
     """Apply PV-family target smoothing to exported bootstrap training rows."""
     context = build_dataset_family_target_context(
@@ -69,40 +88,68 @@ def apply_dataset_family_target_policy(
         family_target_policy=family_target_policy,
         family_prediction_blend=family_prediction_blend,
         use_backed_up_value=use_backed_up_value,
+        dataset_target_source=dataset_target_source,
+        confidence=confidence,
     )
     adjusted_rows = tuple(context.adjust_row(row) for row in rows.rows)
     summary = context.summary_for_rows(adjusted_rows)
     return MorpionSupervisedRows(
         rows=adjusted_rows,
-        metadata={**rows.metadata, **summary},
+        metadata=finalize_confidence_metadata({**rows.metadata, **summary}),
     )
 
 
 def build_dataset_family_target_context(
     *,
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     family_target_policy: PvFamilyTargetPolicy,
     family_prediction_blend: float = 0.25,
-    use_backed_up_value: bool = True,
+    use_backed_up_value: bool | None = True,
+    dataset_target_source: TargetSource | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> DatasetFamilyTargetContext:
     """Build snapshot-level maps for per-row family target adjustment."""
+    validate_target_policy(dataset_target_source, use_backed_up_value)
+    if dataset_target_source is not None and confidence is None:
+        raise DatasetConfidenceError.missing_source()
     if not 0.0 <= family_prediction_blend <= 1.0:
         raise ValueError("dataset_family_prediction_blend must be between 0 and 1.")  # noqa: TRY003
+    if confidence is not None:
+        validate_confidence_policy("selected_value_v2", family_target_policy)
     raw_targets = _snapshot_raw_targets(
         snapshot=snapshot,
         use_backed_up_value=use_backed_up_value,
+        dataset_target_source=dataset_target_source,
     )
     prediction_values = _snapshot_prediction_values(
         snapshot=snapshot,
         raw_targets=raw_targets,
     )
-    exact_or_terminal_node_ids = {
-        node.node_id for node in snapshot.nodes if node.is_exact or node.is_terminal
-    }
+    if confidence is None:
+        exact_or_terminal_node_ids = {
+            node.node_id for node in snapshot.nodes if node.is_exact or node.is_terminal
+        }
+    else:
+        exact_or_terminal_node_ids = {
+            node.node_id
+            for node in snapshot.nodes
+            if _node_raw_target_is_certified(
+                node,
+                use_backed_up_value=use_backed_up_value,
+                dataset_target_source=dataset_target_source,
+                confidence=confidence,
+            )
+        }
     selected_child_by_node = _snapshot_selected_child_by_raw_target(
         snapshot=snapshot,
         raw_targets=raw_targets,
     )
+    if dataset_target_source is not None:
+        selected_child_by_node = {
+            key: child
+            for key, child in selected_child_by_node.items()
+            if key in raw_targets
+        }
     family_targets = family_adjusted_targets(
         raw_targets=raw_targets,
         prediction_values=prediction_values,
@@ -117,17 +164,23 @@ def build_dataset_family_target_context(
         family_targets=family_targets,
         family_target_policy=family_target_policy,
         family_prediction_blend=family_prediction_blend,
+        confidence=confidence,
     )
 
 
 def _snapshot_raw_targets(
     *,
-    snapshot: TrainingTreeSnapshot,
-    use_backed_up_value: bool,
+    snapshot: TrainingTreeSource,
+    use_backed_up_value: bool | None,
+    dataset_target_source: TargetSource | None = None,
 ) -> dict[str, float]:
     raw_targets: dict[str, float] = {}
     for node in snapshot.nodes:
-        target = _node_raw_target(node, use_backed_up_value=use_backed_up_value)
+        target = _node_raw_target(
+            node,
+            use_backed_up_value=use_backed_up_value,
+            dataset_target_source=dataset_target_source,
+        )
         if target is not None:
             raw_targets[node.node_id] = target
     return raw_targets
@@ -136,8 +189,12 @@ def _snapshot_raw_targets(
 def _node_raw_target(
     node: TrainingNodeSnapshot,
     *,
-    use_backed_up_value: bool,
+    use_backed_up_value: bool | None,
+    dataset_target_source: TargetSource | None = None,
 ) -> float | None:
+    if dataset_target_source is not None:
+        selected = select_exported_target(node, dataset_target_source)
+        return None if selected is None else selected[0]
     if use_backed_up_value and node.backed_up_value_scalar is not None:
         return float(node.backed_up_value_scalar)
     if node.direct_value_scalar is not None:
@@ -147,9 +204,41 @@ def _node_raw_target(
     return None
 
 
+def _node_raw_target_is_certified(
+    node: TrainingNodeSnapshot,
+    *,
+    use_backed_up_value: bool | None,
+    dataset_target_source: TargetSource | None = None,
+    confidence: DatasetConfidenceContext,
+) -> bool:
+    """Use the selected family input's own certainty; unknown is never a proof."""
+    raw = _node_raw_target(
+        node,
+        use_backed_up_value=use_backed_up_value,
+        dataset_target_source=dataset_target_source,
+    )
+    if raw is None:
+        return False
+    source = (
+        f"{dataset_target_source}_value"
+        if dataset_target_source is not None
+        else "backed_up_value"
+        if (
+            (use_backed_up_value and node.backed_up_value_scalar is not None)
+            or node.direct_value_scalar is None
+        )
+        else "direct_value"
+    )
+    return is_certified(
+        confidence.selected(
+            node, raw, source, explicit=dataset_target_source is not None
+        )["raw_target_certainty"]
+    )
+
+
 def _snapshot_prediction_values(
     *,
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     raw_targets: Mapping[str, float],
 ) -> dict[str, float]:
     prediction_values: dict[str, float] = {}
@@ -163,7 +252,7 @@ def _snapshot_prediction_values(
 
 def _snapshot_selected_child_by_raw_target(
     *,
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     raw_targets: Mapping[str, float],
 ) -> dict[str, str | None]:
     selected_child_by_node: dict[str, str | None] = {}
@@ -185,6 +274,7 @@ def _dataset_row_with_family_target_metadata(
     raw_target: float,
     selected_child_id: str | None,
     family_targets: PvFamilyTargets,
+    scientific_confidence: bool = False,
 ) -> MorpionSupervisedRow:
     effective_target = family_targets.effective_targets.get(row.node_id, raw_target)
     metadata = dict(row.metadata)
@@ -230,12 +320,33 @@ def _dataset_row_with_family_target_metadata(
             ),
         },
     )
+    target_exact = row.is_exact
+    if scientific_confidence:
+        target_confidence = adjusted_confidence(
+            row.metadata["target_confidence"],
+            value=effective_target,
+            rule=metadata["family_target_rule"],
+        )
+        metadata["target_confidence"] = target_confidence
+        target_exact = is_certified(target_confidence["training_target_certainty"])
+        metadata["family_has_certified_member"] = metadata[
+            "family_has_exact_or_terminal"
+        ]
+        metadata["family_certified_member_count"] = metadata[
+            "family_num_exact_or_terminal"
+        ]
+        metadata["family_exact_target"] = None
+        metadata["family_proof_contract"] = None
+        # Provenance follows the computation even when numbers happen to agree.
+        metadata["effective_target_source"] = target_confidence[
+            "training_target_source"
+        ]
     return MorpionSupervisedRow(
         node_id=row.node_id,
         state_ref_payload=copy.deepcopy(row.state_ref_payload),
         target_value=effective_target,
         is_terminal=row.is_terminal,
-        is_exact=row.is_exact,
+        is_exact=target_exact,
         depth=row.depth,
         visit_count=row.visit_count,
         direct_value=row.direct_value,

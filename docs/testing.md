@@ -1,0 +1,206 @@
+# Scientific validation without repeating the full suite during development
+
+Use Python 3.14 and the published foundational releases pinned in `pyproject.toml`.
+Validate installed wheel origins and exact package bytes; a version string alone
+does not establish a scientific implementation identity.
+
+New scientific work requires `algorhino-anemone==0.4.1`. Its official wheel has
+SHA-256 `2d8b3e984a2ba3a5f663ee5ce91f9dc9c240d5cb86011b169c63405311482185`;
+the sdist has SHA-256
+`9ecedfcaa8313e7d8f98e6778bdd2560a5aa89ba985e939d2898d187a9f34f3a`.
+The release source is `96bf212444caed10aa2b025605786197c6089064`.
+Candidate CI verifies the exact installed package membership and file hashes.
+Scientific publication records the new dependency identity and retains the
+existing exact producer, evaluator, configuration and API identity checks.
+Old or mixed producers remain rejected; this is not a checkpoint migration.
+Keep historical 0.4.0 experiments with their original software environments.
+The propagation correction does not automatically repair stale checkpoints, and
+corrected priorities can change future trajectories. It changes neither target
+mathematics nor checkpoint schemas and does not enable progressive activation.
+
+```bash
+make test-fast                 # representative science and real recovery, no coverage
+make test-pr                   # broader regression set, no coverage
+make test-full                 # every normally selected test, with coverage
+```
+
+Set `PYTHON=/path/to/venv/bin/python` when needed. All three commands use the existing
+test-identity reporter and two local pytest processes with `--dist=loadfile`.
+Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
+for environment setup; those existing targets are unchanged.
+They do not start production pipeline workers. `TEST_COMMON` can override pytest
+concurrency; use `TEST_COMMON='-n 0 --strict-markers'` for serial experiments.
+`TEST_ARGS` passes ordinary pytest arguments, including explicit files and node IDs.
+
+## Selection contract
+
+| Level | Marker expression (plus normal exclusions) | Purpose |
+| --- | --- | --- |
+| FAST | `fast` | Explicit representative tests; includes real subprocess deaths before and after commit. |
+| PR | `not exhaustive` | FAST plus the ordinary regression suite, representative fault boundaries and concurrency tests. |
+| FULL | No new marker filtering | All existing cases, including complete scale, process-death and fsync matrices. |
+
+The normal exclusions remain `not integration and not external_data`. Markers
+change selection only; they do not skip or alter assertions. Unmarked new tests
+enter PR and FULL automatically. Add `fast` deliberately when a test strengthens
+the small scientific suite. Do not combine `fast` and `exhaustive` on one case.
+Large matrices use parameter-level markers so their representative cases can stay
+in PR or FAST. No automatic dependency inference or result cache is involved.
+
+FAST checks actual direct/tree/effective certainty, the move-34 FORCED(35) /
+ESTIMATE(42) state, all nine legacy Dataset policies on small inputs, five admitted
+confidence-v2 policies and four gates, canonical references, DAG model scoring,
+both committed checkpoint loaders, selector/search/rollout RNG continuation,
+Growth commit/retry, Dataset and Training acceptance, exact patch deduplication,
+and real deaths on both sides of current acceptance boundaries.
+
+## Affected-component validation is additional to PR
+
+PR is a broad development selection, not permission to omit a changed component's
+expensive cases. Run that component's tests **without** `not exhaustive`:
+
+```bash
+# Dataset readers, confidence, exact JSONL and publication/recovery
+make test-full TEST_ARGS='tests/environments/test_morpion_streaming_dataset.py tests/environments/test_morpion_dataset_target_confidence.py tests/environments/test_morpion_scientific_training_reader.py tests/environments/test_morpion_fenced_dataset*.py'
+
+# Atomic proposals, receipts, score identity and real producer/consumer deaths
+make test-full TEST_ARGS='tests/environments/test_morpion_atomic_reevaluation*.py tests/environments/test_morpion_checkpoint_patch_receipts.py tests/environments/test_morpion_numeric_policy.py'
+
+# Committed evaluator, checkpoints, continuation and certainty
+make test-full TEST_ARGS='tests/environments/test_morpion_committed_evaluator_restore.py tests/environments/test_morpion_anemone_runner.py tests/environments/test_morpion_value_certainty.py tests/environments/test_morpion_derived_continuation.py'
+
+# Model acceptance and recovery
+make test-full TEST_ARGS='tests/environments/test_morpion_durable_training*.py'
+```
+
+Those are component runs, not whole-repository FULL passes. Changes spanning
+boundaries require the union of their groups. Changes to shared publication,
+checkpoint, recovery, dependencies or CI infrastructure require whole-repository
+FULL at the final integration boundary. Keep real process termination; never
+replace it with mocked exceptions to make a selected suite pass faster.
+
+During iteration run the affected regression tests and relevant static and installed
+scientific checks. FAST is optional broader local feedback; ordinary changes do
+not require a local whole-repository FULL or PR run. Keep affected exhaustive
+matrices when they validate the changed behavior. The authoritative complete
+validation belongs on the exact PR merge candidate in GitHub, including the
+existing quality, static, installed scientific, and integration gates.
+
+GitHub runs four file-preserving FULL shards, independent FAST and PR lanes, and
+integration. Every FULL shard uses the original tox selection and coverage
+configuration with the original two workers. An independent unsharded collection
+and the aggregate evidence gate require exactly the same selected identities,
+each executed once with complete phases. The final required check remains `test`;
+failed, cancelled, missing or unexpectedly skipped work cannot pass it. Matrix
+fail-fast remains disabled.
+
+The narrow documentation policy and authenticated post-merge reuse policy are
+specified in [CI validation](ci_validation.md). Scoped/reused runs explicitly say
+that they did not execute runtime tests. Scheduled and manually dispatched runs
+always execute complete validation. Releases retain their existing full gate,
+ancestry checks and publication permissions. No branch protection is changed.
+
+## Strict source checks
+
+New builds verify their installed sources against an explicit immutable commit:
+
+```bash
+.tox/py314/bin/python .github/scripts/scientific_ci.py verify-candidate FULL_COMMIT_SHA
+.tox/static/bin/python .github/scripts/scientific_ci.py verify-static-candidate FULL_COMMIT_SHA
+```
+
+The commit must be the full SHA of the build checkout's HEAD (the merge candidate
+for pull requests). Installed package membership and bytes must match that commit,
+including Python/typing sources and package data declared by the immutable
+`pyproject.toml` and `MANIFEST.in`. Unexpected native implementations or data files
+also fail. The checkout must contain exactly those declared payload members and
+no extra executable sources; unpackaged documentation may remain in the checkout.
+Candidate verification also checks the bytes and presence/absence of the build
+inputs (`pyproject.toml`, `MANIFEST.in`, `setup.py`, `setup.cfg`) and scientific
+dependency contract. Unsupported package declaration syntax fails explicitly.
+Import origins and the frozen dependency versions, complete membership and hashes
+remain mandatory. Commit source changes before building and verifying a candidate.
+The identity report records the exact reference and verification mode.
+
+The existing `verify` and `verify-static` commands retain frozen replay semantics
+against `chipiron_reference` in `.github/ci-source-contracts.json` (`a6987792...`).
+Use them with an isolated historical installation and matching source checkout;
+they intentionally reject forward source changes. Do not update that historical
+reference to make a new candidate pass. The identity regression tests exercise
+both modes and reject changed, missing and unexpected members on either side,
+including package data and altered build declarations.
+
+`tox -e static` requires zero diagnostics from strict mypy, Pyright and Pylint.
+`tox -e ruff` requires clean formatting and lint. CI and releases use these gates;
+the historical Python 3.13 static baseline remains archival evidence and does not
+permit inherited diagnostics in the Python 3.14 gate.
+
+## Isolation, measurements and evidence
+
+Use a short `TMPDIR` on the intended scratch disk for Unix sockets. Set
+`CHIPIRON_OUTPUT_DIR` there too; xdist adds invocation and worker identifiers before
+creating application outputs and tracking databases. Each test retains its own
+mutable outputs, model paths and SQLite indexes. The Dataset parity fixture shares
+only read-only input files within one module/worker, checks their final hashes, and
+restores permissions for temporary-directory cleanup. Corruption tests still create
+private sources. Scheduling order must not affect assertions.
+
+Run resource/timing experiments one at a time, using serial pytest where a single
+test's resources are the subject of measurement. The FULL suite's allocation
+regressions use process-local `tracemalloc`, not cross-process RSS thresholds.
+FAST and PR deliberately omit coverage instrumentation; FULL retains the existing
+line, branch and subprocess coverage configuration. Partial runs must never be
+presented as complete coverage. `/usr/bin/time -v` reports CPU and maximum process
+RSS; that maximum is not the simultaneous sum of every pytest process.
+
+The existing `.ci-reports/tests.json` records exact selected/deselected identities,
+all execution phases and outcomes. A nominally successful run now fails if setup,
+call or teardown evidence is missing or duplicated. Setup skips are accounted for
+explicitly; collection-only evidence is labeled and is not an execution pass.
+Archive this file before another invocation overwrites it. Do not hardcode a test
+count: compare identities against the chosen base and account for added cases.
+
+Each runtime runner builds its own installed environment and verifies package and
+scientific dependency bytes against `GITHUB_SHA` before and after testing. For PRs,
+this is the immutable merge candidate, not the PR branch tip. FULL keeps coverage
+and strict wheel/sdist checks; all runtime jobs check installed origins and run
+`pip check`. Frozen historical replay remains unchanged.
+
+Runtime artifacts are named `ci-validation-LANE-SHA-RUN-ATTEMPT`; static artifacts
+also include SHA, run and attempt. Each runtime artifact contains `candidate.json`
+(including Git identities for source, tests and configuration), before/after
+installed identities, dependency versions, JUnit and execution evidence. FULL
+retains `full-tests.json`, `full.xml` and `full-coverage.json`; FAST/PR retains
+`fast-tests.json`, `pr-tests.json` and their JUnit files. Integration retains
+`scientific-integration.xml` and `integration-tests.json`: a passive pytest plugin
+records the same selections and phases without replacing its pytest command.
+Separate runner filesystems isolate `.tox`, `.ci-reports`, pytest temporary files
+and application outputs; existing invocation/worker output isolation still applies.
+Only downloaded dependency packages are cached. Post-merge reuse consumes authenticated
+complete PR evidence; it is not a test-result cache during PR validation.
+
+For timing comparisons, use Actions job/step timestamps, keeping raw downloads
+outside Git. Report elapsed run creation to aggregate completion (including queue
+delays), summed job start-to-completion seconds (runner usage, not rounded billing
+minutes), setup through the pre-test verification, and initial scheduling delays.
+Compare every baseline selected identity and `(nodeid, phase, outcome)` tuple with
+the new lane; permit only explicitly reviewed added tests. Compare integration
+JUnit identities/outcomes because historical integration has no phase report.
+Check source/configuration Git identities as well as counts: unchanged scientific
+test bytes preserve the real subprocess deaths and complete fsync/crash matrices.
+
+The H1 reference run [40895034430](https://github.com/victorgabillon/chipiron/actions/runs/40895034430)
+took 52m00s through aggregate completion and 54m53s summed runner time. Its runtime
+setup steps took 148s, FULL 1486s, FAST/PR 1078s and integration 315s; initial job
+scheduling took 70–71s. The more recent successful main run
+[40904254267](https://github.com/victorgabillon/chipiron/actions/runs/40904254267),
+at `f6ff2fba53e307f7e56738fde9c276bb28f3ceed`, took 36m26s and 42m29s summed runner
+time, with 122s runtime setup and 4s initial scheduling. Both selected FULL 3226,
+FAST 301 and PR 3061 tests. Use both baselines when assessing the remote parallel
+run: runner variability is substantial. Actual after-run measurements and exact
+identity/outcome comparisons belong in the H1 PR evidence before integration.
+
+Do not repeat FULL for a documentation-only descendant when verified unchanged
+executable, test and configuration content has already passed. Record the actual
+tested commit and the documentation-only relationship. Any relevant behavior
+change after FULL requires an appropriately justified new final validation.

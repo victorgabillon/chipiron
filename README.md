@@ -1,4 +1,4 @@
-[![python](https://img.shields.io/badge/Python-3.13-blue)](https://www.python.org)
+[![python](https://img.shields.io/badge/Python-3.14-blue)](https://www.python.org)
 [![Checked with mypy](http://www.mypy-lang.org/static/mypy_badge.svg)](http://mypy-lang.org/)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![linting: pylint](https://img.shields.io/badge/linting-pylint-yellowgreen)](https://github.com/PyCQA/pylint)
@@ -14,10 +14,13 @@ integer reduction. Game-specific code lives under `src/chipiron/environments/`;
 Morpion's evaluator/training/bootstrap implementation is under its `morpion/`
 subdirectory.
 
-The proposed canonical line is **`maintenance/chipiron-canonicalization`**, intended
-to become `main` after review. GitHub's current `main` is historical until that PR
-is merged. The integration preserves all `generic-game` history and the cleaned
-September evaluator work; see the [ancestry and audit](docs/maintenance/canonicalization.md).
+`main` is the current development line. The September canonicalization work is
+retained as historical
+[ancestry and audit evidence](docs/maintenance/canonicalization.md). For the
+**current** Morpion execution and ownership boundaries, see the
+[bootstrap source map](docs/architecture/morpion_bootstrap_runtime_map.md),
+which distinguishes legacy artifact-pipeline examples from the scientific
+continual-learning implementation.
 
 Store new experiments, models, datasets and run logs outside this checkout, using
 configuration-driven paths. See [artifact policy](docs/maintenance/artifacts.md),
@@ -63,7 +66,6 @@ Chipiron integrates and builds upon other personal repositories:
 ```bash
 git clone https://github.com/victorgabillon/chipiron.git
 cd chipiron
-git switch maintenance/chipiron-canonicalization  # until its reviewed merge into main
 cp .env.example .env  # optional local path overrides; never commit this file
 make init
 python3 -m chipiron.scripts.main_chipiron
@@ -73,7 +75,7 @@ python3 -m chipiron.scripts.main_chipiron
 
 ## Requirements
 
-* Python 3.13
+* Python 3.14
 * pip
 * curl
 * tkinter
@@ -116,8 +118,8 @@ This downloads and installs Stockfish 16 (~40MB) to the correct location for chi
 ```bash
 git clone https://github.com/victorgabillon/chipiron.git
 cd chipiron
-conda create --name chipiron3.13 python==3.13
-conda activate chipiron3.13
+conda create --name chipiron3.14 python==3.14
+conda activate chipiron3.14
 conda install -c conda-forge tk=*=xft_* # to fix graphical problems with tkinter
 make init
 ```
@@ -234,7 +236,7 @@ static-analysis errors.
 tox
 ```
 
-If tox is not installed in your active Python 3.13 environment:
+If tox is not installed in your active Python 3.14 environment:
 
 ```bash
 python -m pip install -e '.[dev]'
@@ -244,10 +246,10 @@ Useful focused runs:
 
 ```bash
 tox -e tooling
-tox -e py313
+tox -e py314
 tox -e ruff
 tox -e static
-# Optional strict reports, which still fail on inherited debt:
+# Separate lint and type-check entry points (also required clean):
 tox -e lint
 tox -e typecheck
 ```
@@ -257,17 +259,25 @@ pre-commit are pinned in `pyproject.toml`. `tox -e tooling` checks that CI and
 pre-commit stay aligned with those pins.
 
 For local IDEs, pre-commit, or manual commands outside tox, install the same
-development extras into your active Python 3.13 environment:
+development extras into your active Python 3.14 environment:
 
 ```bash
 python -m pip install -e '.[test,lint,typecheck,dev]'
 ```
 
-Then you can run the normal fast test selection directly:
+For iterative feedback, use the explicit validation levels:
 
 ```bash
-python -m pytest -m "not integration and not external_data"
+make test-fast
+make test-pr
+make test-full
 ```
+
+See [the testing guide](docs/testing.md) for scientific coverage, affected-component
+matrices and when FULL is required. Bare `make` now selects FAST; installation
+remains available through `make requirements` and `make init`. The mandatory tox
+and GitHub gates still run the complete normal selection, equivalent to
+`python -m pytest -m "not integration and not external_data"`.
 
 Ruff does not auto-fix in the default quality gates. To rewrite files
 intentionally, run explicit fix commands:

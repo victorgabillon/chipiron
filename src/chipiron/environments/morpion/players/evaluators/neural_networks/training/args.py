@@ -1,9 +1,7 @@
 """Morpion neural-network training argument dataclasses."""
 
-from __future__ import annotations
-
 import math
-import os  # noqa: TC003 - keep available for typing.get_type_hints.
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -14,6 +12,17 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.feature_sc
     DEFAULT_MORPION_FEATURE_SUBSET_NAME,
     MorpionFeatureSubset,
     resolve_morpion_feature_subset,
+)
+from chipiron.environments.morpion.players.evaluators.neural_networks.legacy_graph.config import (
+    LegacyGraphConfig,
+)
+from chipiron.learning.training_timing import (
+    TrainingTimingMode,
+    validate_training_timing_mode,
+)
+
+from .continuation import (
+    MorpionTrainingContinuation,
 )
 
 type MorpionTrainingProgressCallback = Callable[[int, int, int, int], None]
@@ -42,6 +51,7 @@ class MorpionTrainingArgs:
     feature_names: tuple[str, ...] = field(default_factory=tuple)
     hidden_sizes: tuple[int, ...] | None = None
     hidden_dim: int | None = None
+    legacy_graph_tokens: LegacyGraphConfig | None = None
     entity_max_tokens: int = 1536
     entity_input_feature_dim: int = MORPION_ENTITY_TOKEN_FEATURE_DIM
     entity_d_model: int = 64
@@ -58,6 +68,9 @@ class MorpionTrainingArgs:
     validation_fraction: float = 0.2
     validation_seed: int = 0
     device: str = "auto"
+    continuation: MorpionTrainingContinuation | None = None
+    stable_validation_split: bool = False
+    validation_indices: frozenset[int] | None = None
 
     def __post_init__(self) -> None:
         """Normalize feature subset metadata into a canonical explicit form."""
@@ -96,9 +109,12 @@ class MorpionStreamingTrainingArgs:
     row_chunk_size: int = 8192
     max_rows: int | None = None
     progress_callback: MorpionTrainingProgressCallback | None = None
+    cache_read_only: bool = False
+    timing_mode: TrainingTimingMode = "synchronized"
 
     def __post_init__(self) -> None:
         """Validate streaming controls."""
+        validate_training_timing_mode(self.timing_mode)
         if isinstance(self.row_chunk_size, bool) or self.row_chunk_size <= 0:
             raise ValueError("row_chunk_size must be a positive integer.")  # noqa: TRY003
         if self.max_rows is not None and (

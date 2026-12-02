@@ -1,25 +1,199 @@
-# Morpion Bootstrap Run & Dashboard
+# Morpion Bootstrap Operator
 
-This project runs a bootstrap training loop for **Morpion Solitaire 5T**, combining:
+> **Current implementation map (2026-11-16, J5/B6-integrated main `7d128fa8`):**
+> Before changing worker, reevaluation, activation, model or publication behavior, read the
+> [source-verified Morpion bootstrap architecture map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md).
+> It distinguishes the legacy `artifact_pipeline` launcher from the current
+> **scientific continual** execution and identifies who actually owns each
+> checkpoint, model, patch, receipt and cursor.
+>
+> The older four-worker examples and dated implementation notes below are
+> retained for compatibility/history. They are **not** authorization to run
+> a closed scientific experiment without its managed genesis, sealed model
+> authority and verified supervisor. Training acceptance is separate from
+> model activation in the scientific path; the default atomic activation
+> performs a complete synchronous Anemone refresh. C6 adds the separate fresh
+> opt-in model-only contract documented below; it is not production enablement.
+>
+> J5.1/J5.2/J5.3 now provide capacity deferral, authenticated terminal-idle
+> shutdown and fixed-deadline prepared-Dataset lease waits through the existing
+> owners. See the [continuous coordination contract](../../../../../docs/morpion_continuous_coordination.md).
+> Continuous scheduling remains opt-in/default-off. B4 progressive activation
+> is research only. B6 Anemone 0.4.1 and its current scientific producer
+> requirement are integrated through #132; historical 0.4.0 evidence and
+> environments retain their original identities.
 
-* search (Anemone)
-* training cycles
-* checkpointing and dataset generation
-* a Streamlit dashboard for monitoring
+Monitor an existing Morpion Solitaire workspace, inspect its records and models,
+and deliberately launch its prepared experiment.
 
----
+## Continual runtime boundary
 
-## 🚀 1. Setup
+`runtime_capabilities.py` defines structural contracts for checkpoint creation,
+runtime discard, bounded growth, scientific export, patch application and
+certificate-checked evaluator refresh. The existing Anemone runner implements
+them. Growth, receipt handling, exports and activation consume the contracts
+directly; external adapters may still delegate hooks dynamically.
+
+Continual Growth validates its required operations before setting its node
+budget or invoking automatic activation. Fresh activation validates its private
+runtime before preparing a publication. Runtime checks reject missing and
+noncallable hooks; existing consumers retain return-value validation.
+
+Projection repair and accepted activation retries require no live runtime.
+Training acceptance continues each candidate's own lineage and does not activate
+a model. Growth remains the live-tree mutation and commit authority, using the
+same locks, receipts, checkpoint formats and explicit opt-in settings. The public
+`search_runner_protocol.MorpionSearchRunner` compatibility path is unchanged.
+
+## Rolling Reevaluation cursor (C4 foundation)
+
+Fresh scientific genesis can explicitly request `rolling_reevaluation=True` with
+atomic Reevaluation, Growth scoring and committed evaluator authority
+(`model_activation=True`). This selects transaction schema 3;
+existing schemas and the operator defaults remain unchanged. Existing workspaces
+cannot be adopted or silently migrated. C6 combines this option with C3 origins and C5 admission only for the explicitly
+selected model-only genesis policy. Rolling alone retains full activation.
+
+The existing Reevaluation producer starts each pass from the latest committed
+closed snapshot. Its finite, sorted node inventory stays fixed until that pass is
+accepted in full. Each positive-capacity batch consumes exactly the next prefix,
+without wrapping to fill a batch. The existing Growth consumer verifies that
+prefix and commits its continuation together with the checkpoint and receipt.
+The accepted cursor retains the immutable source identity; incomplete passes are
+retention roots even while no worker runs. Exact receipt retries never rewind it.
+A completed pass permits a later snapshot, including newly committed nodes.
+
+Evaluator identity belongs to each proposal, not to the traversal boundary.
+A → B → C changes preserve the accepted continuation and cumulative pass count.
+Each newly admitted batch uses the committed evaluator; a change during inference
+uses the existing activation-race handling to discard unpublished work without
+moving the cursor. Growth still checks the exact active model under its ownership
+before applying a packet; obsolete packets cannot overwrite newer predictions.
+Native exact-value protection and native propagation remain Growth-owned.
+
+Fairness assumes finite snapshots, positive batch capacity, eventual committed
+visibility of retained nodes, and continuing successful batch acceptance. Under
+those assumptions each pass completes after finitely many accepted batches, and
+a new retained node enters a subsequent pass. Continuous insertions cannot extend
+the current inventory. Model churn that invalidates every attempt can prevent
+progress; each accepted batch needs a sufficiently stable model interval through
+inference, publication and consumption. A pass wrap records traversal only, not
+per-node freshness. Convergence for a chosen inventory to one newest evaluator
+additionally needs that evaluator to remain committed for a complete subsequent
+traversal (and successful native disposition for each eligible surviving node).
+Continuous replacements do not provide that guarantee. C3 write evidence, rather
+than cursor position or pass count, is the authority for actual node prediction
+provenance.
+
+## C6 local progressive integration (fresh opt-in)
+
+`owned_cold_full` remains the default and retains its original policy and full
+refresh completion. A fresh continuous configuration may set
+`learning_schedule.activation` to `owned_cold_model_only_v1` while keeping the
+existing six slots and all other supported limits. Configure explicit
+`dataset_target_source` (`effective`, `tree` or `direct`) and unblended
+`reevaluation_blend_alpha=1.0`. The existing scientific initializer enables actual
+origin tracking and rolling schema 3 together and seals the model-only policy at
+genesis. The Python genesis API also accepts explicit `model_only_activation=True`;
+the lower publication API requires an actual tracked runner and rolling mode.
+No flag on an existing run adopts or migrates historical data.
+
+The existing prepare/activate and automatic promotion routes read that sealed
+policy. Model-only requests have schema 3, or schema 4 with the existing verified
+continuous reservation. Their completion has schema 2 and mode
+`owned_cold_model_only_v1`, with `switch.scope=future_direct_predictions` and
+`rewritten_nodes=0`; it contains no `refresh` assertion. Do not relabel old requests.
+The transaction validates native certificates, durably drains eligible old-model
+work, loads the pinned accepted candidate in a private cold runtime, switches
+future evaluation, then publishes through the existing checkpoint/capsule/state
+commit. An unresolved packet conflict refuses; it is not deleted. A crash after
+drain leaves that committed old-model head valid. Exact committed retries repair
+projections only. Existing automatic drain renewal remains the recovery owner.
+
+Old values and origins remain after a switch. Native Growth writes and accepted
+bounded patches establish new origins; a cursor pass alone is not freshness.
+The combined source header binds the exact C3 evidence before sealing, and both
+Dataset readers authenticate the complete source. Derived targets have no invented
+single-model origin. Incomplete pass sources and retained model pins survive
+recovery; checkpoint/science retirement does not remove origin evidence or models.
+
+This is a local implementation candidate, not a production rollout or performance
+claim. Focused and installed-source receipts are in the C6 delivery evidence.
+The one final authoritative FULL qualification belongs to the owner-approved CI
+gate. Historical research, dependencies and experiments are unchanged.
+
+## Operator commands
+
+Install dashboard support from this checkout:
 
 ```bash
-cd ~/oldata/victor/chipiron
-conda activate anemone
-export PYTHONPATH=src
+pip install -e '.[dashboard]'
 ```
 
----
+Choose a run once, then open its dashboard from any directory:
 
-## ▶️ 2. Launch a Morpion bootstrap run
+```bash
+chipiron-bootstrap use /path/to/run
+chipiron-bootstrap
+```
+
+Inspect it without opening a browser:
+
+```bash
+chipiron-bootstrap current
+chipiron-bootstrap status
+```
+
+Preview the prepared command, then launch it when ready:
+
+```bash
+chipiron-bootstrap run --dry-run
+chipiron-bootstrap run
+```
+
+`run` asks for confirmation and delegates to the workspace's own
+`run_bootstrap.sh`, including its preflight. It stays in the foreground and
+preserves signals and exit status. It never reconstructs scientific settings
+from package defaults. A missing launcher is an error. `--yes` is available for
+deliberate noninteractive launches.
+
+All commands share the same workspace resolution: explicit `--work-dir`, then
+`MORPION_WORK_DIR`, then the saved current run, then the current directory if it
+contains `bootstrap_config.json`. `use` atomically saves a versioned selection
+in the platformdirs user configuration directory; it does not change the run.
+
+The dashboard has five views:
+
+- **Overview**: status, generation, tree, dataset, certified record, frontier and
+  learning trends. It refreshes every 15 seconds by default.
+- **Record**: the certified board, its source and a separate frontier summary.
+- **Tree**: lazy checkpoint inspection, clickable actions, node navigation,
+  stored evaluations and a bounded local graph. Manual refresh is the default.
+- **Evaluator**: active bundle provenance, training metrics and example diagnostics.
+- **Operations**: pipeline evidence, storage, persistence, controls and raw details.
+
+Auto refresh supports Off, 5s, 15s and 30s. Missing liveness evidence is shown as
+`unknown`; a saved artifact alone never proves that a worker is running.
+Monitoring charts use a bounded recent history (2,000 events / 4 MiB and 256
+pipeline generations). Operations exposes full historical analysis on request.
+Runtime controls preview the requested changes before saving and retain their
+existing cycle-boundary semantics. Artifact-pipeline lifecycle is controlled by
+the canonical workspace launcher, with no generic Start/Restart buttons.
+
+For a remote terminal or a different port:
+
+```bash
+chipiron-bootstrap dashboard --no-browser --port 8501
+```
+
+The server binds to loopback. Core Chipiron does not require Streamlit; dashboard
+support uses the pinned, Python 3.14-validated `dashboard` extra. A packaged
+installation may use `pip install 'chipiron[dashboard]'` once this change is released.
+
+## Advanced / internal launcher
+
+The existing low-level launcher below remains available to prepare or configure
+new experiments. These options are not needed to operate an already prepared run.
 
 ```bash
 python -m chipiron.environments.morpion.bootstrap.launcher \
@@ -84,6 +258,13 @@ All artifact-pipeline workers must share the same `--work-dir` on a filesystem
 visible to every worker.
 
 ### Recommended 4-process artifact-pipeline launch
+
+> **Legacy operational examples.** The shell loops below demonstrate the
+> original artifact-pipeline stages. The current scientific/managed launcher
+> is described in the [architecture map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md)
+> and [normal lifecycle](../../../../../docs/morpion_run_lifecycle.md).
+> In particular, scientific `active_model.json` is a discovery projection,
+> not an alternative to the sealed committed evaluator.
 
 First launch creates `<work_dir>/bootstrap_config.json`. After that, all workers
 must use the same bootstrap config. To change dataset/training/growth parameters,
@@ -166,7 +347,7 @@ done
 
 ### Important config rule
 
-Pass your intended experiment hyperparameters on the very first launch, for example:
+Pass your intended runtime and dataset options on the very first launch, for example:
 
 ```bash
 python -m chipiron.environments.morpion.bootstrap.launcher \
@@ -182,13 +363,15 @@ python -m chipiron.environments.morpion.bootstrap.launcher \
   --max-rows 100000 \
   --use-backed-up-value \
   --dataset-family-target-policy none \
-  --dataset-family-prediction-blend 0.25 \
-  --num-epochs 5 \
-  --batch-size 64 \
-  --learning-rate 0.001
+  --dataset-family-prediction-blend 0.25
 ```
 
-After `bootstrap_config.json` exists, later workers must match it. Any later CLI hyperparameter drift against the persisted bootstrap config is rejected.
+Fresh bootstrap-generated evaluator specs use one training epoch. The launcher's
+default family and named family presets carry their own per-evaluator epoch counts;
+the `MorpionBootstrapArgs.num_epochs` option applies only to the direct single-model
+fallback. Explicit evaluator specs override either default. Once
+`bootstrap_config.json` exists, its resolved evaluator epochs remain authoritative
+for later workers and resumes.
 
 `tree_branch_limit` is a growth budget and may be increased or decreased when
 resuming an existing tree. Increasing it allows a run that reached the previous
@@ -280,10 +463,15 @@ artifacts.
 
 ### Active evaluator behavior
 
-Training writes and updates `pipeline/active_model.json`. Reevaluation uses the
-current active model. If the active model changes, the reevaluation cursor
-resets so the next pass starts over for that evaluator. The best selected
-evaluator remains the source for both future growth and reevaluation.
+In the legacy artifact pipeline, Training can update
+`pipeline/active_model.json`. In the current closed **scientific** pipeline,
+accepted Training and Growth-owned model activation are distinct, and the sealed
+committed evaluator is authoritative; `active_model.json` is a repairable
+projection. Reevaluation uses the selected active model. **As currently
+implemented**, changing model identity resets its circular node cursor to the
+beginning. Continuous, model-independent cursor progress is a *proposed B4
+experiment*, not a delivered feature. See the
+[current contract map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md).
 
 ### Scaling pattern
 
@@ -396,56 +584,11 @@ mkdir -p ~/oldata/victor/morpion_runs/big_run_01
 
 ---
 
-## 📊 4. Launch the dashboard (GUI)
+## Dashboard access
 
-### ✅ Recommended
-
-Use the dashboard owner entrypoint:
-
-```bash
-cd ~/oldata/victor/chipiron
-conda activate anemone
-export PYTHONPATH=src
-
-python -m streamlit run \
-  src/chipiron/environments/morpion/bootstrap/dashboard/streamlit_entry.py \
-  -- --work-dir ~/oldata/victor/morpion_runs/big_run_01
-```
-
-This entrypoint wraps:
-
-```python
-from __future__ import annotations
-
-import argparse
-from pathlib import Path
-
-from chipiron.environments.morpion.bootstrap.dashboard.app import run_dashboard_app
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--work-dir", required=True)
-    args = parser.parse_args()
-    run_dashboard_app(Path(args.work_dir))
-
-
-if __name__ == "__main__":
-    main()
-```
-
-The legacy `bootstrap/dashboard_streamlit_entry.py` wrapper remains available as a
-small executable convenience, but new commands should use the dashboard package path.
-
-### 🌐 Access
-
-Once launched, open in your browser:
-
-```
-http://localhost:8501
-```
-
----
+Use `chipiron-bootstrap use /path/to/run` and `chipiron-bootstrap` as described
+above. The installed command opens the browser automatically; `--no-browser`
+keeps it headless. No repository working directory or `PYTHONPATH` is required.
 
 ## 🧪 5. Run evaluator sanity checks
 
@@ -572,9 +715,336 @@ sudo sysctl -p
 python -m chipiron.environments.morpion.bootstrap.launcher --work-dir ...
 
 # open dashboard
-python -m streamlit run src/chipiron/environments/morpion/bootstrap/dashboard/streamlit_entry.py -- --work-dir ...
+chipiron-bootstrap dashboard --work-dir /path/to/run
 ```
 
 ---
 
 Enjoy exploring Morpion 🚀
+
+
+### B4 provenance contract and owned writes (C2/C3)
+
+`prediction_lineage.py` defines the structural contract for the capsule-owned
+direct-origin sidecar: interned write events, proven default/birth coverage,
+sparse node overrides and exact patch dispositions bound to existing receipts.
+It does not produce or authenticate Growth write evidence. Matching hashes and
+successful structural validation do not authorize scientific admission.
+Mixed evaluator origins pass this contract intentionally. Its optional homogeneous
+claim check only rejects false declarations; it is not an activation or admission
+prerequisite. The map stores current origins, not per-node history.
+
+The explicit mixed-source discriminator is admitted only through authenticated
+C3 evidence by the combined C6 readers. Dataset and model-target boundaries also reject B4 policy/lineage fields
+attached to historical provenance, including legacy-target fallback attempts.
+Historical sources and `backup_value` retain their original identities; absence
+of new lineage is not evidence that their predictions were fully refreshed.
+C6 integrates C4 rolling traversal, C5 mixed admission and fresh model-only
+activation through the existing owners. Training acceptance and request creation
+do not activate a model. Full refresh remains the default policy.
+Full refresh is the current conservative implementation policy, not a mathematical
+requirement for progressive activation, Growth or mixed-source scientific use.
+
+C3 adds opt-in actual-write tracking through
+`AnemoneMorpionSearchRunnerArgs(prediction_origin_tracking=True)` for a fresh
+neural genesis, and `prediction_origin_runner=runner` at the existing genesis
+publisher. `initialize_scientific_experiment(prediction_origin_tracking=True)`
+composes those operations; CLI/default recipes remain unchanged. Tracking requires
+unblended writes and cannot adopt a historical checkpoint. A tracked committed
+head restores tracking automatically through the existing Growth session.
+
+The runner observes Anemone's direct-value stores and native patch outcomes.
+Equal-score predictions count as writes; protected certificates and certified
+reuse never gain neural origins. External prediction writes clear the native
+local evaluator stamp, whose counter is not a durable model identity. Native
+propagation and exact-value protection remain unchanged. Unsupported numeric
+recipes, unknown native skips, unobserved mutations and incomplete coverage refuse.
+
+The same capsule seals `prediction_lineage.json`, current-origin evidence and
+exact referenced patch bytes before the existing atomic run-state replacement.
+The receipt prepared for this seal is the receipt accepted by the existing ledger;
+there is no second acceptance journal. A checkpoint hash plus observation revision
+prevents publication after unsaved writes. Cold recovery accepts only the committed
+head and authenticates write-ID membership, scientific inventory and retained model
+pins. The immutable `read_committed_prediction_origins(work_dir, record)` result
+exposes `lineage`, `creation_generations` and `current_origins` for C5.
+
+This supplementary evidence does not itself admit mixed training data or enable
+progressive activation. C6 binds the header for combined rolling/tracked sources;
+the separate genesis policy selects model-only activation. Neither asserts
+complete-tree freshness. Current
+maps and write evidence may require O(N) IDs and scanning; no performance or bounded
+total retention claim is made. No per-node historical journal is recorded.
+
+### Admitted Training coordination
+
+The scientific launcher's Training worker reaches `training_publication.run_training`,
+which remains the public Morpion facade. It delegates admission-scoped execution to
+`chipiron.bootstrap.attempts.run_attempt`: resolve an accepted/no-work result, or
+compute privately, publish and accept before leaving admission. The in-memory
+`Resolved` and `Pending` tags add no artifact schema or scheduling policy.
+
+Morpion retains its generation pin, claim release, short ownership fences, candidate
+recipes and independent accepted lineages, including losing candidates. Its round
+timer still starts before configuration/admission and finishes at Training status
+construction, before publication/acceptance; execution provenance is unchanged.
+The computation callback keeps the existing imports outside that timed interval.
+Training acceptance does not activate a model. Growth's learning barrier,
+asynchronous reevaluation and explicit/opt-in activation remain unchanged.
+
+The core owns no value semantics: Morpion supplies maximum backup, targets,
+certainty, candidate comparison and refresh validation. D1 runtime capability
+checks and dynamic delegation stay at the existing adapter boundaries. The
+canonical scientific-launcher cycle test exercises two accepted rounds, losing
+candidate continuation, accepted retries, activation and subsequent search through
+the real coordination function.
+
+### Explicit bounded asynchronous Growth
+
+Fresh continual experiments may opt in with `--growth-lookahead-cycles L` on
+`--scientific-operation prepare-continuous` (with `--scientific` and
+`--automatic-activation`). The persisted `bounded_growth_window_v1` policy requires
+positive L, equal Dataset/Training publication cadences, and closed sharded exports
+every ordinary Growth cycle. Use the existing monitored `run-continuous` launcher.
+The absent option retains historical barrier behavior and configuration identities.
+An existing experiment cannot adopt this policy or change L on resume.
+
+One source publication is reserved atomically with its Growth commit. Dataset and
+Training use that immutable source while Growth commits at most L more ordinary
+cycles under the incumbent. The fixed gate waits outside Growth ownership for
+accepted learning. An early result still waits for the gate. Retention or full
+synchronous activation resolves this single round before another source is
+reserved. Activation/drain publications do not consume ordinary-cycle lookahead;
+intermediate eligible cuts are recorded as skipped, never queued or silently
+substituted. Training acceptance remains distinct from activation; every candidate
+retains its own accepted weights/Adam lineage, including losing candidates.
+
+The scheduling state lives in `run_state.json`'s `learning_window_v1` metadata,
+bound to the immutable config by a version-2 continual context. Existing accepted
+Dataset/Training references and activation receipts remain their authorities.
+Atomic activation closes the slot in the same publication commit. Restart does
+not reset lookahead or budgets. Input capsules remain conservative retention roots.
+Claim expiry alone never authorizes another computation: stale claim takeover
+requires evidence that the previous local worker session is empty, or that the
+same host has rebooted. Unknown evidence refuses automatic retry. In particular,
+a surviving worker shell or orphaned candidate child can require the existing
+supervisor's bounded shutdown before retry. No additional process killer is added.
+
+This policy can overlap useful search with Dataset/Training, but changes scientific
+tree/data/model trajectories. It does not promise a speedup. Full refresh still
+holds Growth ownership, and checkpoint/export costs remain. Device/thread/training
+recipes and resource budgets are unchanged. Use J1's read-only performance report
+for observed overlap, waiting and incomplete attempts; its span is not a proven
+causal critical path. Background candidate inference preparation, multi-round
+queues and persistent live runtimes are outside this policy slice.
+
+### Ready-result bounded Growth (fresh opt-in)
+
+Use `--ready-growth-max-cycles H` instead of `--growth-lookahead-cycles L` when
+preparing a **new** monitored continual experiment. The options are mutually
+exclusive; H must be a positive integer. The same automatic-activation, equal
+Dataset/Training cadence and closed sharded publication requirements apply.
+Neither historical default behavior nor the existing fixed-window format changes.
+The new policy cannot be adopted by an existing workspace or changed on resume.
+
+The `ready_bounded_growth_window_v1` policy reserves one source and permits at
+most H ordinary committed cycles after it. Accepted Training is resolved at the
+next owned boundary, even before the cap. A private or merely published proposal
+is not ready. If Dataset/Training is late, Growth waits outside ownership at the
+cap. An already owned cycle finishes before Training can commit acceptance;
+Growth rechecks acceptance under ownership after its preliminary activation check.
+Resolution releases/reacquires the existing ownership seam without nested locking.
+Retained candidates close the slot too; acceptance does not force promotion.
+
+For example, source cycle 10 with H=4 and acceptance visible at boundary 11
+resolves at 11. Fixed L=4 waits to 14. If learning is still unaccepted at 14, both
+policies stop admitting Growth there. H measures ordinary cycles, not publication
+generations, nodes or seconds. Increasing steps per cycle changes the effective
+work and age bound. Repeated legitimate incumbent wins may leave weights old;
+the policy never promotes a worse candidate merely to reset weight age.
+
+The new state is `learning_window_v2`, with a version-3 continual context and a
+schedule hash. Its active slot binds source publication/descriptor, source cycle,
+`limit_cycle`, incumbent and window sequence. Compact `decisions` live in this
+same committed metadata: one per ordinary publication or resolution, bounded by
+publication history plus completed windows and persisted no-save Growth cycles,
+never one per poll. A no-save Growth attempt keeps the existing cycle counter and
+head publication; its decision records that persisted boundary without inventing
+a new scientific publication. They record
+pre/post cycle, parent/current publication, reserved source (null before one is
+reserved), accepted Training reference observed and action. Completed windows
+retain the accepted result and retain/activation reference. Timing logs are not
+authority. This history reconstructs committed admission order; it does not promise
+bitwise replay across different worker completion times or hardware.
+
+The existing RAM floor and monitored stop/resource budgets still take precedence.
+Restart does not reset H, claims, counters or accepted effects. Active sources
+remain retention roots; independent candidate weights/Adam parents, claim/session
+quiescence, exact accepted retries and old-model patch-drain recovery are unchanged.
+
+This scheduling choice changes tree/data/model trajectories and may increase
+refresh frequency. No speed or score benefit has been demonstrated. Activation
+still holds Growth ownership for the complete synchronous refresh, certificate
+checks, backup/selection rebuilding and checkpoint/export. Latest-ready Dataset
+queues, background candidate prediction, retained live trees and preparation-cache
+changes are separate work. Compare valid certified score versus elapsed time;
+CPU/GPU utilization and host overlap alone do not establish useful throughput.
+
+## Terminal checks during evaluator updates
+
+Terminal checks delegate to Atomheart's short-circuit legality predicate. They
+still inspect the actual board and rules, including when a cached terminal flag
+is incorrect. Symmetry-reduced legal-action counts and heuristic scores are
+unchanged. Evaluator installation still performs the full canonical refresh,
+backup, certificate checks and selector rebuild under Growth ownership.
+
+### Monitor accounting at shutdown
+
+The continual monitor checks elapsed limits after process/resource sampling and
+the committed-state read. A deadline crossed during these reads keeps the existing
+global-time precedence; later cleanup does not relabel an earlier stop decision.
+Persistent job timestamps are checked against a clock read after their status
+record, so a concurrent update is not mistaken for a future clock. Missing,
+invalid, stale idle and stopped records still use conservative process lifetime,
+measured from Linux start ticks and BOOTTIME rather than adjustable Unix time.
+These operational checks do not change job/run budgets or scientific authority.
+
+### Exact feature candidate enumeration
+
+Handcrafted feature candidate lines are enumerated from occupied integer points,
+then sorted into the original direction/x/y order. All candidate fields, numeric
+legal-action counts, feature tensors and scalar inference remain unchanged. The
+per-direction temporary count table has at most five starts per occupied point;
+no state or prediction cache persists. Direct inputs outside the codec's plain
+integer-pair frozenset retain the original bounding-box scan and its errors.
+
+
+Activation phase observations use the existing post-run report and optional
+`activation.phases` sidecars (at most 64 rows / 64 KiB per admitted invocation).
+They separate initial/post-drain restore and preflight, patch application, each
+checkpoint/export/commit, and cleanup outside the original activation total.
+The original total and descriptor refresh observations retain their scopes;
+children are not added to parents. Request/process/source/model/publication IDs
+join the evidence. Missing clocks and observer errors remain explicit.
+
+These host-only observations do not synchronize devices or change activation
+policy. Uncommitted failures, rejected requests and exact retries emit no new
+sidecar. After a known durable commit, cleanup failure can emit a committed
+scientific outcome with a failed function outcome and a missing total interval.
+Metrics/sink/logger errors cannot mask computational errors. No sidecar confers
+scientific authority; exact low-level ownership correlation remains unavailable.
+
+### Historical continuous contract foundation (2026-11-12)
+
+> **Historical scope notice:** The text below records the original pure
+> transition-only phase at `63dc4cad`; its future-work and launcher-refusal
+> statements describe that revision. Since then `bounded_continuous_v1` has
+> acquired authenticated Dataset/Training/publication wiring, a separately
+> bounded pilot and the integrated J5 reliability fixes. It remains
+> explicit/default-off and is **not** the asynchronous
+> model-only activation proposed in B4. See the
+> [current source map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md)
+> and [continuous coordination contract](../../../../../docs/morpion_continuous_coordination.md).
+
+`continuous_contract` holds strict frozen v1 wire records; `continuous_transitions`
+proposes the Dataset EXTRACT → accepted PREPARE → complete READY → admitted Training
+path. `initialize` returns a context-bound `Frame`; each operation requires an
+explicit expected `Boundary` and returns `Change` or finite `NoWork`. Coalescing
+returns a mandatory `Displacement` receipt obligation and never slides oldest
+learning debt. `encode_record`/`record_ref` describe canonical proposed bytes;
+they do not write files or authenticate a reference. Empty held-out validation,
+stale data, occupied slots and unsupported frozen-head disposal cannot silently
+admit Training. Candidate parents bind in the Training Job, not preparation.
+
+A future single owner must authenticate source/accepted publications, actual bytes,
+claim fencing, parent freshness, budgets, common validation population, leases and
+session status; publish records then join returned state and receipt changes in
+ONE durable save. Both model-dependent comparison and activation payload validation
+remain deferred. Retirement, claim takeover, Training acceptance, promotion,
+stop/resume/fork wiring and all J4.1 prepared-input IO are also still required.
+The current launcher/configuration dispatch continues to reject this policy; no
+CLI, global guard change, new tree owner or continuous execution is provided.
+
+
+### Accepted Dataset preparation (operational, opt-in)
+
+`CHIPIRON_SHARED_PREPARATION=1` now permits a monitored Dataset worker to prepare
+its accepted rows for the existing supported serial flat+relational cohort. The
+same eligibility/recipe helper is used at Training. Unmonitored/default-OFF or
+unsupported invocations retain private attempt inputs. No continuous scheduling
+option is enabled and no parent is captured during CPU preparation.
+
+A separate `prepared_dataset_v1` run-state entry reserves at most two operational
+roots. Scientific Dataset acceptance and initial intent share the existing owned
+save. Bulk row copying, I5 construction, hashing and artifact waits run outside
+Growth ownership. Rows are finalized at
+`pipeline/prepared_inputs_v1/<accepted-descriptor-sha256>/rows.jsonl` BEFORE I5
+binds its native path; producer native ownership closes before COMPLETE commits.
+Training admits normally, then borrows only that Dataset's compatible COMPLETE
+record under a newly acquired process-local native lease. The lease covers all
+candidate readers, diagnostics and incumbent comparison. No prediction is cached.
+
+The operational descriptor binds existing accepted/source, workspace/configuration,
+recipe and all five native files. It reuses J4.0a Accepted/Ref/Context validation;
+Context policy hashes the existing schedule (or null). It supplies no invented
+continuous cycle/epoch and does not instantiate the future continuous Ready/Source
+contract. Future dispatch must obtain genuine publication annotations separately.
+
+Original monitored job/claim deadlines survive recovery. TTL alone never proves
+process death; takeover uses existing local session quiescence evidence and an
+artifact lease. Replaced Dataset/Training claims fence late work. Native-consumer
+mode refuses any rebuild. Missing/incompatible pre-consumption inputs may retire
+and use the private reference path only after resource release; corruption during
+consumption fails the attempt. No silent substitution follows a consumed input.
+
+Reservations include stable rows, native staging/export and the currently retained
+other root, under the smaller existing native/run scratch caps. Enabled prior-input
+reuse reserves its configured upper bound once, with its existing native coexistence
+checks retained. A small metadata rewrite allowance stays reserved. Capacity and
+free-space refusal never truncates scientific rows. Live readers/builders provide
+backpressure rather than unaccounted private fallback.
+
+Retirement takes nonblocking artifact and native ownership, durably records a
+RETIRED disposition before unlinking only operational rows/tensors, and retains
+lock inodes plus descriptor/manifest/split evidence. Accepted scientific rows,
+models and history remain roots. Accepted Training replay does not need retired
+operational tensors. Managed close suspends unfinished preparation and releases completed input
+consumption after existing native quiescence checks; original allowances remain. Fork checks reject unsettled
+operations, and fresh fork genesis does not import this operational authority.
+
+
+### Mixed-source Dataset and Training (C5 integrated with actual C3 evidence)
+
+The explicit `mixed_search_targets_v1` source policy uses the C2
+`anemone-values-mixed-direct-lineage-morpion-1` discriminator on both the closed
+scientific header and committed scientific identity. It binds C3's compact
+current-origin sidecar and separate actual-write evidence. Historical headers,
+Dataset versions, confidence rules and target selection keep their existing meaning.
+
+Mixed scientific snapshot readers call C3's `read_committed_prediction_origins(work_dir, record)`
+and check the complete scientific creation/direct-estimate inventory. Missing C3,
+uncommitted sources, missing evidence and contradictory per-node assignments refuse.
+A caller-supplied origin set or a model activation request is never authentication.
+The serialized interned origin distribution describes all direct predictions in
+the source, not just the extracted rows or progress through a rolling pass.
+
+Explicit direct targets carry their direct write origin; tree and tree-derived
+effective targets describe derived search values of the sealed snapshot. Direct
+and effective certificates retain their native certainty and acquire no neural
+origin. Family adjustment preserves raw provenance and its existing heuristic
+certainty rules. No scalar, split, optimizer, schedule or scientific recipe changes.
+
+Existing Dataset publication and recovery compare mixed row contracts/origins to
+that authenticated source. Existing extraction and cache identities include the
+source metadata. Training records each mixed round's Dataset/source binding while
+retaining candidate-specific parent bundle, weight and Adam checks. A later source
+may have different proven model origins without requiring evaluator activation or
+forcing every node to the newest model. Target-policy compatibility still applies.
+
+`bind_mixed_closed_source` is a private publication handoff, not an opt-in switch:
+C6 invokes it after C3 prepares actual write evidence and before closed-export
+validation and the existing capsule seal/commit, preserving the writer manifest hash. C5 introduces no activation mode,
+worker, Training implementation or fabricated production evidence. Before enabling
+this path, C6 must validate actual C3 Growth writes through mixed Dataset creation,
+acceptance/recovery and Training continuation, including crash/retry boundaries
+and the C4 rolling-source retention contract.

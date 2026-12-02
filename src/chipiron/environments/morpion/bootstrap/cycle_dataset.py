@@ -1,20 +1,28 @@
 """Dataset extraction helpers shared by Morpion bootstrap workflows."""
 
-from __future__ import annotations
-
 import logging
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from anemone.training_export import load_training_tree_snapshot
+from anemone.training_export import TrainingTreeSnapshot, load_training_tree_snapshot
 
 from chipiron.environments.morpion.learning import (
+    MorpionSupervisedRow,
+    MorpionSupervisedRows,
     iter_morpion_supervised_rows_from_training_snapshot,
     morpion_supervised_rows_metadata_from_training_snapshot,
     save_morpion_supervised_rows,
     training_tree_snapshot_to_morpion_supervised_rows,
+)
+from chipiron.environments.morpion.learning.mixed_source import validate_source_policy
+from chipiron.environments.morpion.learning.target_confidence import (
+    DatasetConfidenceContext,
+    DatasetConfidenceError,
+    finalize_confidence_metadata,
+    validate_confidence_policy,
 )
 
 from .bootstrap_errors import (
@@ -26,22 +34,26 @@ from .dataset_family_targets import (
     apply_dataset_family_target_policy,
     build_dataset_family_target_context,
 )
+from .generation_publication_io import generation_read_pin
 from .record_status import (
     MorpionBootstrapFrontierStatus,
     MorpionBootstrapRecordStatus,
     resolve_frontier_status_for_cycle_with_metadata,
     resolve_record_status_for_cycle,
 )
+from .runtime_capabilities import (
+    ShardedTrainingExportRuntime,
+    supports_runtime_capability,
+)
 from .sharded_training_export import load_morpion_sharded_training_tree_snapshot
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Mapping
+    from typing import Any
 
-    from anemone.training_export import TrainingTreeSnapshot
-
-    from chipiron.environments.morpion.learning import (
-        MorpionSupervisedRow,
-        MorpionSupervisedRows,
+    from chipiron.environments.morpion.learning.mixed_source import MixedDatasetSource
+    from chipiron.environments.morpion.learning.tree_to_dataset import (
+        TrainingTreeSource,
     )
 
     from .bootstrap_args import MorpionBootstrapArgs
@@ -93,8 +105,16 @@ def extract_rows_from_training_snapshot(
     args: MorpionBootstrapArgs,
     snapshot: TrainingTreeSnapshot,
     generation: int,
+    value_contracts: Mapping[str, Mapping[str, Any]] | None = None,
+    source_provenance: Mapping[str, Any] | None = None,
+    mixed_source: MixedDatasetSource | None = None,
 ) -> MorpionSupervisedRows:
     """Extract and post-process supervised rows from one training snapshot."""
+    confidence = full_dataset_confidence(
+        args, value_contracts, source_provenance, mixed_source
+    )
+    if confidence is not None:
+        confidence.require_generation(generation)
     rows = training_tree_snapshot_to_morpion_supervised_rows(
         snapshot,
         require_exact_or_terminal=args.require_exact_or_terminal,
@@ -102,7 +122,9 @@ def extract_rows_from_training_snapshot(
         min_visit_count=args.min_visit_count,
         max_rows=args.max_rows,
         use_backed_up_value=args.use_backed_up_value,
+        dataset_target_source=args.dataset_target_source,
         metadata={"bootstrap_generation": generation},
+        confidence=confidence,
     )
     rows = apply_dataset_family_target_policy(
         snapshot=snapshot,
@@ -110,6 +132,8 @@ def extract_rows_from_training_snapshot(
         family_target_policy=args.dataset_family_target_policy,
         family_prediction_blend=args.dataset_family_prediction_blend,
         use_backed_up_value=args.use_backed_up_value,
+        dataset_target_source=args.dataset_target_source,
+        confidence=confidence,
     )
     target_source_counts = rows.metadata.get("target_source_counts", {})
     LOGGER.info(
@@ -124,19 +148,55 @@ def extract_rows_from_training_snapshot(
     return rows
 
 
+def full_dataset_confidence(
+    args: MorpionBootstrapArgs,
+    value_contracts: Mapping[str, Mapping[str, Any]] | None,
+    source_provenance: Mapping[str, Any] | None,
+    mixed_source: MixedDatasetSource | None = None,
+) -> DatasetConfidenceContext | None:
+    """Require an explicit v2 sidecar; never infer certainty for flat/v1 data."""
+    validate_confidence_policy(
+        args.dataset_confidence_policy, args.dataset_family_target_policy
+    )
+    if (
+        source_provenance is not None
+        and validate_source_policy(source_provenance)
+        and args.dataset_confidence_policy != "selected_value_v2"
+    ):
+        raise DatasetConfidenceError.missing_source()
+    if args.dataset_confidence_policy == "legacy_v1":
+        if args.dataset_target_source is not None:
+            raise DatasetConfidenceError.missing_source()
+        return None
+    if value_contracts is None or source_provenance is None:
+        raise DatasetConfidenceError.missing_source()
+    return DatasetConfidenceContext(
+        value_contracts.__getitem__, source_provenance, mixed_source
+    )
+
+
 def iter_rows_from_training_snapshot(
     *,
     args: MorpionBootstrapArgs,
     snapshot: TrainingTreeSnapshot,
     generation: int,
+    value_contracts: Mapping[str, Mapping[str, Any]] | None = None,
+    source_provenance: Mapping[str, Any] | None = None,
+    mixed_source: MixedDatasetSource | None = None,
 ) -> Iterable[MorpionSupervisedRow]:
     """Yield post-processed supervised rows from one training snapshot."""
-    del generation
+    confidence = full_dataset_confidence(
+        args, value_contracts, source_provenance, mixed_source
+    )
+    if confidence is not None:
+        confidence.require_generation(generation)
     context = build_dataset_family_target_context(
         snapshot=snapshot,
         family_target_policy=args.dataset_family_target_policy,
         family_prediction_blend=args.dataset_family_prediction_blend,
         use_backed_up_value=args.use_backed_up_value,
+        dataset_target_source=args.dataset_target_source,
+        confidence=confidence,
     )
     for row in iter_morpion_supervised_rows_from_training_snapshot(
         snapshot,
@@ -145,6 +205,8 @@ def iter_rows_from_training_snapshot(
         min_visit_count=args.min_visit_count,
         max_rows=args.max_rows,
         use_backed_up_value=args.use_backed_up_value,
+        dataset_target_source=args.dataset_target_source,
+        confidence=confidence,
     ):
         yield context.adjust_row(row)
 
@@ -152,15 +214,25 @@ def iter_rows_from_training_snapshot(
 def streaming_rows_from_training_snapshot(
     *,
     args: MorpionBootstrapArgs,
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     generation: int,
+    value_contracts: Mapping[str, Mapping[str, Any]] | None = None,
+    source_provenance: Mapping[str, Any] | None = None,
+    mixed_source: MixedDatasetSource | None = None,
 ) -> MorpionSupervisedRowsStream:
     """Return fresh streaming rows plus extraction metadata for a dataset export."""
+    confidence = full_dataset_confidence(
+        args, value_contracts, source_provenance, mixed_source
+    )
+    if confidence is not None:
+        confidence.require_generation(generation)
     context = build_dataset_family_target_context(
         snapshot=snapshot,
         family_target_policy=args.dataset_family_target_policy,
         family_prediction_blend=args.dataset_family_prediction_blend,
         use_backed_up_value=args.use_backed_up_value,
+        dataset_target_source=args.dataset_target_source,
+        confidence=confidence,
     )
 
     def _adjusted_rows() -> Iterable[MorpionSupervisedRow]:
@@ -171,6 +243,8 @@ def streaming_rows_from_training_snapshot(
             min_visit_count=args.min_visit_count,
             max_rows=args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
+            dataset_target_source=args.dataset_target_source,
+            confidence=confidence,
         ):
             yield context.adjust_row(row)
 
@@ -181,11 +255,14 @@ def streaming_rows_from_training_snapshot(
         min_visit_count=args.min_visit_count,
         max_rows=args.max_rows,
         use_backed_up_value=args.use_backed_up_value,
+        dataset_target_source=args.dataset_target_source,
         metadata={"bootstrap_generation": generation},
+        confidence=confidence,
     )
     # TODO: compute family-target summary during the write pass once row metadata
     # can be finalized after streaming, e.g. via a sidecar rows manifest.
     metadata.update(context.summary_for_rows(_adjusted_rows()))
+    finalize_confidence_metadata(metadata)
     target_source_counts = metadata.get("target_source_counts", {})
     if not isinstance(target_source_counts, dict):
         target_source_counts = {}
@@ -219,11 +296,11 @@ def export_training_snapshot_for_generation(
         )
         return flat_path
 
-    export_sharded = getattr(runner, "export_sharded_training_tree_snapshot", None)
-    if not callable(export_sharded):
+    sharded_runner = runner
+    if not supports_runtime_capability(sharded_runner, ShardedTrainingExportRuntime):
         raise _unsupported_sharded_training_export_error()
 
-    exported_path = export_sharded(
+    exported_path = sharded_runner.export_sharded_training_tree_snapshot(
         paths.sharded_tree_snapshot_dir,
         generation=generation,
     )
@@ -257,9 +334,10 @@ def load_training_snapshot_for_generation(
     artifact_path: str | Path,
 ) -> TrainingTreeSnapshot:
     """Load the training snapshot represented by the configured artifact path."""
-    if args.training_export_mode == "sharded":
-        return load_morpion_sharded_training_tree_snapshot(artifact_path)
-    return load_training_tree_snapshot(artifact_path)
+    with generation_read_pin(Path(artifact_path)):
+        if args.training_export_mode == "sharded":
+            return load_morpion_sharded_training_tree_snapshot(artifact_path)
+        return load_training_tree_snapshot(artifact_path)
 
 
 def build_and_save_dataset_for_generation(

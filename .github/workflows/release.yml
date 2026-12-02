@@ -11,15 +11,19 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/.github/ci-cpu-constraints.txt
+      PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           cache: pip
 
       - name: Verify clean main ancestry and release version
@@ -36,21 +40,19 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-xinerama0 libx11-xcb-dev
 
-      - run: python -m pip install -U pip tox==4.56.1 build==1.5.0
+      - run: python -m pip install -U pip tox==4.67.16 build==1.6.1
       - name: Verify toolchain and formatting
         timeout-minutes: 15
         run: python -m tox -q -e tooling,ruff
 
       - name: Test installed package
-        timeout-minutes: 15
+        timeout-minutes: 45
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m tox -q -e py313
+        run: python -m tox -q -e py314
 
-      - name: Check static-analysis ratchet
+      - name: Require clean strict static analysis
         timeout-minutes: 15
-        env:
-          STATIC_ANALYSIS_BASE_REF: origin/main
         run: python -m tox -q -e static
 
   publish:
@@ -67,14 +69,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
       - name: Build
         timeout-minutes: 15
         run: |
-          python -m pip install -U pip build==1.5.0 twine
+          python -m pip install -U pip build==1.6.1 twine
           python -m build
           python -m twine check dist/*
           python - <<'PY'
@@ -112,11 +114,11 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build release image without publishing
         timeout-minutes: 15
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
@@ -132,7 +134,7 @@ jobs:
             'import chipiron; from chipiron.environments.types import GameKind; print(chipiron.__file__, list(GameKind))'
 
       - name: Login to Docker Hub after validation
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

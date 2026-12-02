@@ -1,15 +1,17 @@
 """Persisted bootstrap configuration helpers for Morpion runs."""
 # pylint: disable=too-many-lines
 
-from __future__ import annotations
-
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
+from chipiron.environments.morpion.learning.target_policy import (
+    TargetSource,
+    validate_target_policy,
+)
 from chipiron.environments.morpion.players.evaluators.neural_networks.entity_relations import (
     is_relational_entity_token_model_kind,
 )
@@ -20,6 +22,9 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.entity_tok
 from chipiron.environments.morpion.players.evaluators.neural_networks.feature_schema import (
     DEFAULT_MORPION_FEATURE_SUBSET_NAME,
 )
+from chipiron.environments.morpion.players.evaluators.neural_networks.legacy_graph.config import (
+    legacy_graph_config_from_dict,
+)
 
 from .bootstrap_errors import InvalidReevaluationBlendAlphaError
 from .evaluator_config import MorpionEvaluatorsConfig, MorpionEvaluatorSpec
@@ -27,7 +32,11 @@ from .pipeline_config import (
     DEFAULT_MORPION_EVALUATOR_UPDATE_POLICY,
     DEFAULT_MORPION_PIPELINE_MODE,
     DEFAULT_MORPION_TRAINING_EXPORT_MODE,
+    MorpionEvaluatorUpdatePolicy,
+    MorpionPipelineMode,
+    MorpionTrainingExportMode,
 )
+from .pv_family_targets import PvFamilyTargetPolicy
 from .record_status import (
     MORPION_BOOTSTRAP_GAME,
     MORPION_BOOTSTRAP_INITIAL_PATTERN,
@@ -38,17 +47,17 @@ from .record_status import (
 if TYPE_CHECKING:
     from .bootstrap_args import (
         MorpionBootstrapArgs,
-        MorpionGrowthStateEvictionPayloadMode,
-        MorpionGrowthStateEvictionPolicy,
-        MorpionRuntimeCheckpointFormat,
     )
     from .pipeline_config import (
-        MorpionEvaluatorUpdatePolicy,
-        MorpionPipelineMode,
         MorpionPipelineStage,
-        MorpionTrainingExportMode,
     )
-    from .pv_family_targets import PvFamilyTargetPolicy
+
+type MorpionRuntimeCheckpointFormat = Literal["json-zst", "sharded"]
+type MorpionGrowthStateEvictionPolicy = Literal[
+    "none", "cold_expanded", "frontier_cold", "expanded"
+]
+type MorpionGrowthStateEvictionPayloadMode = Literal["anchor", "delta_when_safe"]
+
 
 BOOTSTRAP_CONFIG_HASH_METADATA_KEY = "bootstrap_config_hash"
 DEFAULT_MORPION_TREE_BRANCH_LIMIT = 128
@@ -195,9 +204,14 @@ class MorpionBootstrapDatasetConfig:
     min_depth: int | None
     min_visit_count: int | None
     max_rows: int | None
-    use_backed_up_value: bool
+    use_backed_up_value: bool | None
     family_target_policy: PvFamilyTargetPolicy = "none"
     family_prediction_blend: float = 0.25
+    target_source: TargetSource | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse ambiguous combinations without changing historical defaults."""
+        validate_target_policy(self.target_source, self.use_backed_up_value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,12 +322,12 @@ class MalformedMorpionBootstrapConfigError(TypeError):
     def unexpected_fields(
         cls,
         section_name: str,
-        fields: set[str],
+        field_names: set[str],
     ) -> MalformedMorpionBootstrapConfigError:
         """Return one unexpected-fields error."""
         return cls(
             f"Morpion bootstrap config field `{section_name}` has unexpected fields "
-            f"{sorted(fields)!r}."
+            f"{sorted(field_names)!r}."
         )
 
     @classmethod
@@ -458,6 +472,13 @@ RUNTIME_RELAUNCH_MUTABLE_BOOTSTRAP_CONFIG_FIELDS = (
 
 def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapConfig:
     """Build the canonical persisted bootstrap config from current args."""
+    from .execution_policy import policy_metadata
+    from .execution_policy import validate_supported as validate_execution_policy
+
+    validate_execution_policy(args)
+    if args.learning_schedule is not None:
+        args.learning_schedule.validate_supported(args)
+
     return MorpionBootstrapConfig(
         experiment=MorpionBootstrapExperimentIdentityConfig(
             game=MORPION_BOOTSTRAP_GAME,
@@ -508,6 +529,7 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
             min_visit_count=args.min_visit_count,
             max_rows=args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
+            target_source=args.dataset_target_source,
             family_target_policy=args.dataset_family_target_policy,
             family_prediction_blend=args.dataset_family_prediction_blend,
         ),
@@ -519,6 +541,26 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
         evaluator_update_policy=args.evaluator_update_policy,
         pipeline_mode=args.pipeline_mode,
         training_export_mode=args.training_export_mode,
+        metadata=policy_metadata(args)
+        | (
+            {
+                **(
+                    {"learning_schedule": args.learning_schedule.to_metadata()}
+                    if args.learning_schedule is not None
+                    else {}
+                ),
+                "continual_learning": args.continual_learning.to_metadata(),
+                "continual_training_settings": {
+                    "shuffle": args.shuffle,
+                    "training_max_rows": args.training_max_rows,
+                    "training_row_chunk_size": args.training_row_chunk_size,
+                    "skip_evaluator_diagnostics": args.skip_evaluator_diagnostics,
+                    "evaluator_diagnostics_max_rows": args.evaluator_diagnostics_max_rows,
+                },
+            }
+            if args.continual_learning is not None
+            else {}
+        ),
     )
 
 
@@ -578,6 +620,11 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
             "min_visit_count": config.dataset.min_visit_count,
             "max_rows": config.dataset.max_rows,
             "use_backed_up_value": config.dataset.use_backed_up_value,
+            **(
+                {"target_source": config.dataset.target_source}
+                if config.dataset.target_source is not None
+                else {}
+            ),
             "family_target_policy": config.dataset.family_target_policy,
             "family_prediction_blend": config.dataset.family_prediction_blend,
         },
@@ -757,10 +804,16 @@ def bootstrap_config_from_dict(data: object) -> MorpionBootstrapConfig:
                 dataset.get("max_rows"),
                 field_name="dataset.max_rows",
             ),
-            use_backed_up_value=_required_bool(
-                dataset.get("use_backed_up_value"),
-                field_name="dataset.use_backed_up_value",
+            use_backed_up_value=(
+                None
+                if dataset.get("target_source") is not None
+                and dataset.get("use_backed_up_value") is None
+                else _required_bool(
+                    dataset.get("use_backed_up_value"),
+                    field_name="dataset.use_backed_up_value",
+                )
             ),
+            target_source=cast("TargetSource | None", dataset.get("target_source")),
             family_target_policy=cast(
                 "PvFamilyTargetPolicy",
                 _required_str(
@@ -853,6 +906,56 @@ def bootstrap_config_sha256(config: MorpionBootstrapConfig) -> str:
     ).hexdigest()
 
 
+def validate_explicit_epoch_requests(
+    args: MorpionBootstrapArgs,
+    saved: MorpionBootstrapConfig,
+) -> None:
+    """Refuse conflicting explicit epochs before adopting a frozen recipe.
+
+    Named presets keep their own precedence over the single-model option. Only
+    matching saved evaluators have a frozen epoch value to compare here; other
+    configuration compatibility checks retain their existing responsibilities.
+    """
+    if args.uses_generated_epoch_defaults:
+        return
+    previous = saved.evaluators.evaluators
+    for name, spec in args.resolved_evaluators_config().evaluators.items():
+        if name in previous and spec.num_epochs != previous[name].num_epochs:
+            raise IncompatibleStageBootstrapConfigError.for_field(
+                stage="scientific",
+                field_name=f"evaluators.{name}.num_epochs",
+                persisted_value=previous[name].num_epochs,
+                requested_value=spec.num_epochs,
+                stage_uses_field=True,
+            )
+
+
+def preserve_saved_generated_epochs(
+    requested: MorpionBootstrapConfig,
+    saved: MorpionBootstrapConfig,
+) -> MorpionBootstrapConfig:
+    """Preserve resolved epochs when a historical preset is expanded again."""
+    previous = saved.evaluators.evaluators
+    evaluators = {
+        name: replace(spec, num_epochs=previous[name].num_epochs)
+        if name in previous
+        else spec
+        for name, spec in requested.evaluators.evaluators.items()
+    }
+    return replace(requested, evaluators=MorpionEvaluatorsConfig(evaluators=evaluators))
+
+
+def preserve_legacy_generated_epochs(
+    requested: MorpionBootstrapConfig,
+) -> MorpionBootstrapConfig:
+    """Interpret a pre-config-file run's generated preset with its old default."""
+    evaluators = {
+        name: replace(spec, num_epochs=5)
+        for name, spec in requested.evaluators.evaluators.items()
+    }
+    return replace(requested, evaluators=MorpionEvaluatorsConfig(evaluators=evaluators))
+
+
 def diff_bootstrap_configs(
     previous: MorpionBootstrapConfig,
     current: MorpionBootstrapConfig,
@@ -906,6 +1009,8 @@ def validate_bootstrap_config_change(
             prefix="experiment",
         )
     )
+    if previous.dataset.target_source != current.dataset.target_source:
+        unsafe_changes.append("dataset.target_source")
     if not unsafe_changes:
         return
 
@@ -923,6 +1028,7 @@ def dataset_stage_owned_bootstrap_fields() -> tuple[str, ...]:
     return (
         "require_exact_or_terminal",
         "use_backed_up_value",
+        "dataset_target_source",
         "dataset_family_target_policy",
         "dataset_family_prediction_blend",
         "min_depth",
@@ -1137,6 +1243,7 @@ def _stage_bootstrap_config_field_values(
         "min_visit_count": config.dataset.min_visit_count,
         "max_rows": config.dataset.max_rows,
         "use_backed_up_value": config.dataset.use_backed_up_value,
+        "dataset_target_source": config.dataset.target_source,
         "dataset_family_target_policy": config.dataset.family_target_policy,
         "dataset_family_prediction_blend": config.dataset.family_prediction_blend,
         "evaluators": config.evaluators,
@@ -1234,6 +1341,7 @@ def _evaluator_spec_from_config_payload(
         "learning_rate",
         "feature_subset_name",
         "feature_names",
+        "legacy_graph_tokens",
         "entity_max_tokens",
         "entity_input_feature_dim",
         "entity_d_model",
@@ -1255,6 +1363,9 @@ def _evaluator_spec_from_config_payload(
         )
 
     return MorpionEvaluatorSpec(
+        legacy_graph_tokens=legacy_graph_config_from_dict(
+            spec_mapping.get("legacy_graph_tokens")
+        ),
         name=_required_str(
             spec_mapping.get("name"),
             field_name=f"{section_name}.name",
@@ -1370,6 +1481,9 @@ def _evaluator_spec_to_dict(spec: MorpionEvaluatorSpec) -> dict[str, object]:
         "feature_subset_name": spec.feature_subset_name,
         "feature_names": list(spec.feature_names),
     }
+    if spec.legacy_graph_tokens is not None:
+        payload["legacy_graph_tokens"] = spec.legacy_graph_tokens.to_dict()
+        return payload
     if (
         is_morpion_entity_token_model_kind(spec.model_type)
         or is_relational_entity_token_model_kind(spec.model_type)
@@ -1557,7 +1671,6 @@ __all__ = [
     "bootstrap_config_from_dict",
     "bootstrap_config_sha256",
     "bootstrap_config_to_canonical_json",
-    "bootstrap_config_to_dict",
     "bootstrap_config_to_dict",
     "bootstrap_fields_owned_by_stage",
     "dataset_stage_owned_bootstrap_fields",

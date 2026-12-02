@@ -1,7 +1,5 @@
 """Recover stale Morpion artifact-pipeline training claims safely."""
 
-from __future__ import annotations
-
 import argparse
 import json
 import shutil
@@ -130,6 +128,14 @@ def recover_stale_training_state(
     dry_run: bool = False,
 ) -> bool:
     """Recover one safely classified stale training state."""
+    from chipiron.environments.morpion.bootstrap.run_state import (
+        load_bootstrap_run_state,
+    )
+    from chipiron.environments.morpion.bootstrap.training_publication import enabled
+
+    authority = generation_dir.parent.parent / "run_state.json"
+    if authority.exists() and enabled(load_bootstrap_run_state(authority)):
+        return False  # Recovery derives from authority; never delete live replacement claims.
     if not stale_state.is_stale:
         return False
     if dry_run:
@@ -213,7 +219,7 @@ def _load_manifest(path: Path) -> MorpionPipelineGenerationManifest | None:
         return None
     try:
         return load_pipeline_manifest(path)
-    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+    except OSError, TypeError, ValueError, json.JSONDecodeError:
         return None
 
 
@@ -234,7 +240,7 @@ def _read_json_mapping(path: Path) -> dict[str, object]:
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return {}
     if not isinstance(payload, dict):
         return {}

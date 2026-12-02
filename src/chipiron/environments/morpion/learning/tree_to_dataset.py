@@ -1,12 +1,10 @@
 """Convert Anemone training-tree snapshots into raw Morpion supervised rows."""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from anemone.checkpoints import checkpoint_payload_to_jsonable
 from anemone.training_export import load_training_tree_snapshot
@@ -15,6 +13,21 @@ from atomheart.games.morpion.checkpoints import (
     MorpionCheckpointTypeError,
     MorpionStateCheckpointCodec,
 )
+from atomheart.games.morpion.state import MorpionState as AtomMorpionState
+
+from .target_confidence import (
+    DatasetConfidenceContext,
+    DatasetConfidenceError,
+    dataset_format_version,
+    is_certified,
+    validate_confident_row,
+)
+from .target_policy import (
+    TargetSource,
+    select_exported_target,
+    target_policy_metadata,
+    validate_target_policy,
+)
 
 MORPION_SUPERVISED_ROWS_DATASET_KIND = "morpion_supervised_rows"
 MORPION_SUPERVISED_ROWS_DATASET_VERSION = 1
@@ -22,10 +35,42 @@ MORPION_SUPERVISED_ROWS_JSONL_FORMAT_KIND = "morpion_supervised_rows_jsonl"
 MORPION_SUPERVISED_ROWS_JSONL_FORMAT_VERSION = 1
 MORPION_SUPERVISED_ROWS_METADATA_RECORD_KIND = "morpion_supervised_rows_metadata"
 MORPION_SUPERVISED_ROW_RECORD_KIND = "morpion_supervised_row"
+MORPION_SCIENTIFIC_ROWS_KIND = "morpion_scientific_supervised_rows"
+MORPION_SCIENTIFIC_METADATA_KIND = "morpion_scientific_supervised_rows_metadata"
 
 if TYPE_CHECKING:
-    from anemone.training_export import TrainingNodeSnapshot, TrainingTreeSnapshot
-    from atomheart.games.morpion.state import MorpionState as AtomMorpionState
+    from anemone.training_export import TrainingNodeSnapshot
+
+
+class TrainingNodes(Protocol):
+    """Repeatable node traversal with a cheap count, including indexed sources."""
+
+    def __iter__(self) -> Iterator[TrainingNodeSnapshot]:
+        """Yield nodes in export order."""
+        ...
+
+    def __len__(self) -> int:
+        """Return the total generation node count."""
+        ...
+
+
+class TrainingTreeSource(Protocol):
+    """Fields consumed by row extraction, without requiring a full snapshot."""
+
+    @property
+    def root_node_id(self) -> str | None:
+        """Return the root identifier."""
+        ...
+
+    @property
+    def nodes(self) -> TrainingNodes:
+        """Return repeatable nodes."""
+        ...
+
+    @property
+    def metadata(self) -> Mapping[str, Any]:
+        """Return source metadata."""
+        ...
 
 
 def _empty_metadata() -> dict[str, Any]:
@@ -47,6 +92,19 @@ class MorpionSupervisedRow:
     direct_value: float | None = None
     over_event_label: str | None = None
     metadata: dict[str, Any] = field(default_factory=_empty_metadata)
+
+
+@dataclass(frozen=True, slots=True)
+class _ValidatedMorpionRow:
+    """Private handoff emitted only after codec and row-confidence validation.
+
+    The decoded state belongs to this row. Consumers must use the immutable
+    Chipiron wrapper; neither a cross-row memo nor an unvalidated constructor
+    is part of the preparation API.
+    """
+
+    row: MorpionSupervisedRow
+    state: AtomMorpionState
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +232,10 @@ def training_node_to_morpion_supervised_row(
     require_exact_or_terminal: bool = False,
     min_depth: int | None = None,
     min_visit_count: int | None = None,
-    use_backed_up_value: bool = True,
+    use_backed_up_value: bool | None = True,
+    dataset_target_source: TargetSource | None = None,
+    _validated_state_ref_normalizer: Callable[[object], object] | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> MorpionSupervisedRow | None:
     """Convert one exported training node into one raw Morpion supervised row.
 
@@ -183,52 +244,100 @@ def training_node_to_morpion_supervised_row(
     tree backups. Terminal or exact nodes are higher-confidence targets, but
     this raw-row format does not attach a separate confidence weight yet.
     """
+    validate_target_policy(dataset_target_source, use_backed_up_value)
+    if dataset_target_source is not None and confidence is None:
+        raise DatasetConfidenceError.missing_source()
     if node.state_ref_payload is None:
         return None
 
     target = _choose_target_value_and_source(
         node,
         use_backed_up_value=use_backed_up_value,
+        dataset_target_source=dataset_target_source,
     )
     if target is None:
         return None
     target_value, target_source = target
+    target_confidence = (
+        confidence.selected(
+            node,
+            target_value,
+            target_source,
+            explicit=dataset_target_source is not None,
+        )
+        if confidence is not None
+        else None
+    )
+    selected_exact = (
+        is_certified(target_confidence["raw_target_certainty"])
+        if target_confidence is not None
+        else None
+    )
 
     if not _passes_filters(
         node,
         require_exact_or_terminal=require_exact_or_terminal,
         min_depth=min_depth,
         min_visit_count=min_visit_count,
+        selected_target_is_exact=selected_exact,
     ):
         return None
 
-    normalized_payload = _validate_and_normalize_state_ref_payload(
-        node.state_ref_payload
+    # Internal hook for sources whose indexed immutable references have already
+    # passed canonical codec validation and cache/source integrity checks. The
+    # default remains the full codec check for unverified and legacy sources.
+    normalize = (
+        _validated_state_ref_normalizer or _validate_and_normalize_state_ref_payload
     )
+    normalized_payload = normalize(node.state_ref_payload)
 
     return MorpionSupervisedRow(
         node_id=node.node_id,
         state_ref_payload=normalized_payload,
         target_value=target_value,
         is_terminal=node.is_terminal,
-        is_exact=node.is_exact,
+        is_exact=node.is_exact if selected_exact is None else selected_exact,
         depth=node.depth,
         visit_count=node.visit_count,
         direct_value=node.direct_value_scalar,
         over_event_label=node.over_event_label,
-        metadata={**dict(node.metadata), "target_source": target_source},
+        metadata={
+            **dict(node.metadata),
+            "target_source": target_source,
+            **target_policy_metadata(dataset_target_source),
+            **(
+                {"effective_value_source": node.effective_value_source}
+                if dataset_target_source == "effective"
+                else {}
+            ),
+            **(
+                {"target_confidence": target_confidence}
+                if target_confidence is not None
+                else {}
+            ),
+            **(
+                {
+                    "target_source": target_confidence["raw_target_source"],
+                    "target_selection_rule": target_source,
+                }
+                if target_confidence is not None
+                else {}
+            ),
+        },
     )
 
 
 def training_tree_snapshot_to_morpion_supervised_rows(
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     *,
     require_exact_or_terminal: bool = False,
     min_depth: int | None = None,
     min_visit_count: int | None = None,
     max_rows: int | None = None,
-    use_backed_up_value: bool = True,
+    use_backed_up_value: bool | None = True,
+    dataset_target_source: TargetSource | None = None,
     metadata: dict[str, object] | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> MorpionSupervisedRows:
     """Extract ordered raw Morpion supervised rows from one training snapshot."""
     rows = tuple(
@@ -239,6 +348,8 @@ def training_tree_snapshot_to_morpion_supervised_rows(
             min_visit_count=min_visit_count,
             max_rows=max_rows,
             use_backed_up_value=use_backed_up_value,
+            dataset_target_source=dataset_target_source,
+            confidence=confidence,
         )
     )
     return MorpionSupervisedRows(
@@ -251,18 +362,23 @@ def training_tree_snapshot_to_morpion_supervised_rows(
             min_visit_count=min_visit_count,
             max_rows=max_rows,
             use_backed_up_value=use_backed_up_value,
+            dataset_target_source=dataset_target_source,
+            confidence=confidence,
         ),
     )
 
 
 def iter_morpion_supervised_rows_from_training_snapshot(
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     *,
     require_exact_or_terminal: bool = False,
     min_depth: int | None = None,
     min_visit_count: int | None = None,
     max_rows: int | None = None,
-    use_backed_up_value: bool = True,
+    use_backed_up_value: bool | None = True,
+    dataset_target_source: TargetSource | None = None,
+    _validated_state_ref_normalizer: Callable[[object], object] | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> Iterable[MorpionSupervisedRow]:
     """Yield ordered raw Morpion supervised rows from one training snapshot."""
     emitted_count = 0
@@ -273,6 +389,9 @@ def iter_morpion_supervised_rows_from_training_snapshot(
             min_depth=min_depth,
             min_visit_count=min_visit_count,
             use_backed_up_value=use_backed_up_value,
+            dataset_target_source=dataset_target_source,
+            _validated_state_ref_normalizer=_validated_state_ref_normalizer,
+            confidence=confidence,
         )
         if row is None:
             continue
@@ -283,16 +402,21 @@ def iter_morpion_supervised_rows_from_training_snapshot(
 
 
 def morpion_supervised_rows_metadata_from_training_snapshot(
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     *,
     require_exact_or_terminal: bool = False,
     min_depth: int | None = None,
     min_visit_count: int | None = None,
     max_rows: int | None = None,
-    use_backed_up_value: bool = True,
+    use_backed_up_value: bool | None = True,
+    dataset_target_source: TargetSource | None = None,
     metadata: dict[str, object] | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> dict[str, Any]:
     """Build extraction metadata without materializing supervised rows."""
+    validate_target_policy(dataset_target_source, use_backed_up_value)
+    if dataset_target_source is not None and confidence is None:
+        raise DatasetConfidenceError.missing_source()
     stats = _collect_extraction_stats(
         snapshot,
         require_exact_or_terminal=require_exact_or_terminal,
@@ -300,8 +424,10 @@ def morpion_supervised_rows_metadata_from_training_snapshot(
         min_visit_count=min_visit_count,
         max_rows=max_rows,
         use_backed_up_value=use_backed_up_value,
+        dataset_target_source=dataset_target_source,
+        confidence=confidence,
     )
-    return _build_rows_metadata(
+    built_metadata = _build_rows_metadata(
         snapshot,
         metadata=metadata,
         require_exact_or_terminal=require_exact_or_terminal,
@@ -309,10 +435,14 @@ def morpion_supervised_rows_metadata_from_training_snapshot(
         min_visit_count=min_visit_count,
         max_rows=max_rows,
         use_backed_up_value=use_backed_up_value,
+        dataset_target_source=dataset_target_source,
         num_rows=stats.num_rows,
         skipped_no_target_count=stats.skipped_no_target_count,
         target_source_counts=stats.target_source_counts,
     )
+    if confidence is not None:
+        built_metadata.update(confidence.metadata())
+    return built_metadata
 
 
 def load_training_tree_snapshot_as_morpion_supervised_rows(
@@ -322,10 +452,12 @@ def load_training_tree_snapshot_as_morpion_supervised_rows(
     min_depth: int | None = None,
     min_visit_count: int | None = None,
     max_rows: int | None = None,
-    use_backed_up_value: bool = True,
+    use_backed_up_value: bool | None = True,
+    dataset_target_source: TargetSource | None = None,
     metadata: dict[str, object] | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> MorpionSupervisedRows:
-    """Load one persisted Anemone training snapshot and extract Morpion rows."""
+    """Load one flat snapshot; explicit targets require its scientific sidecar."""
     snapshot = load_training_tree_snapshot(path)
     return training_tree_snapshot_to_morpion_supervised_rows(
         snapshot,
@@ -334,12 +466,30 @@ def load_training_tree_snapshot_as_morpion_supervised_rows(
         min_visit_count=min_visit_count,
         max_rows=max_rows,
         use_backed_up_value=use_backed_up_value,
+        dataset_target_source=dataset_target_source,
         metadata=metadata,
+        confidence=confidence,
     )
 
 
 def morpion_supervised_rows_to_dict(data: MorpionSupervisedRows) -> dict[str, object]:
     """Serialize raw Morpion supervised rows into a JSON-friendly dictionary."""
+    if dataset_format_version(data.metadata) == 2:
+        for row in data.rows:
+            validate_confident_row(
+                row.metadata.get("target_confidence"),
+                value=row.target_value,
+                is_exact=row.is_exact,
+                is_terminal=row.is_terminal,
+                row_metadata=row.metadata,
+                dataset_metadata=data.metadata,
+            )
+        return {
+            "format_kind": MORPION_SCIENTIFIC_ROWS_KIND,
+            "format_version": 2,
+            "scientific_rows": [_row_to_dict(row) for row in data.rows],
+            "metadata": dict(data.metadata),
+        }
     return {
         "rows": [_row_to_dict(row) for row in data.rows],
         "metadata": dict(data.metadata),
@@ -350,17 +500,40 @@ def morpion_supervised_rows_from_dict(
     data: dict[str, object],
 ) -> MorpionSupervisedRows:
     """Deserialize raw Morpion supervised rows from JSON-friendly data."""
-    rows_data = data.get("rows")
+    metadata = _metadata_dict(data.get("metadata"))
+    version = dataset_format_version(metadata)
+    if (
+        version == 2
+        or "scientific_rows" in data
+        or data.get("format_kind") == MORPION_SCIENTIFIC_ROWS_KIND
+    ):
+        _validate_scientific_json_envelope(data, version)
+    rows_data = data.get("scientific_rows" if version == 2 else "rows")
     if not isinstance(rows_data, list):
         raise MalformedMorpionSupervisedRowsError.missing_rows_field()
     typed_rows_data = cast("list[object]", rows_data)
 
     return MorpionSupervisedRows(
         rows=tuple(
-            _row_from_dict(_require_row_mapping(item)) for item in typed_rows_data
+            _row_from_dict(
+                _require_row_mapping(item), version=version, dataset_metadata=metadata
+            )
+            for item in typed_rows_data
         ),
-        metadata=_metadata_dict(data.get("metadata")),
+        metadata=metadata,
     )
+
+
+def _validate_scientific_json_envelope(data: Mapping[str, Any], version: int) -> None:
+    """Keep the v2 JSON namespace inaccessible to historical v1 loaders."""
+    if (
+        version != 2
+        or data.get("format_kind") != MORPION_SCIENTIFIC_ROWS_KIND
+        or not isinstance(data.get("format_version"), int)
+        or data["format_version"] != 2
+        or "rows" in data
+    ):
+        raise DatasetConfidenceError.invalid_envelope()
 
 
 def save_morpion_supervised_rows(
@@ -372,7 +545,12 @@ def save_morpion_supervised_rows(
     The saved payload is JSON, so row contents, especially ``state_ref_payload``,
     must already be JSON-serializable.
     """
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        assert_artifact_writable,
+    )
+
     target = Path(path)
+    assert_artifact_writable(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
         json.dumps(morpion_supervised_rows_to_dict(data), indent=2) + "\n",
@@ -389,21 +567,40 @@ def save_morpion_supervised_rows_streaming(
     progress_interval: int = 10_000,
 ) -> MorpionSupervisedRowsWriteStats:
     """Stream raw Morpion supervised rows as atomic UTF-8 JSON Lines."""
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        assert_artifact_writable,
+    )
+
     target = Path(path)
+    assert_artifact_writable(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + ".tmp")
     row_count = 0
+    version = dataset_format_version(metadata)
     try:
-        with temporary.open("w", encoding="utf-8") as stream:
+        from chipiron.utils.bounded_output import output_file
+
+        with output_file(temporary, "w", encoding="utf-8") as stream:
             _write_jsonl_record(
                 stream,
                 {
-                    "kind": MORPION_SUPERVISED_ROWS_METADATA_RECORD_KIND,
-                    "format_version": MORPION_SUPERVISED_ROWS_JSONL_FORMAT_VERSION,
+                    "kind": MORPION_SCIENTIFIC_METADATA_KIND
+                    if version == 2
+                    else MORPION_SUPERVISED_ROWS_METADATA_RECORD_KIND,
+                    "format_version": version,
                     "metadata": dict(metadata),
                 },
             )
             for row in rows:
+                if version == 2:
+                    validate_confident_row(
+                        row.metadata.get("target_confidence"),
+                        value=row.target_value,
+                        is_exact=row.is_exact,
+                        is_terminal=row.is_terminal,
+                        row_metadata=row.metadata,
+                        dataset_metadata=metadata,
+                    )
                 _write_jsonl_record(
                     stream,
                     {
@@ -427,7 +624,7 @@ def save_morpion_supervised_rows_streaming(
         bytes_written=target.stat().st_size,
         path=target,
         format_kind=MORPION_SUPERVISED_ROWS_JSONL_FORMAT_KIND,
-        format_version=MORPION_SUPERVISED_ROWS_JSONL_FORMAT_VERSION,
+        format_version=version,
     )
 
 
@@ -445,12 +642,17 @@ def load_morpion_supervised_rows_metadata(path: str | Path) -> dict[str, Any]:
             if not isinstance(record, dict):
                 raise MalformedMorpionSupervisedRowsError.row_entry_must_be_mapping()
             kind = record.get("kind")
-            if kind != MORPION_SUPERVISED_ROWS_METADATA_RECORD_KIND:
+            if kind not in (
+                MORPION_SUPERVISED_ROWS_METADATA_RECORD_KIND,
+                MORPION_SCIENTIFIC_METADATA_KIND,
+            ):
                 raise MalformedMorpionSupervisedRowsError.unexpected_jsonl_record_kind(
                     line_number,
                     kind,
                 )
-            return _metadata_dict(record.get("metadata"))
+            metadata = _metadata_dict(record.get("metadata"))
+            _validate_jsonl_confidence_version(record, metadata)
+            return metadata
     raise MalformedMorpionSupervisedRowsError.missing_jsonl_metadata_record()
 
 
@@ -470,7 +672,19 @@ def iter_morpion_supervised_rows_from_path(
             emitted += 1
             yield row
         return
+    for validated in _iter_validated_morpion_jsonl_rows(source, max_rows=max_rows):
+        yield validated.row
+
+
+def _iter_validated_morpion_jsonl_rows(
+    source: Path, *, max_rows: int | None = None
+) -> Iterator[_ValidatedMorpionRow]:
+    """Share the certified decode without changing the native JSONL checks."""
+    _validate_optional_max_rows(max_rows)
+    emitted = 0
     saw_metadata = False
+    metadata: dict[str, Any] = {}
+    version = 1
     with source.open("r", encoding="utf-8") as stream:
         for line_number, line in enumerate(stream, start=1):
             stripped = line.strip()
@@ -480,7 +694,16 @@ def iter_morpion_supervised_rows_from_path(
             if not isinstance(record, dict):
                 raise MalformedMorpionSupervisedRowsError.row_entry_must_be_mapping()
             kind = record.get("kind")
-            if kind == MORPION_SUPERVISED_ROWS_METADATA_RECORD_KIND:
+            if kind in (
+                MORPION_SUPERVISED_ROWS_METADATA_RECORD_KIND,
+                MORPION_SCIENTIFIC_METADATA_KIND,
+            ):
+                if saw_metadata and (
+                    version == 2 or kind == MORPION_SCIENTIFIC_METADATA_KIND
+                ):
+                    raise DatasetConfidenceError.invalid_envelope()
+                metadata = _metadata_dict(record.get("metadata"))
+                version = _validate_jsonl_confidence_version(record, metadata)
                 saw_metadata = True
                 continue
             if not saw_metadata:
@@ -493,7 +716,11 @@ def iter_morpion_supervised_rows_from_path(
             if max_rows is not None and emitted >= max_rows:
                 break
             emitted += 1
-            yield _row_from_dict(_require_row_mapping(record.get("row")))
+            yield _validated_row_from_dict(
+                _require_row_mapping(record.get("row")),
+                version=version,
+                dataset_metadata=metadata,
+            )
     if not saw_metadata:
         raise MalformedMorpionSupervisedRowsError.missing_jsonl_metadata_record()
 
@@ -578,9 +805,13 @@ def _payload_mapping(payload: object) -> dict[str, Any]:
 def _choose_target_value_and_source(
     node: TrainingNodeSnapshot,
     *,
-    use_backed_up_value: bool,
+    use_backed_up_value: bool | None,
+    dataset_target_source: TargetSource | None = None,
 ) -> tuple[float, str] | None:
-    """Return the preferred target scalar together with its provenance label."""
+    """Return an explicit exported slot or the unchanged legacy preference."""
+    validate_target_policy(dataset_target_source, use_backed_up_value)
+    if dataset_target_source is not None:
+        return select_exported_target(node, dataset_target_source)
     if use_backed_up_value and node.backed_up_value_scalar is not None:
         return float(node.backed_up_value_scalar), "backed_up_value"
     if (node.is_exact or node.is_terminal) and node.direct_value_scalar is not None:
@@ -600,31 +831,55 @@ class _ExtractionStats:
 
 
 def _collect_extraction_stats(
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     *,
     require_exact_or_terminal: bool,
     min_depth: int | None,
     min_visit_count: int | None,
     max_rows: int | None,
-    use_backed_up_value: bool,
+    use_backed_up_value: bool | None,
+    dataset_target_source: TargetSource | None = None,
+    confidence: DatasetConfidenceContext | None = None,
 ) -> _ExtractionStats:
     """Return compact extraction stats without building row objects."""
     skipped_no_target_count = 0
     num_rows = 0
-    target_source_counts = _empty_target_source_counts()
+    target_source_counts = (
+        _empty_target_source_counts()
+        if confidence is None
+        else {
+            "tree_value": 0,
+            "direct_value": 0,
+            **({"effective_value": 0} if dataset_target_source is not None else {}),
+        }
+    )
     for node in snapshot.nodes:
         if node.state_ref_payload is None:
             continue
+        selected_exact = None
+        if confidence is not None:
+            selected = _choose_target_value_and_source(
+                node,
+                use_backed_up_value=use_backed_up_value,
+                dataset_target_source=dataset_target_source,
+            )
+            selected_exact = selected is not None and is_certified(
+                confidence.selected(
+                    node, *selected, explicit=dataset_target_source is not None
+                )["raw_target_certainty"]
+            )
         if not _passes_filters(
             node,
             require_exact_or_terminal=require_exact_or_terminal,
             min_depth=min_depth,
             min_visit_count=min_visit_count,
+            selected_target_is_exact=selected_exact,
         ):
             continue
         target = _choose_target_value_and_source(
             node,
             use_backed_up_value=use_backed_up_value,
+            dataset_target_source=dataset_target_source,
         )
         if target is None:
             skipped_no_target_count += 1
@@ -632,6 +887,14 @@ def _collect_extraction_stats(
         if max_rows is not None and num_rows >= max_rows:
             continue
         _target_value, target_source = target
+        if confidence is not None:
+            target_source = (
+                f"{dataset_target_source}_value"
+                if dataset_target_source is not None
+                else "tree_value"
+                if target_source == "backed_up_value"
+                else "direct_value"
+            )
         if target_source in target_source_counts:
             target_source_counts[target_source] += 1
         num_rows += 1
@@ -676,9 +939,15 @@ def _passes_filters(
     require_exact_or_terminal: bool,
     min_depth: int | None,
     min_visit_count: int | None,
+    selected_target_is_exact: bool | None = None,
 ) -> bool:
     """Return whether one exported node passes extraction filters."""
-    if require_exact_or_terminal and not (node.is_exact or node.is_terminal):
+    exact = (
+        (node.is_exact or node.is_terminal)
+        if selected_target_is_exact is None
+        else selected_target_is_exact
+    )
+    if require_exact_or_terminal and not exact:
         return False
     if min_depth is not None and node.depth < min_depth:
         return False
@@ -691,14 +960,15 @@ def _passes_filters(
 
 
 def _build_rows_metadata(
-    snapshot: TrainingTreeSnapshot,
+    snapshot: TrainingTreeSource,
     *,
     metadata: dict[str, object] | None,
     require_exact_or_terminal: bool,
     min_depth: int | None,
     min_visit_count: int | None,
     max_rows: int | None,
-    use_backed_up_value: bool,
+    use_backed_up_value: bool | None,
+    dataset_target_source: TargetSource | None = None,
     num_rows: int,
     skipped_no_target_count: int,
     target_source_counts: dict[str, int],
@@ -715,6 +985,7 @@ def _build_rows_metadata(
         "min_visit_count": min_visit_count,
         "max_rows": max_rows,
         "use_backed_up_value": use_backed_up_value,
+        **target_policy_metadata(dataset_target_source),
         "num_rows": num_rows,
         "skipped_no_target_count": skipped_no_target_count,
         "target_source_counts": dict(target_source_counts),
@@ -757,8 +1028,25 @@ def _require_row_mapping(value: object) -> dict[str, object]:
     return cast("dict[str, object]", value)
 
 
-def _row_from_dict(data: dict[str, object]) -> MorpionSupervisedRow:
+def _row_from_dict(
+    data: dict[str, object],
+    *,
+    version: int = 1,
+    dataset_metadata: Mapping[str, Any] | None = None,
+) -> MorpionSupervisedRow:
     """Deserialize one Morpion supervised row from JSON-friendly data."""
+    return _validated_row_from_dict(
+        data, version=version, dataset_metadata=dataset_metadata
+    ).row
+
+
+def _validated_row_from_dict(
+    data: dict[str, object],
+    *,
+    version: int = 1,
+    dataset_metadata: Mapping[str, Any] | None = None,
+) -> _ValidatedMorpionRow:
+    """Validate exactly once and retain that decode for a trusted row consumer."""
     node_id = data.get("node_id")
     if not isinstance(node_id, str):
         raise MalformedMorpionSupervisedRowsError.missing_or_invalid_node_id()
@@ -766,11 +1054,10 @@ def _row_from_dict(data: dict[str, object]) -> MorpionSupervisedRow:
     if "target_value" not in data:
         raise MalformedMorpionSupervisedRowsError.missing_target_value()
 
-    return MorpionSupervisedRow(
+    state = _decode_validated_payload(data.get("state_ref_payload"))
+    row = MorpionSupervisedRow(
         node_id=node_id,
-        state_ref_payload=_validate_and_normalize_state_ref_payload(
-            data.get("state_ref_payload")
-        ),
+        state_ref_payload=checkpoint_payload_to_jsonable(data.get("state_ref_payload")),
         target_value=_required_float(data["target_value"]),
         is_terminal=bool(data.get("is_terminal", False)),
         is_exact=bool(data.get("is_exact", False)),
@@ -780,6 +1067,35 @@ def _row_from_dict(data: dict[str, object]) -> MorpionSupervisedRow:
         over_event_label=_optional_str(data.get("over_event_label")),
         metadata=_metadata_dict(data.get("metadata")),
     )
+    if version == 2:
+        if not isinstance(data.get("is_exact"), bool) or not isinstance(
+            data.get("is_terminal"), bool
+        ):
+            raise DatasetConfidenceError.invalid_row_flags()
+        validate_confident_row(
+            row.metadata.get("target_confidence"),
+            value=row.target_value,
+            is_exact=row.is_exact,
+            is_terminal=row.is_terminal,
+            row_metadata=row.metadata,
+            dataset_metadata=dataset_metadata,
+        )
+    return _ValidatedMorpionRow(row, state)
+
+
+def _validate_jsonl_confidence_version(
+    record: Mapping[str, Any], metadata: Mapping[str, Any]
+) -> int:
+    """Keep v1 interpretation and reject unsupported explicit v2 envelopes."""
+    version = dataset_format_version(metadata)
+    if (version == 2 or record.get("format_version", 1) != 1) and (
+        not isinstance(record.get("format_version"), int)
+        or record["format_version"] != version
+    ):
+        raise DatasetConfidenceError.invalid_envelope()
+    if (record.get("kind") == MORPION_SCIENTIFIC_METADATA_KIND) != (version == 2):
+        raise DatasetConfidenceError.invalid_envelope()
+    return version
 
 
 def _required_float(value: object) -> float:

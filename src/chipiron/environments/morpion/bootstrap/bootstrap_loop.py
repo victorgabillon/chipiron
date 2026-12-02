@@ -1,11 +1,10 @@
 """Artifact-driven bootstrap loop for Morpion self-training."""
 # pylint: disable=duplicate-code
 
-from __future__ import annotations
-
 import logging
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import cast
 
 from .bootstrap_args import MorpionBootstrapArgs
@@ -28,6 +27,8 @@ from .config import (
     bootstrap_config_from_args,
     bootstrap_config_sha256,
     load_bootstrap_config,
+    preserve_legacy_generated_epochs,
+    preserve_saved_generated_epochs,
     save_bootstrap_config,
     validate_bootstrap_config_change,
 )
@@ -112,6 +113,7 @@ from .cycle_validation import (
     previous_effective_runtime_config as _previous_effective_runtime_config,
 )
 from .cycle_validation import reevaluate_tree_for_policy as _reevaluate_tree_for_policy
+from .cycle_validation import require_legacy_workspace as _require_legacy_workspace
 from .cycle_validation import (
     require_single_process_mode as _require_single_process_mode,
 )
@@ -187,6 +189,14 @@ def run_one_bootstrap_cycle(
     implementations should support reload/restart-style semantics from the
     latest saved artifacts.
     """
+    from .execution_profile import policy_metadata
+    from .generation_publication_io import require
+
+    require(
+        not policy_metadata(args),
+        "Explicit execution profiles require the scientific artifact lifecycle.",
+    )
+    _require_legacy_workspace(paths, run_state)
     memory = MemoryDiagnostics(memory_diagnostics_config_from_args(args))
     memory.log("cycle_start")
     try:
@@ -721,6 +731,13 @@ def run_morpion_bootstrap_loop(
     max_cycles: int | None = None,
 ) -> MorpionBootstrapRunState:
     """Run the Morpion bootstrap loop for a bounded number of cycles or forever."""
+    from .execution_profile import policy_metadata
+    from .generation_publication_io import require
+
+    require(
+        not policy_metadata(args),
+        "Explicit execution profiles require the scientific artifact lifecycle.",
+    )
     _validate_pipeline_mode(args)
     _require_single_process_mode(args)
     return _run_bootstrap_loop_impl(args, runner, max_cycles=max_cycles)
@@ -734,12 +751,29 @@ def _run_bootstrap_loop_impl(
 ) -> MorpionBootstrapRunState:
     """Run the shared bootstrap loop body for one validated execution mode."""
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
+    _require_legacy_workspace(paths)
     paths.ensure_directories()
 
     current_config = bootstrap_config_from_args(args)
     if paths.bootstrap_config_path.is_file():
         persisted_config = load_bootstrap_config(paths.bootstrap_config_path)
+        if args.uses_generated_epoch_defaults:
+            current_config = preserve_saved_generated_epochs(
+                current_config, persisted_config
+            )
+            args = replace(
+                args,
+                evaluators_config=current_config.evaluators,
+                evaluator_family_preset=None,
+            )
         validate_bootstrap_config_change(persisted_config, current_config)
+    elif args.uses_generated_epoch_defaults and paths.run_state_path.is_file():
+        current_config = preserve_legacy_generated_epochs(current_config)
+        args = replace(
+            args,
+            evaluators_config=current_config.evaluators,
+            evaluator_family_preset=None,
+        )
     save_bootstrap_config(current_config, paths.bootstrap_config_path)
     config_hash = bootstrap_config_sha256(current_config)
 

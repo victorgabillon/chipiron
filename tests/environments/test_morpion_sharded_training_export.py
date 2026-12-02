@@ -1,11 +1,9 @@
 # ruff: noqa: E402
 """Tests for additive sharded Morpion training export persistence."""
 
-from __future__ import annotations
-
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
@@ -114,19 +112,25 @@ def _expected_snapshot(
     return TrainingTreeSnapshot(
         root_node_id=root_node_id,
         nodes=tuple(
-            make_training_node_snapshot(
-                node_id=node.id,
-                parent_ids=node.parent_ids,
-                child_ids=node.child_ids,
-                depth=node.depth,
-                state_ref_payload=checkpoint_payload_to_jsonable(node.state_payload),
-                direct_value_scalar=node.direct_value,
-                backed_up_value_scalar=node.backed_up_value,
-                is_terminal=node.is_terminal,
-                is_exact=node.is_exact,
-                over_event_label=node.over_event_label,
-                visit_count=node.visit_count,
-                metadata=dict(node.metadata),
+            replace(
+                make_training_node_snapshot(
+                    node_id=node.id,
+                    parent_ids=node.parent_ids,
+                    child_ids=node.child_ids,
+                    depth=node.depth,
+                    state_ref_payload=checkpoint_payload_to_jsonable(
+                        node.state_payload
+                    ),
+                    direct_value_scalar=node.direct_value,
+                    backed_up_value_scalar=node.backed_up_value,
+                    is_terminal=node.is_terminal,
+                    is_exact=node.is_exact,
+                    over_event_label=node.over_event_label,
+                    visit_count=node.visit_count,
+                    metadata=dict(node.metadata),
+                ),
+                effective_value_scalar=None,
+                effective_value_source="none",
             )
             for node in nodes
         ),
@@ -613,3 +617,48 @@ def test_sharded_export_preserves_opaque_mapping_payloads(tmp_path: Path) -> Non
     )
 
     assert loaded_snapshot.nodes[0].state_ref_payload == payload
+
+
+def test_sharded_state_refs_detach_shared_dumper_payload_before_later_calls(
+    tmp_path: Path,
+) -> None:
+    """Keep each node's ref snapshot when a dumper reuses nested mutable data."""
+    shared_moves: list[object] = []
+    shared_payload: dict[str, object] = {"opaque": {"moves": shared_moves}}
+
+    def dump_shared(state: object) -> object:
+        shared_moves.append(state)
+        return shared_payload
+
+    nodes = tuple(
+        _LiveNode(
+            id=name,
+            depth=depth,
+            state_payload=name,
+            direct_value=0.25,
+            backed_up_value=0.5,
+            is_terminal=False,
+            is_exact=False,
+            visit_count=None,
+            parent_ids=() if depth == 0 else ("a",),
+            child_ids=("b",) if depth == 0 else (),
+        )
+        for depth, name in enumerate(("a", "b"))
+    )
+    manifest_path, _stats = save_morpion_sharded_training_tree_from_live_nodes(
+        nodes=nodes,
+        root_node_id="a",
+        output_dir=tmp_path / "shared-dumper",
+        generation=1,
+        state_ref_dumper=dump_shared,
+        direct_value_extractor=_value_to_scalar,
+        backed_up_value_extractor=_value_to_scalar,
+    )
+    snapshot = load_morpion_sharded_training_tree_snapshot(manifest_path)
+    assert [node.state_ref_payload for node in snapshot.nodes] == [
+        {"opaque": {"moves": ["a"]}},
+        {"opaque": {"moves": ["a", "b"]}},
+    ]
+    assert [node.node_id for node in snapshot.nodes] == ["a", "b"]
+    assert [node.parent_ids for node in snapshot.nodes] == [(), ("a",)]
+    assert [node.child_ids for node in snapshot.nodes] == [("b",), ()]
