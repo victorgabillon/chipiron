@@ -977,17 +977,34 @@ class GrowthPatchReceiptSession:
         return self._commit_owned(latest, state)
 
     def commit_activation(
-        self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
+        self,
+        previous: MorpionBootstrapRunState,
+        state: MorpionBootstrapRunState,
+        *,
+        retain_pending: bool = False,
     ) -> MorpionBootstrapRunState:
         """Commit a pre-switch patch drain or cutover; neither is ordinary Growth."""
         _require(
             state.cycle_index == previous.cycle_index,
             "Activation cannot advance an ordinary Growth cycle.",
         )
-        return self._commit_owned(previous, state)
+        _require(
+            not retain_pending
+            or (
+                self.pending is not None
+                and self.publication is not None
+                and self.publication.activation is None
+            ),
+            "Only an applied pre-switch drain may retain its pending proposal.",
+        )
+        return self._commit_owned(previous, state, retain_pending=retain_pending)
 
     def _commit_owned(
-        self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
+        self,
+        previous: MorpionBootstrapRunState,
+        state: MorpionBootstrapRunState,
+        *,
+        retain_pending: bool = False,
     ) -> MorpionBootstrapRunState:
         """Sync dependencies, then commit checkpoint and receipt in one run-state replace."""
         persisted = load_bootstrap_run_state(self.paths.run_state_path)
@@ -1089,7 +1106,11 @@ class GrowthPatchReceiptSession:
         if self.publication is not None:
             self.publication.committed(state)
         self.publish_manifest(state)
-        self.acknowledge_pending(state)
+        # A pre-switch drain keeps its already-receipted mailbox occupied until
+        # cutover. Create-only producers cannot replace it while the new model
+        # is computed privately. Recovery can acknowledge these exact bytes.
+        if not retain_pending:
+            self.acknowledge_pending(state)
         self.discard_runtime()
         if self.publication is not None:
             self.publication.prune_uncommitted(state)

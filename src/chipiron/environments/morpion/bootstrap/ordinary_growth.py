@@ -162,6 +162,29 @@ def _worker_history(
             )
 
 
+def validate_worker_progress(
+    paths: MorpionBootstrapPaths,
+    source: MorpionBootstrapRunState,
+    latest: MorpionBootstrapRunState,
+) -> None:
+    """Authenticate worker-only progress while the same owner retains the tree."""
+    require_growth_source(
+        replace(latest, metadata=source.metadata) == source,
+        "Growth computation checkpoint, evaluator or cycle changed.",
+    )
+    require(
+        _without(latest.metadata, _WORKER_METADATA | _PREREQUISITE_METADATA)
+        == _without(source.metadata, _WORKER_METADATA | _PREREQUISITE_METADATA),
+        "Growth prerequisite or unowned metadata changed outside the publication contract.",
+    )
+    require_growth_source(
+        _without(latest.metadata, _WORKER_METADATA)
+        == _without(source.metadata, _WORKER_METADATA),
+        "Growth prerequisite or unowned metadata changed.",
+    )
+    _worker_history(paths, source, latest)
+
+
 @dataclass(frozen=True)
 class OrdinaryGrowthUpdate:
     """Capture the durable baseline and the config already admitted for computation.
@@ -183,21 +206,7 @@ class OrdinaryGrowthUpdate:
         evaluates the current session and scheduling rules before its sole save.
         """
         source, result = self.source, self.result
-        require_growth_source(
-            replace(latest, metadata=source.metadata) == source,
-            "Growth computation checkpoint, evaluator or cycle changed.",
-        )
-        require(
-            _without(latest.metadata, _WORKER_METADATA | _PREREQUISITE_METADATA)
-            == _without(source.metadata, _WORKER_METADATA | _PREREQUISITE_METADATA),
-            "Growth prerequisite or unowned metadata changed outside the publication contract.",
-        )
-        require_growth_source(
-            _without(latest.metadata, _WORKER_METADATA)
-            == _without(source.metadata, _WORKER_METADATA),
-            "Growth prerequisite or unowned metadata changed.",
-        )
-        _worker_history(paths, source, latest)
+        validate_worker_progress(paths, source, latest)
         require(
             result.metadata.get("bootstrap_config_hash") == self.config_hash,
             "Growth result differs from its captured configuration.",
