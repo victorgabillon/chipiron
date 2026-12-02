@@ -102,7 +102,7 @@ def file_hashes(root: Path) -> dict[str, str]:
 
 @pytest.fixture(scope="module")
 def published(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
-    """A publishes once and computes the uninterrupted next-update control."""
+    """Publish once in A and compute its uninterrupted next-update control."""
     root = tmp_path_factory.mktemp("integer-training-A")
     artifact, report = root / "artifact", root / "control.pt"
     completed = worker("produce", artifact, report)
@@ -242,7 +242,10 @@ def test_sync_failure_cannot_publish_acceptance(
 def test_second_owner_cannot_enter_the_training_attempt(tmp_path: Path) -> None:
     """Admission must serialize before examining or accepting any candidate."""
     artifact = tmp_path / "artifact"
-    with witness.admission(artifact, "fresh"):
-        with pytest.raises(BlockingIOError), witness.admission(artifact, "resume"):
-            pytest.fail("Second owner entered the active attempt")
+    with (
+        witness.admission(artifact, "fresh"),
+        pytest.raises(BlockingIOError),
+        witness.admission(artifact, "resume"),
+    ):
+        pytest.fail("Second owner entered the active attempt")
     assert not (artifact / "accepted.json").exists()
