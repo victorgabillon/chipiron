@@ -758,6 +758,7 @@ def run_next_pipeline_dataset_stage_once(
     )
 
     from .continuous_resources import AdmissionDeferredError
+    from .dataset_publication import DatasetAdmissionContendedError
 
     try:
         if use_streaming_sharded_reader:
@@ -777,6 +778,17 @@ def run_next_pipeline_dataset_stage_once(
                 claim_ttl_seconds=claim_ttl_seconds,
                 claim_owner=claim_owner,
             )
+    except DatasetAdmissionContendedError:
+        # Selection raced a publisher. The source pin has unwound; the next
+        # persistent poll must reconcile and select again from current state.
+        observe_wait(paths.work_dir, "dataset", "ownership_contended", generation)
+        LOGGER.info("[pipeline] dataset_worker_idle reason=ownership_contended")
+        return MorpionPipelineWorkerResult(
+            stage="dataset",
+            generation=None,
+            ran_stage=False,
+            reason="ownership_contended",
+        )
     except AdmissionDeferredError as exc:
         LOGGER.info("[pipeline] Dataset admission deferred: %s", exc)
         return MorpionPipelineWorkerResult(
