@@ -69,7 +69,9 @@ def worker(
                     "actual": actual.to_metadata(),
                 })
             )
-            assert actual == profile, "Spawned worker changed the fixture's Torch profile"
+            assert actual == profile, (
+                "Spawned worker changed the fixture's Torch profile"
+            )
             _run(args, evidence, stage, entered, release)
 
 
