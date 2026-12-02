@@ -155,7 +155,10 @@ def prepare_accepted(
         generation_read_pin(paths.work_dir / scientific["tree_snapshot_path"]),
         storage.lease(paths, key, deadline=deadline) as root,
     ):
-        with growth_receipt_ownership(paths, wait=True):
+        # Both owned transitions spend the original admitted allowance, never
+        # a new admission timeout. Recheck the budget after acquiring ownership.
+        with growth_receipt_ownership(paths, wait=True, wait_until=_remaining(record)):
+            _remaining(record)
             state = load_bootstrap_run_state(paths.run_state_path)
             _checked(paths, state, key, record)
             current = monitored_identity()
@@ -296,7 +299,8 @@ def prepare_accepted(
             from .continuous_inputs import preserve_recovery_metadata
 
             preserve_recovery_metadata(paths, ready_evidence)
-        with growth_receipt_ownership(paths, wait=True):
+        with growth_receipt_ownership(paths, wait=True, wait_until=_remaining(record)):
+            _remaining(record)
             state = load_bootstrap_run_state(paths.run_state_path)
             _checked(paths, state, key, record)
             _save(

@@ -154,13 +154,21 @@ def test_real_growth_overlap_accepts_same_completed_dataset(
     assert frame.state.ready is not None and frame.state.dataset_job is None
     assert load_active_pipeline_stage_claim(claim_path) is None
     actual_wait = json.loads((markers / "acceptance-wait.json").read_text())
+    assert actual_wait["reference"] == accepted[0]["accepted_dataset"]
     assert actual_wait["wait_s"] > 15
+    waits = [
+        json.loads(line)
+        for line in (markers / "bounded-waits.jsonl").read_text().splitlines()
+    ]
+    assert [w for w in waits if w["operation"] == "dataset_acceptance"] == [actual_wait]
+    assert any(w["operation"] == "other_bounded_publication" for w in waits)
     (tmp_path / "publication-overlap-receipt.json").write_text(
         json.dumps(
             {
                 "activation": activation,
                 "held_seconds_after_proposal": held_seconds,
                 "acceptance_wait": actual_wait,
+                "bounded_ownership_waits": waits,
                 "source_generation": generation,
                 "final_generation": after.generation,
                 "accepted_reference": references[0],
