@@ -27,6 +27,7 @@ from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run
 from chipiron.environments.morpion.bootstrap.runtime.runner import (
     AnemoneMorpionSearchRunner,
 )
+from chipiron.learning.torch_runtime import torch_execution_profile_info
 from tests.environments.activation_publication_workload import worker
 from tests.environments.morpion_activation_helpers import setup_activation
 from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
@@ -46,11 +47,12 @@ def workers(args: Any, root: Path) -> Iterator[tuple[Any, Any, Any]]:
     """Spawn without inherited flock descriptors; retain logs and kill owned groups."""
     context = multiprocessing.get_context("spawn")
     entered, release = context.Event(), context.Event()
+    profile = torch_execution_profile_info()
     children = []
 
     def start(stage: str) -> Any:
         child = context.Process(
-            target=worker, args=(args, root, stage, entered, release)
+            target=worker, args=(args, root, stage, entered, release, profile)
         )
         child.start()
         children.append(child)

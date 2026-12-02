@@ -33,6 +33,7 @@ from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
 from chipiron.learning.torch_runtime import (
     configure_torch_process_threads,
     torch_execution_profile,
+    torch_execution_profile_info,
 )
 from tests.environments.growth_publication_workload import cold_restore
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
@@ -40,15 +41,35 @@ from tests.environments.morpion_fenced_dataset_helpers import run_dataset
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from chipiron.learning.torch_runtime import TorchExecutionProfileInfo
 
-def worker(args: Any, evidence: Path, stage: str, entered: Any, release: Any) -> None:
+
+def worker(
+    args: Any,
+    evidence: Path,
+    stage: str,
+    entered: Any,
+    release: Any,
+    profile: TorchExecutionProfileInfo,
+) -> None:
     """Use isolated process groups, with test-only barriers inside actual computation."""
     os.setsid()
     with (evidence / (stage + ".log")).open("w") as log:
         os.dup2(log.fileno(), 1)
         os.dup2(log.fileno(), 2)
-        configure_torch_process_threads(intra_op=1, inter_op=1)
-        with torch_execution_profile("strict_math"):
+        configure_torch_process_threads(
+            intra_op=profile.intra_op_threads, inter_op=profile.inter_op_threads
+        )
+        with torch_execution_profile(profile.effective):
+            actual = torch_execution_profile_info()
+            (evidence / (stage + "-profile-receipt.json")).write_text(
+                json.dumps({
+                    "pid": os.getpid(),
+                    "expected": profile.to_metadata(),
+                    "actual": actual.to_metadata(),
+                })
+            )
+            assert actual == profile, "Spawned worker changed the fixture's Torch profile"
             _run(args, evidence, stage, entered, release)
 
 
