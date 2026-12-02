@@ -61,7 +61,8 @@ def workers(args: Any, root: Path) -> Iterator[tuple[Any, Any, Any]]:
     try:
         yield start, entered, release
     finally:
-        release.set()
+        # A SIGKILLed Event waiter cannot acknowledge Condition.notify_all().
+        # Never signal it during cleanup; terminate and reap the owned groups.
         for child in children:
             with suppress(ProcessLookupError):
                 os.killpg(child.pid, signal.SIGKILL)
