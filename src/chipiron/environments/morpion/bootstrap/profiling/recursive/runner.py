@@ -23,7 +23,7 @@ from .context import (
     build_recursive_profile_context,
 )
 from .context import component_roots as _component_roots
-from .deep_size import DeepSizeStats, deep_size
+from .deep_size import DeepSizeStats, deep_size, exclusive_deep_size
 from .deep_size import mb as _mb
 from .deep_size import size_or_zero as _size_or_zero
 from .linoo import (
@@ -104,21 +104,6 @@ def _shallow_object_and_dict_size(value: object, *, seen: set[int]) -> int:
         if dict_id not in seen:
             seen.add(dict_id)
             total += _size_or_zero(raw_dict)
-    return total
-
-
-def _exclusive_deep_size(
-    roots: Iterable[object | None],
-    *,
-    seen: set[int],
-    max_depth: int | None = _DEFAULT_DEEP_SIZE_MAX_DEPTH,
-    stats: DeepSizeStats,
-) -> int:
-    total = 0
-    for root in roots:
-        if root is None:
-            continue
-        total += deep_size(root, seen=seen, max_depth=max_depth, stats=stats)
     return total
 
 
@@ -264,7 +249,7 @@ def _log_exclusive_components(
             recursion_error_count = 0
         else:
             stats = DeepSizeStats(max_objects=max_objects)
-            byte_count = _exclusive_deep_size(
+            byte_count = exclusive_deep_size(
                 roots,
                 seen=seen,
                 max_depth=max_depth,
