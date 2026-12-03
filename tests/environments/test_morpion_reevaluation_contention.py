@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from chipiron.environments.morpion.bootstrap import model_activation as activation_module
 from chipiron.environments.morpion.bootstrap import persistent_worker as persistent
 from chipiron.environments.morpion.bootstrap import persistent_worker_state as status
 from chipiron.environments.morpion.bootstrap import reevaluation_worker as worker
@@ -30,9 +31,6 @@ from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
     load_reevaluation_patch,
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
-from chipiron.environments.morpion.bootstrap.runtime.runner import (
-    AnemoneMorpionSearchRunner,
-)
 from tests.environments.morpion_activation_helpers import setup_activation
 from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
 from tests.environments.test_morpion_model_activation_edges import propose
@@ -55,18 +53,26 @@ def test_activation_outlasts_wait_then_persistent_job_reloads_model_and_grows(
     args, paths, _ = setup_activation(tmp_path / "work")
     request = prepare_model_activation_request(paths, training_generation=1)
     authority_before = paths.run_state_path.read_bytes()
+    lock = paths.pipeline_dir / ".growth_patch_consumer.lock"
+    lock_inode = lock.stat().st_ino
     held, release = Event(), Event()
     activation: dict[str, Any] = {}
     results = []
     cleanups = []
     contention_observed: list[bool] = []
-    refresh = AnemoneMorpionSearchRunner.refresh_model_estimates
+    ownership = activation_module.growth_receipt_ownership
     proposal = worker.proposal_patch
+    proposed_models = []
 
-    def pause_refresh(*positional: Any, **keywords: Any) -> Any:
-        held.set()
-        assert release.wait(30), "Activation was not released"
-        return refresh(*positional, **keywords)
+    @contextmanager
+    def pause_publication(*positional: Any, **keywords: Any) -> Iterator[None]:
+        # Refresh intentionally runs outside publication ownership. Pause the
+        # first real acquisition instead, after the kernel lock is held.
+        with ownership(*positional, **keywords):
+            if not held.is_set():
+                held.set()
+                assert release.wait(30), "Activation was not released"
+            yield
 
     def activate() -> None:
         try:
@@ -78,9 +84,14 @@ def test_activation_outlasts_wait_then_persistent_job_reloads_model_and_grows(
 
     def overlap(*positional: Any, **keywords: Any) -> Any:
         patch = proposal(*positional, **keywords)
+        proposed_models.append(patch.metadata["atomic_reevaluation"]["model"])
         if not held.is_set():
             thread.start()
             assert held.wait(30), activation
+            # A separate open file description must encounter the actual flock,
+            # not merely an event claiming that activation owns publication.
+            with pytest.raises(GrowthOwnershipBlockingIOError), ownership(paths):
+                pytest.fail("Activation did not retain publication ownership")
         return patch
 
     @contextmanager
@@ -105,16 +116,19 @@ def test_activation_outlasts_wait_then_persistent_job_reloads_model_and_grows(
                 any(r.get("outcome") == "contention_timeout" for r in first_records)
             )
             assert contention_observed == [True]
+            assert results[0].reason == "ownership_contended"
+            assert not results[0].patch_written
             assert not paths.pipeline_reevaluation_patch_path.exists()
             assert not paths.pipeline_reevaluation_cursor_path.exists()
             assert paths.run_state_path.read_bytes() == authority_before
+            assert thread.is_alive() and not release.is_set()
             release.set()
             thread.join(30)
             assert not thread.is_alive() and "error" not in activation, activation
 
     monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "0.05")
     monkeypatch.setattr(
-        AnemoneMorpionSearchRunner, "refresh_model_estimates", pause_refresh
+        activation_module, "growth_receipt_ownership", pause_publication
     )
     monkeypatch.setattr(worker, "proposal_patch", overlap)
     monkeypatch.setattr(
@@ -143,6 +157,8 @@ def test_activation_outlasts_wait_then_persistent_job_reloads_model_and_grows(
             thread.join(30)
             assert not thread.is_alive()
     assert [result.reason for result in results] == ["ownership_contended", None]
+    assert proposed_models == [request["previous_model"], request["candidate"]]
+    assert lock.stat().st_ino == lock_inode
     assert cleanups == [1, 2]
     process = json.loads(
         (paths.pipeline_dir / "worker_processes/reevaluation.json").read_text()
@@ -176,6 +192,10 @@ def test_activation_outlasts_wait_then_persistent_job_reloads_model_and_grows(
     )
     grown = load_bootstrap_run_state(paths.run_state_path)
     assert patch.patch_id in receipt_ledger(grown)
+    assert (
+        grown.metadata["atomic_reevaluation"]["accepted_cursor"]
+        == patch.metadata["atomic_reevaluation"]["next_cursor"]
+    )
     assert grown.tree_size_at_last_save > state.tree_size_at_last_save
     assert committed_evaluator(paths.work_dir, grown)[0] == request["candidate"]
 
