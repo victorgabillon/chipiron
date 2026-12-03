@@ -5,13 +5,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-# Preserve the domain import path used by scientific publication callers.
-from chipiron.bootstrap.artifact_io import (  # pylint: disable=useless-import-alias
-    atomic_json as atomic_json,
-)
-from chipiron.bootstrap.artifact_io import (  # pylint: disable=useless-import-alias
-    sync_checkpoint as sync_checkpoint,
-)
+from chipiron.bootstrap import artifact_io as _artifact_io
+
+# Preserve the domain import path and exact callable identities.
+atomic_json = _artifact_io.atomic_json
+sync_checkpoint = _artifact_io.sync_checkpoint
 
 PROVENANCE_NAME = "derived_experiment_provenance.json"
 SCHEMA = "morpion_derived_checkpoint_v1"
