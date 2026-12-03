@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 from learning.supervised.integer_reduction_support import make_model
 
+from chipiron.bootstrap import result_reference
 from chipiron.bootstrap.artifact_io import atomic_json, sync_checkpoint
 from chipiron.bootstrap.attempts import Pending, Resolved, run_attempt
 from chipiron.bootstrap.lifecycle import select_action
@@ -86,6 +87,7 @@ def recipe() -> dict[str, Any]:
         TensorSupervisedBatch,
         torch_execution_profile_metadata,
         atomic_json,
+        result_reference.read_verified_result,
         make_model,
         IntegerReductionState,
         IntegerReductionStateEvaluator,
@@ -155,6 +157,14 @@ class TrainingResult:
     optimizer: torch.optim.Adam
     steps: int
     metrics: dict[str, float | int]
+
+
+@dataclass(frozen=True)
+class PublishedTraining:
+    """Pin the published descriptor while A keeps its live continuation control."""
+
+    product: TrainingResult
+    descriptor_sha256: str
 
 
 def train() -> TrainingResult:
@@ -235,7 +245,7 @@ def read_mapping(path: Path) -> dict[str, Any]:
     return value
 
 
-def verify_candidate(root: Path) -> dict[str, Any]:
+def verify_candidate(root: Path, descriptor_sha256: str) -> dict[str, Any]:
     """Validate complete recipe and bytes before loading any serialized tensors."""
     candidate = root / "attempt"
     require(candidate.is_dir() and not candidate.is_symlink(), "Missing/unsafe attempt")
@@ -243,7 +253,25 @@ def verify_candidate(root: Path) -> dict[str, Any]:
         {p.name for p in candidate.iterdir()} == {"state.pt", "manifest.json"},
         "Incomplete/foreign attempt",
     )
-    manifest = read_mapping(candidate / "manifest.json")
+    path = candidate / "manifest.json"
+    require(path.is_file() and not path.is_symlink(), "Missing/unsafe manifest")
+
+    def decode(payload: bytes) -> dict[str, Any]:
+        manifest = json.loads(payload)
+        require(isinstance(manifest, dict), "Invalid mapping: manifest.json")
+        return validate_manifest(candidate, manifest)
+
+    try:
+        return result_reference.read_verified_result(
+            path, descriptor_sha256, decode=decode
+        )
+    except result_reference.ResultIntegrityError as error:
+        message = "Acceptance integrity mismatch"
+        raise ArtifactError(message) from error
+
+
+def validate_manifest(candidate: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    """Keep the integer recipe and tensor-payload contract in its own codec."""
     expected = recipe()
     require(manifest.get("schema") == SCHEMA, "Unsupported artifact schema")
     require(
@@ -267,11 +295,7 @@ def restore(root: Path) -> TrainingResult:
     accepted = read_mapping(root / "accepted.json")
     require(set(accepted) == {"schema", "manifest_sha256"}, "Invalid acceptance record")
     require(accepted["schema"] == SCHEMA, "Unsupported acceptance schema")
-    manifest = verify_candidate(root)
-    require(
-        accepted["manifest_sha256"] == digest(root / "attempt/manifest.json"),
-        "Acceptance integrity mismatch",
-    )
+    manifest = verify_candidate(root, accepted["manifest_sha256"])
     validate_torch_execution_profile(manifest["recipe"]["execution"])
     saved = torch.load(root / "attempt/state.pt", map_location="cpu", weights_only=True)
     require(
@@ -349,7 +373,7 @@ def run_training(
         require(mode != "resume", "Resolved replay attempted to retrain")
         return train()
 
-    def publish(attempt: Path, product: TrainingResult) -> TrainingResult:
+    def publish(attempt: Path, product: TrainingResult) -> PublishedTraining:
         events.append("publish")
         with (attempt / "state.pt").open("xb") as stream:
             torch.save(snapshot(product), stream)
@@ -366,21 +390,22 @@ def run_training(
             },
         )
         sync_checkpoint(attempt)
+        reference = PublishedTraining(product, digest(attempt / "manifest.json"))
         boundary("before_accept")
-        return product
+        return reference
 
-    def accept(product: TrainingResult) -> TrainingResult:
+    def accept(reference: PublishedTraining) -> TrainingResult:
         events.append("accept")
-        verify_candidate(root)
+        verify_candidate(root, reference.descriptor_sha256)
         atomic_json(
             root / "accepted.json",
             {
                 "schema": SCHEMA,
-                "manifest_sha256": digest(root / "attempt/manifest.json"),
+                "manifest_sha256": reference.descriptor_sha256,
             },
         )
         # A continues from its live state, never from a restored control.
-        return product
+        return reference.product
 
     return run_attempt(
         admission=admission(root, mode), compute=compute, publish=publish, accept=accept

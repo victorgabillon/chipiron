@@ -249,3 +249,43 @@ def test_second_owner_cannot_enter_the_training_attempt(tmp_path: Path) -> None:
     ):
         pytest.fail("Second owner entered the active attempt")
     assert not (artifact / "accepted.json").exists()
+
+
+def test_descriptor_mismatch_precedes_integer_codec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bad reference must fail before even consulting the integer recipe."""
+    candidate = tmp_path / "attempt"
+    candidate.mkdir()
+    (candidate / "state.pt").write_bytes(b"not a tensor")
+    (candidate / "manifest.json").write_bytes(b"not JSON")
+
+    def unexpected_recipe() -> None:
+        pytest.fail("Unauthenticated descriptor reached the integer codec")
+
+    monkeypatch.setattr(witness, "recipe", unexpected_recipe)
+    with pytest.raises(witness.ArtifactError, match="Acceptance integrity mismatch"):
+        witness.verify_candidate(tmp_path, "0" * 64)
+
+
+def test_acceptance_cannot_rebind_a_changed_published_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Publication pins its digest; acceptance cannot bless a later replacement."""
+    artifact = tmp_path / "artifact"
+    monkeypatch.setattr(witness, "train", object)
+    monkeypatch.setattr(witness, "snapshot", lambda _product: {"fixture": True})
+
+    def change_published_manifest(boundary: str) -> None:
+        if boundary == "before_accept":
+            # Same JSON meaning, different published bytes. No implicit rehash.
+            with (artifact / "attempt/manifest.json").open("ab") as stream:
+                stream.write(b" ")
+
+    events: list[str] = []
+    with pytest.raises(witness.ArtifactError, match="Acceptance integrity mismatch"):
+        witness.run_training(
+            artifact, mode="fresh", events=events, boundary=change_published_manifest
+        )
+    assert events == ["compute", "publish", "accept"]
+    assert not (artifact / "accepted.json").exists()
