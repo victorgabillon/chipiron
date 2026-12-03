@@ -485,7 +485,12 @@ def test_reserved_cold_cutover_faults(
     assert grown.cycle_index > after.cycle_index
 
 
-def activation_fixture(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+def activation_fixture(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    supervisor_limit_seconds: int = 180,
+) -> tuple[Any, Any]:
     """Use real branching activation with bounded CI launch headroom."""
     from atomheart.games.morpion import MorpionDynamics, initial_state
 
@@ -504,7 +509,12 @@ def activation_fixture(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any
     assert len(dynamics.all_legal_actions(position)) > 1
     with monkeypatch.context() as start:
         start.setattr(runner_module, "initial_state", lambda: position)
-        return fixture(root, proof=True, extra_steps=64, supervisor_limit_seconds=180)
+        return fixture(
+            root,
+            proof=True,
+            extra_steps=64,
+            supervisor_limit_seconds=supervisor_limit_seconds,
+        )
 
 
 @pytest.mark.usefixtures("continuous")

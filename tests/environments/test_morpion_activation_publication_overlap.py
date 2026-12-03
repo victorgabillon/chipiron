@@ -35,7 +35,6 @@ from tests.environments.test_morpion_continual_publication import grow
 from tests.environments.test_morpion_continuous_runtime import continuous as continuous
 from tests.environments.test_morpion_learning_schedule import monitored as monitored
 from tests.environments.test_morpion_model_activation_edges import propose
-from tests.environments.test_morpion_value_certainty import endgame as endgame
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -255,29 +254,32 @@ def test_late_old_model_proposal_drains_once_before_cutover(
 
 @pytest.mark.usefixtures("continuous")
 def test_reserved_promotion_preserves_concurrent_ready_and_training(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, endgame: tuple[Any, Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The actual managed flat/relational pipeline retains new worker slots at cutover."""
     from chipiron.environments.morpion.bootstrap import (
         continuous_publication as publication,
     )
     from chipiron.environments.morpion.bootstrap import promotion
-    from chipiron.environments.morpion.bootstrap.runtime import runner as runner_module
-    from tests.environments.test_morpion_continuous_races import learn
-    from tests.environments.test_morpion_continuous_runtime import fixture
+    from tests.environments.test_morpion_continuous_races import (
+        activation_fixture,
+        learn,
+    )
 
-    position, _ = endgame
-    with monkeypatch.context() as initial:
-        initial.setattr(runner_module, "initial_state", lambda: position)
-        args, paths = fixture(
-            tmp_path / "work", proof=True, supervisor_limit_seconds=600
-        )
+    # The one-action endgame is exhausted at G2; use the existing branching
+    # fixture so G3 is real new work available to the concurrent publishers.
+    args, paths = activation_fixture(
+        tmp_path / "work", monkeypatch, supervisor_limit_seconds=600
+    )
     generation = learn(args, paths)
+    learned = load_bootstrap_run_state(paths.run_state_path)
     before = grow(
         args
     )  # No reservation yet: G3 is offered without activating G2's candidate.
     assert before.generation == generation + 1
+    assert before.tree_size_at_last_save > learned.tree_size_at_last_save
     promotion.service(paths, args, ttl_seconds=60, owner=None)
+    assert promotion.reservation(paths, load_bootstrap_run_state(paths.run_state_path))
     request = activation.prepare_model_activation_request(
         paths, training_generation=generation
     )
