@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from chipiron.environments.morpion.bootstrap import model_activation as activation_module
+from chipiron.environments.morpion.bootstrap import (
+    model_activation as activation_module,
+)
 from chipiron.environments.morpion.bootstrap import persistent_worker as persistent
 from chipiron.environments.morpion.bootstrap import persistent_worker_state as status
 from chipiron.environments.morpion.bootstrap import reevaluation_worker as worker
