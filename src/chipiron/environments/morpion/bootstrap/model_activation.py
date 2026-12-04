@@ -10,7 +10,7 @@ import copy
 import logging
 import sys
 import time
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import asdict, replace
 from itertools import zip_longest
 from pathlib import Path
@@ -27,9 +27,10 @@ from .checkpoint_patch_receipts import (
     RECEIPTS_METADATA_KEY,
     GrowthPatchReceiptSession,
     current_model_identity,
+    observe_pending_patch,
     receipt_ledger,
 )
-from .config import load_bootstrap_config
+from .config import bootstrap_config_sha256, load_bootstrap_config
 from .control import (
     BOOTSTRAP_EFFECTIVE_RUNTIME_METADATA_KEY,
     MorpionBootstrapEffectiveRuntimeConfig,
@@ -56,6 +57,7 @@ from .reevaluation_transaction import (
     GROWTH_NUMERIC_POLICY,
     cursor_digest,
     transaction_state,
+    validate_proposal,
 )
 from .run_state import load_bootstrap_run_state
 from .runtime.runner import (
@@ -265,12 +267,62 @@ def prepare_model_activation_request(
         )
 
 
+class _LateReevaluationError(Exception):
+    """One newly published old-model proposal invalidated the private refresh."""
+
+    def __init__(self, state: MorpionBootstrapRunState) -> None:
+        """Retain the validated authority; the proposal remains in its mailbox."""
+        super().__init__(
+            "Old-model proposal requires a durable drain before activation."
+        )
+        self.state = state
+
+
+def _latest_activation_state(
+    paths: MorpionBootstrapPaths,
+    source: MorpionBootstrapRunState,
+    request: dict[str, Any],
+) -> MorpionBootstrapRunState:
+    """Recheck the captured source and promotion under publication ownership."""
+    from .continuous_publication import validate_growth_authority
+    from .managed_sessions import require_managed_execution
+    from .ordinary_growth import validate_worker_progress
+
+    latest = load_bootstrap_run_state(paths.run_state_path)
+    validate_worker_progress(paths, source, latest)
+    validate_growth_authority(paths, source, latest)
+    require_managed_execution(paths, latest)
+    require(
+        bootstrap_config_sha256(load_bootstrap_config(paths.bootstrap_config_path))
+        == request["config_sha256"],
+        "Activation configuration changed during private computation.",
+    )
+    transaction = transaction_state(source)
+    require(transaction is not None, "Missing activation cursor authority.")
+    assert transaction is not None
+    # Only this tree owner's receipt-only drain may have advanced these fields.
+    # The original request remains the committed identity, including its head.
+    expected = {
+        **request,
+        "expected_head": source.metadata[PUBLICATION_KEY]["head_id"],
+        "expected_cursor_sha256": cursor_digest(transaction["accepted_cursor"]),
+        "receipt_ledger_sha256": object_digest(source.metadata[RECEIPTS_METADATA_KEY]),
+    }
+    require(
+        _request(paths, latest, request["training_generation"]) == expected,
+        "Activation source or promotion changed during private computation.",
+    )
+    return latest
+
+
 def _save(
     session: GrowthPatchReceiptSession,
     runner: ModelActivationRuntime,
     state: MorpionBootstrapRunState,
     timing: ActivationPhaseTiming,
     role: str,
+    *,
+    request: dict[str, Any],
 ) -> MorpionBootstrapRunState:
     generation = state.generation + 1
     assert session.publication is not None
@@ -299,16 +351,41 @@ def _save(
     assert session.publication is not None
     model = session.publication.active_evaluator
     assert model is not None
-    with timing.phase(
-        f"{role}.commit",
-        parent=role,
-        output_generation=generation,
-        output_publication_id=output_id,
+    with (
+        timing.phase(
+            f"{role}.commit",
+            parent=role,
+            output_generation=generation,
+            output_publication_id=output_id,
+        ),
+        growth_receipt_ownership(session.paths, wait=True),
     ):
+        latest = _latest_activation_state(session.paths, state, request)
+        if role == "activation.save":
+            pending = observe_pending_patch(
+                session.paths.pipeline_reevaluation_patch_path
+            )
+            if pending is not None:
+                receipt = receipt_ledger(latest).get(pending.patch.patch_id)
+                if receipt is None:
+                    # No old-model patch may be applied to the refreshed M2 RAM,
+                    # dropped, or assigned a receipt/cursor without application.
+                    envelope = validate_proposal(
+                        latest, pending.patch, work_dir=session.paths.work_dir
+                    )
+                    require(
+                        envelope["model"] == request["previous_model"],
+                        "Late proposal belongs to another activation model.",
+                    )
+                    raise _LateReevaluationError(latest)
+                require(
+                    receipt.content_sha256 == pending.content_sha256,
+                    "Conflicting retained activation drain proposal.",
+                )
         return session.commit_activation(
-            state,
+            latest,
             replace(
-                state,
+                latest,
                 generation=generation,
                 last_save_unix_s=time.time(),
                 tree_size_at_last_save=runner.current_tree_size(),
@@ -318,6 +395,7 @@ def _save(
                 latest_tree_snapshot_path=session.paths.relative_to_work_dir(science),
                 active_evaluator_name=model["name"],
             ),
+            retain_pending=role == "drain.save",
         )
 
 
@@ -448,7 +526,8 @@ def activate_model(
             supports_runtime_capability(runtime[0], ModelActivationRuntime),
             "Activation requires a complete model activation runtime.",
         )
-    with growth_tree_ownership(paths), growth_receipt_ownership(paths):
+    with growth_tree_ownership(paths), ExitStack() as ownership:
+        ownership.enter_context(growth_receipt_ownership(paths))
         state = load_bootstrap_run_state(paths.run_state_path)
         records = publication_records(state.metadata)
         matching = [r for r in records if r.get("activation_request_sha256") == digest]
@@ -528,99 +607,147 @@ def activate_model(
             publication = session.publication
             assert publication is not None
         try:
-            with timing.phase("prepare"):
-                publication.prepare(state)
-            with timing.phase("validate_state"):
-                session.validate_state(state)
-            with timing.phase("initial.begin"):
-                session.begin_cycle(None)
-            assert state.latest_runtime_checkpoint_path is not None
-            with timing.phase("initial.restore"), torch.random.fork_rng(devices=[]):
-                runner.load_or_create(
-                    inside(paths.work_dir, state.latest_runtime_checkpoint_path),
-                    session.runtime_model_path(None),
-                    effective,
-                )
-            with timing.phase("initial.preflight"):
-                runner.validate_model_refresh_certificates()
-            # No nested lease: the existing session methods require caller ownership.
-            with timing.phase("patch.apply"):
-                result = session.apply(state, effective)
-            if result.patch_applied:
-                with timing.phase("drain.save"):
-                    state = _save(session, runner, state, timing, "drain.save")
-                timing.set_source(
-                    state.generation, state.metadata[PUBLICATION_KEY]["head_id"]
-                )
-                with timing.phase("post_drain.begin"):
+            attempt = 0
+            while True:
+                attempt_measurement = optional_measurement()
+                with timing.phase("prepare"):
+                    publication.prepare(state)
+                with timing.phase("validate_state"):
+                    session.validate_state(state)
+                ownership.close()
+                with timing.phase("initial.begin"):
                     session.begin_cycle(None)
                 assert state.latest_runtime_checkpoint_path is not None
-                with (
-                    timing.phase("post_drain.restore"),
-                    torch.random.fork_rng(devices=[]),
-                ):
+                with timing.phase("initial.restore"), torch.random.fork_rng(devices=[]):
                     runner.load_or_create(
                         inside(paths.work_dir, state.latest_runtime_checkpoint_path),
                         session.runtime_model_path(None),
                         effective,
                     )
-                with timing.phase("post_drain.preflight"):
+                with timing.phase("initial.preflight"):
                     runner.validate_model_refresh_certificates()
-            require(
-                not paths.pipeline_reevaluation_patch_path.exists(),
-                "Pending proposal was not durably acknowledged.",
-            )
-            model = request["candidate"]
-            with timing.phase("candidate.freeze"):
-                model_path = publication.freeze_model(model)
-            refresh_measurement = optional_measurement()
-            from chipiron.environments.morpion.players.evaluators.evaluator_input_cache import (
-                activation_inputs,
-            )
+                # No nested lease: the existing session methods require caller ownership.
+                with (
+                    timing.phase("patch.apply"),
+                    growth_receipt_ownership(paths, wait=True),
+                ):
+                    state = _latest_activation_state(paths, state, request)
+                    result = session.apply(state, effective)
+                if result.patch_applied:
+                    with timing.phase("drain.save"):
+                        state = _save(
+                            session,
+                            runner,
+                            state,
+                            timing,
+                            "drain.save",
+                            request=request,
+                        )
+                    publication.prepare(state)
+                    timing.set_source(
+                        state.generation, state.metadata[PUBLICATION_KEY]["head_id"]
+                    )
+                    with timing.phase("post_drain.begin"):
+                        session.begin_cycle(None)
+                    assert state.latest_runtime_checkpoint_path is not None
+                    with (
+                        timing.phase("post_drain.restore"),
+                        torch.random.fork_rng(devices=[]),
+                    ):
+                        runner.load_or_create(
+                            inside(
+                                paths.work_dir, state.latest_runtime_checkpoint_path
+                            ),
+                            session.runtime_model_path(None),
+                            effective,
+                        )
+                    with timing.phase("post_drain.preflight"):
+                        runner.validate_model_refresh_certificates()
+                model = request["candidate"]
+                with timing.phase("candidate.freeze"):
+                    model_path = publication.freeze_model(model)
+                refresh_measurement = optional_measurement()
+                from chipiron.environments.morpion.players.evaluators.evaluator_input_cache import (
+                    activation_inputs,
+                )
 
-            cache_source = (
-                state.generation,
-                state.metadata[PUBLICATION_KEY]["head_id"],
-            )
-            cache_observation: dict[str, Any] | None = None
-            operation: dict[str, Any]
-            if request["policy"] == MODEL_ONLY_POLICY:
-                switch_runtime = runner
-                require(
-                    supports_runtime_capability(switch_runtime, EvaluatorSwitchRuntime),
-                    "Model-only activation requires the supported evaluator switch capability.",
+                cache_source = (
+                    state.generation,
+                    state.metadata[PUBLICATION_KEY]["head_id"],
                 )
-                assert supports_runtime_capability(
-                    switch_runtime, EvaluatorSwitchRuntime
-                )
-                switch_runtime.switch_model_evaluator(model_path)
-                operation = {
-                    "schema_version": 2,
-                    "mode": MODEL_ONLY_MODE,
-                    "switch": {
-                        "scope": "future_direct_predictions",
-                        "rewritten_nodes": 0,
-                    },
-                    "switch_performance": optional_finish(refresh_measurement),
+                cache_observation: dict[str, Any] | None = None
+                operation: dict[str, Any]
+                if request["policy"] == MODEL_ONLY_POLICY:
+                    switch_runtime = runner
+                    require(
+                        supports_runtime_capability(
+                            switch_runtime, EvaluatorSwitchRuntime
+                        ),
+                        "Model-only activation requires the supported evaluator switch capability.",
+                    )
+                    assert supports_runtime_capability(
+                        switch_runtime, EvaluatorSwitchRuntime
+                    )
+                    switch_runtime.switch_model_evaluator(model_path)
+                    operation = {
+                        "schema_version": 2,
+                        "mode": MODEL_ONLY_MODE,
+                        "switch": {
+                            "scope": "future_direct_predictions",
+                            "rewritten_nodes": 0,
+                        },
+                        "switch_performance": optional_finish(refresh_measurement),
+                    }
+                else:
+                    with activation_inputs(paths.work_dir) as cache_observation:
+                        refresh = runner.refresh_model_estimates(model_path)
+                    operation = {
+                        "refresh": asdict(refresh),
+                        "refresh_performance": optional_finish(refresh_measurement),
+                    }
+                publication.activation = {
+                    "request_sha256": digest,
+                    "request": request,
+                    "previous_head": state.metadata[PUBLICATION_KEY]["head_id"],
+                    "previous_producer": producer,
+                    **operation,
                 }
-            else:
-                with activation_inputs(paths.work_dir) as cache_observation:
-                    refresh = runner.refresh_model_estimates(model_path)
-                operation = {
-                    "refresh": asdict(refresh),
-                    "refresh_performance": optional_finish(refresh_measurement),
-                }
-            publication.activation = {
-                "request_sha256": digest,
-                "request": request,
-                "previous_head": state.metadata[PUBLICATION_KEY]["head_id"],
-                "previous_producer": producer,
-                **operation,
-            }
-            publication.active_evaluator = model
-            publication.producer = {**producer, "evaluator": model["sha256"]}
-            with timing.phase("activation.save"):
-                state = _save(session, runner, state, timing, "activation.save")
+                publication.active_evaluator = model
+                publication.producer = {**producer, "evaluator": model["sha256"]}
+                try:
+                    with timing.phase("activation.save"):
+                        state = _save(
+                            session,
+                            runner,
+                            state,
+                            timing,
+                            "activation.save",
+                            request=request,
+                        )
+                except _LateReevaluationError as late:
+                    require(
+                        attempt == 0 and not result.patch_applied,
+                        "Another proposal replaced the retained activation drain.",
+                    )
+                    with suppress(Exception):
+                        persist_stage_measurement(
+                            paths.work_dir,
+                            state.generation,
+                            "activation.discarded",
+                            {
+                                **optional_finish(attempt_measurement),
+                                "reason": "old_model_proposal_arrived",
+                                "committed": False,
+                            },
+                        )
+                    attempt += 1
+                    state = late.state
+                    publication.activation = None
+                    # The sole create-only mailbox stays occupied. The next pass
+                    # restores M1, drains these exact bytes once, and retains them
+                    # through cutover. Thus there can be at most one discarded pass.
+                    continue
+                break
             committed = True
             timing.set_source(
                 state.generation, state.metadata[PUBLICATION_KEY]["head_id"]
