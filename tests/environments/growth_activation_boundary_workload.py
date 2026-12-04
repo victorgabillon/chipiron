@@ -105,7 +105,7 @@ def worker(args: Any, evidence: Path, entered: Any, release: Any, jobs: int) -> 
                 "--worker-max-jobs",
                 str(jobs),
                 "--worker-poll-seconds",
-                "0.05",
+                "1",
                 "--max-cycles",
                 "1",
                 "--no-print-startup-summary",
