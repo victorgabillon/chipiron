@@ -102,7 +102,10 @@ def prepare_promotion(args: Any, paths: Any) -> None:
                 ).training_status
                 == "done"
             )
-        promotion.service(paths, args, ttl_seconds=60, owner=None)
+        # The native Training poll dispatches comparison as a separate job.
+        # Its deadline must not read the preceding completed Training status.
+        with preparation_job(paths, "training"):
+            promotion.service(paths, args, ttl_seconds=60, owner=None)
         reserved = promotion.reservation(
             paths, load_bootstrap_run_state(paths.run_state_path)
         )
