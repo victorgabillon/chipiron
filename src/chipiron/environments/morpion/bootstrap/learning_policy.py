@@ -26,6 +26,7 @@ class MorpionContinualLearningPolicy:
     max_tree_nodes: int = 200_000
     max_elapsed_seconds: int = 43_000
     worker_max_seconds: int = 7_200
+    limit_growth_job_runtime: bool = True
     max_group_rss_mb: int = 8_192
     min_available_ram_mb: int = 8_192
     min_free_disk_mb: int = 20_480
@@ -51,11 +52,16 @@ class MorpionContinualLearningPolicy:
             isinstance(self.automatic_activation, bool),
             "automatic_activation must be boolean.",
         )
+        require(
+            isinstance(self.limit_growth_job_runtime, bool),
+            "limit_growth_job_runtime must be boolean.",
+        )
         for key, value in asdict(self).items():
             if key not in {
                 "training_policy",
                 "optimizer_state_policy",
                 "automatic_activation",
+                "limit_growth_job_runtime",
                 "seed",
                 "transformer_cpu_threads",
             }:
@@ -82,8 +88,10 @@ class MorpionContinualLearningPolicy:
         )
 
     def to_metadata(self) -> dict[str, Any]:
-        """Keep historical policy bytes/identities when threading is not opted in."""
+        """Keep historical identities unless an optional policy is explicitly changed."""
         payload = asdict(self)
+        if self.limit_growth_job_runtime:
+            del payload["limit_growth_job_runtime"]
         if self.transformer_cpu_threads is None:
             del payload["transformer_cpu_threads"]
         return payload
