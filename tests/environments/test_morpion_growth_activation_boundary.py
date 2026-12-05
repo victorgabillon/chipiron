@@ -4,7 +4,10 @@ import json
 import multiprocessing
 import os
 import signal
-from contextlib import suppress
+import time
+from contextlib import closing, contextmanager, suppress
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,6 +15,7 @@ import pytest
 from chipiron.environments.morpion.bootstrap import (
     continuous_publication as publication,
 )
+from chipiron.environments.morpion.bootstrap import prepared_dataset_intent as intent
 from chipiron.environments.morpion.bootstrap import promotion
 from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     receipt_ledger,
@@ -22,6 +26,7 @@ from chipiron.environments.morpion.bootstrap.continuous_contract import (
     Reservation,
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+    GenerationPublicationError,
     committed_evaluator,
     publication_records,
 )
@@ -29,24 +34,30 @@ from chipiron.environments.morpion.bootstrap.learning_policy import (
     MorpionContinualLearningPolicy,
 )
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
+    WorkerJobState,
+    monitored_identity,
     read_job_status,
 )
+from chipiron.environments.morpion.bootstrap.pipeline import stages
 from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
     load_reevaluation_patch,
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments import test_morpion_continual_publication as continual_fixture
 from tests.environments.growth_activation_boundary_workload import worker
+from tests.environments.morpion_fenced_dataset_helpers import run_dataset
 from tests.environments.test_morpion_activation_publication_overlap import (
     finished,
     workers,
 )
-from tests.environments.test_morpion_continuous_races import activation_fixture, learn
+from tests.environments.test_morpion_continual_publication import grow
+from tests.environments.test_morpion_continuous_races import activation_fixture
 from tests.environments.test_morpion_continuous_runtime import continuous as continuous
 from tests.environments.test_morpion_learning_schedule import monitored as monitored
 from tests.environments.test_morpion_model_activation_edges import propose
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -63,11 +74,38 @@ def accepted(state: Any) -> dict[int, Any]:
     }
 
 
+@contextmanager
+def preparation_job(paths: Any, stage: str) -> Iterator[WorkerJobState]:
+    """Give real fixture work its own dispatch clock, not the age of pytest."""
+    with closing(WorkerJobState(paths.work_dir, stage + "_worker")) as job:
+        job.update("running", job_id=1)
+        exit_code = 1
+        try:
+            yield job
+            exit_code = 0
+        finally:
+            job.update("stopped", exit_code=exit_code)
+            with (paths.work_dir.parent / "preparation-jobs.jsonl").open("a") as log:
+                log.write(json.dumps(job.record) + "\n")
+
+
 def prepare_promotion(args: Any, paths: Any) -> None:
     """Use finite real training and comparison, never force a winning model."""
     for _ in range(2):
-        learn(args, paths)
-        promotion.service(paths, args, ttl_seconds=60, owner=None)
+        generation = grow(args).generation
+        with preparation_job(paths, "dataset"):
+            run_dataset(args, generation=generation)
+        with preparation_job(paths, "training"):
+            assert (
+                stages.run_pipeline_training_stage(
+                    args, generation=generation
+                ).training_status
+                == "done"
+            )
+        # The native Training poll dispatches comparison as a separate job.
+        # Its deadline must not read the preceding completed Training status.
+        with preparation_job(paths, "training"):
+            promotion.service(paths, args, ttl_seconds=60, owner=None)
         reserved = promotion.reservation(
             paths, load_bootstrap_run_state(paths.run_state_path)
         )
@@ -82,6 +120,53 @@ def prepare_promotion(args: Any, paths: Any) -> None:
             return
         promotion.activate_at_boundary(paths)
     pytest.fail("The existing finite fixture did not justify a real promotion")
+
+
+@pytest.mark.usefixtures("monitored")
+@pytest.mark.parametrize("stage", ["dataset", "training"])
+def test_preparation_dispatch_clock_excludes_pytest_age(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    """An aged process needs a real dispatch; the 300-second budget is unchanged."""
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
+
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path / "work")
+    owner = monitored_identity()
+    birth = int(owner["start_ticks"]) / os.sysconf("SC_CLK_TCK")
+    monkeypatch.setattr(
+        intent,
+        "time",
+        SimpleNamespace(
+            monotonic=time.monotonic,
+            time=time.time,
+            CLOCK_BOOTTIME=time.CLOCK_BOOTTIME,
+            clock_gettime=lambda _clock: birth + 301,
+        ),
+    )
+    claim = SimpleNamespace(
+        stage=stage,
+        expires_at_utc=datetime.fromtimestamp(time.time() + 600, UTC).isoformat(),
+    )
+    with pytest.raises(
+        GenerationPublicationError, match="Original Dataset job allowance exhausted"
+    ):
+        intent.original_deadline(paths, 300, claim, owner)
+    with preparation_job(paths, stage) as job:
+        end, _ = intent.original_deadline(paths, 300, claim, owner)
+        assert job.identity == owner and job.record["phase"] == "running"
+        assert end == job.record["job_started_monotonic_s"] + 300
+        assert 0 < end - time.monotonic() <= 300
+        (tmp_path / "preparation-clock-receipt.json").write_text(
+            json.dumps({
+                "stage": stage,
+                "fallback_process_age_s": 301,
+                "fallback_refused": True,
+                "dispatch": job.record,
+                "deadline_monotonic_s": end,
+            })
+        )
 
 
 @pytest.mark.usefixtures("continuous")
