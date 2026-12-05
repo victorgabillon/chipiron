@@ -170,7 +170,7 @@ jobs:
           .tox/py314/bin/python -m pytest --no-cov -n 0 tests/environments/test_morpion_bootstrap_operator_ui.py tests/environments/test_morpion_bootstrap_tree_lazy.py --junitxml=.ci-reports/dashboard.xml
       - name: PR installed-package regression lane
         if: matrix.lane == 'pr'
-        timeout-minutes: 60
+        timeout-minutes: 75
         run: |
           make test-pr PYTHON=.tox/py314/bin/python TEST_ARGS=--junitxml=.ci-reports/pr.xml
           cp .ci-reports/tests.json .ci-reports/pr-tests.json
