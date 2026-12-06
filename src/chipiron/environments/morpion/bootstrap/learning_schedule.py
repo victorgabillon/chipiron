@@ -4,6 +4,8 @@ This is a Morpion scientific policy, not generic attempt coordination. Accepted
 references and the ordinary publication commit remain the scientific authority.
 """
 
+import os
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +18,8 @@ from .generation_publication_io import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from .bootstrap_args import MorpionBootstrapArgs
     from .bootstrap_paths import MorpionBootstrapPaths
     from .run_state import MorpionBootstrapRunState
@@ -88,6 +92,24 @@ class ReadyBoundedGrowthWindow:
 
 
 type LearningSchedule = BoundedGrowthWindow | ReadyBoundedGrowthWindow | Policy
+
+
+@contextmanager
+def preparation_environment(schedule: LearningSchedule | None) -> Iterator[None]:
+    """The recorded continuous protocol requires shared inputs, even without env flags.
+
+    An explicit operator setting is preserved and validated by the existing
+    recipe. Legacy schedules retain their previous opt-in behavior.
+    """
+    key = "CHIPIRON_SHARED_PREPARATION"
+    implicit = isinstance(schedule, Policy) and key not in os.environ
+    if implicit:
+        os.environ[key] = "1"
+    try:
+        yield
+    finally:
+        if implicit:
+            os.environ.pop(key, None)
 
 
 def window_key(schedule: LearningSchedule | None) -> str:
@@ -213,7 +235,6 @@ def validate_supported(args: MorpionBootstrapArgs) -> None:
         "and a closed sharded publication each ordinary cycle.",
     )
     if isinstance(args.learning_schedule, Policy):
-        import os
         from pathlib import Path
 
         from .prepared_dataset_recipe import dataset_recipe

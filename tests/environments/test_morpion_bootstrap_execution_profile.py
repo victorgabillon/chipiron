@@ -167,7 +167,7 @@ def test_manual_entries_refuse_unowned_strict_before_mutation(
         "reevaluation": lambda: run_morpion_reevaluation_worker_once(args),
         "orchestrator": lambda: run_morpion_artifact_pipeline_once(args, object()),
         "prepare": lambda: prepare_continual_experiment(
-            args, MorpionContinualLearningPolicy()
+            args, MorpionContinualLearningPolicy(), model_only_activation=False
         ),
         "legacy": lambda: run_morpion_bootstrap_loop(args, object()),
     }

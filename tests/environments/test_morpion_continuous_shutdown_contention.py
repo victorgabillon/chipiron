@@ -73,7 +73,7 @@ def test_native_contention_closes_and_finalizes(
         work_dir=root,
         training_device="cpu",
         evaluators_config=candidate_family(),
-        learning_schedule=Policy(),
+        learning_schedule=Policy(activation="owned_cold_full"),
         max_growth_steps_per_cycle=2,
         execution_profile="strict_math",
         torch_intra_op_threads=1,
@@ -85,7 +85,9 @@ def test_native_contention_closes_and_finalizes(
         min_available_ram_mb=1,
         shutdown_grace_seconds=3,
     )
-    operator.prepare_continual_experiment(args, policy, managed_sessions=True)
+    operator.prepare_continual_experiment(
+        args, policy, managed_sessions=True, model_only_activation=False
+    )
     paths = MorpionBootstrapPaths.from_work_dir(root)
     script = tmp_path / "lock-supervisor.sh"
     script.write_text("""#!/bin/bash

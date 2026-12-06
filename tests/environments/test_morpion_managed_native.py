@@ -86,7 +86,9 @@ def initialize(root: Path) -> MorpionBootstrapArgs:
         shutdown_grace_seconds=5,
     )
     with bootstrap_execution(replace(args, continual_learning=policy)):
-        prepare_continual_experiment(args, policy, managed_sessions=True)
+        prepare_continual_experiment(
+            args, policy, managed_sessions=True, model_only_activation=False
+        )
     return replace(args, continual_learning=policy)
 
 

@@ -184,7 +184,9 @@ def test_native_terminal_four_workers_finalize(
         torch_intra_op_threads=1,
         torch_inter_op_threads=1,
     )
-    operator.prepare_continual_experiment(args, policy, managed_sessions=True)
+    operator.prepare_continual_experiment(
+        args, policy, managed_sessions=True, model_only_activation=False
+    )
     paths = MorpionBootstrapPaths.from_work_dir(root)
     monkeypatch.setenv("MORPION_PERSISTENT_WORKERS", "1")
     monkeypatch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")

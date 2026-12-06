@@ -53,7 +53,7 @@ class Frame:
             self.state.policy_sha256 == self.context.policy_sha256
             and self.context.policy_sha256
             in {
-                Policy().digest(),
+                Policy(activation="owned_cold_full").digest(),
                 Policy(activation="owned_cold_model_only_v1").digest(),
             },
             "Policy/context mismatch.",

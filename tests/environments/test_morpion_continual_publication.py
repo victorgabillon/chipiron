@@ -191,7 +191,15 @@ def setup_continual(
         )
 
         config = replace(config, metadata={**config.metadata, KEY: capability(root)})
-    initialize_scientific_experiment(args, config, seed_model=seed, initial_nodes=1)
+    initialize_scientific_experiment(
+        args,
+        config,
+        seed_model=seed,
+        initial_nodes=1,
+        model_only_activation=(
+            getattr(learning_schedule, "activation", None) == "owned_cold_model_only_v1"
+        ),
+    )
     return args, MorpionBootstrapPaths.from_work_dir(root)
 
 
