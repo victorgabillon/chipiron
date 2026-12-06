@@ -38,6 +38,14 @@ def run_sample(
     initial_delay: float = 0.0,
     consumed: float = 0.0,
     after_state: float | None = None,
+    policy: MorpionContinualLearningPolicy | None = None,
+    worker: str = "growth",
+    persistent: bool = True,
+    status_damage: str | None = None,
+    later_samples: tuple[float, ...] | None = None,
+    resource_sample: dict[str, float] | None = None,
+    additional_worker: str | None = None,
+    interrupt_signal: signal.Signals = signal.SIGINT,
 ) -> dict[str, Any]:
     """Drive the actual monitor loop; sampling/cleanup advance controlled clocks."""
     clock = [1000.0]
@@ -53,14 +61,36 @@ def run_sample(
     monkeypatch.setattr(
         operator.time, "clock_gettime", lambda _kind: ticks + clock[0] - 1005.0
     )
-    state = status.WorkerJobState(tmp_path, "growth")
+    state = status.WorkerJobState(tmp_path, worker)
     state.update(
         phase,
         job_started_monotonic_s=job_start,
         exit_code=143 if phase == "stopped" else None,
     )
     record = state.record | {"heartbeat_monotonic_s": before}
+    if status_damage == "start_ticks":
+        record["identity"]["start_ticks"] = "0"
+    elif status_damage == "monitor_ticks":
+        record["identity"]["monitor_start_ticks"] = "0"
+    elif status_damage == "worker":
+        record["worker"] = "reevaluation"
+    elif status_damage == "stale_idle":
+        record.update(phase="idle", heartbeat_monotonic_s=before - 6)
     state.path.write_text(json.dumps(record))
+    if status_damage == "missing":
+        state.path.unlink()
+    if additional_worker is not None:
+        # A second inert sampled process uses genuine kernel birth/session data.
+        # The psutil facade below supplies the simulated owned-process topology.
+        pid = os.getppid()
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+        extra = record | {
+            "worker": additional_worker,
+            "job_started_monotonic_s": before - 301,
+            "identity": record["identity"]
+            | {"pid": pid, "start_ticks": fields[19], "session": int(fields[3])},
+        }
+        state.path.with_name(additional_worker + ".json").write_text(json.dumps(extra))
     state.close()
     original_stat = Path.read_text
 
@@ -73,20 +103,30 @@ def run_sample(
         """Fake psutil process-disappearance exception."""
 
     class Child:
-        pid = os.getpid()
+        def __init__(self, pid: int | None = None) -> None:
+            self.pid = os.getpid() if pid is None else pid
 
         def memory_info(self) -> SimpleNamespace:
-            return SimpleNamespace(rss=1024)
+            rss = (resource_sample or {}).get("group_rss_mb", 1024 / 2**20)
+            return SimpleNamespace(rss=rss * 2**20)
 
         def cmdline(self) -> list[str]:
             if disappear:
                 raise GoneError
-            return ["python", "--pipeline-stage", "growth", "--persistent-worker"]
+            stage = worker if self.pid == os.getpid() else additional_worker
+            if status_damage == "command_stage":
+                stage = "reevaluation"
+            assert stage is not None
+            return ["python", "--pipeline-stage", stage] + (
+                ["--persistent-worker"] if persistent else []
+            )
 
         def create_time(self) -> float:
             return 8805.0
 
         def children(self, *, recursive: bool = False) -> list[Any]:
+            if recursive and additional_worker is not None:
+                return [Child(os.getppid())]
             return []
 
     class Supervisor:
@@ -123,26 +163,47 @@ def run_sample(
 
     monkeypatch.setattr(operator.subprocess, "Popen", launch)
     monkeypatch.setattr(Path, "read_text", proc_read)
-    monkeypatch.setattr(operator, "available_ram_mb", lambda: 20000.0)
+
+    def measured_resources() -> dict[str, float]:
+        return (resource_sample or {}) if supervisor.started else {}
+
     monkeypatch.setattr(
-        operator.shutil, "disk_usage", lambda _path: SimpleNamespace(free=50000 * 2**20)
+        operator,
+        "available_ram_mb",
+        lambda: measured_resources().get("available_ram_mb", 20000.0),
+    )
+    monkeypatch.setattr(
+        operator.shutil,
+        "disk_usage",
+        lambda _path: SimpleNamespace(
+            free=measured_resources().get("free_disk_mb", 50000.0) * 2**20
+        ),
     )
 
     def disk(_path: Path) -> dict[str, int]:
         if not supervisor.started:
             clock[0] = 1000.0 + initial_delay
         else:
-            clock[0] = after
+            if later_samples is None:
+                clock[0] = after
             if interrupt:
-                handler = signal.getsignal(signal.SIGINT)
+                handler = signal.getsignal(interrupt_signal)
                 assert callable(handler)
-                handler(signal.SIGINT, None)
-        return {"allocated_bytes": 0}
+                handler(interrupt_signal, None)
+        metric = "workspace_mb" if _path == tmp_path else "scratch_mb"
+        return {"allocated_bytes": int(measured_resources().get(metric, 0) * 2**20)}
 
     monkeypatch.setattr(operator, "directory_disk_usage", disk)
-    monkeypatch.setattr(
-        operator.time, "sleep", lambda _seconds: setattr(supervisor, "returncode", 0)
-    )
+    samples = iter(later_samples or ())
+
+    def advance(_seconds: float) -> None:
+        next_time = next(samples, None)
+        if next_time is None:
+            supervisor.returncode = 0
+        else:
+            clock[0] = next_time
+
+    monkeypatch.setattr(operator.time, "sleep", advance)
     authority = SimpleNamespace(
         metadata={}
         if termination is None
@@ -179,9 +240,10 @@ def run_sample(
         STATUS_ZOMBIE="zombie",
         STATUS_DEAD="dead",
     )
-    policy = MorpionContinualLearningPolicy(
-        max_elapsed_seconds=1200, worker_max_seconds=900, shutdown_grace_seconds=1
-    )
+    if policy is None:
+        policy = MorpionContinualLearningPolicy(
+            max_elapsed_seconds=1200, worker_max_seconds=900, shutdown_grace_seconds=1
+        )
     with ExitStack() as resources:
         try:
             operator._run_monitored(  # pylint: disable=protected-access
@@ -197,6 +259,8 @@ def run_sample(
             # fallback. Inspect its already-persisted decision after cleanup.
             assert "Persistent worker group failed" in str(exc)
     receipt = json.loads(next(monitor.glob("session_*.json")).read_text())
+    receipt["native_decision"] = receipt["decision"]
+    receipt["usage_samples"] = usages
     receipt["decision"] = usages[0]
     receipt["forced_signals"] = signals
     receipt["supervisor_started"] = supervisor.started

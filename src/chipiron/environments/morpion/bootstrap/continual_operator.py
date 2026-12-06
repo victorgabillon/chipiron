@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from argparse import BooleanOptionalAction
 from contextlib import ExitStack, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -80,6 +81,14 @@ def add_continual_arguments(parser: ArgumentParser) -> None:
     )
     defaults = MorpionContinualLearningPolicy()
     for name, default in asdict(defaults).items():
+        if name == "limit_growth_job_runtime":
+            parser.add_argument(
+                "--limit-growth-job-runtime",
+                action=BooleanOptionalAction,
+                default=default,
+                help="Limit verified persistent Growth job age; global/resource limits always apply.",
+            )
+            continue
         if name == "transformer_cpu_threads":
             parser.add_argument(
                 "--transformer-cpu-threads",
@@ -271,7 +280,14 @@ def resource_limit_reason(
         (sample["workspace_mb"] > policy.max_workspace_mb, "maximum_workspace_disk"),
         (sample["scratch_mb"] > policy.max_scratch_mb, "maximum_scratch_disk"),
         (
-            sample["longest_worker_seconds"] > policy.worker_max_seconds,
+            (
+                sample["longest_worker_seconds"]
+                if policy.limit_growth_job_runtime
+                else sample.get(
+                    "longest_limited_worker_seconds", sample["longest_worker_seconds"]
+                )
+            )
+            > policy.worker_max_seconds,
             "maximum_worker_runtime",
         ),
     )
@@ -493,6 +509,14 @@ def _run_monitored(
     current: dict[str, Any] = {}
     environment: dict[str, str] = {}
 
+    def runtime_limited(reading: WorkerJobStatus) -> bool:
+        """Only a native identity-checked persistent Growth status grants exemption."""
+        return (
+            policy.limit_growth_job_runtime
+            or reading.record is None
+            or reading.record["worker"] != "growth"
+        )
+
     def read_shutdown() -> None:
         nonlocal shutdown, control_failure
         if control is None or process is None or control_failure is not None:
@@ -547,6 +571,17 @@ def _run_monitored(
                 default=0.0,
             ),
         )
+        current["longest_limited_worker_seconds"] = max(
+            ordinary_age,
+            max(
+                (
+                    reading.active_age(shutdown, now)
+                    for _pid, reading in readings
+                    if runtime_limited(reading)
+                ),
+                default=0.0,
+            ),
+        )
         resource_reason = resource_limit_reason(
             policy,
             current,
@@ -556,7 +591,8 @@ def _run_monitored(
         if resource_reason not in {None, "maximum_worker_runtime"}:
             return resource_reason
         genuine_overrun = ordinary_overrun or any(
-            reading.record is not None
+            runtime_limited(reading)
+            and reading.record is not None
             and (
                 reading.record["phase"] in {"starting", "running", "cleanup"}
                 or (
@@ -596,6 +632,7 @@ def _run_monitored(
                 + [
                     (pid, reading.active_age(shutdown, now))
                     for pid, reading in readings
+                    if runtime_limited(reading)
                 ],
                 key=lambda item: item[1],
             )[0]
@@ -612,6 +649,7 @@ def _run_monitored(
                     "status": reading.record,
                     "fallback_process_or_job_age_s": reading.age,
                     "accounted_job_age_s": reading.active_age(shutdown, now),
+                    "runtime_limited": runtime_limited(reading),
                 }
                 for pid, reading in readings
             ],
@@ -678,6 +716,12 @@ def _run_monitored(
                     ) / os.sysconf("SC_CLK_TCK")
                     if "--persistent-worker" in command:
                         reading = read_job_status(paths.work_dir, child.pid, elapsed)
+                        stage_index = command.index("--pipeline-stage") + 1
+                        if reading.record is not None and command[
+                            stage_index : stage_index + 1
+                        ] != [reading.record["worker"]]:
+                            # A Growth label cannot exempt another launched stage.
+                            reading = WorkerJobStatus(elapsed)
                         readings.append((child.pid, reading))
                         elapsed = reading.age
                     else:
