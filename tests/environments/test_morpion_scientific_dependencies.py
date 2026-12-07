@@ -147,6 +147,66 @@ def test_previous_or_changed_provenance_is_not_reinterpreted(
     assert {p.name: p.read_bytes() for p in path.parent.iterdir()} == before
 
 
+@pytest.mark.parametrize("change", ["previous-atomheart", "previous-atomheart-api"])
+def test_catalogued_matching_old_provenance_refused_by_both_readers(
+    tmp_path: Path, change: str
+) -> None:
+    """Matching catalog/manifest claims must also match the installed producer."""
+    path, _ = save_scientific_training_generation(
+        nodes=nodes_fixture(),
+        root_node_id="0",
+        output_dir=tmp_path / "source",
+        generation=1,
+        producer=PRODUCER,
+    )
+    catalog_path = path.parent.parent / "manifest.json"
+    original = {p: p.read_bytes() for p in (catalog_path, path)}
+    intact = load_scientific_training_generation(path)
+    assert intact.provenance["producer"]["packages"]["atomheart"] == "0.3.2"
+    with ShardedTrainingGenerationView(
+        path, cache_dir=tmp_path / "cache", allow_scientific_v2=True
+    ) as view:
+        assert view.provenance == intact.provenance
+        assert tuple(view.iter_nodes_in_export_order()) == intact.snapshot.nodes
+
+    for document, contents in original.items():
+        manifest = json.loads(contents)
+        producer = manifest["producer"]
+        if change == "previous-atomheart":
+            producer["packages"]["atomheart"] = "0.3.1"
+        else:
+            # Keep version 0.3.2, but claim the exact 0.3.1 codec bytes.
+            producer["api_sha256"]["atomheart.games.morpion.checkpoints"] = (
+                "7650ff7d9f4fa90484757499c79f664d99755aec6b385fdc663ce84ae3433865"
+            )
+        document.write_text(json.dumps(manifest))
+    assert (
+        json.loads(path.read_bytes())["producer"]
+        == json.loads(catalog_path.read_bytes())["producer"]
+    )
+    changed = {p: p.read_bytes() for p in original}
+    with pytest.raises(ScientificExportError, match="incompatible producer/codec"):
+        load_scientific_training_generation(path)
+    with (
+        pytest.raises(ScientificExportError, match="incompatible producer/codec"),
+        ShardedTrainingGenerationView(
+            path, cache_dir=tmp_path / "cache", allow_scientific_v2=True
+        ),
+    ):
+        pass
+    assert {p: p.read_bytes() for p in original} == changed
+
+    # Restore only this temporary fixture, never any historical artifact.
+    for document, contents in original.items():
+        document.write_bytes(contents)
+    assert load_scientific_training_generation(path) == intact
+    with ShardedTrainingGenerationView(
+        path, cache_dir=tmp_path / "cache", allow_scientific_v2=True
+    ) as view:
+        assert view.provenance == intact.provenance
+        assert tuple(view.iter_nodes_in_export_order()) == intact.snapshot.nodes
+
+
 @pytest.mark.parametrize("version", ["0.3.1", "0.3.2+unqualified"])
 def test_unqualified_decoder_refused_before_reading(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str

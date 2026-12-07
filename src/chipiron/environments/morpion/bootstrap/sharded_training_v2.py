@@ -300,6 +300,19 @@ def _producer(identity: Mapping[str, str]) -> dict[str, Any]:
     }
 
 
+def _validate_producer(producer: object) -> None:
+    """Require the same installed producer/codec identity in both v2 layouts."""
+    _require(
+        isinstance(producer, dict) and isinstance(producer.get("identity"), dict),
+        "invalid producer",
+    )
+    recorded = cast("dict[str, Any]", producer)
+    _require(
+        recorded == _producer(recorded["identity"]),
+        "incompatible producer/codec identity",
+    )
+
+
 def save_scientific_training_generation(
     *,
     nodes: Sequence[object],
@@ -696,6 +709,7 @@ def _load_scientific_training_generation(manifest_path: Path) -> ScientificGener
         "unpublished generation",
     )
     _require(manifest["producer"] == catalog["producer"], "mixed producer")
+    _validate_producer(manifest["producer"])
     records: dict[str, dict[str, Any]] = {}
     for descriptor in manifest["record_shards"]:
         _require(descriptor["generation"] <= generation, "future record shard")

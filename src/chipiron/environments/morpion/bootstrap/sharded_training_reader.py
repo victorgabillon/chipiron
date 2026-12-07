@@ -66,6 +66,7 @@ from .sharded_training_v2 import (
     _envelope,
     _integer,
     _path,
+    _validate_producer,
     _validate_update,
 )
 from .sharded_training_v2 import (
@@ -333,7 +334,7 @@ def _scientific_manifest(
 
 def read_closed_manifest(path: Path) -> dict[str, Any]:
     """Strict bounded header for layout 1, independent of the historical catalog."""
-    from .sharded_training_v2 import _producer, _require
+    from .sharded_training_v2 import _require
 
     manifest = _scientific_manifest(path, "generation", closed=True)
     mixed = manifest["scientific_contract"] == MIXED_SOURCE_CONTRACT
@@ -353,15 +354,7 @@ def read_closed_manifest(path: Path) -> dict[str, Any]:
     _require(_integer(manifest["storage_layout_version"]), "invalid layout version")
     generation = manifest["generation"]
     _require(_integer(generation) and generation >= 1, "invalid generation")
-    producer = manifest["producer"]
-    _require(
-        isinstance(producer, dict) and isinstance(producer.get("identity"), dict),
-        "invalid producer",
-    )
-    _require(
-        producer == _producer(producer["identity"]),
-        "incompatible producer/codec identity",
-    )
+    _validate_producer(manifest["producer"])
     info = manifest["snapshot"]
     _require(
         isinstance(info, dict)
@@ -802,6 +795,7 @@ class ShardedTrainingGenerationView:
         if manifest["producer"] != catalog["producer"]:
             raise ValueError("Mixed scientific producer identity")
         self._set_scientific_header(manifest)
+        _validate_producer(manifest["producer"])
         self._v2_manifest = manifest
         self._node_shards = []
         self._source_paths = [self.manifest_path, catalog_path]
