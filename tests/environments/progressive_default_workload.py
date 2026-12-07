@@ -38,6 +38,9 @@ from chipiron.environments.morpion.bootstrap.model_activation import (
 from chipiron.environments.morpion.bootstrap.pipeline.stages import (
     run_pipeline_training_stage,
 )
+from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
+    transaction_state,
+)
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
 from tests.environments.test_morpion_activation_completion import cold_state
@@ -174,20 +177,37 @@ def run(root: Path) -> None:
                 o.kind == "growth_birth" and o.evaluator_sha256 == model["sha256"]
                 for o in origins.current_origins.values()
             )
-            cursor = accepted(paths)
+            transaction = transaction_state(grown)
+            assert transaction is not None
+            # No proposal has been accepted yet; genesis has an explicit null cursor.
+            assert transaction["accepted_cursor"] is None
             receipts = receipt_ledger(grown)
+            assert not receipts
             with preparation_job(paths, "reevaluation"):
                 assert propose(args, 100000).patch_written
             with preparation_job(paths, "growth"):
                 run_morpion_bootstrap_experiment(parsed)
             final = load_bootstrap_run_state(paths.run_state_path)
-            assert accepted(paths) != cursor
-            assert len(receipt_ledger(final)) == len(receipts) + 1
-            assert any(
-                o.kind == "accepted_patch" and o.evaluator_sha256 == model["sha256"]
-                for o in tracked(paths).current_origins.values()
-            )
-            observations["accepted_cursor"] = accepted(paths)
+            cursor = accepted(paths)
+            ledger = receipt_ledger(final)
+            assert len(ledger) == len(receipts) + 1
+            receipt = ledger[cursor["last_patch_id"]]
+            assert receipt.model_sha256 == model["sha256"]
+            assert receipt.rows_applied > 0
+            reevaluated_old = [
+                key
+                for key, origin in tracked(paths).current_origins.items()
+                if key in old["origins"]
+                and origin.kind == "accepted_patch"
+                and origin.evaluator_sha256 == model["sha256"]
+            ]
+            assert reevaluated_old
+            observations["accepted_cursor"] = cursor
+            observations["reevaluation"] = {
+                "patch_id": receipt.patch_id,
+                "rows_applied": receipt.rows_applied,
+                "pre_activation_nodes_updated": len(reevaluated_old),
+            }
         restored = cold(paths)
         assert restored["terminal"], (
             "The fixture must exercise terminal values, not an empty assertion"
