@@ -32,6 +32,9 @@ from chipiron.environments.morpion.bootstrap.learning_schedule import (
     preparation_environment,
     schedule_from_metadata,
 )
+from chipiron.environments.morpion.bootstrap.managed_sessions import (
+    KEY as MANAGED_SESSION_KEY,
+)
 from chipiron.environments.morpion.bootstrap.model_activation import (
     MODEL_ONLY_POLICY,
     POLICY,
@@ -161,7 +164,9 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     helper = [sys.executable, "-I", "-B", "-c", code, str(tests_root)]
     script = tmp_path / "fixture-supervisor.sh"
     script.write_text(
-        "#!/bin/bash\nexec " + shlex.join([*helper, "run"]) + ' "$MORPION_WORK_DIR"\n'
+        "#!/bin/bash\nexec "
+        + shlex.join([*helper, "session"])
+        + ' "$MORPION_WORK_DIR"\n'
     )
     recipe = [
         "--training-device",
@@ -276,6 +281,11 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
         env=env,
     )
     assert paths.run_state_path.read_bytes() == before
+    preview = json.loads((tmp_path / "resume-preview.log").read_text())
+    assert preview["action"] == "resume" and preview["remaining_seconds"] > 0
+    assert preview["last_endpoint"]["reason"] == "supervisor_exit"
+    assert preview["managed_session"]["authorized_seconds"] == 420
+    assert preview["managed_session"]["grants"] == []
     if mode == "default":
         from chipiron.environments.morpion.bootstrap.fork import plan_fork
 
@@ -283,10 +293,10 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
         with pytest.raises(ValueError, match="Fork of prediction-tracked/model-only"):
             plan_fork(root, target, 300, 20000)
         assert not target.exists() and paths.run_state_path.read_bytes() == before
-    script.write_text(
-        "#!/bin/bash\nexec "
-        + shlex.join([*helper, "resume"])
-        + ' "$MORPION_WORK_DIR"\n'
+    # Resume the remaining budget with the same recorded supervisor, not a grant.
+    assert (
+        hashlib.sha256(script.read_bytes()).hexdigest()
+        == preview["supervisor"]["sha256"]
     )
     invoke(
         [
@@ -300,14 +310,15 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
             str(root),
             "--cluster-script",
             str(script),
-            "--add-time",
-            "120",
-            "--request-id",
-            "progressive-default-resume",
         ],
         tmp_path / "resume.log",
         env=env,
     )
+    managed = load_bootstrap_run_state(paths.run_state_path).metadata[
+        MANAGED_SESSION_KEY
+    ]
+    assert managed["active"] is None and len(managed["sessions"]) == 2
+    assert managed["authorized_seconds"] == 420 and managed["grants"] == []
     resumed_cold = json.loads((tmp_path / "resume-observations.json").read_text())
     for repeat in (1, 2):
         destination = tmp_path / f"resumed-cold-{repeat}.json"

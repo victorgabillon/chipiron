@@ -283,9 +283,14 @@ def resume(root: Path) -> None:
 def main() -> None:
     """Entry for a short validation supervisor or a separate cold reader."""
     root = Path(sys.argv[2])
-    if sys.argv[1] == "run":
+    operation = sys.argv[1]
+    if operation == "session":
+        # Both invocations keep the exact supervisor bytes recorded at creation.
+        complete = root.parent / "entry-observations.json"
+        operation = "resume" if complete.is_file() else "run"
+    if operation == "run":
         run(root)
-    elif sys.argv[1] == "resume":
+    elif operation == "resume":
         resume(root)
     else:
         paths = MorpionBootstrapPaths.from_work_dir(root)
