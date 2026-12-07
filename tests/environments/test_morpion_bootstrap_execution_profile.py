@@ -62,6 +62,8 @@ def test_explicit_cli_config_roundtrip_and_absent_default_bytes(tmp_path: Path) 
         "--scientific",
         "--scientific-operation",
         "prepare-continuous",
+        # This metadata-only round trip does not run continual preparation.
+        "--no-automatic-activation",
         "--training-device",
         "cuda:0",
         "--execution-profile",
@@ -71,6 +73,9 @@ def test_explicit_cli_config_roundtrip_and_absent_default_bytes(tmp_path: Path) 
         "--torch-inter-op-threads",
         "1",
     ])
+    assert parsed.bootstrap_args.learning_schedule is None
+    assert isinstance(parsed.continual_policy, MorpionContinualLearningPolicy)
+    assert not parsed.continual_policy.automatic_activation
     config = bootstrap_config_from_args(parsed.bootstrap_args)
     assert bootstrap_config_from_dict(bootstrap_config_to_dict(config)) == config
     restored = args_with_policy(args, config)
