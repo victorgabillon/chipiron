@@ -283,6 +283,40 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
         with pytest.raises(ValueError, match="Fork of prediction-tracked/model-only"):
             plan_fork(root, target, 300, 20000)
         assert not target.exists() and paths.run_state_path.read_bytes() == before
+    script.write_text(
+        "#!/bin/bash\nexec "
+        + shlex.join([*helper, "resume"])
+        + ' "$MORPION_WORK_DIR"\n'
+    )
+    invoke(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "chipiron.environments.morpion.bootstrap.operator_cli",
+            "start",
+            "--work-dir",
+            str(root),
+            "--cluster-script",
+            str(script),
+            "--add-time",
+            "120",
+            "--request-id",
+            "progressive-default-resume",
+        ],
+        tmp_path / "resume.log",
+        env=env,
+    )
+    resumed_cold = json.loads((tmp_path / "resume-observations.json").read_text())
+    for repeat in (1, 2):
+        destination = tmp_path / f"resumed-cold-{repeat}.json"
+        invoke(
+            [*helper, "cold", str(root), str(destination)],
+            tmp_path / f"resumed-cold-{repeat}.log",
+            env=env,
+        )
+        assert json.loads(destination.read_text()) == resumed_cold
 
 
 @pytest.mark.parametrize("progressive", [True, False])

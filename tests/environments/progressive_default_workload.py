@@ -170,13 +170,25 @@ def run(root: Path) -> None:
         if progressive:
             assert model is not None and initial_model is not None
             origins = tracked(paths)
-            assert {initial_model["sha256"], model["sha256"]} <= {
-                o.evaluator_sha256 for o in origins.current_origins.values()
+            old_a = [
+                key
+                for key, origin in origins.current_origins.items()
+                if key in old["origins"]
+                and origin.evaluator_sha256 == initial_model["sha256"]
+            ]
+            new_b = [
+                key
+                for key, origin in origins.current_origins.items()
+                if key not in old["origins"]
+                and origin.kind == "growth_birth"
+                and origin.evaluator_sha256 == model["sha256"]
+            ]
+            assert old_a and new_b
+            observations["mixed_origins"] = {
+                "old_a": len(old_a),
+                "new_b": len(new_b),
+                "initial_model": initial_model,
             }
-            assert any(
-                o.kind == "growth_birth" and o.evaluator_sha256 == model["sha256"]
-                for o in origins.current_origins.values()
-            )
             transaction = transaction_state(grown)
             assert transaction is not None
             # No proposal has been accepted yet; genesis has an explicit null cursor.
@@ -221,11 +233,58 @@ def run(root: Path) -> None:
         )
 
 
+def resume(root: Path) -> None:
+    """Resume the same run through a second real monitored Growth invocation."""
+    paths = MorpionBootstrapPaths.from_work_dir(root)
+    expected = json.loads((root.parent / "entry-observations.json").read_text())
+    parsed = launcher_args_from_cli([
+        "--scientific",
+        "--work-dir",
+        str(root),
+        "--pipeline-stage",
+        "growth",
+        "--max-cycles",
+        "1",
+        "--quiet-worker-startup",
+    ])
+    with launcher_execution(parsed, process_start=True):
+        before = cold(paths)
+        assert before == expected["cold"]
+        config = load_bootstrap_config(paths.bootstrap_config_path)
+        schedule = schedule_from_metadata(config.metadata)
+        assert isinstance(schedule, Policy)
+        assert schedule.activation == expected["mode"]
+        with preparation_job(paths, "growth"):
+            run_morpion_bootstrap_experiment(parsed)
+        after = cold(paths)
+        assert after["generation"] == before["generation"] + 1
+        assert after["nodes"] > before["nodes"]
+        assert after["model"] == before["model"]
+        assert all(
+            after["terminal"][key] == value for key, value in before["terminal"].items()
+        )
+        if before["origins"] is not None:
+            assert all(
+                after["origins"][key] == value
+                for key, value in before["origins"].items()
+            )
+            assert any(
+                key not in before["origins"]
+                and origin["evaluator_sha256"] == before["model"]["sha256"]
+                for key, origin in after["origins"].items()
+            )
+        (root.parent / "resume-observations.json").write_text(
+            json.dumps(after, sort_keys=True)
+        )
+
+
 def main() -> None:
     """Entry for a short validation supervisor or a separate cold reader."""
     root = Path(sys.argv[2])
     if sys.argv[1] == "run":
         run(root)
+    elif sys.argv[1] == "resume":
+        resume(root)
     else:
         paths = MorpionBootstrapPaths.from_work_dir(root)
         parsed = launcher_args_from_cli([
