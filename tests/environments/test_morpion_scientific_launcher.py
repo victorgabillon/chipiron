@@ -119,6 +119,7 @@ def test_scientific_initialization_is_explicit_and_preserves_source(
         min_visit_count=None,
         dataset_target_source="effective",
         use_backed_up_value=None,
+        reevaluation_blend_alpha=1.0,
     )
     config = tmp_path / "config.json"
     save_bootstrap_config(bootstrap_config_from_args(args), config)
