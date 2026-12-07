@@ -101,7 +101,7 @@ For example, with the qualified interpreter and a fresh destination:
 
 ```bash
 chipiron-bootstrap start --work-dir /data/morpion-new -- \
-  --training-device cpu --dataset-target-source effective --seed 1729
+  --training-device cpu --dataset-target-source effective --learning-seed 1729
 ```
 
 Resource admission and the existing supervisor still apply. The mode changes

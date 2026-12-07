@@ -26,6 +26,7 @@ from chipiron.environments.morpion.bootstrap.launcher import (
     _scientific_args,
     launcher_args_from_cli,
 )
+from chipiron.environments.morpion.bootstrap.learning_policy import policy_from_metadata
 from chipiron.environments.morpion.bootstrap.learning_schedule import (
     BoundedGrowthWindow,
     preparation_environment,
@@ -171,12 +172,13 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
         "1",
         "--torch-inter-op-threads",
         "1",
-        "--seed",
+        "--learning-seed",
         "1729",
         "--dataset-target-source",
         "effective",
         "--max-growth-steps-per-cycle",
         "1",
+        "--rollout-after-opening",
         "--rollout-max-extra-steps",
         "200",
         "--max-rows",
@@ -224,6 +226,10 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     observations = json.loads((tmp_path / "entry-observations.json").read_text())
     paths = MorpionBootstrapPaths.from_work_dir(root)
     config = load_bootstrap_config(paths.bootstrap_config_path)
+    learning = policy_from_metadata(config.metadata)
+    assert learning is not None and learning.seed == 1729
+    assert config.search.rollout.enabled
+    assert config.search.rollout.max_extra_steps == 200
     state = load_bootstrap_run_state(paths.run_state_path)
     expected = Policy() if mode == "default" else Policy(activation="owned_cold_full")
     assert schedule_from_metadata(config.metadata) == expected
