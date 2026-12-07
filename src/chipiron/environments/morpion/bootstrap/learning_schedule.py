@@ -96,7 +96,7 @@ type LearningSchedule = BoundedGrowthWindow | ReadyBoundedGrowthWindow | Policy
 
 @contextmanager
 def preparation_environment(schedule: LearningSchedule | None) -> Iterator[None]:
-    """The recorded continuous protocol requires shared inputs, even without env flags.
+    """Enable shared inputs for the recorded continuous protocol without env flags.
 
     An explicit operator setting is preserved and validated by the existing
     recipe. Legacy schedules retain their previous opt-in behavior.

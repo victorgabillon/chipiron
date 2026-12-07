@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -137,10 +138,8 @@ def invoke(
             if child.poll() is None:
                 descendants = psutil.Process(child.pid).children(recursive=True)
                 for process in reversed(descendants):
-                    try:
+                    with suppress(psutil.NoSuchProcess):
                         process.kill()
-                    except psutil.NoSuchProcess:
-                        pass
                 os.killpg(child.pid, signal.SIGKILL)
                 child.wait(timeout=10)
                 psutil.wait_procs(descendants, timeout=10)
