@@ -26,6 +26,7 @@ from chipiron.environments.morpion.bootstrap.config import (
 from chipiron.environments.morpion.bootstrap.continual_operator import (
     prepare_continual_experiment,
 )
+from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
 from chipiron.environments.morpion.bootstrap.evaluator_config import (
     MorpionEvaluatorsConfig,
     MorpionEvaluatorSpec,
@@ -360,6 +361,9 @@ def test_installed_inert_two_sessions_and_duplicate_request(tmp_path: Path) -> N
     assert first.returncode == 0, first.stdout + first.stderr
     state = load_bootstrap_run_state(root / "run_state.json")
     data = state.metadata[managed.KEY]
+    assert state.metadata["continuous_pipeline_v1"]["policy_sha256"] == (
+        Policy().digest()
+    )
     scientific = replace(
         state, metadata={k: v for k, v in state.metadata.items() if k != managed.KEY}
     )

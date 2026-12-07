@@ -92,6 +92,16 @@ Resume cannot renew a job clock or accept live/unknown claim ownership. A damage
 unconsumed disposable input may rebuild only the same admitted Dataset and exact
 recipe/path. Corruption after consumption fails and records mandatory evidence.
 
+The continuous `revision` counts changes to scientific slots, not the native
+admission gate opening and closing. An inert managed session therefore preserves
+the complete closed scientific state. Suspending an admitted job advances this
+revision; suspending empty or already suspended slots does not. Gate changes still
+run lifecycle authentication under publication ownership, and admission checks
+the current gate. A reopened gate cannot authorize a previous session's job:
+claim ownership, the active managed launch, source identity and original deadline
+are checked independently of the scientific revision. Native session receipts
+continue to record every launch and its elapsed cost.
+
 A fully settled fork imports exact own candidate lineages and starts a new epoch
 zero. Occupied slots, debts, claims, staging and cutover prevent fork. After a clean
 closed native session, the explicit `chipiron-bootstrap settled-discard --work-dir

@@ -638,7 +638,14 @@ def transition(
             type(action.opened) is bool,  # pylint: disable=unidiomatic-typecheck
             "Invalid admission gate.",
         )
-        return _changed(frame, replace(frame.state, admission_open=action.opened))
+        # Admission is a live control gate, not a new scientific slot revision.
+        # A closed/open/closed session with no work must retain its durable state.
+        # The publisher still authenticates resumed jobs and their native launch;
+        # every admission also checks the current gate under publication ownership.
+        return Change(
+            Frame(frame.context, replace(frame.state, admission_open=action.opened)),
+            (),
+        )
     if isinstance(action, Suspend):
         require(not frame.state.admission_open, "Close admission before suspension.")
         state = frame.state
@@ -668,6 +675,10 @@ def transition(
                 )
                 state = replace(state, reserved_promotion=record_ref(updated))
                 changes.extend((suspended, updated))
+        if state == frame.state:
+            # Empty or already suspended slots publish no new scientific work.
+            # Lifecycle authentication (including owner death) still runs first.
+            return Change(frame, ())
         return _changed(frame, state, *changes)
     if isinstance(action, Discard):
         require(
