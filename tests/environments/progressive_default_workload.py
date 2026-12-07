@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from anemone.checkpoints import serialize_value
+from anemone.checkpoints import checkpoint_payload_to_jsonable, serialize_value
 from valanga.evaluations import Certainty
 
 from chipiron.environments.morpion.bootstrap import promotion
@@ -64,7 +64,9 @@ def cold(paths: MorpionBootstrapPaths) -> dict[str, Any]:
             if node.state.is_game_over():
                 value = node.tree_evaluation.direct_value
                 assert value is not None and value.certainty == Certainty.TERMINAL
-                terminal[str(node.id)] = serialize_value(value)
+                terminal[str(node.id)] = checkpoint_payload_to_jsonable(
+                    serialize_value(value)
+                )
         tracker = runner.prediction_origins()
         origins = (
             None
