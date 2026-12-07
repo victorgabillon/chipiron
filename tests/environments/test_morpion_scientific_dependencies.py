@@ -10,30 +10,54 @@ from chipiron.environments.morpion.bootstrap.closed_scientific_snapshot import (
     load_closed_scientific_snapshot,
 )
 from chipiron.environments.morpion.bootstrap.sharded_training_reader import (
+    ShardedTrainingGenerationView,
     read_closed_manifest,
 )
 from chipiron.environments.morpion.bootstrap.sharded_training_v2 import (
     ScientificExportError,
     _producer,
+    load_scientific_training_generation,
+    save_scientific_training_generation,
 )
 from tests.environments.test_morpion_closed_scientific_snapshot import closed
-from tests.environments.test_morpion_sharded_training_v2 import PRODUCER
+from tests.environments.test_morpion_sharded_training_v2 import PRODUCER, nodes_fixture
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_released_producer_records_exact_identity(tmp_path: Path) -> None:
-    """The real release is recorded alongside unchanged codec/API identity proofs."""
+@pytest.mark.parametrize("layout", ["catalogued", "closed"])
+def test_released_producer_records_exact_identity(tmp_path: Path, layout: str) -> None:
+    """Both layouts record the installed release and restore with both readers."""
     identity = _producer(PRODUCER)
     assert identity["packages"]["algorhino-anemone"] == "0.4.1"
-    assert identity["packages"]["atomheart"] == "0.3.1"
+    assert identity["packages"]["atomheart"] == "0.3.2"
     assert identity["packages"]["valanga"] == "0.3.0"
     assert identity["identity"] == PRODUCER
     assert identity["api_sha256"]
-    path = closed(tmp_path / "source")
-    assert read_closed_manifest(path)["producer"] == identity
-    assert load_closed_scientific_snapshot(path).provenance["producer"] == identity
+    if layout == "closed":
+        path = closed(tmp_path / "source")
+        assert read_closed_manifest(path)["producer"] == identity
+        restored = load_closed_scientific_snapshot(path)
+    else:
+        path, _ = save_scientific_training_generation(
+            nodes=nodes_fixture(),
+            root_node_id="0",
+            output_dir=tmp_path / "source",
+            generation=1,
+            producer=PRODUCER,
+        )
+        restored = load_scientific_training_generation(path)
+    assert json.loads(path.read_text())["producer"] == identity
+    assert restored.provenance["producer"] == identity
+    with ShardedTrainingGenerationView(
+        path,
+        cache_dir=tmp_path / "cache",
+        allow_closed_snapshot=layout == "closed",
+        allow_scientific_v2=layout == "catalogued",
+    ) as view:
+        assert view.provenance == restored.provenance
+        assert tuple(view.iter_nodes_in_export_order()) == restored.snapshot.nodes
 
 
 @pytest.mark.parametrize(
@@ -45,6 +69,10 @@ def test_released_producer_records_exact_identity(tmp_path: Path) -> None:
         ("algorhino-anemone", "0.4.1rc1"),
         ("algorhino-anemone", "0.4.1+unqualified"),
         ("atomheart", "0.3.0"),
+        ("atomheart", "0.3.1"),
+        ("atomheart", "0.3.3"),
+        ("atomheart", "0.3.2rc1"),
+        ("atomheart", "0.3.2+unqualified"),
         ("valanga", "0.4.0"),
     ],
 )
@@ -67,7 +95,16 @@ def test_unqualified_dependency_refused_before_publication(
 
 
 @pytest.mark.parametrize(
-    "change", ["old-package", "previous-release", "api", "state-contract", "config"]
+    "change",
+    [
+        "old-package",
+        "previous-release",
+        "previous-atomheart",
+        "api",
+        "previous-atomheart-api",
+        "state-contract",
+        "config",
+    ],
 )
 def test_previous_or_changed_provenance_is_not_reinterpreted(
     tmp_path: Path, change: str
@@ -81,9 +118,16 @@ def test_previous_or_changed_provenance_is_not_reinterpreted(
         producer["packages"]["algorhino-anemone"] = "0.3.1"
     elif change == "previous-release":
         producer["packages"]["algorhino-anemone"] = "0.4.0"
+    elif change == "previous-atomheart":
+        producer["packages"]["atomheart"] = "0.3.1"
     elif change == "api":
         key = next(iter(producer["api_sha256"]))
         producer["api_sha256"][key] = "0" * 64
+    elif change == "previous-atomheart-api":
+        # Exact codec hash from the previous 0.3.1 candidate contract.
+        producer["api_sha256"]["atomheart.games.morpion.checkpoints"] = (
+            "7650ff7d9f4fa90484757499c79f664d99755aec6b385fdc663ce84ae3433865"
+        )
     elif change == "state-contract":
         producer["state_ref_contract"] = "unknown"
     else:
@@ -93,4 +137,40 @@ def test_previous_or_changed_provenance_is_not_reinterpreted(
     for reader in (read_closed_manifest, load_closed_scientific_snapshot):
         with pytest.raises(ScientificExportError, match=r"identity|config SHA256"):
             reader(path)
+    with (
+        pytest.raises(ScientificExportError, match=r"identity|config SHA256"),
+        ShardedTrainingGenerationView(
+            path, cache_dir=tmp_path / "cache", allow_closed_snapshot=True
+        ),
+    ):
+        pass
     assert {p.name: p.read_bytes() for p in path.parent.iterdir()} == before
+
+
+@pytest.mark.parametrize("version", ["0.3.1", "0.3.2+unqualified"])
+def test_unqualified_decoder_refused_before_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    """A compatible-looking decoder must not bypass either reader's exact guard."""
+    path, _ = save_scientific_training_generation(
+        nodes=nodes_fixture(),
+        root_node_id="0",
+        output_dir=tmp_path / "source",
+        generation=1,
+        producer=PRODUCER,
+    )
+    installed_version = importlib.metadata.version
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda name: version if name == "atomheart" else installed_version(name),
+    )
+    with pytest.raises(ScientificExportError, match="unsupported canonical decoder"):
+        load_scientific_training_generation(path)
+    with (
+        pytest.raises(ValueError, match="Unsupported scientific state-reference"),
+        ShardedTrainingGenerationView(
+            path, cache_dir=tmp_path / "cache", allow_scientific_v2=True
+        ),
+    ):
+        pass

@@ -426,14 +426,18 @@ def test_replay_contract_preserves_pre_e3_dependency_identities() -> None:
     )
     assert contract["candidate_package_overrides"]["parsley-coco"]["version"] == "0.3.0"
     atomheart = contract["candidate_package_overrides"]["atomheart"]
-    assert atomheart["version"] == "0.3.1"
+    assert atomheart["version"] == "0.3.2"
     assert atomheart["module"] == "atomheart"
     assert set(atomheart["files"]) == set(contract["packages"]["atomheart"]["files"])
     assert {
         name
         for name in atomheart["files"]
         if atomheart["files"][name] != contract["packages"]["atomheart"]["files"][name]
-    } == {"atomheart/games/morpion/dynamics.py"}
+    } == {
+        "atomheart/games/chess/board/board_chi.py",
+        "atomheart/games/morpion/checkpoints.py",
+        "atomheart/games/morpion/dynamics.py",
+    }
 
 
 @pytest.mark.fast
@@ -441,7 +445,7 @@ def test_replay_contract_preserves_pre_e3_dependency_identities() -> None:
     "dependency_name,module_name,frozen_version,candidate_version",
     [
         ("parsley-coco", "parsley", "0.2.0", "0.3.0"),
-        ("atomheart", "atomheart", "0.3.0", "0.3.1"),
+        ("atomheart", "atomheart", "0.3.0", "0.3.2"),
         ("algorhino-anemone", "anemone", "0.3.1", "0.4.1"),
     ],
 )
