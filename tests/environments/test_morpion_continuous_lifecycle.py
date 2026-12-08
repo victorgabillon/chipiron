@@ -19,8 +19,10 @@ from chipiron.environments.morpion.bootstrap.continuous_transitions import (
     Discard,
     DropReady,
     Frame,
+    NoWork,
     Retry,
     Suspend,
+    growth_wait,
     transition,
 )
 from chipiron.utils.bounded_output import output_allowance, output_file
@@ -33,6 +35,21 @@ from tests.environments.test_morpion_continuous_contract import (
     ref,
     source,
 )
+
+
+def test_inert_session_preserves_closed_scientific_state() -> None:
+    """Native open/close control with no worker preserves the complete closed frame."""
+    initial = initialize("a" * 64, "b" * 64)
+    closed = changed(transition(initial, boundary(initial), Admission(False), {})).frame
+    closed = changed(transition(closed, boundary(closed), Suspend(), {})).frame
+    waiting = growth_wait(closed, boundary(closed), dataset=None, ready=None)
+    assert waiting == NoWork("suspended")
+    opened = changed(transition(closed, boundary(closed), Admission(True), {})).frame
+    assert growth_wait(opened, boundary(opened), dataset=None, ready=None) is None
+    after = changed(transition(opened, boundary(opened), Admission(False), {})).frame
+    after = changed(transition(after, boundary(after), Suspend(), {})).frame
+    assert after == closed
+    assert after.state.revision == initial.state.revision
 
 
 def test_stop_suspend_resume_preserves_original_work() -> None:
@@ -50,11 +67,19 @@ def test_stop_suspend_resume_preserves_original_work() -> None:
         transition(frame, boundary(frame), Suspend(), records)
     frame = changed(transition(frame, boundary(frame), Admission(False), records)).frame
     result = changed(transition(frame, boundary(frame), Suspend(), records))
+    assert result.frame.state.revision == frame.state.revision + 1
     suspended = result.records[0]
     assert isinstance(suspended, JobRecord)
     assert replace(suspended.payload, status="ADMITTED") == job.payload
+    previous_boundary = boundary(frame)
     frame = result.frame
     records[record_ref(suspended)] = suspended
+    with pytest.raises(ContractError, match="Stale expected revision"):
+        transition(frame, previous_boundary, Admission(True), records)
+    # Repeating native close/recovery still authenticates ownership, but does not
+    # invent another revision or immutable job when suspension is already durable.
+    repeated = changed(transition(frame, boundary(frame), Suspend(), records))
+    assert repeated.frame == frame and repeated.records == ()
     frame = changed(transition(frame, boundary(frame), Admission(True), records)).frame
     retry = JobRecord(
         frame.context,

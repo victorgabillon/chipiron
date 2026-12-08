@@ -276,6 +276,35 @@ def initialize_scientific_v2_publication(
         return state
 
 
+def resolve_model_only_activation(
+    args: MorpionBootstrapArgs, explicit: bool | None
+) -> bool:
+    """Resolve only fresh genesis; a declared schedule overrides the new default."""
+    from .continuous_contract import Policy as ContinuousPolicy
+    from .model_activation import MODEL_ONLY_MODE
+
+    if explicit is None:
+        explicit = (
+            args.learning_schedule.activation == MODEL_ONLY_MODE
+            if isinstance(args.learning_schedule, ContinuousPolicy)
+            else args.learning_schedule is None
+        )
+    require(
+        args.learning_schedule is None
+        or explicit
+        == (
+            isinstance(args.learning_schedule, ContinuousPolicy)
+            and args.learning_schedule.activation == MODEL_ONLY_MODE
+        ),
+        "Explicit activation differs from the declared learning schedule.",
+    )
+    require(
+        not explicit or args.dataset_target_source is not None,
+        "Model-only genesis requires explicit Dataset targets.",
+    )
+    return explicit
+
+
 def initialize_scientific_experiment(
     args: MorpionBootstrapArgs,
     config: MorpionBootstrapConfig,
@@ -283,21 +312,13 @@ def initialize_scientific_experiment(
     seed_model: Path,
     initial_nodes: int,
     prediction_origin_tracking: bool = False,
-    model_only_activation: bool = False,
+    model_only_activation: bool | None = None,
 ) -> MorpionBootstrapRunState:
-    """Build a bounded fresh search, then use the existing complete genesis commit."""
+    """Create progressive genesis by default; explicit historical policies stay exact."""
     from .continuous_contract import Policy as ContinuousPolicy
-    from .model_activation import MODEL_ONLY_MODE
 
-    model_only_activation = model_only_activation or (
-        isinstance(args.learning_schedule, ContinuousPolicy)
-        and args.learning_schedule.activation == MODEL_ONLY_MODE
-    )
+    model_only_activation = resolve_model_only_activation(args, model_only_activation)
     prediction_origin_tracking = prediction_origin_tracking or model_only_activation
-    require(
-        not model_only_activation or args.dataset_target_source is not None,
-        "Model-only genesis requires explicit Dataset targets.",
-    )
     require(
         not prediction_origin_tracking or args.reevaluation_blend_alpha == 1.0,
         "Prediction tracking requires unblended Growth writes.",

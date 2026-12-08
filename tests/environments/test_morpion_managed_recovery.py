@@ -417,7 +417,9 @@ def test_ready_growth_pending_claim_survives_managed_time_grant(tmp_path: Any) -
     policy = MorpionContinualLearningPolicy(
         max_elapsed_seconds=2, min_available_ram_mb=1, automatic_activation=True
     )
-    prepare_continual_experiment(args, policy, managed_sessions=True)
+    prepare_continual_experiment(
+        args, policy, managed_sessions=True, model_only_activation=False
+    )
     paths = MorpionBootstrapPaths.from_work_dir(root)
     code = """import fcntl,os,sys,time
 from pathlib import Path

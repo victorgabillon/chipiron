@@ -305,18 +305,27 @@ def test_new_scientific_cli_default_and_resume_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only fresh preparation defaults to effective; resumed recipes remain explicit."""
+    from chipiron.environments.morpion.bootstrap.config import (
+        load_bootstrap_config,
+    )
     from chipiron.environments.morpion.bootstrap.launcher import (
         _scientific_args,
         launcher_args_from_cli,
+        run_morpion_bootstrap_experiment,
+    )
+    from chipiron.environments.morpion.bootstrap.learning_schedule import (
+        preparation_environment,
     )
 
     monkeypatch.setenv("MORPION_LEADERBOARD_PATH", str(tmp_path / "leaderboard.jsonl"))
     base = [
         "--scientific",
         "--work-dir",
-        str(tmp_path),
+        str(tmp_path / "fresh"),
         "--scientific-operation",
         "prepare-continuous",
+        "--training-device",
+        "cpu",
     ]
     fresh = launcher_args_from_cli(base).bootstrap_args
     assert (
@@ -337,15 +346,16 @@ def test_new_scientific_cli_default_and_resume_refusal(
             "effective",
             "--use-backed-up-value",
         ])
-    config = bootstrap_config_from_args(
-        replace(
-            fresh, runtime_checkpoint_format="sharded", training_export_mode="sharded"
-        )
-    )
-    with pytest.raises(ValueError, match="target policy changed"):
-        _scientific_args(direct, config)
-    resumed = _scientific_args(MorpionBootstrapArgs(tmp_path), config)
+    # Parser arguments are not a persisted recipe: ordinary preparation supplies
+    # the candidate family, automatic policy and closed publication settings.
+    run_morpion_bootstrap_experiment(launcher_args_from_cli(base))
+    config = load_bootstrap_config(tmp_path / "fresh/bootstrap_config.json")
+    with preparation_environment(fresh.learning_schedule):
+        with pytest.raises(ValueError, match="target policy changed"):
+            _scientific_args(direct, config)
+        resumed = _scientific_args(MorpionBootstrapArgs(tmp_path / "fresh"), config)
     assert resumed.dataset_target_source == "effective"
+    assert resumed.learning_schedule == fresh.learning_schedule
 
 
 @pytest.mark.parametrize("streaming", [False, True])

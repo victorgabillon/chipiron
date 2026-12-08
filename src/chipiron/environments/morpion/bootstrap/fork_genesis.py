@@ -42,6 +42,7 @@ def initialize_fork_genesis(
 
     from .bootstrap_paths import MorpionBootstrapPaths
     from .config import bootstrap_config_sha256, save_bootstrap_config
+    from .continuous_contract import Policy
     from .control import MorpionBootstrapEffectiveRuntimeConfig
     from .derived.cli import package_fingerprint
     from .execution_profile import policy_metadata, require_args_profile
@@ -62,6 +63,11 @@ def initialize_fork_genesis(
     )
     from .scientific_stream import ENCODING
 
+    require(
+        not isinstance(args.learning_schedule, Policy)
+        or args.learning_schedule.activation == "owned_cold_full",
+        "Model-only fork requires an origin-preserving fork protocol.",
+    )
     require_args_profile(args, stage="initialize")
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     require(

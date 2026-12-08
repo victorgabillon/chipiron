@@ -11,6 +11,7 @@ from anemone.checkpoints.rng_state import rollout_random_generator
 
 from chipiron.environments.morpion.bootstrap import lifecycle
 from chipiron.environments.morpion.bootstrap import training_publication as training
+from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     publication_records,
 )
@@ -92,6 +93,9 @@ def test_installed_normal_fresh_resume_and_zero_write_refusal(
     assert result.returncode == 0, result.stdout + result.stderr
     state = json.loads((root / "run_state.json").read_text())
     state["metadata"].pop("managed_sessions_v1", None)
+    assert state["metadata"]["continuous_pipeline_v1"]["policy_sha256"] == (
+        Policy().digest()
+    )
     usage = json.loads((root / "resource_monitor/usage.json").read_text())
     assert usage["elapsed_seconds"] > 0
     result = subprocess.run(prefix, capture_output=True, text=True, timeout=40)

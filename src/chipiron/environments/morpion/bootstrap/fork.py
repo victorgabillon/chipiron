@@ -247,6 +247,14 @@ def _capture(
         "Closed publication-v3 fork required.",
     )
     head = records[-1]
+    # The current fork protocol resets publication generations. It cannot carry
+    # generation-bound origin proofs into a new genesis without a new contract.
+    from .model_activation import POLICY, activation_policy
+
+    require(
+        activation_policy(paths, state) == POLICY and "prediction_lineage" not in head,
+        "Fork of prediction-tracked/model-only runs is not supported; preserve the parent provenance.",
+    )
     require(
         (
             state.generation,

@@ -250,7 +250,9 @@ def test_preparation_rejects_invalid_mode_before_writing(
     )
     with pytest.raises(ValueError, match="Transformer CPU threads require"):
         prepare_continual_experiment(
-            args, MorpionContinualLearningPolicy(transformer_cpu_threads=2)
+            args,
+            MorpionContinualLearningPolicy(transformer_cpu_threads=2),
+            model_only_activation=False,
         )
     assert not list(tmp_path.iterdir())
 
