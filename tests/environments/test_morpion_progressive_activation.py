@@ -153,13 +153,26 @@ def test_pending_patch_drains_and_switches_in_one_activation(
     assert previous_model is not None
     assert previous_model == request["previous_model"]
     assert request["candidate"]["sha256"] != previous_model["sha256"]
-    initial_cursor = accepted(paths)
+    # Genesis has no accepted packet yet. The accepted() helper deliberately
+    # expects a committed cursor and cannot describe this initial None state.
+    assert (
+        load_bootstrap_run_state(paths.run_state_path).metadata[TRANSACTION_KEY][
+            "accepted_cursor"
+        ]
+        is None
+    )
     assert not receipt_ledger(before)
     assert propose(args, patch_limit).patch_written
     patch = load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
     patch_sha256 = file_digest(paths.pipeline_reevaluation_patch_path)
     expected_cursor = patch.metadata[TRANSACTION_KEY]["next_cursor"]
-    assert accepted(paths) == initial_cursor != expected_cursor
+    assert expected_cursor is not None
+    assert (
+        load_bootstrap_run_state(paths.run_state_path).metadata[TRANSACTION_KEY][
+            "accepted_cursor"
+        ]
+        is None
+    )
 
     # No patched activation, publication, runner or certificate methods: the
     # retained receipt used to leak from the drain into this same-call cutover.
