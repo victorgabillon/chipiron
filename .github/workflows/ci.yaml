@@ -48,7 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.ci_validation route
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ci-route-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-reports/validation-route.json
@@ -204,7 +204,7 @@ jobs:
         run: .tox/py314/bin/python -m scripts.ci_validation seal
       - name: Retain test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-validation-${{ matrix.lane }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-reports/
@@ -257,7 +257,7 @@ jobs:
           python -m tox -e static --result-json .ci-reports/static-tox.json
       - name: Retain static evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-static-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-reports/
@@ -297,7 +297,7 @@ jobs:
           python -m scripts.ci_validation coverage .ci-inputs
       - name: Retain aggregate qualification
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-qualification-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-reports/
