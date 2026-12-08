@@ -26,6 +26,7 @@ def main() -> None:
             "pyproject.toml",
             ".github/ci-source-contracts.json",
             ".github/ci-cpu-constraints.txt",
+            ".github/ci-test-durations.json",
             ".github/workflows/ci.yaml",
         )
     }
