@@ -150,6 +150,7 @@ def test_pending_patch_drains_and_switches_in_one_activation(
     args, paths, before = setup(tmp_path, monkeypatch)
     request = prepare_model_activation_request(paths, training_generation=1)
     previous_model, _ = committed_evaluator(paths.work_dir, before)
+    assert previous_model is not None
     assert previous_model == request["previous_model"]
     assert request["candidate"]["sha256"] != previous_model["sha256"]
     initial_cursor = accepted(paths)
@@ -224,7 +225,7 @@ def test_pending_patch_drains_and_switches_in_one_activation(
     authority = paths.run_state_path.read_bytes()
     assert activate_model(paths, request) == after
     assert paths.run_state_path.read_bytes() == authority
-    assert receipt_ledger(after) == receipts
+    assert receipt_ledger(load_bootstrap_run_state(paths.run_state_path)) == receipts
     assert accepted(paths) == expected_cursor
     assert not paths.pipeline_reevaluation_patch_path.exists()
     assert cold_state(paths) == restored
@@ -383,7 +384,7 @@ def crash(root: Path, phase: str) -> None:
     original_publish = publication.publish_directory_if_absent
 
     def publish(*args: Any, **kwargs: Any) -> Any:
-        if phase == "before_capsule":
+        if phase == "before_capsule" or (phase == "before_cutover" and commits == 1):
             os._exit(91)
         result = original_publish(*args, **kwargs)
         if phase == "after_capsule":
@@ -421,7 +422,14 @@ def crash(root: Path, phase: str) -> None:
 
 @pytest.mark.parametrize(
     "phase",
-    ["before_capsule", "after_capsule", "before_commit", "after_commit", "after_drain"],
+    [
+        "before_capsule",
+        "after_capsule",
+        "before_commit",
+        "after_commit",
+        "after_drain",
+        "before_cutover",
+    ],
 )
 def test_process_death_and_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
@@ -429,7 +437,8 @@ def test_process_death_and_recovery(
     """Only complete old/drained/new heads survive; retry never re-applies."""
     args, paths, before = setup(tmp_path, monkeypatch)
     request = prepare_model_activation_request(paths, training_generation=1)
-    if phase == "after_drain":
+    drained_phase = phase in {"after_drain", "before_cutover"}
+    if drained_phase:
         assert propose(args, 1).patch_written
         pending_bytes = paths.pipeline_reevaluation_patch_path.read_bytes()
     (paths.work_dir / "activation-request.json").write_text(json.dumps(request))
@@ -447,17 +456,19 @@ def test_process_death_and_recovery(
     assert result.returncode == 91
     survived = load_bootstrap_run_state(paths.run_state_path)
     assert survived.generation == before.generation + (
-        phase in {"after_commit", "after_drain"}
+        phase in {"after_commit", "after_drain", "before_cutover"}
     )
-    if phase == "after_drain":
+    if drained_phase:
         assert len(receipt_ledger(survived)) == 1
         assert paths.pipeline_reevaluation_patch_path.read_bytes() == pending_bytes
+        drained_cursor = accepted(paths)
         with pytest.raises(ValueError, match="Stale"):
             activate_model(paths, request)
         request = prepare_model_activation_request(paths, training_generation=1)
     after = activate_model(paths, request)
-    if phase == "after_drain":
+    if drained_phase:
         assert receipt_ledger(after) == receipt_ledger(survived)
+        assert accepted(paths) == drained_cursor
         assert not paths.pipeline_reevaluation_patch_path.exists()
     assert tracked(paths).current_origins
     authority = paths.run_state_path.read_bytes()
