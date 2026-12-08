@@ -133,6 +133,7 @@ def test_module_plugin_preserves_phases_and_exit_status(
     assert report["execution_errors"] == []
     assert report["exit_code"] == int(fails)
     assert len(report["reports"]) == 5
+    assert len(report["worker_collections"]) == workers
     failure = tmp_path / ".ci-reports/first-failure.json"
     assert failure.exists() is fails
     if fails:
@@ -182,4 +183,3 @@ def test_expensive_file_starts_first_without_reordering_its_cases(
     assert metrics.assign_shards([], 4) == {}
     with pytest.raises(ValueError, match="positive"):
         metrics.assign_shards(ids, 0)
-    assert len(report["worker_collections"]) == workers
