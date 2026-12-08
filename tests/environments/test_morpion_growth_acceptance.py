@@ -33,6 +33,7 @@ from chipiron.environments.morpion.bootstrap.control import (
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     PUBLICATION_KEY,
+    GrowthSourceChangedError,
     artifact_digest,
     committed_evaluator,
     file_digest,
@@ -362,9 +363,16 @@ def test_current_admission_gate_refuses_without_losing_ready_and_can_retry(
     generation = grow(args).generation
     run_dataset(args, generation=generation)
     with staged_growth(args, paths, monkeypatch, save=save) as (session, update):
+        captured = publication.load_frame(paths, update.source).state
         assert continuous_lifecycle.close_admission(paths)
+        closed = publication.load_frame(
+            paths, load_bootstrap_run_state(paths.run_state_path)
+        ).state
+        assert closed == replace(captured, admission_open=False)
         before = paths.run_state_path.read_bytes()
-        with pytest.raises(ValueError, match="current learning or admission gate"):
+        with pytest.raises(
+            GrowthSourceChangedError, match="current learning or admission gate"
+        ):
             accept_growth(session, update)
         assert paths.run_state_path.read_bytes() == before
         with growth_receipt_ownership(paths):
@@ -377,6 +385,41 @@ def test_current_admission_gate_refuses_without_losing_ready_and_can_retry(
         assert publication.load_frame(paths, accepted).state.ready == (
             publication.load_frame(paths, resumed).state.ready
         )
+
+
+@pytest.mark.usefixtures("continuous")
+@pytest.mark.parametrize("close_gate", [False, True])
+@pytest.mark.parametrize(
+    "field",
+    ["ready", "learning_debt", "last_consumed_generation", "last_accepted_round"],
+)
+def test_gate_change_cannot_hide_unversioned_scientific_work(
+    tmp_path: Path, field: str, *, close_gate: bool
+) -> None:
+    """Only the operational gate may differ at the same scientific revision."""
+    args, paths = fixture(tmp_path / "run")
+    run_dataset(args, generation=grow(args).generation)
+    source = load_bootstrap_run_state(paths.run_state_path)
+    state = publication.load_frame(paths, source).state
+    assert state.ready is not None and state.learning_debt is not None
+    altered = {
+        "ready": None,
+        "learning_debt": replace(
+            state.learning_debt, anchor_cycle=state.learning_debt.anchor_cycle + 1
+        ),
+        "last_consumed_generation": state.last_consumed_generation + 1,
+        "last_accepted_round": state.last_accepted_round + 1,
+    }
+    unversioned = replace(
+        state, admission_open=not close_gate, **{field: altered[field]}
+    )
+    latest = replace(
+        source, metadata={**source.metadata, publication.KEY: unversioned.to_metadata()}
+    )
+    before = paths.run_state_path.read_bytes()
+    with pytest.raises(ValueError, match="did not advance its revision"):
+        publication.validate_growth_authority(paths, source, latest)
+    assert paths.run_state_path.read_bytes() == before
 
 
 @pytest.mark.usefixtures("monitored")

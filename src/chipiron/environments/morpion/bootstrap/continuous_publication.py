@@ -307,8 +307,12 @@ def validate_growth_authority(
         >= before.state.last_consumed_generation,
         "Growth continuous prerequisite changed or worker authority moved backward.",
     )
+    # Admission open/close does not advance scientific revision. Compare every
+    # other field; the caller must still enforce the current admission gate.
     require(
-        current.state == before.state or current.state.revision > before.state.revision,
+        replace(current.state, admission_open=before.state.admission_open)
+        == before.state
+        or current.state.revision > before.state.revision,
         "Changed continuous authority did not advance its revision.",
     )
     slot_records(paths, current)
