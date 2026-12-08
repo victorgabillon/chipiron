@@ -1,11 +1,16 @@
 """Run pytest and retain actual serial or distributed test identity evidence."""
 
+from __future__ import annotations
+
 import hashlib
 import json
+import math
 import os
 import sys
 import time
 from collections import Counter
+from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,11 +23,12 @@ if TYPE_CHECKING:
 
 
 SHARD_COUNT = 4
-PARTITION = "sha256-file-first8-big-mod-v1"
+PARTITION = "historical-median-lpt-two-workers-v1"
+PLAN_PATH = Path(__file__).resolve().parents[1] / ".github/ci-test-durations.json"
 
 
 def shard_for(nodeid: str, count: int) -> int:
-    """Keep a whole file on one runner, independently of collection order."""
+    """Reproduce the original file-hash partition for historical comparisons."""
     if count < 1:
         message = "Shard count must be positive"
         raise ValueError(message)
@@ -30,11 +36,104 @@ def shard_for(nodeid: str, count: int) -> int:
     return int.from_bytes(hashlib.sha256(path.encode()).digest()[:8], "big") % count
 
 
+@lru_cache(maxsize=1)
+def duration_plan() -> dict[str, Any]:
+    """Read reviewed, source-controlled costs, never remote runtime timing data."""
+    plan = json.loads(PLAN_PATH.read_text(encoding="utf-8"))
+    costs = plan["seconds_by_unit"]
+    if (
+        plan["schema"] != 1
+        or not costs
+        or any(not math.isfinite(value) or value < 0 for value in costs.values())
+    ):
+        message = "Invalid historical duration plan"
+        raise ValueError(message)
+    return plan
+
+
+def partition_unit(nodeid: str) -> str:
+    """Keep files intact except the two independently constructed G100 cases."""
+    return (
+        nodeid
+        if nodeid in duration_plan()["split_nodeids"]
+        else nodeid.split("::", 1)[0]
+    )
+
+
+def assign_shards(nodeids: list[str], count: int) -> dict[str, int]:
+    """Greedily balance current units across two virtual workers per runner.
+
+    Durations affect placement only. Unknown units cost one second per collected
+    case; removed tests are never resurrected. Lexical/slot tie breaks make every
+    worker and the independent evidence verifier compute the same assignment.
+    """
+    if count < 1:
+        message = "Shard count must be positive"
+        raise ValueError(message)
+    units = Counter(partition_unit(nodeid) for nodeid in nodeids)
+    history = duration_plan()["seconds_by_unit"]
+    costs = {unit: history.get(unit, size) for unit, size in units.items()}
+    loads = [0.0] * (2 * count)
+    assignment = {}
+    for unit in sorted(units, key=lambda unit: (-costs[unit], unit)):
+        worker = min(range(len(loads)), key=lambda worker: (loads[worker], worker))
+        assignment[unit] = worker % count
+        loads[worker] += max(costs[unit], 0.001)
+    return {nodeid: assignment[partition_unit(nodeid)] for nodeid in nodeids}
+
+
+def select_shard(nodeids: list[str], index: int, count: int) -> list[str]:
+    """Start expensive files first, retaining the original order within each file."""
+    assignments = assign_shards(nodeids, count)
+    selected = [nodeid for nodeid in nodeids if assignments[nodeid] == index]
+    units = Counter(partition_unit(nodeid) for nodeid in selected)
+    history = duration_plan()["seconds_by_unit"]
+    file_costs: dict[str, float] = {}
+    for unit, size in units.items():
+        path = unit.split("::", 1)[0]
+        file_costs[path] = file_costs.get(path, 0.0) + history.get(unit, size)
+    return sorted(
+        selected,
+        key=lambda nodeid: (
+            -file_costs[nodeid.split("::", 1)[0]],
+            nodeid.split("::", 1)[0],
+        ),
+    )
+
+
+def record_first_failure(report: TestReport) -> None:
+    """Retain the first failed phase immediately, even if a later test hangs."""
+    if not report.failed:
+        return
+    output = Path(".ci-reports/first-failure.json")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with output.open("x", encoding="utf-8") as stream:
+            json.dump(
+                {
+                    "nodeid": report.nodeid,
+                    "phase": report.when,
+                    "observed_at": datetime.now(UTC).isoformat(),
+                    "longrepr": str(report.longrepr),
+                },
+                stream,
+                indent=2,
+            )
+    except FileExistsError:
+        return
+    message = f"First failing test: {report.nodeid} ({report.when})"
+    print(message, flush=True)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error::{escaped}", flush=True)
+
+
 class TestMetrics:
     """Observe real test phases and optionally partition the normal selection by file."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, is_worker: bool = False) -> None:
         """Create an invocation-local recorder."""
+        self.is_worker = is_worker
         self.selected: list[str] = []
         self.deselected: list[str] = []
         self.reports: list[dict[str, object]] = []
@@ -87,8 +186,13 @@ class TestMetrics:
             "full_selected_ids": [item.nodeid for item in items],
             "full_deselected_ids": self.deselected.copy(),
         }
-        excluded = [item for item in items if shard_for(item.nodeid, count) != index]
-        items[:] = [item for item in items if shard_for(item.nodeid, count) == index]
+        selected = select_shard([item.nodeid for item in items], index, count)
+        ranks = {nodeid: rank for rank, nodeid in enumerate(selected)}
+        excluded = [item for item in items if item.nodeid not in ranks]
+        items[:] = sorted(
+            (item for item in items if item.nodeid in ranks),
+            key=lambda item: ranks[item.nodeid],
+        )
         config.hook.pytest_deselected(items=excluded)
 
     def pytest_collection_finish(self, session: pytest.Session) -> None:
@@ -101,6 +205,8 @@ class TestMetrics:
 
     def pytest_runtest_logreport(self, report: TestReport) -> None:
         """Record every phase, including failures and skips."""
+        if not self.is_worker:
+            record_first_failure(report)
         self.reports.append({
             "nodeid": report.nodeid,
             "phase": report.when,
@@ -153,7 +259,7 @@ def pytest_configure(config: pytest.Config) -> None:
     ):
         message = "Specify both shard options with 0 <= index < count"
         raise pytest.UsageError(message)
-    RECORDER = TestMetrics()
+    RECORDER = TestMetrics(is_worker=hasattr(config, "workerinput"))
     RECORDER.collect_only = config.option.collectonly
     config.pluginmanager.register(RECORDER, "ci-test-metrics-recorder")
 

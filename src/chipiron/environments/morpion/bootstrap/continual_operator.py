@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from argparse import BooleanOptionalAction
 from contextlib import ExitStack, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -29,6 +30,7 @@ from .config import (
 )
 from .derived.provenance import atomic_json
 from .evaluator_family import (
+    CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET,
     CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET,
 )
 from .generation_publication_io import (
@@ -80,6 +82,22 @@ def add_continual_arguments(parser: ArgumentParser) -> None:
     )
     defaults = MorpionContinualLearningPolicy()
     for name, default in asdict(defaults).items():
+        if name == "automatic_activation":
+            parser.add_argument(
+                "--automatic-activation",
+                action=BooleanOptionalAction,
+                default=default,
+                help="Automatic promotion (default for fresh continual preparation); disable explicitly for manual activation.",
+            )
+            continue
+        if name == "limit_growth_job_runtime":
+            parser.add_argument(
+                "--limit-growth-job-runtime",
+                action=BooleanOptionalAction,
+                default=default,
+                help="Limit verified persistent Growth job age; global/resource limits always apply.",
+            )
+            continue
         if name == "transformer_cpu_threads":
             parser.add_argument(
                 "--transformer-cpu-threads",
@@ -108,8 +126,35 @@ def prepare_continual_experiment(
     policy: MorpionContinualLearningPolicy,
     *,
     managed_sessions: bool = False,
+    model_only_activation: bool | None = None,
 ) -> MorpionBootstrapRunState:
-    """Write an explicit nine-candidate configuration and zero-valued fresh genesis."""
+    """Default fresh automatic experiments to the existing progressive coordinator."""
+    from .continuous_contract import Policy
+    from .learning_schedule import preparation_environment
+
+    if (
+        args.learning_schedule is None
+        and model_only_activation is None
+        and policy.automatic_activation
+    ):
+        args = replace(args, learning_schedule=Policy())
+    with preparation_environment(args.learning_schedule):
+        return _prepare_continual_experiment(
+            args,
+            policy,
+            managed_sessions=managed_sessions,
+            model_only_activation=model_only_activation,
+        )
+
+
+def _prepare_continual_experiment(
+    args: MorpionBootstrapArgs,
+    policy: MorpionContinualLearningPolicy,
+    *,
+    managed_sessions: bool = False,
+    model_only_activation: bool | None = None,
+) -> MorpionBootstrapRunState:
+    """Write fresh genesis; omitted activation follows the scientific initializer."""
     from .execution_profile import require_args_profile
 
     require_args_profile(
@@ -121,8 +166,21 @@ def prepare_continual_experiment(
         save_morpion_model_bundle,
     )
 
-    from .scientific_publication_initialization import initialize_scientific_experiment
+    from .continuous_contract import Policy
+    from .scientific_publication_initialization import (
+        initialize_scientific_experiment,
+        resolve_model_only_activation,
+    )
 
+    if args.evaluators_config is None and args.evaluator_family_preset is None:
+        args = replace(
+            args,
+            evaluator_family_preset=(
+                CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET
+                if isinstance(args.learning_schedule, Policy)
+                else CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET
+            ),
+        )
     if policy.transformer_cpu_threads is not None:
         from .candidate_resources import require_serial_cpu
 
@@ -150,8 +208,6 @@ def prepare_continual_experiment(
         "Preparation requires a new workspace, never a historical run.",
     )
     inputs = root.with_name(root.name + "-inputs")
-    if args.learning_schedule is None:
-        inputs.mkdir(parents=True, exist_ok=False)
     args = replace(
         args,
         continual_learning=policy,
@@ -162,17 +218,11 @@ def prepare_continual_experiment(
         save_after_seconds=0.0,
         dataset_confidence_policy="selected_value_v2",
         # Ordinary restore attaches the committed evaluator without changing the
-        # checkpoint. Atomic activation separately performs a complete refresh.
+        # checkpoint. The recorded activation policy decides whether to refresh it.
         evaluator_update_policy="future_only",
         min_available_ram_mb=policy.min_available_ram_mb,
         candidate_checkpoint_load_headroom_factor=0.0,
         candidate_checkpoint_load_min_headroom_mb=0,
-        evaluator_family_preset=args.evaluator_family_preset
-        or (
-            None
-            if args.evaluators_config is not None
-            else CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET
-        ),
         skip_evaluator_diagnostics=True,
     )
     require(
@@ -182,10 +232,9 @@ def prepare_continual_experiment(
     from .learning_schedule import validate_supported
 
     validate_supported(args)
-    if args.learning_schedule is not None:
-        inputs.mkdir(parents=True, exist_ok=False)
+    model_only_activation = resolve_model_only_activation(args, model_only_activation)
+    inputs.mkdir(parents=True, exist_ok=False)
     config = bootstrap_config_from_args(args)
-    from .continuous_contract import Policy
 
     managed_sessions = managed_sessions or isinstance(args.learning_schedule, Policy)
     if managed_sessions:
@@ -216,7 +265,11 @@ def prepare_continual_experiment(
             },
         )
     return initialize_scientific_experiment(
-        args, config, seed_model=inputs / "zero", initial_nodes=1
+        args,
+        config,
+        seed_model=inputs / "zero",
+        initial_nodes=1,
+        model_only_activation=model_only_activation,
     )
 
 
@@ -271,7 +324,14 @@ def resource_limit_reason(
         (sample["workspace_mb"] > policy.max_workspace_mb, "maximum_workspace_disk"),
         (sample["scratch_mb"] > policy.max_scratch_mb, "maximum_scratch_disk"),
         (
-            sample["longest_worker_seconds"] > policy.worker_max_seconds,
+            (
+                sample["longest_worker_seconds"]
+                if policy.limit_growth_job_runtime
+                else sample.get(
+                    "longest_limited_worker_seconds", sample["longest_worker_seconds"]
+                )
+            )
+            > policy.worker_max_seconds,
             "maximum_worker_runtime",
         ),
     )
@@ -493,6 +553,14 @@ def _run_monitored(
     current: dict[str, Any] = {}
     environment: dict[str, str] = {}
 
+    def runtime_limited(reading: WorkerJobStatus) -> bool:
+        """Only a native identity-checked persistent Growth status grants exemption."""
+        return (
+            policy.limit_growth_job_runtime
+            or reading.record is None
+            or reading.record["worker"] != "growth"
+        )
+
     def read_shutdown() -> None:
         nonlocal shutdown, control_failure
         if control is None or process is None or control_failure is not None:
@@ -547,6 +615,17 @@ def _run_monitored(
                 default=0.0,
             ),
         )
+        current["longest_limited_worker_seconds"] = max(
+            ordinary_age,
+            max(
+                (
+                    reading.active_age(shutdown, now)
+                    for _pid, reading in readings
+                    if runtime_limited(reading)
+                ),
+                default=0.0,
+            ),
+        )
         resource_reason = resource_limit_reason(
             policy,
             current,
@@ -556,7 +635,8 @@ def _run_monitored(
         if resource_reason not in {None, "maximum_worker_runtime"}:
             return resource_reason
         genuine_overrun = ordinary_overrun or any(
-            reading.record is not None
+            runtime_limited(reading)
+            and reading.record is not None
             and (
                 reading.record["phase"] in {"starting", "running", "cleanup"}
                 or (
@@ -596,6 +676,7 @@ def _run_monitored(
                 + [
                     (pid, reading.active_age(shutdown, now))
                     for pid, reading in readings
+                    if runtime_limited(reading)
                 ],
                 key=lambda item: item[1],
             )[0]
@@ -612,6 +693,7 @@ def _run_monitored(
                     "status": reading.record,
                     "fallback_process_or_job_age_s": reading.age,
                     "accounted_job_age_s": reading.active_age(shutdown, now),
+                    "runtime_limited": runtime_limited(reading),
                 }
                 for pid, reading in readings
             ],
@@ -678,6 +760,12 @@ def _run_monitored(
                     ) / os.sysconf("SC_CLK_TCK")
                     if "--persistent-worker" in command:
                         reading = read_job_status(paths.work_dir, child.pid, elapsed)
+                        stage_index = command.index("--pipeline-stage") + 1
+                        if reading.record is not None and command[
+                            stage_index : stage_index + 1
+                        ] != [reading.record["worker"]]:
+                            # A Growth label cannot exempt another launched stage.
+                            reading = WorkerJobStatus(elapsed)
                         readings.append((child.pid, reading))
                         elapsed = reading.age
                     else:

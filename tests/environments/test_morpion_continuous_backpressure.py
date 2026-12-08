@@ -43,7 +43,7 @@ def test_capacity_returns_after_real_training_acceptance(
         automatic=True,
         memory_floor_mb=1,
         evaluators=candidate_family(),
-        learning_schedule=Policy(),
+        learning_schedule=Policy(activation="owned_cold_full"),
         strict_execution=True,
         managed=True,
         workspace_mb=2048,

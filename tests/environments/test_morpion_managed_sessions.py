@@ -42,6 +42,7 @@ def fresh(tmp_path: Path) -> MorpionBootstrapPaths:
         MorpionBootstrapArgs(work_dir=root, training_device="cpu"),
         MorpionContinualLearningPolicy(max_elapsed_seconds=2, min_available_ram_mb=1),
         managed_sessions=True,
+        model_only_activation=False,
     )
     return MorpionBootstrapPaths.from_work_dir(root)
 

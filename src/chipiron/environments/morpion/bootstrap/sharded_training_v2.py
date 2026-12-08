@@ -279,7 +279,7 @@ def _producer(identity: Mapping[str, str]) -> dict[str, Any]:
     )
     versions = {name: importlib.metadata.version(name) for name in _PACKAGES}
     _require(
-        versions["atomheart"] == "0.3.1"
+        versions["atomheart"] == "0.3.2"
         and versions["algorhino-anemone"] == "0.4.1"
         and versions["valanga"] == "0.3.0",
         "unsupported scientific dependency contract",
@@ -298,6 +298,19 @@ def _producer(identity: Mapping[str, str]) -> dict[str, Any]:
         },
         "state_ref_contract": REFERENCE_CONTRACT,
     }
+
+
+def _validate_producer(producer: object) -> None:
+    """Require the same installed producer/codec identity in both v2 layouts."""
+    _require(
+        isinstance(producer, dict) and isinstance(producer.get("identity"), dict),
+        "invalid producer",
+    )
+    recorded = cast("dict[str, Any]", producer)
+    _require(
+        recorded == _producer(recorded["identity"]),
+        "incompatible producer/codec identity",
+    )
 
 
 def save_scientific_training_generation(
@@ -687,7 +700,7 @@ def _load_scientific_training_generation(manifest_path: Path) -> ScientificGener
     generation = manifest["generation"]
     _require(_integer(generation) and generation >= 1, "invalid generation")
     _require(
-        importlib.metadata.version("atomheart") == "0.3.1",
+        importlib.metadata.version("atomheart") == "0.3.2",
         "unsupported canonical decoder",
     )
     _require(
@@ -696,6 +709,7 @@ def _load_scientific_training_generation(manifest_path: Path) -> ScientificGener
         "unpublished generation",
     )
     _require(manifest["producer"] == catalog["producer"], "mixed producer")
+    _validate_producer(manifest["producer"])
     records: dict[str, dict[str, Any]] = {}
     for descriptor in manifest["record_shards"]:
         _require(descriptor["generation"] <= generation, "future record shard")

@@ -91,7 +91,7 @@ def fixture(
         automatic=True,
         memory_floor_mb=1,
         evaluators=candidate_family(),
-        learning_schedule=Policy(),
+        learning_schedule=Policy(activation="owned_cold_full"),
         strict_execution=True,
         managed=True,
         target_source=target_source,

@@ -86,10 +86,14 @@ def workers(args: Any, root: Path) -> Iterator[tuple[Any, Any, Any]]:
             child.close()
 
 
-def finished(child: Any) -> None:
+def finished(child: Any, log: Path | None = None) -> None:
     """Wait once, with a diagnostic bound; never retry a scientific command."""
     child.join(timeout=120)
-    assert child.exitcode == 0, "See retained worker log"
+    assert child.exitcode == 0, (
+        log.read_text()
+        if log is not None and log.exists()
+        else "See retained worker log"
+    )
 
 
 @pytest.mark.usefixtures("continuous")
@@ -108,7 +112,7 @@ def test_admission_closure_during_search_prevents_stale_growth(tmp_path: Path) -
         assert not publication.load_frame(paths, closed).state.admission_open
         assert closed.generation == source.generation
         release.set()
-        finished(growth)
+        finished(growth, tmp_path / "growth.log")
         assert load_bootstrap_run_state(paths.run_state_path) == closed
         assert paths.history_jsonl_path.read_bytes() == history_before
         assert paths.latest_status_path.read_bytes() == status_before

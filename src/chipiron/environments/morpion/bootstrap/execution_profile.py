@@ -222,7 +222,17 @@ def launcher_execution(
     if launcher.scientific_operation == "inspect":
         yield launcher
         return
-    with bootstrap_execution(args, process_start=process_start):
+    from .learning_schedule import preparation_environment, schedule_from_metadata
+
+    schedule = (
+        schedule_from_metadata(load_bootstrap_config(config_path).metadata)
+        if config_path is not None and config_path.is_file()
+        else args.learning_schedule
+    )
+    with (
+        preparation_environment(schedule),
+        bootstrap_execution(args, process_start=process_start),
+    ):
         stage = launcher.scientific_operation or launcher.pipeline_stage
         # Persistent startup only establishes the process profile. Its boundary
         # guard handles authenticated termination after signal handlers are live.

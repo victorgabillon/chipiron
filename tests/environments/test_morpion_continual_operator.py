@@ -40,11 +40,12 @@ if TYPE_CHECKING:
 def test_preparation_records_nine_candidates_and_distinct_zero_search_seed(
     tmp_path: Path,
 ) -> None:
-    """Default continual policy keeps every historical candidate and starts at one node."""
+    """Explicit historical full preparation keeps its candidate lineup and one-node seed."""
     root = tmp_path / "workspace"
     state = prepare_continual_experiment(
         MorpionBootstrapArgs(work_dir=root, max_growth_steps_per_cycle=32),
         MorpionContinualLearningPolicy(),
+        model_only_activation=False,
     )
     paths = MorpionBootstrapPaths.from_work_dir(root)
     config = load_bootstrap_config(paths.bootstrap_config_path)
@@ -74,9 +75,15 @@ def test_preparation_records_nine_candidates_and_distinct_zero_search_seed(
         validate_continual_context(paths, state, None)
     with pytest.raises(ValueError, match="policy changed"):
         validate_continual_context(paths, state, replace(policy, max_tree_nodes=200001))
+    with pytest.raises(ValueError, match="policy changed"):
+        validate_continual_context(
+            paths, state, replace(policy, limit_growth_job_runtime=False)
+        )
     authority = paths.run_state_path.read_bytes()
     with pytest.raises(ValueError, match="new workspace"):
-        prepare_continual_experiment(MorpionBootstrapArgs(root), policy)
+        prepare_continual_experiment(
+            MorpionBootstrapArgs(root), policy, model_only_activation=False
+        )
     assert paths.run_state_path.read_bytes() == authority
 
 
@@ -122,6 +129,7 @@ def test_prepared_genesis_skips_learning_then_restores_for_real_growth(
     prepare_continual_experiment(
         MorpionBootstrapArgs(work_dir=root, max_growth_steps_per_cycle=2),
         MorpionContinualLearningPolicy(),
+        model_only_activation=False,
     )
     paths = MorpionBootstrapPaths.from_work_dir(root)
     authority = paths.run_state_path.read_bytes()

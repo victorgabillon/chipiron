@@ -862,6 +862,10 @@ class GrowthPatchReceiptSession:
         if self.publication is not None:
             from .runtime_capabilities import PredictionOriginRuntime
 
+            # Bind this attempt even when no new patch was applied. A cold
+            # post-drain cutover inherits sealed origins, not a second receipt.
+            self.publication.prediction_pending = self.pending
+            self.publication.prediction_receipt = receipt
             if supports_runtime_capability(self.runner, PredictionOriginRuntime):
                 tracking = self.runner.prediction_origins()
                 self.publication.prediction_origins = tracking
@@ -869,8 +873,6 @@ class GrowthPatchReceiptSession:
                     tracking.patch_bytes[self.pending.content_sha256] = (
                         self.paths.pipeline_reevaluation_patch_path.read_bytes()
                     )
-                    self.publication.prediction_pending = self.pending
-                    self.publication.prediction_receipt = receipt
             self.publication.prepare_capsule(state, previous=previous)
         metadata: dict[str, Any] = {}
         if transaction is not None:
@@ -977,17 +979,34 @@ class GrowthPatchReceiptSession:
         return self._commit_owned(latest, state)
 
     def commit_activation(
-        self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
+        self,
+        previous: MorpionBootstrapRunState,
+        state: MorpionBootstrapRunState,
+        *,
+        retain_pending: bool = False,
     ) -> MorpionBootstrapRunState:
         """Commit a pre-switch patch drain or cutover; neither is ordinary Growth."""
         _require(
             state.cycle_index == previous.cycle_index,
             "Activation cannot advance an ordinary Growth cycle.",
         )
-        return self._commit_owned(previous, state)
+        _require(
+            not retain_pending
+            or (
+                self.pending is not None
+                and self.publication is not None
+                and self.publication.activation is None
+            ),
+            "Only an applied pre-switch drain may retain its pending proposal.",
+        )
+        return self._commit_owned(previous, state, retain_pending=retain_pending)
 
     def _commit_owned(
-        self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
+        self,
+        previous: MorpionBootstrapRunState,
+        state: MorpionBootstrapRunState,
+        *,
+        retain_pending: bool = False,
     ) -> MorpionBootstrapRunState:
         """Sync dependencies, then commit checkpoint and receipt in one run-state replace."""
         persisted = load_bootstrap_run_state(self.paths.run_state_path)
@@ -1089,7 +1108,11 @@ class GrowthPatchReceiptSession:
         if self.publication is not None:
             self.publication.committed(state)
         self.publish_manifest(state)
-        self.acknowledge_pending(state)
+        # A pre-switch drain keeps its already-receipted mailbox occupied until
+        # cutover. Create-only producers cannot replace it while the new model
+        # is computed privately. Recovery can acknowledge these exact bytes.
+        if not retain_pending:
+            self.acknowledge_pending(state)
         self.discard_runtime()
         if self.publication is not None:
             self.publication.prune_uncommitted(state)
