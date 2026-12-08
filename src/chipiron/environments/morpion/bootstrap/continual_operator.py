@@ -30,6 +30,7 @@ from .config import (
 )
 from .derived.provenance import atomic_json
 from .evaluator_family import (
+    CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET,
     CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET,
 )
 from .generation_publication_io import (
@@ -81,6 +82,14 @@ def add_continual_arguments(parser: ArgumentParser) -> None:
     )
     defaults = MorpionContinualLearningPolicy()
     for name, default in asdict(defaults).items():
+        if name == "automatic_activation":
+            parser.add_argument(
+                "--automatic-activation",
+                action=BooleanOptionalAction,
+                default=default,
+                help="Automatic promotion (default for fresh continual preparation); disable explicitly for manual activation.",
+            )
+            continue
         if name == "limit_growth_job_runtime":
             parser.add_argument(
                 "--limit-growth-job-runtime",
@@ -117,8 +126,35 @@ def prepare_continual_experiment(
     policy: MorpionContinualLearningPolicy,
     *,
     managed_sessions: bool = False,
+    model_only_activation: bool | None = None,
 ) -> MorpionBootstrapRunState:
-    """Write an explicit nine-candidate configuration and zero-valued fresh genesis."""
+    """Default fresh automatic experiments to the existing progressive coordinator."""
+    from .continuous_contract import Policy
+    from .learning_schedule import preparation_environment
+
+    if (
+        args.learning_schedule is None
+        and model_only_activation is None
+        and policy.automatic_activation
+    ):
+        args = replace(args, learning_schedule=Policy())
+    with preparation_environment(args.learning_schedule):
+        return _prepare_continual_experiment(
+            args,
+            policy,
+            managed_sessions=managed_sessions,
+            model_only_activation=model_only_activation,
+        )
+
+
+def _prepare_continual_experiment(
+    args: MorpionBootstrapArgs,
+    policy: MorpionContinualLearningPolicy,
+    *,
+    managed_sessions: bool = False,
+    model_only_activation: bool | None = None,
+) -> MorpionBootstrapRunState:
+    """Write fresh genesis; omitted activation follows the scientific initializer."""
     from .execution_profile import require_args_profile
 
     require_args_profile(
@@ -130,8 +166,21 @@ def prepare_continual_experiment(
         save_morpion_model_bundle,
     )
 
-    from .scientific_publication_initialization import initialize_scientific_experiment
+    from .continuous_contract import Policy
+    from .scientific_publication_initialization import (
+        initialize_scientific_experiment,
+        resolve_model_only_activation,
+    )
 
+    if args.evaluators_config is None and args.evaluator_family_preset is None:
+        args = replace(
+            args,
+            evaluator_family_preset=(
+                CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET
+                if isinstance(args.learning_schedule, Policy)
+                else CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET
+            ),
+        )
     if policy.transformer_cpu_threads is not None:
         from .candidate_resources import require_serial_cpu
 
@@ -159,8 +208,6 @@ def prepare_continual_experiment(
         "Preparation requires a new workspace, never a historical run.",
     )
     inputs = root.with_name(root.name + "-inputs")
-    if args.learning_schedule is None:
-        inputs.mkdir(parents=True, exist_ok=False)
     args = replace(
         args,
         continual_learning=policy,
@@ -171,17 +218,11 @@ def prepare_continual_experiment(
         save_after_seconds=0.0,
         dataset_confidence_policy="selected_value_v2",
         # Ordinary restore attaches the committed evaluator without changing the
-        # checkpoint. Atomic activation separately performs a complete refresh.
+        # checkpoint. The recorded activation policy decides whether to refresh it.
         evaluator_update_policy="future_only",
         min_available_ram_mb=policy.min_available_ram_mb,
         candidate_checkpoint_load_headroom_factor=0.0,
         candidate_checkpoint_load_min_headroom_mb=0,
-        evaluator_family_preset=args.evaluator_family_preset
-        or (
-            None
-            if args.evaluators_config is not None
-            else CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET
-        ),
         skip_evaluator_diagnostics=True,
     )
     require(
@@ -191,10 +232,9 @@ def prepare_continual_experiment(
     from .learning_schedule import validate_supported
 
     validate_supported(args)
-    if args.learning_schedule is not None:
-        inputs.mkdir(parents=True, exist_ok=False)
+    model_only_activation = resolve_model_only_activation(args, model_only_activation)
+    inputs.mkdir(parents=True, exist_ok=False)
     config = bootstrap_config_from_args(args)
-    from .continuous_contract import Policy
 
     managed_sessions = managed_sessions or isinstance(args.learning_schedule, Policy)
     if managed_sessions:
@@ -225,7 +265,11 @@ def prepare_continual_experiment(
             },
         )
     return initialize_scientific_experiment(
-        args, config, seed_model=inputs / "zero", initial_nodes=1
+        args,
+        config,
+        seed_model=inputs / "zero",
+        initial_nodes=1,
+        model_only_activation=model_only_activation,
     )
 
 

@@ -77,7 +77,10 @@ def accepted(state: Any) -> dict[int, Any]:
 @contextmanager
 def preparation_job(paths: Any, stage: str) -> Iterator[WorkerJobState]:
     """Give real fixture work its own dispatch clock, not the age of pytest."""
-    with closing(WorkerJobState(paths.work_dir, stage + "_worker")) as job:
+    worker = {"dataset": "dataset_worker", "training": "training_worker"}.get(
+        stage, stage
+    )
+    with closing(WorkerJobState(paths.work_dir, worker)) as job:
         job.update("running", job_id=1)
         exit_code = 1
         try:
@@ -87,6 +90,39 @@ def preparation_job(paths: Any, stage: str) -> Iterator[WorkerJobState]:
             job.update("stopped", exit_code=exit_code)
             with (paths.work_dir.parent / "preparation-jobs.jsonl").open("a") as log:
                 log.write(json.dumps(job.record) + "\n")
+
+
+@pytest.mark.fast
+@pytest.mark.usefixtures("monitored")
+@pytest.mark.parametrize(
+    ("stage", "worker"),
+    [
+        ("growth", "growth"),
+        ("dataset", "dataset_worker"),
+        ("training", "training_worker"),
+        ("reevaluation", "reevaluation"),
+    ],
+)
+def test_fixture_dispatch_uses_native_worker_name(
+    tmp_path: Path, stage: str, worker: str
+) -> None:
+    """Register each fixture role with the real status writer and dispatch clock."""
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
+
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path / "work")
+    owner = monitored_identity()
+    with preparation_job(paths, stage) as job:
+        assert job.path == paths.pipeline_dir / "worker_processes" / f"{worker}.json"
+        running = json.loads(job.path.read_text())
+        assert running == job.record
+        assert running["worker"] == worker and running["identity"] == owner
+        assert running["phase"] == "running" and running["job_id"] == 1
+        assert 0 < time.monotonic() - running["job_started_monotonic_s"] < 300
+    stopped = json.loads(job.path.read_text())
+    assert stopped["phase"] == "stopped" and stopped["exit_code"] == 0
+    assert stopped["job_started_monotonic_s"] == running["job_started_monotonic_s"]
 
 
 def prepare_promotion(args: Any, paths: Any) -> None:

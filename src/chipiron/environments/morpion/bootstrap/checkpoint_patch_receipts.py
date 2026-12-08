@@ -862,6 +862,10 @@ class GrowthPatchReceiptSession:
         if self.publication is not None:
             from .runtime_capabilities import PredictionOriginRuntime
 
+            # Bind this attempt even when no new patch was applied. A cold
+            # post-drain cutover inherits sealed origins, not a second receipt.
+            self.publication.prediction_pending = self.pending
+            self.publication.prediction_receipt = receipt
             if supports_runtime_capability(self.runner, PredictionOriginRuntime):
                 tracking = self.runner.prediction_origins()
                 self.publication.prediction_origins = tracking
@@ -869,8 +873,6 @@ class GrowthPatchReceiptSession:
                     tracking.patch_bytes[self.pending.content_sha256] = (
                         self.paths.pipeline_reevaluation_patch_path.read_bytes()
                     )
-                    self.publication.prediction_pending = self.pending
-                    self.publication.prediction_receipt = receipt
             self.publication.prepare_capsule(state, previous=previous)
         metadata: dict[str, Any] = {}
         if transaction is not None:

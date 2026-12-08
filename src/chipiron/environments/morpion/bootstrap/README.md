@@ -11,15 +11,15 @@
 > retained for compatibility/history. They are **not** authorization to run
 > a closed scientific experiment without its managed genesis, sealed model
 > authority and verified supervisor. Training acceptance is separate from
-> model activation in the scientific path; the default atomic activation
-> performs a complete synchronous Anemone refresh. C6 adds the separate fresh
-> opt-in model-only contract documented below; it is not production enablement.
+> model activation in the scientific path. Fresh scientific experiments now use
+> the model-only contract below by default; existing runs keep their sealed policy.
+> Complete synchronous refresh remains an explicit choice.
 >
 > J5.1/J5.2/J5.3 now provide capacity deferral, authenticated terminal-idle
 > shutdown and fixed-deadline prepared-Dataset lease waits through the existing
 > owners. See the [continuous coordination contract](../../../../../docs/morpion_continuous_coordination.md).
-> Continuous scheduling remains opt-in/default-off. B4 progressive activation
-> is research only. B6 Anemone 0.4.1 and its current scientific producer
+> Fresh automatic continual preparation uses the existing continuous coordinator.
+> Historical and explicitly supplied scheduling policies remain unchanged. B6 Anemone 0.4.1 and its current scientific producer
 > requirement are integrated through #132; historical 0.4.0 evidence and
 > environments retain their original identities.
 
@@ -50,9 +50,9 @@ same locks, receipts, checkpoint formats and explicit opt-in settings. The publi
 Fresh scientific genesis can explicitly request `rolling_reevaluation=True` with
 atomic Reevaluation, Growth scoring and committed evaluator authority
 (`model_activation=True`). This selects transaction schema 3;
-existing schemas and the operator defaults remain unchanged. Existing workspaces
-cannot be adopted or silently migrated. C6 combines this option with C3 origins and C5 admission only for the explicitly
-selected model-only genesis policy. Rolling alone retains full activation.
+existing schemas remain unchanged. Existing workspaces cannot be adopted or
+silently migrated. Fresh model-only genesis combines this option with C3 origins
+and C5 admission. Rolling alone retains full activation.
 
 The existing Reevaluation producer starts each pass from the latest committed
 closed snapshot. Its finite, sorted node inventory stays fixed until that pass is
@@ -85,17 +85,45 @@ Continuous replacements do not provide that guarantee. C3 write evidence, rather
 than cursor position or pass count, is the authority for actual node prediction
 provenance.
 
-## C6 local progressive integration (fresh opt-in)
+## Scientific activation defaults
 
-`owned_cold_full` remains the default and retains its original policy and full
-refresh completion. A fresh continuous configuration may set
-`learning_schedule.activation` to `owned_cold_model_only_v1` while keeping the
-existing six slots and all other supported limits. Configure explicit
+New scientific experiments default to `owned_cold_model_only_v1`. Both
+`chipiron-bootstrap start` on a new workspace and `--scientific-operation
+prepare-continuous` select the existing continuous policy without a policy file.
+Fresh automatic preparation uses the supported eight flat candidates plus
+`transformer_v1` and shared preparation. Explicit candidate recipes, targets,
+thread/device settings, cadence and budgets still pass the existing validators;
+unsupported combinations are refused, not rewritten. `--no-automatic-activation`
+retains manual promotion. An explicit historical learning window keeps its full
+activation contract.
+
+For example, with the qualified interpreter and a fresh destination:
+
+```bash
+chipiron-bootstrap start --work-dir /data/morpion-new -- \
+  --training-device cpu --dataset-target-source effective --learning-seed 1729
+```
+
+Resource admission and the existing supervisor still apply. The mode changes
+only at creation, not when this command resumes a full or progressive run.
+To select full activation explicitly, serialize
+`Policy(activation="owned_cold_full").to_metadata()` to JSON and supply
+`--continuous-pipeline-policy /path/to/full-policy.json`. It retains the original
+full refresh completion and the same six-slot coordinator.
+
+ Configure explicit
 `dataset_target_source` (`effective`, `tree` or `direct`) and unblended
 `reevaluation_blend_alpha=1.0`. The existing scientific initializer enables actual
 origin tracking and rolling schema 3 together and seals the model-only policy at
-genesis. The Python genesis API also accepts explicit `model_only_activation=True`;
-the lower publication API requires an actual tracked runner and rolling mode.
+genesis. The Python `initialize_scientific_experiment` and `prepare_continual_experiment`
+APIs choose model-only genesis when no activation policy is supplied; use
+`model_only_activation=False` for explicit full genesis without a schedule.
+An explicit schedule controls its own mode and conflicting arguments are refused.
+Python callers use `MorpionBootstrapArgs.new_scientific(..., target_source="effective")`
+(or another explicit slot). The legacy `--[no-]use-backed-up-value` preference is
+not an alias for an exact mixed-source slot and is never silently translated;
+use explicit full mode to retain that historical target contract. The lower publication API
+remains explicit and requires an actual tracked runner and rolling mode.
 No flag on an existing run adopts or migrates historical data.
 
 The existing prepare/activate and automatic promotion routes read that sealed
@@ -109,6 +137,13 @@ future evaluation, then publishes through the existing checkpoint/capsule/state
 commit. An unresolved packet conflict refuses; it is not deleted. A crash after
 drain leaves that committed old-model head valid. Exact committed retries repair
 projections only. Existing automatic drain renewal remains the recovery owner.
+
+The current fork protocol supports untracked full-refresh parents and retains
+their recorded policy/model/checkpoint provenance. It resets publication generations
+and cannot yet transport generation-bound prediction-origin proofs. Forks from
+tracked or model-only parents therefore fail before copying or creating a child;
+no prediction is relabeled as coming from the active model. Resume remains supported
+for both modes. Extending tracked forks requires a separate provenance contract.
 
 Old values and origins remain after a switch. Native Growth writes and accepted
 bounded patches establish new origins; a cursor pass alone is not freshness.
@@ -741,15 +776,14 @@ Historical sources and `backup_value` retain their original identities; absence
 of new lineage is not evidence that their predictions were fully refreshed.
 C6 integrates C4 rolling traversal, C5 mixed admission and fresh model-only
 activation through the existing owners. Training acceptance and request creation
-do not activate a model. Full refresh remains the default policy.
-Full refresh is the current conservative implementation policy, not a mathematical
-requirement for progressive activation, Growth or mixed-source scientific use.
+do not activate a model. Full refresh remains an explicit policy; new scientific
+genesis uses model-only activation as described above.
 
 C3 adds opt-in actual-write tracking through
 `AnemoneMorpionSearchRunnerArgs(prediction_origin_tracking=True)` for a fresh
 neural genesis, and `prediction_origin_runner=runner` at the existing genesis
 publisher. `initialize_scientific_experiment(prediction_origin_tracking=True)`
-composes those operations; CLI/default recipes remain unchanged. Tracking requires
+composes those operations; model-only genesis enables it automatically. Tracking requires
 unblended writes and cannot adopt a historical checkpoint. A tracked committed
 head restores tracking automatically through the existing Growth session.
 
@@ -941,8 +975,8 @@ scientific authority; exact low-level ownership correlation remains unavailable.
 > statements describe that revision. Since then `bounded_continuous_v1` has
 > acquired authenticated Dataset/Training/publication wiring, a separately
 > bounded pilot and the integrated J5 reliability fixes. It remains
-> explicit/default-off and is **not** the asynchronous
-> model-only activation proposed in B4. See the
+> the coordinator used by fresh automatic scientific preparation. Activation policy
+> is separately sealed at genesis. See the
 > [current source map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md)
 > and [continuous coordination contract](../../../../../docs/morpion_continuous_coordination.md).
 

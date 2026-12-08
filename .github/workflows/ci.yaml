@@ -92,7 +92,7 @@ jobs:
           - {lane: full-2, shard: 2}
           - {lane: full-3, shard: 3}
           - {lane: fast}
-          - {lane: pr}
+          - {lane: dashboard}
           - {lane: integration}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -146,7 +146,7 @@ jobs:
       - name: Test installed package
         if: startsWith(matrix.lane, 'full-')
         timeout-minutes: 60
-        run: python -m tox -e py314 -- --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=4 --ci-shard-index=${{ matrix.shard }}
+        run: python -m tox -e py314 -- --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=4 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder
       - name: Preserve FULL evidence
         if: always() && startsWith(matrix.lane, 'full-')
         run: |
@@ -161,19 +161,13 @@ jobs:
           make test-fast PYTHON=.tox/py314/bin/python TEST_ARGS=--junitxml=.ci-reports/fast.xml
           cp .ci-reports/tests.json .ci-reports/fast-tests.json
       - name: Dashboard installed-package regression
-        if: matrix.lane == 'pr'
+        if: matrix.lane == 'dashboard'
         env:
           PYTEST_PLUGINS: scripts.ci_test_metrics
           CI_TEST_METRICS_OUTPUT: .ci-reports/dashboard-tests.json
         run: |
           .tox/py314/bin/python -c 'import streamlit; from chipiron.environments.morpion.bootstrap.dashboard.app import run_dashboard_app; print("Dashboard Streamlit:", streamlit.__version__, streamlit.__file__); print("Dashboard entry:", run_dashboard_app.__module__)'
-          .tox/py314/bin/python -m pytest --no-cov -n 0 tests/environments/test_morpion_bootstrap_operator_ui.py tests/environments/test_morpion_bootstrap_tree_lazy.py --junitxml=.ci-reports/dashboard.xml
-      - name: PR installed-package regression lane
-        if: matrix.lane == 'pr'
-        timeout-minutes: 75
-        run: |
-          make test-pr PYTHON=.tox/py314/bin/python TEST_ARGS=--junitxml=.ci-reports/pr.xml
-          cp .ci-reports/tests.json .ci-reports/pr-tests.json
+          .tox/py314/bin/python -m pytest --no-cov -n 0 tests/environments/test_morpion_bootstrap_operator_ui.py tests/environments/test_morpion_bootstrap_tree_lazy.py tests/maintenance/test_ci_test_metrics.py::test_duration_partition_keeps_every_current_id_and_splits_real_g100 tests/maintenance/test_ci_test_metrics.py::test_expensive_file_starts_first_without_reordering_its_cases tests/maintenance/test_ci_validation.py::test_workflow_preserves_resource_selection_identity_and_aggregate_contracts --junitxml=.ci-reports/dashboard.xml
       - name: Chess and scientific integration contracts
         if: matrix.lane == 'integration'
         env:
