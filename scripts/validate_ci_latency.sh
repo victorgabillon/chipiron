@@ -28,23 +28,41 @@ run_check() {
   return "$status"
 }
 
-# No setup/install step. The explicitly permitted older Tox only parses config;
-# Ruff 0.17.3 is available for focused feedback. GitHub uses the exact pins
-# (Tox 4.67.16 and Ruff 0.17.6). These checks do not qualify that toolchain.
+# No setup/install step. Tox must match the project pin even for config parsing.
+# Ruff 0.17.3 remains permitted for focused feedback; GitHub uses Ruff 0.17.6.
+# These checks do not qualify the hosted toolchain.
 run_check environment "$CI_PYTHON" - <<'PY'
 import importlib.metadata as m
+import importlib.util
 import json
+import os
 import sys
 
+from packaging.requirements import Requirement
+
 print(sys.executable, sys.version)
+print('PYTHONPATH:', os.environ.get('PYTHONPATH', ''))
+print('Tox module:', importlib.util.find_spec('tox'))
 print(json.dumps(sorted((d.metadata['Name'], d.version) for d in m.distributions()), indent=2))
 assert sys.version_info[:3] == (3, 14, 10)
 for name, versions in {
     'pytest': {'9.2.0'}, 'pytest-xdist': {'3.8.0'}, 'pytest-cov': {'7.1.0'},
     'coverage': {'7.17.0'}, 'PyYAML': {'6.0.3'}, 'ruff': {'0.17.3', '0.17.6'},
-    'tox': {'4.67.4', '4.67.16'},
+    'tox': {'4.67.16'},
 }.items():
-    assert m.version(name) in versions, (name, m.version(name), versions)
+    actual = m.version(name)
+    if actual not in versions:
+        raise SystemExit(
+            f'{name}: installed {actual}, required {sorted(versions)}. '
+            'No installation attempted. See docs/ci_validation.md; '
+            'do not upgrade the scientific environment.'
+        )
+for raw in m.requires('tox') or []:
+    requirement = Requirement(raw)
+    if requirement.marker is None or requirement.marker.evaluate({'extra': ''}):
+        actual = m.version(requirement.name)
+        if actual not in requirement.specifier:
+            raise SystemExit(f'Tox requires {requirement}; installed {actual}. No installation attempted.')
 PY
 
 files=(.github/scripts/ci_evidence.py scripts/ci_test_metrics.py scripts/ci_validation.py scripts/ci_latency.py

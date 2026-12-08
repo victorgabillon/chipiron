@@ -458,6 +458,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
     steps = workflow["jobs"]["pytest"]["steps"]
+    # Hosted Tox lives outside the installed application test environment.
     tox = shutil.which("tox") or str(Path(sys.executable).with_name("tox"))
 
     def run(index: int | None) -> dict[str, Any]:
@@ -475,6 +476,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
             [
                 tox,
                 "c",
+                "--no-provision",
                 "--workdir",
                 str(tmp_path / "tox"),
                 "-k",
@@ -484,9 +486,10 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
             cwd=ROOT,
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
             timeout=30,
         )
+        assert configured.returncode == 0, configured.stdout + configured.stderr
         command = next(
             shlex.split(line.strip())
             for line in configured.stdout.splitlines()

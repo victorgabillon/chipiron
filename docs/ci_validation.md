@@ -213,10 +213,13 @@ of the checked-in plan, Python/YAML/JSON/shell syntax checks and `git diff --che
 No pytest, lint suite, package build, experiment or patched GitHub qualification
 was executed. Formatting used an existing local Ruff installation.
 
-Run the prepared focused checks in the existing Python 3.14.10 environment. The
+Run the prepared focused checks using Python 3.14.10 and Tox 4.67.16. The
 script installs nothing, disables package downloads, avoids writing to that
 environment and stores each log/exit code, installed versions, source commit/tree
 and JUnit in a fresh `focused.*` directory outside the checkout:
+
+The named local environment currently needs the separate Tox setup below; this
+command alone stops at preflight until a compatible Tox is supplied.
 
 ```bash
 cd /home/pompote/oldata/victor/chipiron-ci-latency-20261208
@@ -226,10 +229,63 @@ CI_REPORT_ROOT=/home/pompote/oldata/victor/ci-evidence/latency-20261208 \
 ```
 
 This local environment has pytest 9.2.0, xdist 3.8.0, coverage 7.17.0, pytest-cov
-7.1.0 and PyYAML 6.0.3. It has older Tox 4.67.4 and Ruff 0.17.3; the script explicitly
-records these and permits them for focused feedback only. Hosted qualification
-retains pinned Tox 4.67.16 and Ruff 0.17.6. A missing/incompatible dependency stops
-the script; do not install or upgrade the scientific environment to work around it.
+7.1.0 and PyYAML 6.0.3. Its Tox 4.67.4 is too old: even `tox c` attempts provisioning
+when the project requires 4.67.16. The preflight now rejects it, and the subprocess
+uses `--no-provision`, retaining stdout/stderr on failure. It keeps the runner's
+Tox executable: hosted Tox lives outside the installed application environment.
+Ruff 0.17.3 is permitted for focused feedback only; hosted qualification retains
+Ruff 0.17.6. A missing/incompatible dependency stops the script; do not install or
+upgrade the scientific environment to work around it.
+
+The completed owner run `focused.VGY9VJ` at commit `2836b7d6` passed formatting,
+lint and 89 tests. The remaining test stopped during Tox configuration, before
+executing its four-shard comparison. Offline settings prevented its attempted
+Tox upgrade. This is partial validation, not a successful focused suite.
+
+No Tox 4.67.16 wheel or installation was found in the inspected local environments,
+pip/uv caches or wheelhouse. The smallest proposed setup is that wheel alone
+(estimated 0.25 MB from the cached 4.67.4 wheel; allow 1 MB pending actual metadata).
+Downloading it requires owner authorization. These commands are preparation only:
+
+```bash
+# Only after authorization; downloads Tox alone, without dependency resolution.
+(
+set -eu
+CI_TOOL_ROOT=/home/pompote/oldata/victor/ci-tools/tox-4.67.16
+CI_PYTHON=/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python
+mkdir -p "$CI_TOOL_ROOT/wheels"
+trap 'status=$?; printf "%s\n" "$status" > "$CI_TOOL_ROOT/download.exit-code.txt"' EXIT
+"$CI_PYTHON" -m pip --isolated download --no-deps --only-binary=:all: \
+  --index-url https://pypi.org/simple --retries 0 --disable-pip-version-check \
+  --dest "$CI_TOOL_ROOT/wheels" 'tox==4.67.16' > "$CI_TOOL_ROOT/download.log" 2>&1
+sha256sum "$CI_TOOL_ROOT/wheels/tox-4.67.16-py3-none-any.whl" > "$CI_TOOL_ROOT/wheel.sha256"
+)
+```
+
+Once that exact wheel is available, this separate offline step adds only Tox to
+a new tool directory. It reuses dependencies from the existing Python environment;
+the validation preflight checks Tox's declared requirements and records its path.
+Stop if additional dependencies are missing; do not resolve/download them implicitly.
+
+```bash
+# Run only after the download above succeeds; preserve any existing tool directory.
+(
+set -eu
+CI_TOOL_ROOT=/home/pompote/oldata/victor/ci-tools/tox-4.67.16
+CI_PYTHON=/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python
+test ! -e "$CI_TOOL_ROOT/site-packages"
+trap 'status=$?; printf "%s\n" "$status" > "$CI_TOOL_ROOT/setup-and-validation.exit-code.txt"' EXIT
+sha256sum --check "$CI_TOOL_ROOT/wheel.sha256"
+"$CI_PYTHON" -m pip --isolated install --no-index --no-deps --no-compile \
+  --target "$CI_TOOL_ROOT/site-packages" \
+  "$CI_TOOL_ROOT/wheels/tox-4.67.16-py3-none-any.whl" \
+  > "$CI_TOOL_ROOT/install.log" 2>&1
+PYTHONPATH="$CI_TOOL_ROOT/site-packages" CI_PYTHON="$CI_PYTHON" \
+CI_REPORT_ROOT=/home/pompote/oldata/victor/ci-evidence/latency-20261208 \
+  bash /home/pompote/oldata/victor/chipiron-ci-latency-20261208/scripts/validate_ci_latency.sh
+)
+```
+
 One existing application-level capture regression is excluded from this focused
 dependency-only command and remains mandatory in installed FULL.
 
