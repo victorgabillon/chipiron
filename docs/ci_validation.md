@@ -9,9 +9,18 @@ is unchanged. No local FULL is required merely to repeat the forthcoming PR run.
 
 The original `tox -e py314` marker selection, coverage, two xdist workers,
 `--dist=loadfile`, timeouts and thread limits remain unchanged. The metrics plugin
-partitions the **already filtered** collection by SHA-256 of each node ID's file
-path (first eight bytes, big-endian, modulo four). Every file stays on one runner.
-There is no timing registry, exceptional-test list or omission of costly cases.
+partitions the **already filtered** collection using reviewed median phase durations
+in `.github/ci-test-durations.json`. Costs place units longest-first across eight
+virtual worker slots (two per runner); lexical and slot ties are deterministic.
+Unknown files cost one second per collected case. Historical costs never select,
+skip or recreate tests. The duration plan is part of the authenticated source inputs.
+
+Files remain intact except the two G100 publication-order parameters, each of which
+already creates its own real G1–G100 history under its own `tmp_path`. Each shard
+starts its expensive files first, preserving the original order within each file.
+`--no-loadscope-reorder` prevents xdist 3.8 from replacing that order with test-count
+order. The independent unsharded reference retains the original collection order;
+the verifier recomputes placement and execution order from that reference.
 
 `full-0` first collects the original unsharded selection independently. All four
 jobs retain their complete pre-partition collections, selected/deselected IDs,
@@ -28,9 +37,22 @@ coverage is never labeled complete. Every runtime lane preserves its original
 before/after installed scientific verification, origin check and `pip check`.
 Every FULL shard also retains strict distribution checks.
 
-FAST and PR use their unchanged selections on separate runners. FAST becomes an
-early independent result; its overlap with PR and FULL is intentional. Neither
-selection replaces the required complete FULL or integration evidence.
+FAST and integration retain their original selections and uncovered execution.
+The dashboard now has its own short serial job, retaining its explicit Streamlit
+and installed entry-point imports and both regression files. Three small CI
+contract probes in that job give early feedback directly related to this CI patch.
+`make test-pr` remains available locally; CI no longer repeats its broad selection.
+FULL still executes every crash, recovery and concurrency case previously included.
+This deliberately drops a second uncovered execution of cases outside FAST and
+integration: identical IDs do not imply identical timing or process-global state.
+It is not a proof that the removed execution could never expose another defect.
+
+The first failed test phase is written immediately to `first-failure.json` with
+node ID, phase, UTC observation time and full failure representation; GitHub also
+gets an immediate error annotation. Recording happens in the controller, avoiding
+worker races and inherited xdist environment confusion in nested pytest processes.
+The normal JUnit, phase receipts, logs, always-run uploads and required `test` gate
+remain. Jobs keep collecting full failure evidence (`fail-fast: false`).
 
 ## Conservative documentation scope
 
@@ -93,15 +115,148 @@ adds exact membership and hashes, including raw coverage. The aggregate produces
 Scope artifacts retain the decision, tested candidate/run and qualification digest.
 Read-only GitHub credentials are stripped on artifact storage redirects.
 
-Four extra runtime environments trade runner usage for latency. The seven runtime
-jobs still have two pytest workers each and the same per-runner resource limits.
-There is no cross-runner mutable environment or test-result cache. Queue capacity,
-runner speed and the remaining PR lane limit realized savings. Owner review and a
-normal authorized GitHub run must validate the hosted path before relying on the
-estimated improvement; focused local tests cannot establish a hosted CI speedup.
+Seven runtime environments remain: four FULL shards, FAST, serial dashboard and
+integration. FULL, FAST and integration retain two workers. There is no shared
+mutable environment, G100 fixture cache or test-result cache. Queue capacity,
+runner speed, unknown/changed test costs and inter-file ordering effects limit
+realized savings. A normal authorized GitHub qualification must validate the hosted
+path; focused checks and historical replay cannot establish a hosted speedup.
 
 The existing protection rule requires `test` and currently has `strict: false`.
 This candidate does not make an old green PR check enforce an up-to-date merge
 candidate before merge. If main advances, the actual merged parents/tree must have
 qualifying evidence or the main push runs FULL. Owners must still check the latest
 integration candidate when pre-merge freshness is required.
+
+## December 8, 2026 latency candidate
+
+This branch starts at main `c180a2cc0527452cfb4a3875de820d322fa61397`, independently
+of PRs #158 and #159. Application sources, scientific dependencies, marker selection,
+G100 assertions and coverage configuration are unchanged. Only CI orchestration,
+its tests, duration evidence and this documentation change.
+
+All 21 downloaded runtime ZIPs matched their GitHub SHA-256 digests (45,437,350
+compressed bytes in total). Completed receipts were analyzed, not re-executed:
+
+| Historical run | FULL IDs | PR IDs, all in FULL | Observed verdict | Remove PR only, simulated | Balanced candidate, simulated | Runner minutes observed → simulated |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [main, 47813000825](https://github.com/victorgabillon/chipiron/actions/runs/47813000825) | 4,989 | 4,765 | 60.52 min | 30.35 min | 21.90 min | 161.38 → 96.45 |
+| [#158, 47885107056](https://github.com/victorgabillon/chipiron/actions/runs/47885107056) | 5,000 | 4,776 | 61.55 min | 34.22 min | 21.03 min | 158.33 → 94.67 |
+| [#159, 48008796433](https://github.com/victorgabillon/chipiron/actions/runs/48008796433) | 5,015 | 4,791 | 52.32 min | 39.33 min | 22.12 min | 155.38 → 104.25 |
+
+Times run from GitHub run creation to completion of required `test`, including
+observed queue/setup and aggregate overhead. They do not measure push-to-run latency.
+Runner minutes sum actual job intervals, not billed rounding. The main row is the
+comparison on this patch's unchanged application tree
+`b77312c118aca246291f5a5ab6976e964c1921e6`; other rows replay their own application
+trees without claiming they are the same tree. No patched GitHub run has executed.
+
+Quality already finishes in 0.33–0.95 minutes. The first completed installed test
+job currently arrives in 4.40–5.38 minutes, and FAST in 9.42–11.23 minutes. The new
+dashboard job is projected at 3.02–4.00 minutes, before the small added CI probes
+(their new execution cost is not measured). This gives early installed-package,
+dashboard and CI-patch feedback. It does not implement a general mapping from
+arbitrary application changes to affected tests; the five-minute target for those
+changes still requires measurement and, if useful, a separate focused selector.
+
+FULL retains coverage, two workers and loadfile grouping; PR and FAST used the same
+installed environment with coverage disabled. FAST selected 1,075/1,086 IDs and
+integration 29 IDs, all included in these FULL references. Integration nevertheless
+keeps its explicit chess/scientific invocation. Dashboard's 22 IDs also overlap
+FULL, but its explicit imports and serial uncovered execution remain distinct.
+On failed run [47923202101](https://github.com/victorgabillon/chipiron/actions/runs/47923202101),
+FULL-2 and PR reported the same three failures (admission closure and both current
+admission-gate refusal cases). Earlier failed run
+[47883140486](https://github.com/victorgabillon/chipiron/actions/runs/47883140486)
+also failed FAST. These observations support removing repetition; they cannot
+establish that every possible uncovered/order-dependent failure is redundant.
+
+The simulation models xdist 3.8's actual file queue and refill threshold, retaining
+each observed runner's baseline residual (setup, collection, coverage, IPC, uploads)
+and the aggregate tail. Phase costs and runner start times are assumed unchanged.
+The plan uses medians of these same three runs: these are in-sample estimates, not
+an independent prediction or benchmark. A two-run exploratory plan without the
+new progressive-default file underestimated #159 significantly. Unknown files and
+future cost changes remain a risk; update costs explicitly from completed evidence.
+The verifier still requires every newly collected case regardless of its cost.
+
+For #159, G100's two cases consumed 824.42 and 820.43 phase-seconds. Independent
+parallel execution has a fixed-cost lower bound of 824.42 seconds versus 1,644.86
+serial seconds. The candidate runs each authentic history independently. Common
+G100 preparation was not timed separately; its theoretical saved worker time is
+at most 820.43 seconds, not a measured saving. Sharing it would require proving
+copy isolation of durable paths, ownership/session state, locks and candidate/Adam
+state, then preserving both publication orders. It is deferred from this patch.
+
+### Reproduce the analysis without network or test execution
+
+The evidence directory contains raw ZIPs, artifact metadata, extracted JSON/JUnit,
+five completed run/job metadata sets, four failure logs and `comparison.json`.
+Keep it alongside the review worktree; it is not an environment or a scientific run.
+
+```bash
+cd /home/pompote/oldata/victor/chipiron-ci-latency-20261208
+/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python \
+  -m scripts.ci_latency /home/pompote/oldata/victor/ci-evidence/latency-20261208 \
+  --runs 47813000825 47885107056 48008796433 \
+  --output /home/pompote/oldata/victor/ci-evidence/latency-20261208/comparison-replayed.json \
+  --write-plan /home/pompote/oldata/victor/ci-evidence/latency-20261208/plan-replayed.json
+cmp .github/ci-test-durations.json \
+  /home/pompote/oldata/victor/ci-evidence/latency-20261208/plan-replayed.json
+```
+
+### Owner validation gate
+
+Completed during implementation: source/workflow inspection, ZIP digest checks,
+historical receipt/phase/selection analysis, deterministic replay, exact regeneration
+of the checked-in plan, Python/YAML/JSON/shell syntax checks and `git diff --check`.
+No pytest, lint suite, package build, experiment or patched GitHub qualification
+was executed. Formatting used an existing local Ruff installation.
+
+Run the prepared focused checks in the existing Python 3.14.10 environment. The
+script installs nothing, disables package downloads, avoids writing to that
+environment and stores each log/exit code, installed versions, source commit/tree
+and JUnit in a fresh `focused.*` directory outside the checkout:
+
+```bash
+cd /home/pompote/oldata/victor/chipiron-ci-latency-20261208
+CI_PYTHON=/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python \
+CI_REPORT_ROOT=/home/pompote/oldata/victor/ci-evidence/latency-20261208 \
+  bash scripts/validate_ci_latency.sh
+```
+
+This local environment has pytest 9.2.0, xdist 3.8.0, coverage 7.17.0, pytest-cov
+7.1.0 and PyYAML 6.0.3. It has older Tox 4.67.4 and Ruff 0.17.3; the script explicitly
+records these and permits them for focused feedback only. Hosted qualification
+retains pinned Tox 4.67.16 and Ruff 0.17.6. A missing/incompatible dependency stops
+the script; do not install or upgrade the scientific environment to work around it.
+One existing application-level capture regression is excluded from this focused
+dependency-only command and remains mandatory in installed FULL.
+
+After the owner authorizes publishing the branch, use one normal PR qualification
+on the final integrated candidate. Do not launch an additional workflow merely to
+repeat the same tree. Require all current jobs, exact FULL union/phase agreement,
+aggregated raw coverage, installed wheel/dependency provenance and final `test`.
+Inspect the first-failure artifact if it fails; send completed evidence rather than
+polling or streaming the run. Check the duration plan and dashboard job are bound
+in qualification evidence and preserved by same-tree post-merge reuse.
+
+After that run completes, capture its times once (these metadata requests are small):
+
+```bash
+CI_RUN_ID=REPLACE_WITH_COMPLETED_RUN_ID
+CI_RESULT_DIR=$(mktemp -d /home/pompote/oldata/victor/ci-evidence/latency-20261208/github.XXXXXX)
+gh api "repos/victorgabillon/chipiron/actions/runs/$CI_RUN_ID" > "$CI_RESULT_DIR/run.json"
+gh api "repos/victorgabillon/chipiron/actions/runs/$CI_RUN_ID/jobs?per_page=100" > "$CI_RESULT_DIR/jobs.json"
+gh run download "$CI_RUN_ID" --repo victorgabillon/chipiron \
+  --pattern 'ci-qualification-*' --dir "$CI_RESULT_DIR/qualification"
+```
+
+The aggregate artifact was about 3.4 MB in the baseline runs. Before calling the
+result a same-application comparison, compare its `source.git_objects` entries for
+`src/chipiron`, dependency contracts, constraints and `pyproject.toml` to the chosen
+baseline. If integration changes those inputs, report that limitation or obtain
+an authorized baseline on the same inputs; do not silently compare different
+scientific candidates. Review measured first feedback, verdict and runner minutes
+against the initial five-minute and 20–25-minute targets before deciding on shared
+G100 preparation or a broader affected-test selector.

@@ -32,7 +32,7 @@ assert spec is not None and spec.loader is not None
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
-PARTITION, SHARD_COUNT, shard_for = gate.PARTITION, gate.SHARD_COUNT, gate.shard_for
+PARTITION, SHARD_COUNT = gate.PARTITION, gate.SHARD_COUNT
 pytestmark = pytest.mark.fast
 
 
@@ -60,20 +60,49 @@ def execution(ids: list[str], shard: dict[str, Any] | None = None) -> dict[str, 
 
 def full_ids() -> list[str]:
     """Use two real file names in every partition, including parameterized cases."""
-    buckets: dict[int, list[str]] = {i: [] for i in range(SHARD_COUNT)}
-    i = 0
-    while any(len(names) < 2 for names in buckets.values()):
-        name = f"test_partition_{i}.py"
-        bucket = buckets[shard_for(name, SHARD_COUNT)]
-        if len(bucket) < 2:
-            bucket.append(name)
-        i += 1
     return sorted(
-        f"{name}::test_ok[{p}]"
-        for names in buckets.values()
-        for name in names
+        f"test_partition_{index}.py::test_ok[{p}]"
+        for index in range(2 * SHARD_COUNT)
         for p in range(2)
     )
+
+
+def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real receipt writer must not omit newly authenticated source inputs."""
+    specification = importlib.util.spec_from_file_location(
+        "runtime_receipt_fixture", ROOT / ".github/scripts/ci_evidence.py"
+    )
+    assert specification is not None and specification.loader is not None
+    writer = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(writer)
+    candidate = "a" * 40
+
+    def git_output(args: list[str], **_kwargs: Any) -> str:
+        if args == ["git", "rev-parse", "HEAD"]:
+            return candidate
+        if args[1] == "show":
+            return " ".join(["c" * 40, "d" * 40])
+        if args[-1].endswith("^{tree}"):
+            return "b" * 40
+        assert args[-1].removeprefix(candidate + ":") in gate.INPUTS
+        return "e" * 40
+
+    monkeypatch.setattr(writer.subprocess, "check_output", git_output)
+    for name, value in {
+        "GITHUB_SHA": candidate,
+        "CI_TEST_LANE": "dashboard",
+        "GITHUB_RUN_ID": "7",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_EVENT_NAME": "pull_request",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tmp_path)
+    writer.main()
+    receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
+    assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
+    assert receipt["lane"] == "dashboard"
 
 
 @pytest.fixture
@@ -133,8 +162,10 @@ def evidence() -> dict[str, Any]:
                 "full_selected_ids": ids,
                 "full_deselected_ids": [],
             }
-            selected = [n for n in ids if shard_for(n, SHARD_COUNT) == index]
+            selected = gate.select_shard(ids, index, SHARD_COUNT)
         metrics = execution(selected, shard)
+        if lane == "dashboard":
+            metrics["worker_collections"] = {}
         if shard is not None:
             deselected = [n for n in ids if n not in selected]
             metrics["deselected_ids"] = deselected
@@ -163,6 +194,8 @@ def evidence() -> dict[str, Any]:
             })
         if lane == "full-0":
             files.update({"chipiron.whl": "4" * 64, "chipiron.tar.gz": "5" * 64})
+        if lane == "dashboard":
+            files["dashboard.xml"] = "6" * 64
         q["lanes"][lane] = {
             "candidate": {
                 **source,
@@ -267,6 +300,10 @@ def test_distinct_commit_same_reviewed_merge_tree_reuses(
         "wrong_reference",
         "worker_disagreement",
         "missing_lane",
+        "dashboard_workers",
+        "dashboard_phases",
+        "dashboard_junit",
+        "duration_plan",
         "coverage",
         "distribution",
     ],
@@ -333,7 +370,18 @@ def test_reuse_refuses_incomplete_or_changed_evidence(
     elif fault == "worker_disagreement":
         lane["metrics"]["worker_collections"]["gw1"]["selected"] = []
     elif fault == "missing_lane":
-        del q["lanes"]["pr"]
+        del q["lanes"]["dashboard"]
+    elif fault == "dashboard_workers":
+        q["lanes"]["dashboard"]["metrics"]["worker_collections"] = {"gw0": {}}
+    elif fault == "dashboard_phases":
+        q["lanes"]["dashboard"]["metrics"]["reports"].pop()
+    elif fault == "dashboard_junit":
+        del q["lanes"]["dashboard"]["files"]["dashboard.xml"]
+    elif fault == "duration_plan":
+        evidence["main"]["git_objects"] = {
+            **evidence["main"]["git_objects"],
+            ".github/ci-test-durations.json": "9" * 40,
+        }
     elif fault == "coverage":
         del q["coverage"]
     else:
@@ -401,6 +449,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
         "   'collect_only': config.option.collectonly,\n"
         "   'workers': config.option.numprocesses,\n"
         "   'dist': config.option.dist,\n"
+        "   'reorder': config.option.loadscopereorder,\n"
         "   'marker': config.option.markexpr,\n"
         "   'index': config.getoption('ci_shard_index'),\n"
         "   'count': config.getoption('ci_shard_count')}))\n"
@@ -461,6 +510,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
             "collect_only": index is None,
             "workers": 0 if index is None else 2,
             "dist": "no" if index is None else "loadfile",
+            "reorder": index is None,
             "marker": "not integration and not external_data",
             "index": index,
             "count": None if index is None else SHARD_COUNT,
@@ -567,8 +617,18 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     assert full["timeout-minutes"] == "60"
     assert (
         "--ci-shard-count=4" in full["run"]
+        and "--no-loadscope-reorder" in full["run"]
         and "-m " not in full["run"].split(" -- ", 1)[1]
     )
+    assert not any("make test-pr" in step.get("run", "") for step in steps)
+    dashboard = next(
+        step
+        for step in steps
+        if step.get("name") == "Dashboard installed-package regression"
+    )
+    assert dashboard["if"] == "matrix.lane == 'dashboard'"
+    assert "--no-cov -n 0" in dashboard["run"]
+    assert "import streamlit" in dashboard["run"]
     verify = [s for s in steps if "verify-candidate" in s.get("run", "")]
     assert len(verify) == 2 and verify[-1]["if"] == "always()"
     assert "pip check" in verify[-1]["run"]

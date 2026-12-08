@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -132,4 +133,53 @@ def test_module_plugin_preserves_phases_and_exit_status(
     assert report["execution_errors"] == []
     assert report["exit_code"] == int(fails)
     assert len(report["reports"]) == 5
+    failure = tmp_path / ".ci-reports/first-failure.json"
+    assert failure.exists() is fails
+    if fails:
+        first = json.loads(failure.read_text())
+        assert first["nodeid"] == "test_probe.py::test_result"
+        assert first["phase"] == "call"
+        assert "assert False" in first["longrepr"]
+        assert "First failing test: test_probe.py::test_result" in result.stdout
+
+
+@pytest.mark.fast
+def test_duration_partition_keeps_every_current_id_and_splits_real_g100(
+    metrics: ModuleType,
+) -> None:
+    """New tests cannot disappear; stale cost entries cannot create executions."""
+    split = metrics.duration_plan()["split_nodeids"]
+    ids = [
+        *split,
+        "tests/new.py::test_new[one]",
+        "tests/new.py::test_new[two]",
+        "tests/environments/test_morpion_growth_acceptance.py::test_other",
+    ]
+    assignment = metrics.assign_shards(ids, 4)
+    assert assignment == metrics.assign_shards(list(reversed(ids)), 4)
+    assert assignment[split[0]] != assignment[split[1]]
+    assert assignment[ids[2]] == assignment[ids[3]]
+    assert set(assignment) == set(ids)
+    selections = [metrics.select_shard(ids, index, 4) for index in range(4)]
+    assert Counter(n for selected in selections for n in selected) == Counter(ids)
+
+
+@pytest.mark.fast
+def test_expensive_file_starts_first_without_reordering_its_cases(
+    metrics: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The xdist queue gets cost order while fixture/parameter order stays intact."""
+    monkeypatch.setattr(
+        metrics,
+        "duration_plan",
+        lambda: {
+            "split_nodeids": [],
+            "seconds_by_unit": {"slow.py": 100, "fast.py": 1, "stale.py": 500},
+        },
+    )
+    ids = ["fast.py::test_a", "slow.py::test_z", "slow.py::test_a"]
+    assert metrics.select_shard(ids, 0, 1) == [ids[1], ids[2], ids[0]]
+    assert metrics.assign_shards([], 4) == {}
+    with pytest.raises(ValueError, match="positive"):
+        metrics.assign_shards(ids, 0)
     assert len(report["worker_collections"]) == workers
