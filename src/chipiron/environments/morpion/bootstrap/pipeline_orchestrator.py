@@ -691,7 +691,14 @@ def run_next_pipeline_dataset_stage_once(
         if continuous_enabled(scheduling_state):
             from .continuous_lifecycle import prepare_dispatch
 
-            prepare_dispatch(paths, training=False)
+            if not prepare_dispatch(paths, training=False):
+                observe_wait(paths.work_dir, "dataset", "ownership_contended", None)
+                return MorpionPipelineWorkerResult(
+                    stage="dataset",
+                    generation=None,
+                    ran_stage=False,
+                    reason="ownership_contended",
+                )
             source = dispatch_generation(paths, scheduling_state, training=False)
             manifests = {
                 g: m
@@ -884,7 +891,14 @@ def run_next_pipeline_training_stage_once(
         if continuous_enabled(scheduling_state):
             from .continuous_lifecycle import prepare_dispatch
 
-            prepare_dispatch(paths, training=True)
+            if not prepare_dispatch(paths, training=True):
+                observe_wait(paths.work_dir, "training", "ownership_contended", None)
+                return MorpionPipelineWorkerResult(
+                    stage="training",
+                    generation=None,
+                    ran_stage=False,
+                    reason="ownership_contended",
+                )
             source = dispatch_generation(paths, scheduling_state, training=True)
             manifests = {
                 g: m

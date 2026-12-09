@@ -6,6 +6,7 @@ claim evidence then fences retries without replacing source, parents or clocks.
 
 import math
 import time
+from contextlib import ExitStack
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -537,9 +538,15 @@ def recover_preparation(paths: MorpionBootstrapPaths) -> None:
         )
 
 
-def prepare_dispatch(paths: MorpionBootstrapPaths, *, training: bool) -> None:
-    """Make only a proven-dead admitted job discoverable by the existing worker."""
-    with growth_receipt_ownership(paths, wait=True):
+def prepare_dispatch(paths: MorpionBootstrapPaths, *, training: bool) -> bool:
+    """Reconcile dead ownership, or defer dispatch without admitting any work."""
+    with ExitStack() as ownership:
+        try:
+            ownership.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError:
+            # Only acquisition is recoverable. The existing persistent poll will
+            # reload authority; errors in the owned transaction remain fatal.
+            return False
         state = load_bootstrap_run_state(paths.run_state_path)
         frame = publication.load_frame(paths, state)
         ref = frame.state.cohort if training else frame.state.dataset_job
@@ -548,3 +555,4 @@ def prepare_dispatch(paths: MorpionBootstrapPaths, *, training: bool) -> None:
             assert isinstance(job, JobRecord)
             remaining(paths, job)
             release_dead_claim(paths, job)
+    return True
