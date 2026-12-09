@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import shutil
+import time
 import uuid
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -920,6 +921,33 @@ def _repair(
     )
 
 
+def _acceptance_deadline(
+    paths: MorpionBootstrapPaths, reference: dict[str, Any]
+) -> float | None:
+    """Authorize waiting on the original job, not acceptance or another budget.
+
+    The owned body reloads and revalidates the source, inputs, claim and job.
+    Legacy results and already accepted projection repairs keep their old wait.
+    """
+    from .continuous_publication import authenticate_job
+    from .continuous_publication import enabled as continuous_enabled
+
+    state = load_bootstrap_run_state(paths.run_state_path)
+    if not continuous_enabled(state):
+        return None
+    admission = _proposal(paths, reference)["admission"]
+    if publication_record(state, admission["generation"]).get(ACCEPTED) == reference:
+        return None
+    from .continuous_training import admitted
+
+    # Deferred runtime import: preparation already uses Training admission types.
+    from .prepared_dataset import _continuous_reader_deadline  # pylint: disable=cyclic-import
+
+    job = admitted(paths, state, admission)
+    authenticate_job(paths, state, job)
+    return _continuous_reader_deadline(paths, job)
+
+
 def accept_training(
     paths: MorpionBootstrapPaths, reference: dict[str, Any]
 ) -> MorpionPipelineGenerationManifest:
@@ -929,7 +957,8 @@ def accept_training(
     require_workspace_profile(paths)
     from .checkpoint_patch_receipts import receipt_ledger
 
-    with growth_receipt_ownership(paths, wait=True):
+    deadline = _acceptance_deadline(paths, reference)
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
         state = load_bootstrap_run_state(paths.run_state_path)
         from .managed_sessions import require_managed_execution
 
@@ -954,6 +983,10 @@ def accept_training(
                     from .continuous_training import admitted
 
                     authenticate_job(paths, state, admitted(paths, state, admission))
+                    require(
+                        deadline is not None and time.monotonic() < deadline,
+                        "Original Training acceptance deadline exhausted.",
+                    )
                 else:
                     validate_source(paths, state, generation)
                 if "parents" in admission:

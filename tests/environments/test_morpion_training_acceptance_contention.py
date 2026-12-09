@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -15,9 +16,14 @@ from chipiron.environments.morpion.bootstrap import (
     continuous_publication as publication,
 )
 from chipiron.environments.morpion.bootstrap import training_publication as training
+from chipiron.environments.morpion.bootstrap.continuous_training import admitted
+from chipiron.environments.morpion.bootstrap.derived.provenance import atomic_json
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     growth_receipt_ownership,
     publication_records,
+)
+from chipiron.environments.morpion.bootstrap.pipeline.stages import (
+    run_pipeline_training_stage,
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
@@ -31,6 +37,7 @@ from tests.environments.test_morpion_dataset_admission_contention import _wait
 from tests.environments.test_morpion_learning_schedule import monitored as monitored
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -104,6 +111,7 @@ def test_completed_training_waits_then_accepts_once_in_same_worker(
                     (signals / "ownership.json").read_text()
                 )
                 assert receipt["ownership"]["wait"] is True
+                assert receipt["ownership"]["wait_until"] == snapshot["deadline"]
                 # The worker has completed the actual training. Only acceptance waits.
                 time.sleep(16)
                 receipt["observed_after_generic_wait"] = {
@@ -170,3 +178,85 @@ def test_completed_training_waits_then_accepts_once_in_same_worker(
             (tmp_path / "acceptance-contention-receipt.json").write_text(
                 json.dumps(receipt, indent=2) + "\n"
             )
+
+
+@pytest.mark.usefixtures("continuous")
+@pytest.mark.parametrize("fault", ["job-expiry", "launch-expiry", "claim", "io"])
+def test_training_acceptance_revalidates_under_ownership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """Clock/claim changes and I/O errors after ownership must refuse the result."""
+    args, paths = fixture(tmp_path / "work", supervisor_limit_seconds=180)
+    generation = grow(args).generation
+    run_dataset(args, generation=generation)
+    accept = training.accept_training
+    ownership = training.growth_receipt_ownership
+    observed = []
+
+    def checked(p: Any, reference: dict[str, Any]) -> Any:
+        before = paths.run_state_path.read_bytes()
+        deadline = training._acceptance_deadline(p, reference)
+        assert deadline is not None
+        proposal = training._proposal(p, reference)
+        job = admitted(
+            p, load_bootstrap_run_state(paths.run_state_path), proposal["admission"]
+        )
+        budget = publication.read_record(paths, job.payload.budget, job.context)
+        job_deadline = publication.read_ref(paths, budget.payload.clock_evidence)[
+            "deadline"
+        ]
+        claim_path = paths.pipeline_training_claim_path_for_generation(generation)
+        claim = claim_path.read_bytes()
+
+        @contextmanager
+        def changed(*a: Any, **kw: Any) -> Iterator[None]:
+            assert kw["wait_until"] == deadline
+            with ownership(*a, **kw):
+                observed.append(fault)
+                if fault == "io":
+                    message = "Training acceptance I/O after ownership"
+                    raise OSError(message)
+                if fault == "claim":
+                    atomic_json(
+                        claim_path, {**json.loads(claim), "claim_id": "replaced"}
+                    )
+                    try:
+                        yield
+                    finally:
+                        claim_path.write_bytes(claim)
+                else:
+                    # Exhaust the actual immutable deadline after lock acquisition;
+                    # no replacement job or clock is written by this fixture.
+                    now = time.monotonic()
+                    later = (job_deadline if fault == "job-expiry" else deadline) + 1
+                    wall = time.time() + later - now
+                    with monkeypatch.context() as clock:
+                        clock.setattr(time, "monotonic", lambda: later)
+                        clock.setattr(time, "time", lambda: wall)
+                        yield
+
+        with monkeypatch.context() as at:
+            at.setattr(training, "growth_receipt_ownership", changed)
+            try:
+                return accept(p, reference)
+            finally:
+                assert paths.run_state_path.read_bytes() == before
+
+    monkeypatch.setattr(training, "accept_training", checked)
+    error = OSError if fault == "io" else ValueError
+    message = {
+        "io": "Training acceptance I/O after ownership",
+        "claim": "Job claim was replaced or removed",
+        "job-expiry": "allowance exhausted|deadline exhausted",
+        "launch-expiry": "allowance exhausted|deadline exhausted",
+    }[fault]
+    with pytest.raises(error, match=message):
+        run_pipeline_training_stage(args, generation=generation)
+    assert observed == [fault]
+    state = load_bootstrap_run_state(paths.run_state_path)
+    assert not any(
+        "accepted_training" in r for r in publication_records(state.metadata)
+    )
+    assert publication.load_frame(paths, state).state.last_accepted_round == 0
+    with growth_receipt_ownership(paths):
+        pass
