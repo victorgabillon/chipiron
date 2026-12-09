@@ -66,7 +66,7 @@ chipiron-bootstrap = "chipiron.environments.morpion.bootstrap.operator_cli:main"
 dashboard = ["streamlit==1.67.0"]
 test = ["pytest>=9.2.0", "coverage>=7.17.0", "pytest-cov>=7.1.0", "pytest-xdist>=3.8.0"]
 
-lint = ["ruff==0.17.6", "pylint==4.1.4"]
+lint = ["ruff==0.17.6", "pylint==4.1.5"]
 
 typecheck = [
   "mypy==2.4.1",
@@ -75,8 +75,8 @@ typecheck = [
 ]
 
 dev = [
-  "tox==4.67.16",
-  "black==26.10.1",
+  "tox==4.67.21",
+  "black==26.12.0",
   "build==1.6.1",
   "twine>=7.0.0",
   "sphinx>=9.2.0",
