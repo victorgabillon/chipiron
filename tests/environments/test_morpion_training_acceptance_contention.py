@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -207,6 +208,9 @@ def test_training_acceptance_revalidates_under_ownership(
         ]
         claim_path = paths.pipeline_training_claim_path_for_generation(generation)
         claim = claim_path.read_bytes()
+        claim_end = datetime.fromisoformat(
+            json.loads(claim)["expires_at_utc"]
+        ).timestamp()
 
         @contextmanager
         def changed(*a: Any, **kw: Any) -> Iterator[None]:
@@ -230,6 +234,9 @@ def test_training_acceptance_revalidates_under_ownership(
                     now = time.monotonic()
                     later = (job_deadline if fault == "job-expiry" else deadline) + 1
                     wall = time.time() + later - now
+                    # The reservation must still be valid when the clock expires;
+                    # otherwise claim expiry hides the budget check under test.
+                    assert wall < claim_end
                     with monkeypatch.context() as clock:
                         clock.setattr(time, "monotonic", lambda: later)
                         clock.setattr(time, "time", lambda: wall)
@@ -250,8 +257,13 @@ def test_training_acceptance_revalidates_under_ownership(
         "job-expiry": "allowance exhausted|deadline exhausted",
         "launch-expiry": "allowance exhausted|deadline exhausted",
     }[fault]
+    assert args.continual_learning is not None
     with pytest.raises(error, match=message):
-        run_pipeline_training_stage(args, generation=generation)
+        run_pipeline_training_stage(
+            args,
+            generation=generation,
+            claim_ttl_seconds=2 * args.continual_learning.worker_max_seconds,
+        )
     assert observed == [fault]
     state = load_bootstrap_run_state(paths.run_state_path)
     assert not any(
