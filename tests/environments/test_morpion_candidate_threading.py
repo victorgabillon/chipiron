@@ -89,6 +89,7 @@ def test_fresh_identities_and_explicit_policy() -> None:
     policy = MorpionContinualLearningPolicy()
     old = asdict(policy)
     del old["transformer_cpu_threads"]
+    del old["limit_growth_job_runtime"]
     assert policy.to_metadata() == old
     for configured, expected in (
         (None, "5970c32bb04d3cd7676db4775e28082b530a56bf9c49185f5ecdcd88498a85dd"),
@@ -249,7 +250,9 @@ def test_preparation_rejects_invalid_mode_before_writing(
     )
     with pytest.raises(ValueError, match="Transformer CPU threads require"):
         prepare_continual_experiment(
-            args, MorpionContinualLearningPolicy(transformer_cpu_threads=2)
+            args,
+            MorpionContinualLearningPolicy(transformer_cpu_threads=2),
+            model_only_activation=False,
         )
     assert not list(tmp_path.iterdir())
 

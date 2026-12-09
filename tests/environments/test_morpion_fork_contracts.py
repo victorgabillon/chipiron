@@ -93,7 +93,9 @@ def initialize(root: Path, *, nodes: int = 5000) -> None:
         ),
     )
     with bootstrap_execution(args):
-        prepare_continual_experiment(args, policy, managed_sessions=True)
+        prepare_continual_experiment(
+            args, policy, managed_sessions=True, model_only_activation=False
+        )
 
 
 def semantic(root: Path) -> Any:

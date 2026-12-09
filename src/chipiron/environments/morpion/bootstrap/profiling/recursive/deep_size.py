@@ -1,7 +1,7 @@
 """Generic recursive deep-size traversal for Morpion profiling."""
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from .object_access import (
@@ -17,6 +17,7 @@ __all__ = [
     "DeepSizeStats",
     "deep_size",
     "deep_size_stats_capped",
+    "exclusive_deep_size",
     "mb",
     "measure_standalone_reachable",
     "size_or_zero",
@@ -84,6 +85,22 @@ def deep_size(
 def _mark_recursion_error(stats: DeepSizeStats) -> None:
     stats.recursion_error_count += 1
     stats.capped = True
+
+
+def exclusive_deep_size(
+    roots: Iterable[object | None],
+    *,
+    seen: set[int],
+    max_depth: int | None = _DEFAULT_DEEP_SIZE_MAX_DEPTH,
+    stats: DeepSizeStats,
+) -> int:
+    """Count roots using the caller's shared traversal state and limits."""
+    total = 0
+    for root in roots:
+        if root is None:
+            continue
+        total += deep_size(root, seen=seen, max_depth=max_depth, stats=stats)
+    return total
 
 
 def deep_size_stats_capped(stats: DeepSizeStats) -> bool:

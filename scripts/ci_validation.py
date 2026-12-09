@@ -19,10 +19,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from .ci_test_metrics import PARTITION, SHARD_COUNT, TestMetrics, shard_for
+from .ci_test_metrics import (
+    PARTITION,
+    SHARD_COUNT,
+    TestMetrics,
+    assign_shards,
+    select_shard,
+)
 
 FULL_LANES = tuple(f"full-{i}" for i in range(SHARD_COUNT))
-LANES = (*FULL_LANES, "fast", "pr", "integration")
+LANES = (*FULL_LANES, "fast", "dashboard", "integration")
 REQUIRED_JOBS = {
     "scope",
     "quality",
@@ -40,6 +46,7 @@ INPUTS = (
     "pyproject.toml",
     ".github/ci-source-contracts.json",
     ".github/ci-cpu-constraints.txt",
+    ".github/ci-test-durations.json",
     ".github/workflows/ci.yaml",
 )
 # Deliberately literal, reviewed prose paths: no general docs/** or suffix rule.
@@ -106,7 +113,7 @@ def check_seal(root: Path) -> dict[str, str]:
     return actual
 
 
-def check_execution(metrics: dict[str, Any]) -> None:
+def check_execution(metrics: dict[str, Any], *, workers_expected: int = 2) -> None:
     """Recheck real phases rather than trusting a green result or stored error list."""
     require(
         metrics["exit_code"] == 0 and not metrics["collect_only"], "No execution pass"
@@ -126,7 +133,7 @@ def check_execution(metrics: dict[str, Any]) -> None:
         "Failed/unknown execution outcome",
     )
     workers = metrics["worker_collections"]
-    require(len(workers) == 2, "Expected both original xdist workers")
+    require(len(workers) == workers_expected, "Unexpected xdist worker count")
     for worker in workers.values():
         require(
             worker["selected"] == recorder.selected
@@ -155,6 +162,7 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     require(
         bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
     )
+    assignments = assign_shards(full, SHARD_COUNT)
     observed: list[str] = []
     common_identity = None
     common_dependencies = None
@@ -229,7 +237,7 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
             "Missing scientific receipt hashes",
         )
         metrics = record["metrics"]
-        check_execution(metrics)
+        check_execution(metrics, workers_expected=0 if lane == "dashboard" else 2)
         if lane in FULL_LANES:
             index = FULL_LANES.index(lane)
             shard = metrics["shard"]
@@ -244,14 +252,12 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
                 },
                 "FULL collection mismatch",
             )
-            expected = [
-                nodeid for nodeid in full if shard_for(nodeid, SHARD_COUNT) == index
-            ]
+            expected = select_shard(full, index, SHARD_COUNT)
             require(metrics["selected_ids"] == expected, "Wrong shard assignment")
             require(
                 Counter(metrics["deselected_ids"])
                 == Counter(excluded)
-                + Counter(n for n in full if shard_for(n, SHARD_COUNT) != index),
+                + Counter(n for n in full if assignments[n] != index),
                 "Unaccounted shard deselection",
             )
             require(
@@ -262,6 +268,8 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
             observed.extend(metrics["selected_ids"])
         else:
             require(metrics.get("shard") is None, "Unexpected auxiliary sharding")
+            if lane == "dashboard":
+                require("dashboard.xml" in record["files"], "Missing dashboard JUnit")
     require(Counter(observed) == Counter(full), "FULL union is not exactly once")
     files = q["lanes"]["full-0"]["files"]
     require(

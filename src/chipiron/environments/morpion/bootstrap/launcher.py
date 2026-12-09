@@ -1930,6 +1930,12 @@ def launcher_args_from_cli(
     if parsed.scientific:
         parsed.pipeline_mode = "artifact_pipeline"
     if parsed.scientific_operation == "prepare-continuous":
+        if not any(
+            a.split("=", 1)[0]
+            in {"--automatic-activation", "--no-automatic-activation"}
+            for a in argv_list
+        ):
+            parsed.automatic_activation = True
         if not any(a.startswith("--max-growth-steps-per-cycle") for a in argv_list):
             parsed.max_growth_steps_per_cycle = 32
         if not rollout_config_explicit:
@@ -1959,6 +1965,9 @@ def launcher_args_from_cli(
         if parsed.ready_growth_max_cycles is not None
         else BoundedGrowthWindow(parsed.growth_lookahead_cycles)
         if parsed.growth_lookahead_cycles is not None
+        else Policy()
+        if parsed.scientific_operation == "prepare-continuous"
+        and parsed.automatic_activation
         else None,
         work_dir=parsed.work_dir,
         execution_profile=parsed.execution_profile,

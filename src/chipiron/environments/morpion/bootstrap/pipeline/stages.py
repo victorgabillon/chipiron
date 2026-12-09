@@ -551,9 +551,17 @@ def run_pipeline_growth_stage(
 
             activate_selected_round_automatically(paths)
             state = load_bootstrap_run_state(paths.run_state_path)
-            scientific_v2_producer = publication_records(state.metadata)[-1][
-                "scientific_identity"
-            ]["producer"]["identity"]
+            published = publication_records(state.metadata)[-1]
+            if (
+                published["id"] != head["id"]
+                and "activation_request_sha256" in published
+            ):
+                # A published activation is this invocation's completed work.
+                # The persistent worker cleans up before its next cold Growth job.
+                return state
+            scientific_v2_producer = published["scientific_identity"]["producer"][
+                "identity"
+            ]
     # Updated legacy callers also take this lease and cannot race a receipt owner.
     # Old binaries must be quiesced before adoption; they do not know this lock.
     resolve_ready = False
