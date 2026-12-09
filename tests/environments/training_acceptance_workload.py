@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ def main() -> int:
     root, signals = Path(sys.argv[1]), Path(sys.argv[2])
     train = cycle_training.train_and_select_evaluators_streaming
     accept = training.accept_training
+    ownership = training.growth_receipt_ownership
 
     def save(name: str, data: Any) -> None:
         (signals / name).write_text(json.dumps(data, indent=2) + "\n")
@@ -37,6 +39,21 @@ def main() -> int:
                 json.dumps({"pid": os.getpid(), "finished": time.monotonic()}) + "\n"
             )
         return result
+
+    @contextmanager
+    def accepting_ownership(*args: Any, **kwargs: Any) -> Any:
+        save(
+            "ownership.json",
+            {
+                "pid": os.getpid(),
+                "wait": kwargs.get("wait"),
+                "wait_until": kwargs.get("wait_until"),
+                "started": time.monotonic(),
+            },
+        )
+        (signals / "ownership-attempting").touch()
+        with ownership(*args, **kwargs):
+            yield
 
     def accepted(paths: Any, reference: dict[str, Any]) -> Any:
         proposal = training._proposal(paths, reference)
@@ -64,6 +81,7 @@ def main() -> int:
             time.sleep(0.01)
         started = time.monotonic()
         (signals / "acceptance-attempting").touch()
+        training.growth_receipt_ownership = accepting_ownership
         try:
             result = accept(paths, reference)
         except BaseException as exc:
@@ -79,6 +97,8 @@ def main() -> int:
                 },
             )
             raise
+        finally:
+            training.growth_receipt_ownership = ownership
         save(
             "acceptance-returned.json",
             {

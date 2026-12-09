@@ -99,7 +99,11 @@ def test_completed_training_waits_then_accepts_once_in_same_worker(
             (signals / "authority-before.json").write_bytes(before)
             with growth_receipt_ownership(paths):
                 (signals / "attempt").touch()
-                _wait(signals / "acceptance-attempting", child)
+                _wait(signals / "ownership-attempting", child)
+                receipt["ownership"] = json.loads(
+                    (signals / "ownership.json").read_text()
+                )
+                assert receipt["ownership"]["wait"] is True
                 # The worker has completed the actual training. Only acceptance waits.
                 time.sleep(16)
                 receipt["observed_after_generic_wait"] = {
