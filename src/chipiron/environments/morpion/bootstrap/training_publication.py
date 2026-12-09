@@ -5,7 +5,7 @@ import os
 import platform
 import shutil
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -26,6 +26,7 @@ from chipiron.learning.torch_runtime import (
 from . import dataset_publication as dataset
 from .derived.provenance import atomic_json, inside
 from .generation_publication_io import (
+    GrowthOwnershipBlockingIOError,
     artifact_digest,
     copy_artifact,
     file_digest,
@@ -296,6 +297,10 @@ def _proposal(
     return read_proposal(paths, reference, namespace=NAMESPACE)
 
 
+class TrainingAdmissionContendedError(GrowthOwnershipBlockingIOError):
+    """Initial Training ownership was not acquired; no work was admitted."""
+
+
 @contextmanager
 def admit_training(
     paths: MorpionBootstrapPaths,
@@ -314,7 +319,13 @@ def admit_training(
     claim_path = paths.pipeline_training_claim_path_for_generation(generation)
     attempt = None
     result: TrainingAttempt | MorpionPipelineGenerationManifest
-    with growth_receipt_ownership(paths, wait=True):
+    with ExitStack() as admission_stack:
+        try:
+            admission_stack.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError as exc:
+            # Only acquisition is deferred. Errors in the owned transaction or
+            # subsequent computation/publication retain their fatal behavior.
+            raise TrainingAdmissionContendedError(*exc.args) from exc
         state = load_bootstrap_run_state(paths.run_state_path)
         require(enabled(state), "Durable Training is not enabled.")
         from .continuous_publication import enabled as continuous_enabled
