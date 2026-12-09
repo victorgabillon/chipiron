@@ -77,7 +77,7 @@ def consumed_owned(
     # Deferred runtime import: both modules are initialized before consumption.
     from .prepared_dataset import _continuous_reader_state  # pylint: disable=cyclic-import
 
-    with growth_receipt_ownership(paths, wait=True):
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
         state = _continuous_reader_state(paths, job, ready, deadline=deadline)
         if has_consumed(paths, state, ready, job):
             return
@@ -161,7 +161,7 @@ def recover_before_consumption(
     # acceptance and the admitted job remain unchanged and pinned.
     from .continuous_contract import Disposition
 
-    with growth_receipt_ownership(paths, wait=True):
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
         current = load_bootstrap_run_state(paths.run_state_path)
         publication.authenticate_job(paths, current, job)
         current = publication.attach_disposition(
@@ -196,7 +196,7 @@ def recover_before_consumption(
 
     assert args.continual_learning is not None
     key = ready.payload.accepted_dataset.descriptor_sha256
-    with growth_receipt_ownership(paths, wait=True):
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
         current = load_bootstrap_run_state(paths.run_state_path)
         publication.authenticate_job(paths, current, job)
         require(
@@ -278,7 +278,7 @@ def recover_before_consumption(
     remaining(paths, job)
     materialized = logical_bytes(root) + COMMIT_HEADROOM
     require(materialized <= record["reserved_bytes"], "Recovery exceeded reservation.")
-    with growth_receipt_ownership(paths, wait=True):
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
         current = load_bootstrap_run_state(paths.run_state_path)
         publication.authenticate_job(paths, current, job)
         data = storage.entries(current)

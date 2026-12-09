@@ -1,6 +1,9 @@
 """Service the oldest reservation on the existing serial learner and Growth owner."""
 
+import logging
 import math
+import sys
+import time
 import uuid
 from contextlib import ExitStack
 from dataclasses import fields, replace
@@ -36,6 +39,8 @@ from .generation_publication_io import (
     require,
 )
 from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
+
+LOGGER = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -217,7 +222,11 @@ def service(
         claim_pipeline_stage,
         release_owned_pipeline_stage_claim,
     )
-    from .prepared_dataset import borrow_continuous
+    from .prepared_dataset import (
+        _continuous_reader_deadline,
+        _continuous_reader_state,
+        borrow_continuous,
+    )
     from .training_publication import _proposal
 
     with ExitStack() as admission_stack:
@@ -344,7 +353,9 @@ def service(
                 job = JobRecord(job.context, replace(job.payload, budget=inherited))
             state = _apply(paths, state, transitions.StartComparison(record, job))
         save_bootstrap_run_state(state, paths.run_state_path, durable=True)
+    deadline = None
     try:
+        deadline = _continuous_reader_deadline(paths, job)
         with borrow_continuous(paths, args, job, ready) as (rows, _prepared):
             candidate_loss = _evaluate(
                 paths, args, rows, opportunity.candidate, expected
@@ -364,9 +375,8 @@ def service(
                 "incumbent_on_equal_else_candidate_name",
             ),
         )
-        with growth_receipt_ownership(paths, wait=True):
-            state = load_bootstrap_run_state(paths.run_state_path)
-            publication.authenticate_job(paths, state, job)
+        with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
+            state = _continuous_reader_state(paths, job, ready, deadline=deadline)
             current = reservation(paths, state)
             assert current is not None
             state = _apply(
@@ -375,9 +385,29 @@ def service(
             save_bootstrap_run_state(state, paths.run_state_path, durable=True)
         return generation
     finally:
-        with growth_receipt_ownership(paths, wait=True):
-            release_owned_pipeline_stage_claim(
-                claim_path=claim_path, claim_id=claim.claim_id
+        primary = sys.exc_info()[1]
+        # Cleanup cannot renew the admitted allowance, or delay an interrupt.
+        # After expiry/interrupt, try only a nonblocking release. An unreleased
+        # claim stays fenced for the existing proven-dead-owner recovery.
+        wait_until = (
+            deadline
+            if deadline is not None
+            and time.monotonic() < deadline
+            and not isinstance(primary, (SystemExit, KeyboardInterrupt))
+            else None
+        )
+        try:
+            with growth_receipt_ownership(
+                paths, wait=wait_until is not None, wait_until=wait_until
+            ):
+                release_owned_pipeline_stage_claim(
+                    claim_path=claim_path, claim_id=claim.claim_id
+                )
+        except Exception:  # pylint: disable=broad-exception-caught
+            if primary is None:
+                raise
+            LOGGER.exception(
+                "Comparison claim cleanup failed; preserving primary failure"
             )
 
 
