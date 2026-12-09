@@ -20,6 +20,7 @@ def main() -> int:
     root, signals, stage = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
     publication_overlap = sys.argv[4:] == ["publication"]
     dispatch_overlap = sys.argv[4:] == ["dispatch"]
+    training_admission_overlap = sys.argv[4:] == ["training_admission"]
 
     def wait_for(name: str) -> None:
         deadline = time.monotonic() + 60
@@ -29,7 +30,7 @@ def main() -> int:
                 raise TimeoutError(message)
             time.sleep(0.02)
 
-    if dispatch_overlap and stage != "growth":
+    if (dispatch_overlap or training_admission_overlap) and stage != "growth":
         from chipiron.environments.morpion.bootstrap import continuous_lifecycle
 
         prepare = continuous_lifecycle.prepare_dispatch
@@ -38,7 +39,7 @@ def main() -> int:
         def dispatch(*args: Any, **kwargs: Any) -> Any:
             nonlocal dispatches
             dispatches += 1
-            if dispatches == 1:
+            if dispatch_overlap and dispatches == 1:
                 # The earlier promotion/reconciliation acquisition has succeeded.
                 (signals / "dispatch-entered").touch()
                 wait_for("growth-owned")
@@ -55,6 +56,37 @@ def main() -> int:
             return result
 
         continuous_lifecycle.prepare_dispatch = dispatch
+    if training_admission_overlap and stage == "training_worker":
+        from chipiron.environments.morpion.bootstrap import training_publication
+
+        admit = training_publication.admit_training
+        admission_calls = 0
+
+        @contextmanager
+        def admitted(*args: Any, **kwargs: Any) -> Iterator[Any]:
+            nonlocal admission_calls
+            admission_calls += 1
+            first = admission_calls == 1
+            with (signals / "selected-training.jsonl").open("a") as stream:
+                stream.write(json.dumps({"generation": args[1].generation}) + "\n")
+            if first:
+                # Promotion and prepare_dispatch have both returned successfully.
+                (signals / "admission-entered").touch()
+                wait_for("growth-owned")
+            start = time.monotonic()
+            try:
+                with admit(*args, **kwargs) as result:
+                    if isinstance(result, training_publication.TrainingAttempt):
+                        with (signals / "training-attempts.jsonl").open("a") as stream:
+                            stream.write(json.dumps(result.admission) + "\n")
+                    yield result
+            finally:
+                if first:
+                    (signals / "admission-elapsed.json").write_text(
+                        json.dumps(time.monotonic() - start)
+                    )
+
+        training_publication.admit_training = admitted
     if publication_overlap and stage == "dataset_worker":
         from chipiron.environments.morpion.bootstrap import generation_publication_io
 
@@ -117,6 +149,8 @@ def main() -> int:
     if stage == "growth":
         if dispatch_overlap:
             wait_for("dispatch-entered")
+        if training_admission_overlap:
+            wait_for("admission-entered")
         owned = stages._run_pipeline_growth_stage_owned
 
         def paused(*args: Any, **kwargs: Any) -> Any:
@@ -135,7 +169,9 @@ def main() -> int:
         training = launcher.run_next_pipeline_training_stage_once
 
         def observed_training(*args: Any, **kwargs: Any) -> Any:
-            if dispatch_overlap and (signals / "training-contended").exists():
+            if (dispatch_overlap or training_admission_overlap) and (
+                signals / "training-contended"
+            ).exists():
                 (signals / "next-poll-entered").touch()
                 wait_for("resume-training")
             result = training(*args, **kwargs)
@@ -147,7 +183,8 @@ def main() -> int:
                 # The next stock persistent poll must reload that new state.
                 deadline = time.monotonic() + 60
                 while (
-                    not dispatch_overlap and not (signals / "resume-training").exists()
+                    not (dispatch_overlap or training_admission_overlap)
+                    and not (signals / "resume-training").exists()
                 ):
                     if time.monotonic() >= deadline:
                         message = "Test controller did not resume Training"

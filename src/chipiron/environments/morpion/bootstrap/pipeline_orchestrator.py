@@ -987,12 +987,26 @@ def run_next_pipeline_training_stage_once(
         paths.pipeline_manifest_path_for_generation(generation),
     )
 
-    run_pipeline_training_stage(
-        args,
-        generation=generation,
-        claim_ttl_seconds=claim_ttl_seconds,
-        claim_owner=claim_owner,
-    )
+    from .training_publication import TrainingAdmissionContendedError
+
+    try:
+        run_pipeline_training_stage(
+            args,
+            generation=generation,
+            claim_ttl_seconds=claim_ttl_seconds,
+            claim_owner=claim_owner,
+        )
+    except TrainingAdmissionContendedError:
+        # Selection raced a publisher. The source pin has unwound; the next
+        # persistent poll must select again from the current durable Ready.
+        observe_wait(paths.work_dir, "training", "ownership_contended", generation)
+        LOGGER.info("[pipeline] training_worker_idle reason=ownership_contended")
+        return MorpionPipelineWorkerResult(
+            stage="training",
+            generation=None,
+            ran_stage=False,
+            reason="ownership_contended",
+        )
     return MorpionPipelineWorkerResult(
         stage="training",
         generation=generation,
