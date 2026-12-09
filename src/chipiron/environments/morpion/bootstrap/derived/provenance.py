@@ -2,10 +2,14 @@
 
 import hashlib
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
+
+from chipiron.bootstrap import artifact_io as _artifact_io
+
+# Preserve the domain import path and exact callable identities.
+atomic_json = _artifact_io.atomic_json
+sync_checkpoint = _artifact_io.sync_checkpoint
 
 PROVENANCE_NAME = "derived_experiment_provenance.json"
 SCHEMA = "morpion_derived_checkpoint_v1"
@@ -22,25 +26,6 @@ def read_json(path: Path) -> dict[str, Any]:
         message = f"Expected a JSON object: {path}"
         raise DerivationError(message)
     return result
-
-
-def atomic_json(path: Path, data: dict[str, Any]) -> None:
-    """Commit a small journal or pointer only after flushing its complete payload."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w", dir=path.parent, delete=False, encoding="utf-8"
-    ) as handle:
-        temporary = Path(handle.name)
-        json.dump(data, handle, indent=2, sort_keys=True)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
 
 
 def sha256(path: Path) -> str:
@@ -103,30 +88,3 @@ def derived_external_local_bound(
         message = "External seed does not match the derived provenance."
         raise DerivationError(message)
     return int(provenance["source_tree_generation"])
-
-
-def sync_checkpoint(directory: Path) -> None:
-    """Flush a complete checkpoint before committing the journal's restore pointer."""
-    if directory.is_file():
-        with directory.open("rb") as handle:
-            os.fsync(handle.fileno())
-        descriptor = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-        return
-    for path in directory.rglob("*"):
-        if path.is_file():
-            with path.open("rb") as handle:
-                os.fsync(handle.fileno())
-    for path in [
-        *sorted((p for p in directory.rglob("*") if p.is_dir()), reverse=True),
-        directory,
-        directory.parent,
-    ]:
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)

@@ -1,14 +1,19 @@
 """Authoritative Training results retain exact input and leave Growth unchanged."""
 
 import copy
+import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import torch
 
+from chipiron.bootstrap import result_reference
 from chipiron.environments.morpion.bootstrap import training_publication as publication
+from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+    MorpionBootstrapPaths,
+)
 from chipiron.environments.morpion.bootstrap.derived.provenance import atomic_json
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     file_digest,
@@ -25,9 +30,49 @@ from chipiron.environments.morpion.bootstrap.run_state import (
     load_bootstrap_run_state,
     save_bootstrap_run_state,
 )
-from chipiron.environments.morpion.bootstrap.worker_result_io import publication_record
+from chipiron.environments.morpion.bootstrap.worker_result_io import (
+    publication_record,
+    read_proposal,
+)
 from tests.environments.morpion_durable_training_helpers import setup_training
 from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+@pytest.mark.parametrize("damage", ["digest", "mapping", "attempt"])
+def test_result_reference_keeps_morpion_codec_checks(
+    tmp_path: Path, damage: str
+) -> None:
+    """The common reader does not replace Morpion's reference or proposal schema."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    identifier = "a" * 32
+    directory = tmp_path / publication.NAMESPACE / "objects" / identifier
+    directory.mkdir(parents=True)
+    path = directory / "proposal.json"
+    if damage == "digest":
+        path.write_text("not JSON")
+        expected = "0" * 64
+        message = "Worker result descriptor changed"
+    else:
+        path.write_text(
+            json.dumps(
+                [] if damage == "mapping" else {"admission": {"attempt_id": "b" * 32}}
+            )
+        )
+        expected = file_digest(path)
+        message = (
+            "Expected transaction object"
+            if damage == "mapping"
+            else "attempt identity mismatch"
+        )
+    with pytest.raises(ValueError, match=message):
+        read_proposal(
+            paths,
+            {"attempt_id": identifier, "descriptor_sha256": expected},
+            namespace=publication.NAMESPACE,
+        )
 
 
 @pytest.mark.fast
@@ -35,6 +80,16 @@ def test_normal_restart(tmp_path: Path, monkeypatch: Any) -> None:
     """Accept both models, repair status and keep all unrelated authority exact."""
     local_leaderboard(monkeypatch, tmp_path)
     args, paths, _ = setup_training(tmp_path / "workspace")
+    resolved: list[Path] = []
+    shared_reader = result_reference.read_verified_result
+
+    def observe[Result](
+        path: Path, expected_sha256: str, *, decode: Callable[[bytes], Result]
+    ) -> Result:
+        resolved.append(path)
+        return shared_reader(path, expected_sha256, decode=decode)
+
+    monkeypatch.setattr(result_reference, "read_verified_result", observe)
     before = load_bootstrap_run_state(paths.run_state_path)
     active = paths.pipeline_active_model_path.read_bytes()
     torch.manual_seed(31)
@@ -44,6 +99,10 @@ def test_normal_restart(tmp_path: Path, monkeypatch: Any) -> None:
     after = load_bootstrap_run_state(paths.run_state_path)
     record = publication_record(after, 1)
     reference = record[publication.ACCEPTED]
+    descriptor = (
+        publication._directory(paths, reference["attempt_id"]) / "proposal.json"
+    )
+    assert descriptor in resolved  # Initial acceptance uses the shared operation.
     assert (
         bytes.fromhex(
             publication._proposal(paths, reference)["admission"]["reproducibility"][
@@ -67,10 +126,14 @@ def test_normal_restart(tmp_path: Path, monkeypatch: Any) -> None:
     }
     paths.pipeline_training_status_path_for_generation(1).unlink()
     paths.pipeline_manifest_path_for_generation(1).unlink()
+    resolved.clear()
     recovered = publication.accept_training(paths, reference)
+    assert descriptor in resolved  # Exact acceptance retry uses it too.
     assert recovered == result
     assert files == {p: p.read_bytes() for p in files}
+    resolved.clear()
     assert run_pipeline_training_stage(args, generation=1) == result
+    assert descriptor in resolved  # Admission replay must not bypass verification.
 
 
 @pytest.mark.parametrize(
