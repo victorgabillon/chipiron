@@ -661,8 +661,11 @@ def activate_model(
                             session.runtime_model_path(None),
                             effective,
                         )
-                    with timing.phase("post_drain.preflight"):
-                        runner.validate_model_refresh_certificates()
+                    # The model-only switch validates this restored tree itself,
+                    # before binding the evaluator. Full refresh needs this gate.
+                    if request["policy"] != MODEL_ONLY_POLICY:
+                        with timing.phase("post_drain.preflight"):
+                            runner.validate_model_refresh_certificates()
                 model = request["candidate"]
                 with timing.phase("candidate.freeze"):
                     model_path = publication.freeze_model(model)
