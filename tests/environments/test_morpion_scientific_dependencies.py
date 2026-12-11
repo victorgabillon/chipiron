@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 def test_released_producer_records_exact_identity(tmp_path: Path, layout: str) -> None:
     """Both layouts record the installed release and restore with both readers."""
     identity = _producer(PRODUCER)
-    assert identity["packages"]["algorhino-anemone"] == "0.4.1"
+    assert identity["packages"]["algorhino-anemone"] == "0.5.0"
     assert identity["packages"]["atomheart"] == "0.3.2"
     assert identity["packages"]["valanga"] == "0.3.0"
     assert identity["identity"] == PRODUCER
@@ -65,9 +65,9 @@ def test_released_producer_records_exact_identity(tmp_path: Path, layout: str) -
     [
         ("algorhino-anemone", "0.3.1"),
         ("algorhino-anemone", "0.4.0"),
-        ("algorhino-anemone", "0.5.0"),
-        ("algorhino-anemone", "0.4.1rc1"),
-        ("algorhino-anemone", "0.4.1+unqualified"),
+        ("algorhino-anemone", "0.4.1"),
+        ("algorhino-anemone", "0.5.0rc1"),
+        ("algorhino-anemone", "0.5.0+unqualified"),
         ("atomheart", "0.3.0"),
         ("atomheart", "0.3.1"),
         ("atomheart", "0.3.3"),
@@ -117,7 +117,7 @@ def test_previous_or_changed_provenance_is_not_reinterpreted(
         # Reproduce an older recorded package identity without reading history.
         producer["packages"]["algorhino-anemone"] = "0.3.1"
     elif change == "previous-release":
-        producer["packages"]["algorhino-anemone"] = "0.4.0"
+        producer["packages"]["algorhino-anemone"] = "0.4.1"
     elif change == "previous-atomheart":
         producer["packages"]["atomheart"] = "0.3.1"
     elif change == "api":
@@ -147,7 +147,9 @@ def test_previous_or_changed_provenance_is_not_reinterpreted(
     assert {p.name: p.read_bytes() for p in path.parent.iterdir()} == before
 
 
-@pytest.mark.parametrize("change", ["previous-atomheart", "previous-atomheart-api"])
+@pytest.mark.parametrize(
+    "change", ["previous-anemone", "previous-atomheart", "previous-atomheart-api"]
+)
 def test_catalogued_matching_old_provenance_refused_by_both_readers(
     tmp_path: Path, change: str
 ) -> None:
@@ -172,7 +174,9 @@ def test_catalogued_matching_old_provenance_refused_by_both_readers(
     for document, contents in original.items():
         manifest = json.loads(contents)
         producer = manifest["producer"]
-        if change == "previous-atomheart":
+        if change == "previous-anemone":
+            producer["packages"]["algorhino-anemone"] = "0.4.1"
+        elif change == "previous-atomheart":
             producer["packages"]["atomheart"] = "0.3.1"
         else:
             # Keep version 0.3.2, but claim the exact 0.3.1 codec bytes.
