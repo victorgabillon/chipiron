@@ -97,7 +97,7 @@ def test_existing_closed_reader_supplies_on_demand_evidence(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
-    "corruption", ["duplicate", "missing", "edge", "terminal", "exact"]
+    "corruption", ["duplicate", "missing", "boolean-moves", "edge", "terminal", "exact"]
 )
 def test_inconsistent_graph_facts_fail_closed(corruption: str) -> None:
     """Reject incomplete inputs and contradictory scientific certificates."""
@@ -108,6 +108,8 @@ def test_inconsistent_graph_facts_fail_closed(corruption: str) -> None:
         nodes.append(nodes[0])
     elif corruption == "missing":
         del moves["frontier"]
+    elif corruption == "boolean-moves":
+        moves["root"] = True
     elif corruption == "edge":
         nodes[0] = replace(nodes[0], child_ids=("absent",))
     elif corruption == "terminal":

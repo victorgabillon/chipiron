@@ -48,9 +48,9 @@ They are qualified by the installed-package CI, not by the G34 receipt alone.
 
 Local evidence directory:
 `/home/pompote/oldata/victor/audits/chipiron-anemone050-g34-20261211/`.
-`extract.py` uses the frozen reader; `compare_submitted.py` uses the published wheel.
-`EXTRACTION.json` authenticates the scalar graph bridge; `submitted/COMPARISON.jsonl`
-contains every result and immediate witness edge; `submitted/RESULT.json` seals it.
+`extract.py` uses the frozen reader; `compare_r2.py` uses the published wheel.
+`EXTRACTION.json` authenticates the scalar graph bridge; `r2/COMPARISON.jsonl`
+contains every result and immediate witness edge; `r2/RESULT.json` seals it.
 Historical references remain in
 `chipiron-b86f257f-bound-targets-20261211/characterization-WhuVcQL1/`.
 
@@ -60,7 +60,7 @@ Historical references remain in
 | G34 scientific descriptor | `743ca5781e4a7f81174d6a2236a52492794660f6b581c5270c1fe6c8d0fd2845` |
 | C's all_nodes.csv | `55685afcf355af7cf72d042e5db3d55825d7d43999a2bf0e782d60e426213ffd` |
 | Complete comparison | `670c23f5dd773a4f186b4bc4a9a076d2ffcc229fe139b7943bbd73e7225d1cee` |
-| Final receipt | `b08a55377a000b0faccf5d623009fa0f384be220196f12af87005feb195506c9` |
+| Final receipt | `1a5d29c8bb59537e0a5ee1a17271f6885da66135a228bcbe8d2c0c8245fae7ad` |
 
 This PR aligns new producers with 0.5.0 and keeps exact reader matching.
 A 0.4.1 capsule must still be read with its historical environment, as in this

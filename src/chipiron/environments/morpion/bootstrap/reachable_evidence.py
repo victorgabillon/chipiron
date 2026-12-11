@@ -50,7 +50,10 @@ def reachable_training_evidence(
     for node in sorted(nodes.values(), key=lambda item: (-item.depth, item.node_id)):
         key = node.node_id
         moves = played_moves[key]
-        _require(type(moves) is int and moves >= 0, "Invalid absolute move count")
+        _require(
+            isinstance(moves, int) and not isinstance(moves, bool) and moves >= 0,
+            "Invalid absolute move count",
+        )
         for parent in node.parent_ids:
             _require(
                 parent in nodes and key in nodes[parent].child_ids,
