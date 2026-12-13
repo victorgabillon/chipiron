@@ -21,6 +21,7 @@ def main() -> int:
     publication_overlap = sys.argv[4:] == ["publication"]
     dispatch_overlap = sys.argv[4:] == ["dispatch"]
     training_admission_overlap = sys.argv[4:] == ["training_admission"]
+    dataset_admission_overlap = sys.argv[4:] == ["dataset_admission"]
 
     def wait_for(name: str) -> None:
         deadline = time.monotonic() + 60
@@ -197,10 +198,23 @@ def main() -> int:
         dataset = launcher.run_next_pipeline_dataset_stage_once
 
         def observed(*args: Any, **kwargs: Any) -> Any:
-            if dispatch_overlap and (signals / "dataset-contended").exists():
+            if (dispatch_overlap or dataset_admission_overlap) and (
+                signals / "dataset-contended"
+            ).exists():
                 (signals / "next-poll-entered").touch()
                 wait_for("resume-dataset")
+            started = time.monotonic()
             result = dataset(*args, **kwargs)
+            if dataset_admission_overlap:
+                with (signals / "dataset-timeline.jsonl").open("a") as stream:
+                    stream.write(
+                        json.dumps({
+                            "started": started,
+                            "finished": time.monotonic(),
+                            "result": asdict(result),
+                        })
+                        + "\n"
+                    )
             with (signals / "dataset-results.jsonl").open("a") as stream:
                 stream.write(json.dumps(asdict(result)) + "\n")
             if result.reason == "ownership_contended":

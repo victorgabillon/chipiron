@@ -97,6 +97,7 @@ def test_real_growth_dataset_overlap_reloads_and_completes(
                         str(paths.work_dir),
                         str(markers),
                         stage,
+                        "dataset_admission",
                     ],
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -108,6 +109,9 @@ def test_real_growth_dataset_overlap_reloads_and_completes(
                     before = paths.run_state_path.read_bytes()
                     before_state = load_bootstrap_run_state(paths.run_state_path)
             _wait(markers / "dataset-contended", children[1])
+            # The next real poll is held before it reads the source. Releasing
+            # Growth is not evidence that its new generation is published yet.
+            _wait(markers / "next-poll-entered", children[1])
             assert all(child.poll() is None for child in children)
             assert paths.run_state_path.read_bytes() == before
             for generation in (before_state.generation, before_state.generation + 1):
@@ -117,9 +121,7 @@ def test_real_growth_dataset_overlap_reloads_and_completes(
                     )
                     is None
                 )
-            first = json.loads(
-                (markers / "dataset-results.jsonl").read_text().splitlines()[0]
-            )
+            first = json.loads((markers / "dataset-results.jsonl").read_text())
             assert first == {
                 "stage": "dataset",
                 "generation": None,
@@ -127,19 +129,50 @@ def test_real_growth_dataset_overlap_reloads_and_completes(
                 "reason": "ownership_contended",
             }
             (markers / "release-growth").write_text("release")
-            for child in children:
-                assert child.wait(timeout=60) == 0, "See retained child logs"
+            growth, dataset = children
+            assert growth.wait(timeout=60) == 0, "See retained growth.log"
+            published = load_bootstrap_run_state(paths.run_state_path)
+            assert published.generation > before_state.generation
+            (markers / "growth-published.json").write_text(
+                json.dumps({
+                    "generation": published.generation,
+                    "observed": time.monotonic(),
+                })
+            )
+            assert dataset.poll() is None
+            (markers / "resume-dataset").touch()
+            assert dataset.wait(timeout=60) == 0, "See retained dataset.log"
         finally:
             (markers / "release-growth").touch()
+            (markers / "resume-dataset").touch()
             for child in children:
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)
                 child.wait(timeout=10)
+            # Pytest captures these and includes them in CI failure evidence.
+            # Preserve the three results and both processes, not just len(...).
+            for path in (
+                markers / "dataset-results.jsonl",
+                markers / "dataset-timeline.jsonl",
+                markers / "growth-published.json",
+                tmp_path / "growth.log",
+                tmp_path / "dataset.log",
+            ):
+                if path.exists():
+                    print(f"\n--- {path.name} ---\n{path.read_text()}")
     results = [
         json.loads(line)
         for line in (markers / "dataset-results.jsonl").read_text().splitlines()
     ]
     assert len(results) == 3
+    timeline = [
+        json.loads(line)
+        for line in (markers / "dataset-timeline.jsonl").read_text().splitlines()
+    ]
+    publication = json.loads((markers / "growth-published.json").read_text())
+    assert len(timeline) == 3
+    assert timeline[0]["finished"] < publication["observed"]
+    assert all(row["started"] >= publication["observed"] for row in timeline[1:])
     completed = [row for row in results if row["ran_stage"]]
     assert len(completed) == 1
     state = load_bootstrap_run_state(paths.run_state_path)
