@@ -104,7 +104,7 @@ These commands are for Victor's terminal. They do not download packages. Setup a
 
 ```bash
 T2_SOURCE=/home/pompote/oldata/victor/chipiron-t2-20261217
-T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-06
+T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-07
 if bash "$T2_SOURCE/docs/research/t2/focused.sh" "$T2_RUNTIME" &&
    python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"; then
   printf 'Focused validation and checks completed. Review the saved receipts.\n'
@@ -123,7 +123,9 @@ Owner-run runtime-representative-05 qualified source `ae12838f`: 41 focused test
 
 The corrected recipe sets the existing native `MorpionBootstrapArgs.validation_seed` through `dataclasses.replace` after parsing supported launcher flags. Learning, validation, sampling and rollout retain the declared paired seed. Preparation also checks the persisted validation seed. No launcher API, objective, sampling quota, activation policy or search budget changes. A focused recipe check now exercises the actual native parser for every arm/budget combination, verifies paired seeds, sampling policy and search budgets, and stops before scientific initialization. This check is included in both focused and regression gates.
 
-Use fresh runtime-representative-06 for the corrected committed source, then fresh smoke-representative-02. Repeat focused/static/regression/cohort gates for this exact source identity; previous receipts are retained as evidence for their original source, not relabeled. Setup reuses the same frozen donors without downloading or reinstalling dependencies. New external checks, native smoke and FULL qualification remain pending.
+Runtime-representative-06 completed setup, then its focused gate passed the original 41 tests and failed all 16 new recipe cases before invoking preparation: their monkeypatch targeted `launcher.launcher_execution`, while the recipe correctly imports `execution_profile.launcher_execution`. This test setup is corrected to intercept the actual execution-profile entry point. Production code and the validation-seed recipe fix are unchanged. Preserve the failed runtime and receipt.
+
+Use fresh runtime-representative-07 for this committed source, then fresh smoke-representative-02. Repeat focused/static/regression/cohort gates for this exact source identity; previous receipts are retained as evidence for their original source, not relabeled. Setup reuses the same frozen donors without downloading or reinstalling dependencies. New external checks, native smoke and FULL qualification remain pending.
 
 After reviewing these receipts, run each later phase separately in the terminal, with an explicit failure guard (use the same form to rerun checks only when a new failure or change justifies it):
 

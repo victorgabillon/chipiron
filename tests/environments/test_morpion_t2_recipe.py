@@ -6,15 +6,22 @@ import shutil
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 
-from chipiron.environments.morpion.bootstrap import launcher as native_launcher
+from chipiron.environments.morpion.bootstrap import (
+    execution_profile as native_execution,
+)
 from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
 from chipiron.environments.morpion.bootstrap.learning_policy import (
     MorpionContinualLearningPolicy,
 )
+
+if TYPE_CHECKING:
+    from chipiron.environments.morpion.bootstrap.launcher import (
+        MorpionBootstrapLauncherArgs,
+    )
 
 
 @pytest.mark.parametrize("arm", ["A1", "D1", "A2", "D2"])
@@ -48,16 +55,16 @@ def test_recipe_native_arguments_preserve_paired_configuration(
     class BeforeInitializationError(Exception):
         """Stop before any scientific workspace, model or worker is initialized."""
 
-    captured: list[native_launcher.MorpionBootstrapLauncherArgs] = []
+    captured: list[MorpionBootstrapLauncherArgs] = []
 
     def capture(
-        launcher: native_launcher.MorpionBootstrapLauncherArgs, *, process_start: bool
+        launcher: MorpionBootstrapLauncherArgs, *, process_start: bool
     ) -> NoReturn:
         assert process_start
         captured.append(launcher)
         raise BeforeInitializationError
 
-    monkeypatch.setattr(native_launcher, "launcher_execution", capture)
+    monkeypatch.setattr(native_execution, "launcher_execution", capture)
     args = Namespace(
         root=tmp_path / "trajectory",
         arm=arm,
