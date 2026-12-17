@@ -28,6 +28,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.state_to_t
 )
 from chipiron.environments.morpion.types import MorpionDynamics
 from chipiron.learning.supervised import TensorSupervisedBatch
+from chipiron.learning.supervised.value_supervision import ValueSupervision
 
 FLAT_TENSOR_CACHE_DIR_NAME: Final[str] = "tensor_cache"
 FLAT_TENSOR_CACHE_FORMAT: Final[str] = "morpion_flat_features_v1"
@@ -93,6 +94,7 @@ class FlatTensorCache:
     rebuilt: bool
     materialize_seconds: float
     load_seconds: float
+    value_supervision: ValueSupervision | None = None
 
 
 def is_flat_morpion_training_model_kind(model_kind: str) -> bool:
@@ -236,6 +238,9 @@ def flat_cache_batch(
         input_tensor=select_flat_features(input_tensor, requested_feature_names),
         target_tensor=target_tensor,
         is_batch=True,
+        value_supervision=None
+        if cache.value_supervision is None
+        else cache.value_supervision.select(index_tensor),
     )
 
 

@@ -235,6 +235,7 @@ class MorpionBootstrapArgs:
     max_rows: int | None = None
     use_backed_up_value: bool | None = True
     dataset_confidence_policy: DatasetConfidencePolicy = "legacy_v1"
+    value_supervision_policy: str | None = None
     dataset_family_target_policy: PvFamilyTargetPolicy = "none"
     dataset_family_prediction_blend: float = 0.25
     memory_diagnostics: bool = False
@@ -326,6 +327,19 @@ class MorpionBootstrapArgs:
 
     def __post_init__(self) -> None:
         """Validate cross-cutting scalar controls."""
+        from chipiron.environments.morpion.learning.value_supervision import (
+            supervision_metadata,
+        )
+
+        supervision_metadata(self.value_supervision_policy)
+        if self.value_supervision_policy is not None and (
+            self.dataset_target_source != "effective"
+            or self.dataset_family_target_policy != "none"
+            or self.dataset_confidence_policy != "selected_value_v2"
+        ):
+            raise ValueError(  # noqa: TRY003
+                "A/D supervision requires scientific effective targets without family adjustment."
+            )
         validate_target_policy(self.dataset_target_source, self.use_backed_up_value)
         if not isinstance(self.diagnostic_stop_after_growth, bool):
             raise _invalid_diagnostic_stop_after_growth_error()

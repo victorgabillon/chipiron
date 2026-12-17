@@ -5,6 +5,8 @@ from typing import Protocol
 
 import torch
 
+from chipiron.learning.supervised.value_supervision import ValueSupervision
+
 
 class SupervisedBatch(Protocol):
     """Protocol for supervised tensor batches used by Chipiron trainers."""
@@ -35,6 +37,7 @@ class TensorSupervisedBatch:
     target_tensor: torch.Tensor
     is_batch: bool = True
     auxiliary_input_tensors: tuple[torch.Tensor, ...] = ()
+    value_supervision: ValueSupervision | None = None
 
     def get_input_layer(self) -> torch.Tensor:
         """Return the model input tensor."""
@@ -55,10 +58,14 @@ def move_supervised_batch_to_device(
 ) -> TensorSupervisedBatch:
     """Move one supervised batch to a concrete torch device."""
     model_input_tensors = batch.get_model_input_tensors()
+    supervision = (
+        batch.value_supervision if isinstance(batch, TensorSupervisedBatch) else None
+    )
     return TensorSupervisedBatch(
         input_tensor=model_input_tensors[0].to(device),
         target_tensor=batch.get_target_value().to(device),
         is_batch=batch.is_batch,
+        value_supervision=None if supervision is None else supervision.to(device),
         auxiliary_input_tensors=tuple(
             tensor.to(device) for tensor in model_input_tensors[1:]
         ),

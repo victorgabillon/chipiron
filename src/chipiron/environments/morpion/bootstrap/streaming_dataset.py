@@ -129,6 +129,19 @@ class DiskDatasetFamilyContext:
                 source.view.provenance,
                 mixed_source=source.view.mixed_source,
             )
+        from .value_supervision import build_supervision_evidence
+
+        self.supervision_evidence: dict[str, dict[str, Any]] | None = None
+        if args.value_supervision_policy is not None:
+            if self.confidence is None:
+                raise ValueError(
+                    "Value supervision requires authenticated scientific input."
+                )
+            self.supervision_evidence = build_supervision_evidence(
+                source,
+                lambda key: source.view.load_value_contracts((key,))[0],
+                authenticated_references=True,
+            )
         self._active_scientific_rows: Generator[MorpionSupervisedRow] | None = None
         connection.executescript("""
             CREATE TEMP TABLE dataset_nodes (
@@ -401,7 +414,15 @@ class DiskDatasetFamilyContext:
             if self.source.view.format_version == 2
             else None,
         ):
-            yield self.adjust_row(row)
+            adjusted = self.adjust_row(row)
+            if self.supervision_evidence is not None:
+                from .value_supervision import supervised_row
+
+                assert args.value_supervision_policy is not None
+                adjusted = supervised_row(
+                    adjusted, self.supervision_evidence, args.value_supervision_policy
+                )
+            yield adjusted
         # The writer has not renamed its temporary output yet at this boundary.
         self.source.view.validate_source_identity()
 
@@ -495,6 +516,17 @@ class DiskDatasetFamilyContext:
             metadata={"bootstrap_generation": generation},
             confidence=self.confidence,
         )
+        from chipiron.environments.morpion.learning.value_supervision import (
+            supervision_metadata,
+        )
+
+        metadata.update(supervision_metadata(args.value_supervision_policy))
+        if self.supervision_evidence is not None:
+            from .value_supervision import supervision_evidence_summary
+
+            metadata["supervision_evidence_summary"] = supervision_evidence_summary(
+                self.supervision_evidence
+            )
         metadata.update(self.summary())
         finalize_confidence_metadata(metadata)
         return MorpionSupervisedRowsStream(rows=self.rows(), metadata=metadata)

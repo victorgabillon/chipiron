@@ -2237,6 +2237,10 @@ def _run_pipeline_dataset_stage(
         manifest_metadata["dataset_completed_at_utc"] = timestamp_utc
         manifest_metadata["dataset_rows"] = write_stats.row_count
         manifest_metadata["dataset_rows_bytes"] = rows_bytes
+        if args.value_supervision_policy is not None:
+            manifest_metadata["value_supervision"] = streaming_rows.metadata[
+                "value_supervision"
+            ]
         if args.dataset_target_source is not None:
             manifest_metadata.update({
                 key: streaming_rows.metadata[key]

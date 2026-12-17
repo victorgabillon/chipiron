@@ -32,6 +32,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.state_to_t
 )
 from chipiron.environments.morpion.types import MorpionDynamics
 from chipiron.learning.supervised import TensorSupervisedBatch
+from chipiron.learning.supervised.value_supervision import stack_value_supervision
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -123,4 +124,7 @@ def rows_to_sample_batch(
         input_tensor=torch.stack([sample.input_tensor for sample in samples]),
         target_tensor=torch.stack([sample.target_tensor for sample in samples]),
         is_batch=True,
+        value_supervision=stack_value_supervision([
+            sample.value_supervision for sample in samples
+        ]),
     )

@@ -208,9 +208,21 @@ class MorpionBootstrapDatasetConfig:
     family_target_policy: PvFamilyTargetPolicy = "none"
     family_prediction_blend: float = 0.25
     target_source: TargetSource | None = None
+    value_supervision_policy: str | None = None
 
     def __post_init__(self) -> None:
         """Refuse ambiguous combinations without changing historical defaults."""
+        from chipiron.environments.morpion.learning.value_supervision import (
+            supervision_metadata,
+        )
+
+        supervision_metadata(self.value_supervision_policy)
+        if self.value_supervision_policy is not None and (
+            self.target_source != "effective" or self.family_target_policy != "none"
+        ):
+            raise ValueError(  # noqa: TRY003
+                "A/D supervision requires effective targets without family adjustment."
+            )
         validate_target_policy(self.target_source, self.use_backed_up_value)
 
 
@@ -530,6 +542,7 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
             max_rows=args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
             target_source=args.dataset_target_source,
+            value_supervision_policy=args.value_supervision_policy,
             family_target_policy=args.dataset_family_target_policy,
             family_prediction_blend=args.dataset_family_prediction_blend,
         ),
@@ -623,6 +636,11 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
             **(
                 {"target_source": config.dataset.target_source}
                 if config.dataset.target_source is not None
+                else {}
+            ),
+            **(
+                {"value_supervision_policy": config.dataset.value_supervision_policy}
+                if config.dataset.value_supervision_policy is not None
                 else {}
             ),
             "family_target_policy": config.dataset.family_target_policy,
@@ -814,6 +832,9 @@ def bootstrap_config_from_dict(data: object) -> MorpionBootstrapConfig:
                 )
             ),
             target_source=cast("TargetSource | None", dataset.get("target_source")),
+            value_supervision_policy=cast(
+                "str | None", dataset.get("value_supervision_policy")
+            ),
             family_target_policy=cast(
                 "PvFamilyTargetPolicy",
                 _required_str(
@@ -1029,6 +1050,7 @@ def dataset_stage_owned_bootstrap_fields() -> tuple[str, ...]:
         "require_exact_or_terminal",
         "use_backed_up_value",
         "dataset_target_source",
+        "value_supervision_policy",
         "dataset_family_target_policy",
         "dataset_family_prediction_blend",
         "min_depth",

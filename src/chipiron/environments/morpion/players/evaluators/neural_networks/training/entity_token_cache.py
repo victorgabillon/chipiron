@@ -28,6 +28,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.legacy_gra
 )
 from chipiron.environments.morpion.types import MorpionDynamics
 from chipiron.learning.supervised import TensorSupervisedBatch
+from chipiron.learning.supervised.value_supervision import ValueSupervision
 
 ENTITY_TOKEN_CACHE_DIR_NAME: Final[str] = "tensor_cache"
 MORPION_ENTITY_TOKEN_CACHE_FORMAT: Final[str] = "morpion_entity_token_cache_v1"
@@ -123,6 +124,7 @@ class MorpionEntityTokenCache:
     rebuilt: bool
     materialize_seconds: float
     load_seconds: float
+    value_supervision: ValueSupervision | None = None
 
 
 def default_entity_token_cache_paths(
@@ -331,6 +333,9 @@ def entity_token_cache_batch(
         input_tensor=input_tensor,
         target_tensor=cache.target_tensor.index_select(0, index_tensor),
         is_batch=True,
+        value_supervision=None
+        if cache.value_supervision is None
+        else cache.value_supervision.select(index_tensor),
     )
 
 

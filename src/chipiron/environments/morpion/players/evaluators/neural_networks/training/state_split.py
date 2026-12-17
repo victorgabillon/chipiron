@@ -119,6 +119,14 @@ def _split_identified_rows(
                         row.target_value,
                         row.metadata.get("target_source"),
                         row.metadata.get("target_confidence"),
+                        *(
+                            [
+                                row.metadata["value_supervision"],
+                                row.metadata["value_supervision_evidence"],
+                            ]
+                            if "value_supervision" in row.metadata
+                            else []
+                        ),
                     ],
                     sort_keys=True,
                     separators=(",", ":"),

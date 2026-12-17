@@ -15,6 +15,7 @@ from .target_confidence import (
     DatasetConfidenceContext,
     dataset_format_version,
 )
+from .value_supervision import SUPERVISION_KEY, validate_supervision_metadata
 
 if TYPE_CHECKING:
     from anemone.training_export import TrainingNodeSnapshot
@@ -73,6 +74,12 @@ def target_policy_metadata(source: TargetSource | None) -> dict[str, str]:
 
 def training_target_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     """Carry explicit Dataset semantics into the existing Training/bundle metadata."""
+    supervision = validate_supervision_metadata(metadata)
+    if supervision is not None and (
+        metadata.get("dataset_target_source") != "effective"
+        or metadata.get("dataset_confidence_policy") != "selected_value_v2"
+    ):
+        raise ValueError("Value supervision requires scientific effective targets.")  # noqa: TRY003
     mixed = validate_source_policy(metadata)
     if mixed:
         dataset_format_version(metadata)
@@ -89,6 +96,11 @@ def training_target_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     ):
         raise ValueError("Incomplete explicit Dataset target provenance.")  # noqa: TRY003
     result = copy.deepcopy({
+        **(
+            {SUPERVISION_KEY: metadata[SUPERVISION_KEY]}
+            if SUPERVISION_KEY in metadata
+            else {}
+        ),
         "dataset_target_policy": {
             "source": source,
             "contract": TARGET_CONTRACT,
@@ -157,9 +169,18 @@ def validate_model_target_provenance(
     allow_implicit_legacy: bool = False,
 ) -> None:
     """Validate a trained model's own semantics, independently of comparison targets."""
+    supervision = validate_supervision_metadata(metadata)
     mixed = validate_source_policy(metadata)
     validate_model_target_kind(kind, metadata)
     policy = metadata.get("dataset_target_policy")
+    if supervision is not None and (
+        not isinstance(policy, dict)
+        or policy.get("source") != "effective"
+        or policy.get("family_target_policy") != "none"
+    ):
+        raise ValueError(  # noqa: TRY003
+            "Value-supervised model requires unadjusted effective targets."
+        )
     if not declared and not (allow_implicit_legacy and policy is None):
         raise ValueError(  # noqa: TRY003
             "Scientific target comparison/continuation requires a declared model target kind."

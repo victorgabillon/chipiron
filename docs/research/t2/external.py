@@ -1,0 +1,456 @@
+"""Owner-run offline installation and validation. Never downloads dependencies."""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+BASE = Path("/home/pompote/oldata/victor/audits/chipiron-anemone050-g34-20261211/env")
+DONORS = [
+    BASE / "lib/python3.14/site-packages",
+    Path(
+        "/home/pompote/oldata/victor/morpion-progressive-7200s-200k-pr165-20261210/prepared/after/env/lib/python3.14/site-packages"
+    ),
+]
+TOOLS = Path("/home/pompote/oldata/victor/chipiron-static-pinned-20261217/env")
+REPO = Path(__file__).resolve().parents[3]
+FOCUSED = [
+    "tests/learning/supervised/test_value_supervision.py",
+    "tests/environments/test_morpion_value_supervision.py",
+]
+REGRESSIONS = [
+    "tests/learning/supervised",
+    "tests/learning/test_chess_supervised_batch_common_kernel.py",
+    "tests/environments/test_morpion_reachable_evidence.py",
+    "tests/environments/test_morpion_continual_training.py",
+    "tests/environments/test_morpion_bootstrap_config.py",
+    "tests/environments/test_morpion_closed_scientific_snapshot.py",
+    "tests/environments/test_morpion_streaming_dataset.py",
+    "tests/environments/test_morpion_flat_tensor_cache.py",
+    "tests/environments/test_morpion_entity_token_cache.py",
+    "tests/environments/test_morpion_relational_entity_token_cache.py",
+    "tests/environments/test_morpion_training_recovery.py",
+    "tests/environments/test_morpion_progressive_default.py",
+]
+
+
+def sha(path: Path) -> str:
+    """Record exact bytes of an artifact."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def save(path: Path, value: Any) -> None:
+    """Persist a structured external receipt."""
+    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def identity(source: Path) -> None:
+    """Assert installed Chipiron bytes, then record exact shared dependencies."""
+    import importlib
+    import importlib.metadata
+
+    import chipiron
+
+    actual = Path(chipiron.__file__).parent
+    expected = Path(source) / "src/chipiron"
+
+    def files(root: Path) -> dict[str, str]:
+        return {str(p.relative_to(root)): sha(p) for p in root.rglob("*.py")}
+
+    assert files(actual) == files(expected), "Installed Chipiron/source mismatch"
+    result = {
+        "python": sys.version,
+        "executable": sys.executable,
+        "chipiron_path": str(actual),
+        "sources": {},
+    }
+    for package in ("chipiron", "anemone", "coral", "atomheart", "valanga", "parsley"):
+        module = importlib.import_module(package)
+        root = Path(module.__file__).parent
+        result["sources"][package] = {"path": str(root), "files": files(root)}
+    result["packages"] = {
+        name: importlib.metadata.version(name)
+        for name in (
+            "torch",
+            "numpy",
+            "pandas",
+            "algorhino-anemone",
+            "atomheart",
+            "valanga",
+            "algorhino-coral",
+            "parsley-coco",
+        )
+    }
+    result["distribution_records"] = {}
+    for name in result["packages"]:
+        distribution = importlib.metadata.distribution(name)
+        result["distribution_records"][name] = {
+            key: hashlib.sha256(value.encode()).hexdigest()
+            if value is not None
+            else None
+            for key in ("RECORD", "METADATA", "direct_url.json")
+            for value in (distribution.read_text(key),)
+        }
+    assert result["packages"]["algorhino-anemone"] == "0.5.0"
+    assert result["packages"]["atomheart"] == "0.3.2"
+    print(json.dumps(result, sort_keys=True))
+
+
+def main() -> None:
+    """Execute a single owner-selected phase and retain exit evidence."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "phase",
+        choices=[
+            "setup",
+            "focused",
+            "regressions",
+            "checks",
+            "full",
+            "cohort",
+            "identity",
+        ],
+    )
+    parser.add_argument("--runtime", type=Path, required=True)
+    args = parser.parse_args()
+    runtime = args.runtime.resolve()
+    if args.phase == "identity":
+        identity(runtime / "source")
+        return
+    commit = subprocess.check_output(
+        ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True
+    ).strip()
+    tree = subprocess.check_output(
+        ["git", "-C", str(REPO), "rev-parse", "HEAD^{tree}"], text=True
+    ).strip()
+    assert not subprocess.check_output([
+        "git",
+        "-C",
+        str(REPO),
+        "status",
+        "--porcelain",
+    ]), "Commit the reviewed candidate first"
+    if args.phase == "setup":
+        runtime.mkdir(parents=True, exist_ok=False)
+    else:
+        installed = json.loads((runtime / "INSTALL.json").read_text())
+        assert installed["commit"] == commit and installed["tree"] == tree, (
+            "Runtime belongs to another candidate"
+        )
+    evidence = Path(tempfile.mkdtemp(prefix=args.phase + "-", dir=runtime))
+    receipt = {
+        "commit": commit,
+        "tree": tree,
+        "phase": args.phase,
+        "commands": [],
+        "success": False,
+        "offline": True,
+    }
+    save(evidence / "RECEIPT.json", receipt)
+    print(evidence, flush=True)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("PYTHON", "CHIPIRON_", "MORPION_", "PYTEST_", "CI_TEST_"))
+    }
+    env.update(
+        PIP_NO_INDEX="1",
+        UV_OFFLINE="1",
+        PIP_DISABLE_PIP_VERSION_CHECK="1",
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONNOUSERSITE="1",
+        CHIPIRON_TEST_INSTALLED="1",
+        QT_QPA_PLATFORM="offscreen",
+        OMP_NUM_THREADS="1",
+        MKL_NUM_THREADS="1",
+        OPENBLAS_NUM_THREADS="1",
+        CUDA_VISIBLE_DEVICES="",
+        HIP_VISIBLE_DEVICES="",
+        ROCR_VISIBLE_DEVICES="",
+    )
+    for variable, folder in [
+        ("TMPDIR", "tmp"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("CHIPIRON_OUTPUT_DIR", "output"),
+    ]:
+        path = evidence / folder
+        path.mkdir()
+        env[variable] = str(path)
+    source = runtime / "source"
+    python = runtime / "env/bin/python"
+
+    def command(name: str, argv: list[str | Path], cwd: Path | None = None) -> None:
+        start = time.monotonic()
+        log = evidence / (name + ".log")
+        with log.open("x") as stream:
+            result = subprocess.run(
+                list(map(str, argv)),
+                cwd=cwd or evidence,
+                env=env,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
+        receipt["commands"].append({
+            "name": name,
+            "argv": list(map(str, argv)),
+            "cwd": str(cwd or evidence),
+            "exit_code": result.returncode,
+            "seconds": time.monotonic() - start,
+            "log_sha256": sha(log),
+        })
+        save(evidence / "RECEIPT.json", receipt)
+        (evidence / (name + ".exit")).write_text(str(result.returncode) + "\n")
+        assert result.returncode == 0, (
+            f"{name} failed; inspect {log}. No retry or download."
+        )
+
+    try:
+        if args.phase in ("regressions", "full"):
+            assert shutil.disk_usage(runtime).free >= 48 * 1024**3, (
+                "Need 48 GiB free for native fixture reservation guards; preserve historical artifacts"
+            )
+        if args.phase == "setup":
+            assert all(p.is_dir() for p in DONORS), (
+                "A frozen dependency donor is missing"
+            )
+            archive = runtime / "source.tar"
+            with archive.open("xb") as stream:
+                subprocess.run(
+                    ["git", "-C", str(REPO), "archive", commit],
+                    stdout=stream,
+                    check=True,
+                )
+            source.mkdir()
+            with tarfile.open(archive) as tar:
+                tar.extractall(source, filter="data")
+            command(
+                "create-overlay",
+                [
+                    BASE / "bin/python",
+                    "-I",
+                    "-B",
+                    "-m",
+                    "venv",
+                    "--without-pip",
+                    runtime / "env",
+                ],
+            )
+            site = runtime / "env/lib/python3.14/site-packages"
+            (site / "t2_frozen_dependencies.pth").write_text(
+                "\n".join(map(str, DONORS)) + "\n"
+            )
+            command(
+                "build-chipiron-only",
+                [
+                    BASE / "bin/python",
+                    "-I",
+                    "-B",
+                    "-m",
+                    "build",
+                    "--wheel",
+                    "--no-isolation",
+                    "--outdir",
+                    runtime / "dist",
+                    source,
+                ],
+            )
+            wheels = list((runtime / "dist").glob("chipiron-*.whl"))
+            assert len(wheels) == 1
+            command(
+                "install-chipiron-only",
+                [
+                    python,
+                    "-I",
+                    "-B",
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-index",
+                    "--no-deps",
+                    "--no-compile",
+                    "--ignore-installed",
+                    "--target",
+                    site,
+                    wheels[0],
+                ],
+            )
+            stubs = Path(
+                "/home/pompote/oldata/victor/chipiron-c6-local-wheelhouse/types_pyyaml-6.0.12.20260906-py3-none-any.whl"
+            )
+            assert (
+                sha(stubs)
+                == "bca893ff0d51df5c9053137d5d0e6ccd36e939a196356f1d5c16372422f5137b"
+            )
+            command(
+                "install-local-stubs",
+                [
+                    python,
+                    "-I",
+                    "-B",
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-index",
+                    "--no-deps",
+                    "--no-compile",
+                    "--ignore-installed",
+                    "--target",
+                    site,
+                    stubs,
+                ],
+            )
+            command("pip-check", [python, "-I", "-B", "-m", "pip", "check"])
+            receipt.update(
+                wheel_sha256=sha(wheels[0]),
+                archive_sha256=sha(archive),
+                donors=list(map(str, DONORS)),
+            )
+        command(
+            "identity-before",
+            [
+                python,
+                "-I",
+                "-B",
+                source / "docs/research/t2/external.py",
+                "identity",
+                "--runtime",
+                runtime,
+            ],
+        )
+        if args.phase == "cohort":
+            command(
+                "freeze-cohort",
+                [
+                    python,
+                    "-I",
+                    "-B",
+                    source / "docs/research/t2/observe.py",
+                    "freeze",
+                    "--output",
+                    runtime / "frozen-cohort.json",
+                ],
+            )
+        if args.phase in ("focused", "regressions", "full"):
+            tests = (
+                FOCUSED
+                if args.phase == "focused"
+                else REGRESSIONS
+                if args.phase == "regressions"
+                else ["tests"]
+            )
+            assert all((source / p).exists() for p in tests), (
+                "Validation inventory has a missing test path"
+            )
+            env["CI_TEST_METRICS_OUTPUT"] = str(evidence / "test-identities.json")
+            command(
+                "pytest",
+                [
+                    python,
+                    "-I",
+                    "-B",
+                    "-c",
+                    "import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))",
+                    source / "scripts",
+                    "-p",
+                    "ci_test_metrics",
+                    "-q",
+                    "-m",
+                    "not integration and not external_data",
+                    *tests,
+                    "--junitxml=" + str(evidence / "junit.xml"),
+                    "--basetemp=" + str(evidence / "pytest-tmp"),
+                ],
+                cwd=source,
+            )
+        if args.phase in ("checks", "full"):
+            command(
+                "tool-versions",
+                [
+                    TOOLS / "bin/python",
+                    "-I",
+                    "-B",
+                    "-c",
+                    "import importlib.metadata as m; expected={'ruff':'0.17.6','mypy':'2.4.1','pylint':'4.1.4','pyright':'1.1.414'}; actual={n:m.version(n) for n in expected}; print(actual); assert actual==expected",
+                ],
+            )
+            command(
+                "format", [TOOLS / "bin/ruff", "format", "--check", "."], cwd=source
+            )
+            command("ruff", [TOOLS / "bin/ruff", "check", "."], cwd=source)
+            command(
+                "mypy",
+                [
+                    TOOLS / "bin/mypy",
+                    "--strict",
+                    "--cache-dir",
+                    evidence / "mypy",
+                    "--python-executable",
+                    python,
+                    "src/chipiron",
+                ],
+                cwd=source,
+            )
+            command(
+                "pyright",
+                [
+                    "/usr/bin/node",
+                    TOOLS / "lib/python3.14/site-packages/pyright/dist/index.js",
+                    "--pythonpath",
+                    python,
+                    "src/chipiron",
+                ],
+                cwd=source,
+            )
+            command(
+                "pylint",
+                [
+                    python,
+                    "-I",
+                    "-B",
+                    "-c",
+                    "import sys; sys.path.insert(0,sys.argv.pop(1)); from pylint import run_pylint; run_pylint()",
+                    TOOLS / "lib/python3.14/site-packages",
+                    "src/chipiron",
+                ],
+                cwd=source,
+            )
+        command(
+            "identity-after",
+            [
+                python,
+                "-I",
+                "-B",
+                source / "docs/research/t2/external.py",
+                "identity",
+                "--runtime",
+                runtime,
+            ],
+        )
+        assert (evidence / "identity-before.log").read_bytes() == (
+            evidence / "identity-after.log"
+        ).read_bytes()
+        receipt["success"] = True
+        if args.phase == "setup":
+            save(runtime / "INSTALL.json", receipt)
+    finally:
+        save(evidence / "RECEIPT.json", receipt)
+        (evidence / "pipeline.exit").write_text("0\n" if receipt["success"] else "1\n")
+
+
+if __name__ == "__main__":
+    main()

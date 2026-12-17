@@ -116,6 +116,11 @@ def _validate_binding(
         == (
             set(OPTIONS)
             | (
+                {"value_supervision_policy"}
+                if admission["options"].get("value_supervision_policy") is not None
+                else set()
+            )
+            | (
                 {"dataset_target_source"}
                 if admission["options"].get("dataset_target_source") is not None
                 else set()
@@ -172,6 +177,15 @@ def _validate_mixed_rows(
     from .sharded_training_v2_contract import MIXED_SOURCE_CONTRACT
 
     metadata = load_morpion_supervised_rows_metadata(rows)
+    from chipiron.environments.morpion.learning.value_supervision import (
+        validate_supervision_metadata,
+    )
+
+    require(
+        validate_supervision_metadata(metadata)
+        == admission["options"].get("value_supervision_policy"),
+        "Dataset supervision differs from admitted policy.",
+    )
     mixed = validate_source_policy(metadata)
     expected = admission["source"]["scientific_identity"]
     require(
@@ -317,6 +331,8 @@ def admit_dataset(
     options = {key: getattr(args, key) for key in OPTIONS}
     if args.dataset_target_source is not None:
         options["dataset_target_source"] = args.dataset_target_source
+    if args.value_supervision_policy is not None:
+        options["value_supervision_policy"] = args.value_supervision_policy
     claim_path = paths.pipeline_dataset_claim_path_for_generation(generation)
     result: DatasetAttempt | MorpionPipelineGenerationManifest
     with ExitStack() as admission_stack:

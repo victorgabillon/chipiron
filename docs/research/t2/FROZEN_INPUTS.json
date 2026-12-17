@@ -1,0 +1,22 @@
+{
+  "labels": {
+    "path": "/home/pompote/oldata/victor/audits/chipiron-certified-supervision-t1-20261217/validation-N6kkrpN9/LABELS.json",
+    "sha256": "5e7448d6f089e8d1392539812434ab445586a14f5679a1fb20765ec287a9d24d"
+  },
+  "rows": {
+    "path": "/home/pompote/oldata/victor/audits/chipiron-b86f257f-dataset-signal-20261210/offline-selection-2436ffK2/B/rows.jsonl",
+    "sha256": "9b80e2717e61fed26854ecc9f280abddd31adf7ea7b417e65ec100dd6ac967b8"
+  },
+  "continuations": {
+    "path": "/home/pompote/oldata/victor/audits/chipiron-b86f257f-independent-targets-20261211/full-tbg5SEcG/continuations.jsonl",
+    "sha256": "dbc31ae72c79b6956f1c215f88b2490d284f1f2ce89ee1fed3e9e05c3b1814d8"
+  },
+  "review": {
+    "path": "/home/pompote/oldata/victor/audits/chipiron-t1-scientific-review-20261217/VERIFICATION.json",
+    "sha256": "e98bec3f7694eef1fb67889b1dc0b25e8ad24d37ccdd3ad79c285e7973309995"
+  },
+  "replay": {
+    "path": "/home/pompote/oldata/victor/audits/chipiron-t1-soft-ceiling-diagnostic-20261217/validation-ZfauhW1B/replay/RECEIPT.json",
+    "sha256": "300ad1a6e14055bb6459e1c5733fadf216f1591bd7e494ab855b9746ecbf5597"
+  }
+}

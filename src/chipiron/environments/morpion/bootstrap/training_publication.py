@@ -687,6 +687,20 @@ def _validate_continuation(
         trained, _, manifest = load_morpion_model_bundle(
             inside(paths.work_dir, model["path"])
         )
+    from chipiron.environments.morpion.learning.value_supervision import (
+        supervision_metadata,
+    )
+
+    from .config import load_bootstrap_config
+
+    supervision_policy = load_bootstrap_config(
+        paths.bootstrap_config_path
+    ).dataset.value_supervision_policy
+    require(
+        manifest.metadata.get("value_supervision")
+        == supervision_metadata(supervision_policy).get("value_supervision"),
+        "Trained supervision differs from the immutable experiment policy.",
+    )
     evidence = manifest.metadata["continuation"]
     parent = admission["parents"][name]
     policy = admission["configuration"]["continual_learning"]
@@ -715,7 +729,12 @@ def _validate_continuation(
     )
     require(
         evidence["seed"]
-        == candidate_training_seed(policy["seed"], name, admission["generation"])
+        == candidate_training_seed(
+            policy["seed"],
+            name,
+            admission["generation"],
+            paired_initial=supervision_policy is not None and parent is None,
+        )
         and evidence["optimizer_state_loaded"]
         == (inherits and policy["optimizer_state_policy"] == "continue_adam")
         and evidence["optimizer_sha256"]

@@ -3,6 +3,7 @@
 import logging
 import os
 import random
+from dataclasses import replace
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -10,10 +11,14 @@ import torch
 from torch.utils.data import DataLoader, Subset
 
 from chipiron.environments.morpion.learning import load_morpion_supervised_rows_metadata
+from chipiron.environments.morpion.learning.supervision_tensors import (
+    load_cached_value_supervision,
+)
 from chipiron.environments.morpion.learning.target_policy import (
     training_source_binding,
     training_target_metadata,
 )
+from chipiron.environments.morpion.learning.value_supervision import SUPERVISION_KEY
 from chipiron.environments.morpion.players.evaluators.datasets.datasets import (
     MorpionEntityTokenSupervisedDataset,
     MorpionEntityTokenSupervisedDatasetArgs,
@@ -219,6 +224,7 @@ def _train_morpion_regressor(
         learning_rate=args.learning_rate,
         dataset_target_policy=target_metadata.get("dataset_target_policy"),
         dataset_source_binding=training_source_binding(target_metadata),
+        value_supervision=target_metadata.get(SUPERVISION_KEY),
     )
     log_training_device(
         model=model,
@@ -329,6 +335,15 @@ def _train_morpion_regressor(
         "batch_size": float(args.batch_size),
         "learning_rate": float(args.learning_rate),
         "loss_name": "mse",
+        **(
+            {
+                "optimization_loss_name": "asymmetric_d"
+                if target_metadata[SUPERVISION_KEY]["policy"] == "D"
+                else "mse",
+            }
+            if SUPERVISION_KEY in target_metadata
+            else {}
+        ),
         "requested_device": args.device,
         "resolved_device": str(device),
         "model_device": str(module_device(model)),
@@ -499,6 +514,7 @@ def _train_morpion_regressor_streaming(
         learning_rate=training_args.learning_rate,
         dataset_target_policy=target_metadata.get("dataset_target_policy"),
         dataset_source_binding=training_source_binding(target_metadata),
+        value_supervision=target_metadata.get(SUPERVISION_KEY),
     )
     log_training_device(
         model=model,
@@ -628,6 +644,33 @@ def _train_morpion_regressor_streaming(
             entity_token_cache.load_seconds,
             entity_token_cache.paths.tensor_path,
         )
+    if flat_cache is not None:
+        flat_cache = replace(
+            flat_cache,
+            value_supervision=load_cached_value_supervision(
+                training_args.dataset_file,
+                targets=flat_cache.target_tensor,
+                max_rows=args.max_rows,
+            ),
+        )
+    if entity_token_cache is not None:
+        entity_token_cache = replace(
+            entity_token_cache,
+            value_supervision=load_cached_value_supervision(
+                training_args.dataset_file,
+                targets=entity_token_cache.target_tensor,
+                max_rows=args.max_rows,
+            ),
+        )
+    if relational_entity_token_cache is not None:
+        relational_entity_token_cache = replace(
+            relational_entity_token_cache,
+            value_supervision=load_cached_value_supervision(
+                training_args.dataset_file,
+                targets=relational_entity_token_cache.target_tensor,
+                max_rows=args.max_rows,
+            ),
+        )
     target_scale: dict[str, object] = {}
     prediction_scale_before_training: dict[str, object] = {}
     prediction_scale_after_training: dict[str, object] = {}
@@ -687,6 +730,26 @@ def _train_morpion_regressor_streaming(
             target_stats=target_stats,
             prediction_stats=prediction_before_stats,
         )
+
+    supervision_observations: dict[str, object] = {}
+    observation_rows = []
+    predictions_before = None
+    if (
+        SUPERVISION_KEY in target_metadata
+        and cached_prediction_batch_builder is not None
+    ):
+        from .supervision_diagnostics import diagnostic_rows, observe_supervision
+
+        observation_rows = diagnostic_rows(training_args.dataset_file, args.max_rows)
+        observed, predictions_before = observe_supervision(
+            model,
+            cached_prediction_batch_builder,
+            observation_rows,
+            training_args.validation_indices,
+            device,
+            target_metadata[SUPERVISION_KEY]["policy"],
+        )
+        supervision_observations["before"] = observed
 
     optimizer_steps = 0
     training_examples_seen = 0
@@ -931,6 +994,15 @@ def _train_morpion_regressor_streaming(
         "batch_size": float(training_args.batch_size),
         "learning_rate": float(training_args.learning_rate),
         "loss_name": "mse",
+        **(
+            {
+                "optimization_loss_name": "asymmetric_d"
+                if target_metadata[SUPERVISION_KEY]["policy"] == "D"
+                else "mse",
+            }
+            if SUPERVISION_KEY in target_metadata
+            else {}
+        ),
         "split_policy": split_policy,
         "requested_device": training_args.device,
         "resolved_device": str(device),
@@ -1043,7 +1115,25 @@ def _train_morpion_regressor_streaming(
         optimizer_steps=optimizer_steps,
         training_examples_seen=training_examples_seen,
     )
+    if observation_rows and cached_prediction_batch_builder is not None:
+        from .supervision_diagnostics import observe_supervision
+
+        observed, _ = observe_supervision(
+            model,
+            cached_prediction_batch_builder,
+            observation_rows,
+            training_args.validation_indices,
+            device,
+            target_metadata[SUPERVISION_KEY]["policy"],
+            before=predictions_before,
+        )
+        supervision_observations["after"] = observed
     training_metadata: dict[str, object] = {
+        **(
+            {"supervision_diagnostics": supervision_observations}
+            if supervision_observations
+            else {}
+        ),
         **target_metadata,
         "continuation": continuation,
         "state_split": state_split,

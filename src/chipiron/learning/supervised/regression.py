@@ -14,6 +14,7 @@ from chipiron.learning.supervised.batches import (
     SupervisedBatch,
     move_supervised_batch_to_device,
 )
+from chipiron.learning.supervised.value_supervision import interval_squared_loss
 
 # Explicit re-export preserves the legacy typed import path.
 from chipiron.learning.torch_runtime import (  # pylint: disable=useless-import-alias
@@ -126,7 +127,11 @@ def train_regression_batch(
         predictions = forward_tensors(model, device_batch.get_model_input_tensors())
     targets = device_batch.get_target_value()
     with phase("loss"):
-        loss = criterion(predictions, targets)
+        loss = (
+            criterion(predictions, targets)
+            if device_batch.value_supervision is None
+            else interval_squared_loss(predictions, device_batch.value_supervision)
+        )
     backward_and_step(
         loss,
         optimizer,
