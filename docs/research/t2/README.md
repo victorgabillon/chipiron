@@ -104,7 +104,7 @@ These commands are for Victor's terminal. They do not download packages. Setup a
 
 ```bash
 T2_SOURCE=/home/pompote/oldata/victor/chipiron-t2-20261217
-T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-05
+T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-06
 if bash "$T2_SOURCE/docs/research/t2/focused.sh" "$T2_RUNTIME" &&
    python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"; then
   printf 'Focused validation and checks completed. Review the saved receipts.\n'
@@ -116,6 +116,14 @@ fi
 The launcher runs setup and focused validation in a child Bash process; the next guarded command runs the strict static checks. Detailed check logs remain inside its printed evidence directory. Invoke it with `bash`, never `source`; it saves its console log beside the runtime, prints phase log/evidence locations on failure and records the exit code. The surrounding `if` also protects a caller that previously enabled `set -e`. Do not paste `set -euo pipefail` into your interactive shell: a failing command can then terminate that shell and close its terminal window. The previous `runtime-representative-01` is preserved, including successful setup and its completed focused result (35 passed, 6 failed). The new source corrects five inconsistent controlled FORCED fixtures and a test spy that counted diagnostic gradient evaluations. The completed `runtime-representative-02/focused-yf0vkc34` run passed all 41 focused tests, with identical installed source/dependency identities before and after. Its later `checks-8p1_sght` run passed formatting and Ruff, then stopped at six strict-mypy type/export errors. This source fixes those errors without changing the objective, sampling, provenance values or scientific recipe. The completed `runtime-representative-03/focused-aw9ed9_5` result passed all 41 focused tests again. Its `checks-bwnvore8` run passed formatting, Ruff and strict mypy (556 source files), then Pyright reported one unnecessary comparison: streaming validation stats are always present. That redundant streaming-only `None` check is now removed; the eager path retains its required optional-value guard. The completed `runtime-representative-04/focused-zw382ztz` run again passed all 41 focused tests; `checks-shaf6xyz` passed formatting, Ruff, strict mypy and Pyright, with unchanged installed identities before/after. Pylint alone failed on five style findings. This revision splits long validation conditions into named predicates, uses a literal for each position receipt and corrects import order. The exact native-int seed restriction is preserved with a narrowly documented Pylint style exception, matching existing strict scientific-wire conventions; bool and numeric subclasses remain rejected. No numerical objective, quotas, certainty rules, provenance values or scientific budgets change. Use fresh runtime-representative-05 for this exact source and preserve earlier runtimes. Full static qualification on this new source remains pending.
 
 The static runner now collects every independent format/Ruff/mypy/Pyright/Pylint result and saves all logs and exit codes before reporting aggregate failure. Any failed check still causes `success: false` and `pipeline.exit=1`. Pinned-tool and installed-source identity checks remain mandatory; setup, behavioral tests and other dependent commands still stop immediately on failure. After collected static failures the runner also completes the installed-identity after-check. This avoids hiding later tool diagnostics behind an earlier tool error; it does not relax a qualification gate.
+
+### Native recipe CLI correction
+
+Owner-run runtime-representative-05 qualified source `ae12838f`: 41 focused tests passed, all static checks passed, and regressions passed 574 tests with one CUDA-unavailable skip. Its frozen diagnostic cohort contains 411 distinct canonical positions with native witness replay; dependency identities remained unchanged. Native smoke `smoke-representative-01` then stopped in A1 preparation: the recipe supplied unsupported launcher option `--validation-seed`. Argument parsing exited 2 before workspace initialization, search or training. Preserve that failed result.
+
+The corrected recipe sets the existing native `MorpionBootstrapArgs.validation_seed` through `dataclasses.replace` after parsing supported launcher flags. Learning, validation, sampling and rollout retain the declared paired seed. Preparation also checks the persisted validation seed. No launcher API, objective, sampling quota, activation policy or search budget changes. A focused recipe check now exercises the actual native parser for every arm/budget combination, verifies paired seeds, sampling policy and search budgets, and stops before scientific initialization. This check is included in both focused and regression gates.
+
+Use fresh runtime-representative-06 for the corrected committed source, then fresh smoke-representative-02. Repeat focused/static/regression/cohort gates for this exact source identity; previous receipts are retained as evidence for their original source, not relabeled. Setup reuses the same frozen donors without downloading or reinstalling dependencies. New external checks, native smoke and FULL qualification remain pending.
 
 After reviewing these receipts, run each later phase separately in the terminal, with an explicit failure guard (use the same form to rerun checks only when a new failure or change justifies it):
 
@@ -135,7 +143,7 @@ After successful focused/static/regression receipts, prepare the independent coh
 python3 "$T2_SOURCE/docs/research/t2/external.py" cohort --runtime "$T2_RUNTIME"
 T2_PYTHON="$T2_RUNTIME/env/bin/python"
 T2_RECIPE="$T2_RUNTIME/source/docs/research/t2/experiment.py"
-T2_SMOKE=/home/pompote/oldata/victor/experiments/t2-20261217/smoke-representative-01
+T2_SMOKE=/home/pompote/oldata/victor/experiments/t2-20261217/smoke-representative-02
 for arm in A1 D1; do
   "$T2_PYTHON" -I -B "$T2_RECIPE" prepare --root "$T2_SMOKE" --arm "$arm" --seed 1729 --budget smoke
   "$T2_PYTHON" -I -B "$T2_RECIPE" run --root "$T2_SMOKE" --arm "$arm" --seed 1729 --budget smoke

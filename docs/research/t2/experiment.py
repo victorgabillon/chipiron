@@ -103,8 +103,6 @@ def prepare(args: argparse.Namespace, runtime: Path) -> None:
         json.dumps(sampling, sort_keys=True),
         "--learning-seed",
         str(args.seed),
-        "--validation-seed",
-        str(args.seed),
         "--max-growth-steps-per-cycle",
         str(budget["steps"]),
         "--max-rows",
@@ -139,6 +137,11 @@ def prepare(args: argparse.Namespace, runtime: Path) -> None:
         str(plan["alpha"]),
     ]
     launcher = launcher_args_from_cli(cli)
+    # Validation seed is a native configuration field, not a launcher CLI flag.
+    launcher = replace(
+        launcher,
+        bootstrap_args=replace(launcher.bootstrap_args, validation_seed=args.seed),
+    )
     if args.budget != "family":
         spec = canonical_morpion_evaluator_specs()["mlp_10"]
         launcher = replace(
@@ -165,6 +168,7 @@ def prepare(args: argparse.Namespace, runtime: Path) -> None:
     )
     assert config.dataset.value_supervision_policy == args.arm[0]
     assert config.dataset.dataset_sampling_policy == sampling
+    assert config.validation_seed == args.seed
     assert config.runtime.reevaluation_blend_alpha == plan["alpha"]
 
 
