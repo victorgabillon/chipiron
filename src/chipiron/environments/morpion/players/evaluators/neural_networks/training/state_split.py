@@ -26,8 +26,11 @@ if TYPE_CHECKING:
 
     from .args import MorpionTrainingArgs
 
+# Explicit re-export preserves the existing shared-preparation import path.
+from chipiron.environments.morpion.learning.state_identity import (  # pylint: disable=useless-import-alias
+    POLICY as POLICY,
+)
 from chipiron.environments.morpion.learning.state_identity import (
-    POLICY,
     is_validation_identity,
 )
 

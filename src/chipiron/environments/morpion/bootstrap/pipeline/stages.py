@@ -5,7 +5,7 @@ import os
 import time
 from contextlib import ExitStack
 from dataclasses import replace
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, cast
 
 from chipiron.environments.morpion.bootstrap.bootstrap_errors import (
     MissingSavedBootstrapArtifactError,
@@ -2239,9 +2239,10 @@ def _run_pipeline_dataset_stage(
         manifest_metadata["dataset_rows_bytes"] = rows_bytes
         if args.dataset_sampling_policy is not None:
             manifest_metadata["dataset_sampling_policy"] = args.dataset_sampling_policy
-            manifest_metadata["sampling_populations"] = streaming_rows.metadata[
-                "canonical_sampling"
-            ]["populations"]
+            sampling_receipt = cast(
+                "dict[str, object]", streaming_rows.metadata["canonical_sampling"]
+            )
+            manifest_metadata["sampling_populations"] = sampling_receipt["populations"]
         if args.value_supervision_policy is not None:
             manifest_metadata["value_supervision"] = streaming_rows.metadata[
                 "value_supervision"

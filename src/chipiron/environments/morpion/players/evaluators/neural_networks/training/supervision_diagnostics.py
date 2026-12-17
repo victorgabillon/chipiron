@@ -18,11 +18,12 @@ from chipiron.learning.supervised.batches import (
 )
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Callable
 
 
 def diagnostic_rows(
-    path: str | Path, max_rows: int | None, limit: int = 1024
+    path: str | os.PathLike[str], max_rows: int | None, limit: int = 1024
 ) -> list[tuple[int, dict[str, Any]]]:
     """Select a deterministic bounded cohort by authenticated reference hash."""
     if Path(path).suffix != ".jsonl":
@@ -88,15 +89,20 @@ def observe_supervision(
             policy == "A"
         )
         with torch.enable_grad():
-            values = torch.tensor(predictions).reshape(-1, 1).requires_grad_()
+            prediction_tensor = (
+                torch.tensor(predictions).reshape(-1, 1).requires_grad_()
+            )
             targets = torch.tensor([row.target_value for row in row_values]).reshape(
                 -1, 1
             )
             objective = supervised_objective(
-                values, targets, supervision, torch.nn.MSELoss()
+                prediction_tensor, targets, supervision, torch.nn.MSELoss()
             )
             gradient_signs = (
-                torch.autograd.grad(objective, values)[0].reshape(-1).tolist()
+                torch.autograd
+                .grad(objective, prediction_tensor)[0]
+                .reshape(-1)
+                .tolist()
             )
     groups: dict[str, list[int]] = {"all": list(range(len(rows)))}
     for name in (

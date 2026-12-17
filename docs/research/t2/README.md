@@ -104,17 +104,18 @@ These commands are for Victor's terminal. They do not download packages. Setup a
 
 ```bash
 T2_SOURCE=/home/pompote/oldata/victor/chipiron-t2-20261217
-T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-02
-if bash "$T2_SOURCE/docs/research/t2/focused.sh" "$T2_RUNTIME"; then
-  printf 'Focused validation completed. Review the saved receipts.\n'
+T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-03
+if bash "$T2_SOURCE/docs/research/t2/focused.sh" "$T2_RUNTIME" &&
+   python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"; then
+  printf 'Focused validation and checks completed. Review the saved receipts.\n'
 else
   printf 'Validation stopped. The terminal stays open; inspect the log path above.\n'
 fi
 ```
 
-The launcher runs setup and focused validation only, in a child Bash process. Invoke it with `bash`, never `source`; it saves its console log beside the runtime, prints phase log/evidence locations on failure and records the exit code. The surrounding `if` also protects a caller that previously enabled `set -e`. Do not paste `set -euo pipefail` into your interactive shell: a failing command can then terminate that shell and close its terminal window. The previous `runtime-representative-01` is preserved, including successful setup and its completed focused result (35 passed, 6 failed). The new source corrects five inconsistent controlled FORCED fixtures and a test spy that counted diagnostic gradient evaluations. Those fixes await external validation.
+The launcher runs setup and focused validation in a child Bash process; the next guarded command runs the strict static checks. Detailed check logs remain inside its printed evidence directory. Invoke it with `bash`, never `source`; it saves its console log beside the runtime, prints phase log/evidence locations on failure and records the exit code. The surrounding `if` also protects a caller that previously enabled `set -e`. Do not paste `set -euo pipefail` into your interactive shell: a failing command can then terminate that shell and close its terminal window. The previous `runtime-representative-01` is preserved, including successful setup and its completed focused result (35 passed, 6 failed). The new source corrects five inconsistent controlled FORCED fixtures and a test spy that counted diagnostic gradient evaluations. The completed `runtime-representative-02/focused-yf0vkc34` run passed all 41 focused tests, with identical installed source/dependency identities before and after. Its later `checks-8p1_sght` run passed formatting and Ruff, then stopped at six strict-mypy type/export errors. This source fixes those errors without changing the objective, sampling, provenance values or scientific recipe. Mypy, Pyright and Pylint have not yet passed on the corrected source. Use fresh runtime-representative-03 for its exact identity; preserve runtime-02 and its evidence.
 
-After reviewing the focused receipt, run each later phase separately in the terminal, with an explicit failure guard:
+After reviewing these receipts, run each later phase separately in the terminal, with an explicit failure guard (use the same form to rerun checks only when a new failure or change justifies it):
 
 ```bash
 if python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"; then

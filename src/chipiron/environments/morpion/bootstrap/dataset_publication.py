@@ -183,6 +183,7 @@ def _validate_mixed_rows(
 
     metadata = load_morpion_supervised_rows_metadata(rows)
     from chipiron.environments.morpion.learning.value_supervision import (
+        validate_sampling_policy,
         validate_supervision_metadata,
     )
 
@@ -191,8 +192,6 @@ def _validate_mixed_rows(
         == admission["options"].get("value_supervision_policy"),
         "Dataset supervision differs from admitted policy.",
     )
-    from .dataset_sampling import validate_sampling_policy
-
     sampling = metadata.get("dataset_sampling_policy")
     validate_sampling_policy(sampling)
     require(

@@ -115,5 +115,6 @@ def supervised_objective(
 ) -> torch.Tensor:
     """Use the identical configured numerical objective for optimization and selection."""
     if supervision is None or supervision.point_objective:
-        return criterion(predictions, targets)
+        point_loss: torch.Tensor = criterion(predictions, targets)
+        return point_loss
     return interval_squared_loss(predictions, supervision)
