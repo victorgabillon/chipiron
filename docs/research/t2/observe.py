@@ -321,8 +321,7 @@ def observe(
             "native_growth_seconds": record["metadata"]["tree"].get("growth_elapsed_s"),
         })
     assert trajectory
-    torch.set_num_threads(1)
-    torch.set_num_interop_threads(1)
+    assert torch.get_num_threads() == torch.get_num_interop_threads() == 1
     states = [
         decode_morpion_state_ref_payload(row["state_ref_payload"]) for row in frozen
     ]
@@ -618,13 +617,26 @@ def main() -> None:
         compare(args.reports, args.output)
     else:
         assert args.work is not None and args.cohort is not None
-        observe(
-            args.work.resolve(),
-            args.cohort.resolve(),
-            args.output,
-            smoke=args.smoke,
-            runtime=runtime,
+        from chipiron.environments.morpion.bootstrap.bootstrap_args import (
+            MorpionBootstrapArgs,
         )
+        from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
+        from chipiron.environments.morpion.bootstrap.execution_profile import (
+            args_with_policy,
+            bootstrap_execution,
+        )
+
+        work = args.work.resolve()
+        config = load_bootstrap_config(work / "bootstrap_config.json")
+        configured = args_with_policy(MorpionBootstrapArgs(work_dir=work), config)
+        with bootstrap_execution(configured, process_start=True):
+            observe(
+                work,
+                args.cohort.resolve(),
+                args.output,
+                smoke=args.smoke,
+                runtime=runtime,
+            )
 
 
 if __name__ == "__main__":
