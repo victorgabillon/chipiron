@@ -14,6 +14,7 @@ from chipiron.environments.morpion.bootstrap.cycle_dataset import (
     extract_rows_from_training_snapshot,
 )
 from chipiron.environments.morpion.bootstrap.dataset_publication import (
+    OPTIONS,
     _validate_mixed_rows,
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
@@ -100,12 +101,20 @@ def test_real_mixed_eager_indexed_targets_and_recovery(
     assert load_morpion_supervised_rows(rows_path) == expected
     admitted = {
         "generation": record["generation"],
+        "options": {
+            **{key: getattr(args, key) for key in OPTIONS},
+            "dataset_target_source": target,
+        },
         "source": {
             key: record[key]
             for key in ("id", "descriptor_sha256", "scientific_identity")
         },
     }
     _validate_mixed_rows(paths, rows_path, admitted)
+    mismatched = copy.deepcopy(admitted)
+    mismatched["options"]["value_supervision_policy"] = "A"
+    with pytest.raises(ValueError, match="Dataset supervision differs"):
+        _validate_mixed_rows(paths, rows_path, mismatched)
     damaged = list(expected.rows)
     index = next(
         i
