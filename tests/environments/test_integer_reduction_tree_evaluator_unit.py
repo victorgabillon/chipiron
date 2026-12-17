@@ -6,8 +6,10 @@ import types
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pytest
+if TYPE_CHECKING:
+    import pytest
 
 EVALUATOR_PATH = (
     Path(__file__).resolve().parents[2]
