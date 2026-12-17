@@ -59,6 +59,13 @@ def prepare(args: argparse.Namespace, runtime: Path) -> None:
             and qualified["alpha1_compatibility"]
             and qualified["qualification"] == "FULL"
         )
+    sampling = dict(
+        contract="canonical_representative_v1",
+        seed=args.seed,
+        nonterminal_sampling="uniform_over_depths",
+        terminal_sampling="uniform_over_distinct_terminals",
+        terminal_fraction=0.20,
+    )
     plan = {
         "arm": args.arm,
         "seed": args.seed,
@@ -68,7 +75,8 @@ def prepare(args: argparse.Namespace, runtime: Path) -> None:
         "tree": installation["tree"],
         "supervision": args.arm[0],
         "alpha": 1.0 if args.arm.endswith("1") else 0.1,
-        "selection_metric": "native_same_round_held_out_effective_target_mse",
+        "selection_metric": "asymmetric_d" if args.arm[0] == "D" else "mse",
+        "dataset_sampling_policy": sampling,
         "initialization": "normal_mlp_parameters; paired_initial_seed_generation_0; separate_zero_absolute_search_bundle",
         "activation": "owned_cold_model_only_v1",
     }
@@ -91,6 +99,8 @@ def prepare(args: argparse.Namespace, runtime: Path) -> None:
         "effective",
         "--value-supervision-policy",
         args.arm[0],
+        "--dataset-sampling-policy",
+        json.dumps(sampling, sort_keys=True),
         "--learning-seed",
         str(args.seed),
         "--validation-seed",
@@ -154,6 +164,7 @@ def prepare(args: argparse.Namespace, runtime: Path) -> None:
         and schedule.activation == "owned_cold_model_only_v1"
     )
     assert config.dataset.value_supervision_policy == args.arm[0]
+    assert config.dataset.dataset_sampling_policy == sampling
     assert config.runtime.reevaluation_blend_alpha == plan["alpha"]
 
 

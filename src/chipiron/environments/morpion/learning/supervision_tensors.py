@@ -40,14 +40,13 @@ def row_value_supervision(row: MorpionSupervisedRow) -> ValueSupervision | None:
         row.state_ref_payload
     ):
         raise ValueError("Value supervision belongs to another state reference.")  # noqa: TRY003
-    if policy == "A":
-        return None
     bound = evidence["certified_lower"]
     upper = row.target_value if row.is_exact else float("nan")
     return ValueSupervision(
         torch.tensor(
             [[bound, upper, float("nan"), row.target_value]], dtype=torch.float32
-        )
+        ),
+        point_objective=policy == "A",
     )
 
 
@@ -77,9 +76,7 @@ def load_cached_value_supervision(
         if source.suffix == ".jsonl"
         else iter_morpion_supervised_rows_from_path(source, max_rows=max_rows)
     )
-    bounds = (
-        torch.empty((*targets.shape, 4), dtype=targets.dtype) if policy == "D" else None
-    )
+    bounds = torch.empty((*targets.shape, 4), dtype=targets.dtype)
     count = 0
     for index, row in enumerate(rows):
         if index >= len(targets) or not torch.equal(
@@ -87,11 +84,10 @@ def load_cached_value_supervision(
         ):
             raise ValueError("Cached targets and supervision row order disagree.")  # noqa: TRY003
         item = row_value_supervision(row)
-        if bounds is not None:
-            if item is None:
-                raise ValueError("Missing D supervision in cached row.")  # noqa: TRY003
-            bounds[index] = item.bounds
+        if item is None:
+            raise ValueError("Missing supervision in cached row.")  # noqa: TRY003
+        bounds[index] = item.bounds
         count += 1
     if count != len(targets) or file_digest(source) != digest:
         raise ValueError("Supervision source changed or cache row count differs.")  # noqa: TRY003
-    return None if bounds is None else ValueSupervision(bounds)
+    return ValueSupervision(bounds, point_objective=policy == "A")

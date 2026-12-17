@@ -289,6 +289,16 @@ def learned(
             manifest["metadata"]["state_split"] == expected,
             "Candidate common population differs.",
         )
+        from chipiron.environments.morpion.learning.value_supervision import (
+            objective_name,
+        )
+
+        require(
+            "value_supervision" not in manifest["metadata"]
+            or results.evaluator_metrics[name].loss_name
+            == objective_name(manifest["metadata"]),
+            "Candidate report objective differs from current supervision.",
+        )
         loss = results.evaluator_metrics[name].validation_loss
         require(
             loss is not None and math.isfinite(loss),

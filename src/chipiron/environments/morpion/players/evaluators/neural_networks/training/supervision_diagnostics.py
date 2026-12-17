@@ -69,6 +69,35 @@ def observe_supervision(
                 )
     finally:
         model.train(mode)
+    from chipiron.environments.morpion.learning import MorpionSupervisedRow
+    from chipiron.environments.morpion.learning.supervision_tensors import (
+        row_value_supervision,
+    )
+    from chipiron.learning.supervised.value_supervision import (
+        stack_value_supervision,
+        supervised_objective,
+    )
+
+    gradient_signs: list[float] = []
+    if rows:
+        row_values = [MorpionSupervisedRow(**row) for _, row in rows]
+        supervision = stack_value_supervision([
+            row_value_supervision(row) for row in row_values
+        ])
+        assert supervision is not None and supervision.point_objective == (
+            policy == "A"
+        )
+        with torch.enable_grad():
+            values = torch.tensor(predictions).reshape(-1, 1).requires_grad_()
+            targets = torch.tensor([row.target_value for row in row_values]).reshape(
+                -1, 1
+            )
+            objective = supervised_objective(
+                values, targets, supervision, torch.nn.MSELoss()
+            )
+            gradient_signs = (
+                torch.autograd.grad(objective, values)[0].reshape(-1).tolist()
+            )
     groups: dict[str, list[int]] = {"all": list(range(len(rows)))}
     for name in (
         "train",
@@ -112,14 +141,9 @@ def observe_supervision(
             row = rows[i][1]
             evidence = row["metadata"]["value_supervision_evidence"]
             prediction = predictions[i]
-            bound, effective = evidence["certified_lower"], evidence["effective"]
+            bound = evidence["certified_lower"]
             deficits.append(max(0.0, bound - prediction))
-            derivatives.append(
-                2 * (prediction - effective)
-                if row["is_exact"] or policy == "A"
-                else -2 * max(0.0, bound - prediction)
-                + 0.5 * max(0.0, prediction - max(bound, effective))
-            )
+            derivatives.append(gradient_signs[i])
             depths.setdefault(row["depth"], []).append(prediction)
         n = len(values)
         result["groups"][name] = {

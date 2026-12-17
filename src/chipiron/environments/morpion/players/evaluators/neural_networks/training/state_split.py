@@ -26,7 +26,10 @@ if TYPE_CHECKING:
 
     from .args import MorpionTrainingArgs
 
-POLICY = "canonical_state_sha256_v1"
+from chipiron.environments.morpion.learning.state_identity import (
+    POLICY,
+    is_validation_identity,
+)
 
 
 def canonical_identity(row: MorpionSupervisedRow) -> str:
@@ -109,8 +112,7 @@ def _split_identified_rows(
     count = 0
     for index, (row, identity) in enumerate(rows):
         count += 1
-        bucket = hashlib.sha256(f"{POLICY}:{seed}:{identity}".encode()).digest()
-        if int.from_bytes(bucket, "big") < int(fraction * 2**256):
+        if is_validation_identity(identity, fraction=fraction, seed=seed):
             indices.add(index)
             held_out.append(
                 json.dumps(
@@ -119,6 +121,11 @@ def _split_identified_rows(
                         row.target_value,
                         row.metadata.get("target_source"),
                         row.metadata.get("target_confidence"),
+                        *(
+                            [row.metadata["dataset_sampling_policy"]]
+                            if "dataset_sampling_policy" in row.metadata
+                            else []
+                        ),
                         *(
                             [
                                 row.metadata["value_supervision"],

@@ -18,7 +18,10 @@ from chipiron.environments.morpion.learning.target_policy import (
     training_source_binding,
     training_target_metadata,
 )
-from chipiron.environments.morpion.learning.value_supervision import SUPERVISION_KEY
+from chipiron.environments.morpion.learning.value_supervision import (
+    SUPERVISION_KEY,
+    objective_name,
+)
 from chipiron.environments.morpion.players.evaluators.datasets.datasets import (
     MorpionEntityTokenSupervisedDataset,
     MorpionEntityTokenSupervisedDatasetArgs,
@@ -334,12 +337,22 @@ def _train_morpion_regressor(
         "num_epochs": float(args.num_epochs),
         "batch_size": float(args.batch_size),
         "learning_rate": float(args.learning_rate),
-        "loss_name": "mse",
+        "loss_name": objective_name(target_metadata),
         **(
             {
-                "optimization_loss_name": "asymmetric_d"
-                if target_metadata[SUPERVISION_KEY]["policy"] == "D"
-                else "mse",
+                "optimization_loss_name": objective_name(target_metadata),
+                **{
+                    f"train_{key}": value
+                    for key, value in train_stats.diagnostics.items()
+                },
+                **(
+                    {
+                        f"validation_{key}": value
+                        for key, value in validation_stats.diagnostics.items()
+                    }
+                    if validation_stats is not None and validation_loss is not None
+                    else {}
+                ),
             }
             if SUPERVISION_KEY in target_metadata
             else {}
@@ -993,12 +1006,22 @@ def _train_morpion_regressor_streaming(
         "num_epochs": float(training_args.num_epochs),
         "batch_size": float(training_args.batch_size),
         "learning_rate": float(training_args.learning_rate),
-        "loss_name": "mse",
+        "loss_name": objective_name(target_metadata),
         **(
             {
-                "optimization_loss_name": "asymmetric_d"
-                if target_metadata[SUPERVISION_KEY]["policy"] == "D"
-                else "mse",
+                "optimization_loss_name": objective_name(target_metadata),
+                **{
+                    f"train_{key}": value
+                    for key, value in train_stats.diagnostics.items()
+                },
+                **(
+                    {
+                        f"validation_{key}": value
+                        for key, value in validation_stats.diagnostics.items()
+                    }
+                    if validation_stats is not None and validation_loss is not None
+                    else {}
+                ),
             }
             if SUPERVISION_KEY in target_metadata
             else {}

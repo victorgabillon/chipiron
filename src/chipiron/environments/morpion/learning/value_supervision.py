@@ -18,7 +18,14 @@ def supervision_metadata(policy: str | None) -> dict[str, Any]:
         return {}
     if policy not in {"A", "D"}:
         raise ValueError("Value supervision must be A, D or omitted.")  # noqa: TRY003
-    return {SUPERVISION_KEY: {"contract": SUPERVISION_CONTRACT, "policy": policy}}
+    return {
+        SUPERVISION_KEY: {
+            "contract": SUPERVISION_CONTRACT,
+            "policy": policy,
+            "statistical_weight": 0.25,
+            "objective_contract": "train_and_select_v2",
+        }
+    }
 
 
 def validate_supervision_metadata(metadata: Mapping[str, Any]) -> str | None:
@@ -61,3 +68,42 @@ def state_reference_digest(payload: object) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+def objective_name(metadata: Mapping[str, Any]) -> str:
+    """Name the objective bound to the current Dataset, independently of model age."""
+    return "asymmetric_d" if validate_supervision_metadata(metadata) == "D" else "mse"
+
+
+SAMPLING_CONTRACT = "canonical_representative_v1"
+
+
+def validate_sampling_policy(policy: Mapping[str, Any] | None) -> None:
+    """Keep the persisted optional policy small and unambiguous."""
+    if policy is None:
+        return
+    if (
+        not isinstance(policy, dict)
+        or set(policy)
+        != {
+            "contract",
+            "seed",
+            "nonterminal_sampling",
+            "terminal_sampling",
+            "terminal_fraction",
+        }
+        or policy["contract"] != SAMPLING_CONTRACT
+        or type(policy["seed"]) is not int
+    ):
+        raise ValueError("Invalid representative sampling policy.")  # noqa: TRY003
+    fraction = policy["terminal_fraction"]
+    if (
+        policy["nonterminal_sampling"]
+        not in {"uniform_over_distinct_positions", "uniform_over_depths"}
+        or policy["terminal_sampling"] != "uniform_over_distinct_terminals"
+        or (
+            fraction is not None
+            and (type(fraction) not in (int, float) or not 0 <= fraction <= 1)
+        )
+    ):
+        raise ValueError("Invalid representative sampling composition.")  # noqa: TRY003

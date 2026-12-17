@@ -25,6 +25,8 @@ REPO = Path(__file__).resolve().parents[3]
 FOCUSED = [
     "tests/learning/supervised/test_value_supervision.py",
     "tests/environments/test_morpion_value_supervision.py",
+    "tests/environments/test_morpion_representative_sampling.py",
+    "tests/environments/test_morpion_objective_promotion.py",
 ]
 REGRESSIONS = [
     "tests/learning/supervised",
@@ -38,6 +40,12 @@ REGRESSIONS = [
     "tests/environments/test_morpion_entity_token_cache.py",
     "tests/environments/test_morpion_relational_entity_token_cache.py",
     "tests/environments/test_morpion_training_recovery.py",
+    "tests/environments/test_morpion_continual_publication.py",
+    "tests/environments/test_morpion_continuous_runtime.py",
+    "tests/environments/test_morpion_continuous_publication.py",
+    "tests/environments/test_morpion_state_split_cache.py",
+    "tests/environments/test_morpion_shared_preparation.py",
+    "tests/environments/test_morpion_target_policy.py",
     "tests/environments/test_morpion_progressive_default.py",
 ]
 
@@ -356,6 +364,7 @@ def main() -> None:
             assert all((source / p).exists() for p in tests), (
                 "Validation inventory has a missing test path"
             )
+            env["T2_VALIDATION_EVIDENCE_DIR"] = str(evidence / "native-evidence")
             env["CI_TEST_METRICS_OUTPUT"] = str(evidence / "test-identities.json")
             command(
                 "pytest",

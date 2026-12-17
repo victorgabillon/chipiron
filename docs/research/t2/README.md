@@ -10,9 +10,29 @@ Read-only scientific sources:
 
 - [T1 review](/home/pompote/oldata/victor/audits/chipiron-t1-scientific-review-20261217/REVIEW.md): historical source `b86f257f1945cd41c63a584b221445dd74668f35`, tree `0fe170e37931b9b27c5b3d542058788db0414050`. D/MLP10 exact MAE 3.25269 versus A 3.22681 and C 20.01135; max8 concordance D .57309 versus A .56977. D/Transformer's estimated-output SD .01354 and within-depth RMS .00759 show why aggregate ranking alone is inadequate. The soft ceiling undershot an independently achieved continuation at 310/389 estimated validation positions. These are frozen-cohort findings, not closed-loop results.
 - [T0 report](/home/pompote/oldata/victor/audits/chipiron-recursive-supervision-t0-20261217/REPORT.md): 93,345-node G34 graph, 3,884 exact positions; recursive statistical upper endpoint equalled exported E throughout, and the statistical lower endpoint did not strengthen certified B. T0's arm letters differ from the T1/T2 loss names. Anemone candidate `6107740c73f90fd97f266ab2b07f0a372f66619a`, tree `e6e0c9d34b8afec490f985c7c5d79920ed50b548`, adds a generic statistical reducer. T2 already has the required certified reducer in Anemone 0.5.0 and `reachable_training_evidence`; no Anemone modification or recursive-candidate dependency is necessary.
-- [Agent C's latest review](/home/pompote/oldata/victor/audits/chipiron-tracked-ema-20261217/review-c145240f/REVIEW_REVISION.md): final read-only inspection found `c145240fd79714c53f91149ac339722d03fd911a`, tree `c684aa30085aa1e7d40927e5e65924dc4a1eadfb`. Its production bytes match `17ad6e00cb6ef65f1f3f3dd1e748c74857d13a9c`, which fixed optional-value typing after the earlier `04f69235` Pyright failure. The `17ad6e00` static receipt passed; its focused run had 145 passes and three installed-CLI failures caused by native disk-reservation backpressure. `c145240f` bounds only that test fixture's workspace reservation. At inspection, `remaining-20261217T102703Z-589107/RECEIPT.json` recorded successful setup, identity and all static commands, but had no `pipeline.exit` or completed test results. It is an incomplete qualification, not a passed or failed final result. No process was polled or awaited. The implementation uses authenticated blend-event references, preserves alpha=1 wire behavior and needs model-only activation. Its cumulative retained history deserves an explicit disk-cost measurement. It is not integrated into this candidate.
+- Agent C is frozen at `c145240fd79714c53f91149ac339722d03fd911a`, tree `c684aa30085aa1e7d40927e5e65924dc4a1eadfb`; Victor reports its integration handoff complete. This revision continues standalone A1/D1 with replacement reevaluation. No EMA source is integrated or edited. Later integration must qualify the exact combined source and include the exact-effective / estimated-direct provenance case below.
 
 The native loop already owns growth, closed scientific publications, Dataset admission, shared input preparation, candidate-specific Adam continuation, same-round held-out candidate/incumbent evaluation, selection, model-only activation, reevaluation, native backup and cold restoration. T2 composes with those interfaces. It does not import the T1 trainer or introduce another optimizer, search loop, neural estimator, regularizer or auxiliary objective.
+
+## Revision of 5baa1682
+
+The previous candidate remains commit `5baa16825856d9a8c6e4a2e960661990b735dbe2`, tree `c8867d14f18688853860559f3c938fb1b206546c`. Its common-MSE selector and prefix Dataset recipe are superseded here. The paired search budgets, fresh normal MLP10 initialization, paired seeds, Adam ownership, model-only activation, restoration requirements and D preference are unchanged. No old experimental recipe has been launched.
+
+## Representative Dataset composition
+
+The default for these new experiments is `terminal_fraction=.20`, `nonterminal_sampling=uniform_over_depths`, `terminal_sampling=uniform_over_distinct_terminals`, with a paired sampling seed. The 2,048-position budget includes both train and validation. Canonical D4 membership is assigned by the unchanged 20% validation hash rule **before** sampling; each population independently targets 20% authoritative TERMINAL positions. FORCED nonterminals remain in the nonterminal depth pool and retain exact targets.
+
+Omitting `dataset_sampling_policy` preserves historical prefix behavior and its serialized config. Explicit `uniform_over_distinct_positions` supports uniform position sampling; a null terminal fraction removes the enrichment layer and samples all categories together. A non-null fraction composes a terminal quota with either uniform-position or uniform-depth nonterminal selection. Quotas use nearest-integer rounding, capped populations and redistribution. Depths receive equal quotas, with seeded priority deciding remainder slots and unused capacity redistributed. No position is duplicated, even for validation or a zero-terminal early graph. Nonterminal shortages may increase the realized terminal fraction; terminal shortages fill with nonterminals.
+
+The authenticated indexed producer supplies compact references. The sampler uses the recovered E20 native D4 move-set identity, a compact scalar inventory and deterministic generation/seed/identity priorities. It does not instantiate game states or copy a full graph of Dataset rows to choose a sample. The indexed source is inventoried once for selection, then only selected node IDs are loaded from its authenticated index. The full-snapshot reference fallback uses a second row pass and retains only selected rows. Existing family and evidence summaries still scan the graph. Full-graph certified evidence is built first. The scalar inventory is O(distinct positions); per-depth sorting is O(N log N). There is no new durable cache, optimizer, index scheduler or inheritance framework. The reference full-snapshot extraction delegates to the same selection logic. Equal-state source representatives prefer TERMINAL, then FORCED, then estimated authority, with node ID as a deterministic tie breaker.
+
+`canonical_sampling` records requested/realized counts and terminal proportions, train/validation depth and certainty histograms, eligible coverage, canonical IDs, source creation generation and age. Offline `observe.py` folds accepted generations to report turnover, cumulative distinct identities, first-sampled age and split separation. These are observations, never feedback into the learning recipe. All candidates in a round share the same authenticated Dataset/split. Loss identity, fixed statistical weight, sampling policy and row evidence enter provenance and the validation population digest. Stable membership still depends only on canonical identity and validation seed. Existing split-cache semantic fingerprints include the changed source files, preventing stale population-digest reuse.
+
+The config compatibility check now rejects changes in supervision or sampling policy, and changes of split seed/fraction once representative sampling is active. Training-time prefix truncation is rejected for representative sampling. Header/row sampling policy agreement and admission options are checked at publication; model metadata preserves the selected policy.
+
+Recovered references: G34 `audits/chipiron-b86f257f-dataset-signal-20261210/select_abc.py` constructs uniform canonical cohorts using SHA256 priorities; unmerged E20 commits `87d60082ccbc644d1491838a4250f92a109a7d61` and `69282ad7391247e06648b19ec8daf6d6c8272b10` provide authenticated compact identity, split-first bounded reservoirs and shortage handling. Their quota combined TERMINAL/FORCED and only enriched training, so that composition is not reused. The E20 report records R1's 191/1,638 exact positions and later 328/round, with 2,052 distinct exact identities; it explicitly does not establish a causal benefit of the quota. `EpochRowSampler` and cached index scheduling already own within-epoch ordering and resume offsets, so they remain unchanged.
+
+Victor supplied the archive reference `morpion_g34/target_probe.py:126`, `enrich(rows, train, uniform, validation, quota=164)`, plus tests and README. His description says it deterministically supplements a uniform training cohort toward separate 164 TERMINAL and 164 FORCED quotas. The Library ZIP link was inaccessible (login page); its bytes have not been inspected. This description is supporting context, not a claimed source verification. The implemented quota follows Victor's explicit new 20% TERMINAL rule.
 
 ## Evidence to optimizer
 
@@ -26,11 +46,11 @@ For estimated Morpion rows, H=[B,+infinity), S=[B,max(B,E)], w=.25. Thus the gen
 
 `(.75 + .25) relu(B-v)^2 + .25 relu(v-max(B,E))^2`.
 
-Exact H=[Y,Y] uses singleton squared error directly, including its floating-point gradient. The batch mean includes inactive rows. A supplies no interval tensor and uses the existing MSE criterion unchanged. Evidence tensors are detached.
+Exact H=[Y,Y] uses singleton squared error directly, including its floating-point gradient. The batch mean includes inactive rows. A carries the same evidence for diagnostics and uses the existing MSE criterion unchanged. Evidence tensors are detached.
 
 The existing tensor batch gains one optional field. Flat, entity and relational cache batches select that field with the **same index tensor** as inputs and point targets; eager collation does likewise. Existing durable input-cache formats remain unchanged. After the native cache reader verifies the source, a scalar JSONL pass builds the small supervision tensor, checks target order/count, state-reference binding and source digest, and avoids canonical-state replay. The shared `train_regression_batch` chooses the numerical loss and executes the original backward/Adam path. Stable D4 train/validation membership is unchanged; its population digest now binds declared policy/evidence as well as targets.
 
-Native reported MSE and candidate/incumbent selection remain comparisons against E for **both** arms. `optimization_loss_name` distinguishes D from reported MSE. This common selection rule can withhold a D candidate that improves the D objective; activation rates and incumbent retention must therefore be reported. This experiment evaluates D inside the existing whole system, including that selector.
+Training, validation, candidate ranking and incumbent comparison now share the configured objective: MSE for A; asymmetric D for D. `validation_loss` and `loss_name` describe that objective. The shared numerical implementation is `supervised_objective`; evaluation aggregates target-weighted sums across uneven batches, including inactive penalties. Conventional MSE/MAE against E, exact-only MAE and signed bias, certified-floor violations, and lower/upper estimated penalties are separately named diagnostics. Both native promotion paths reevaluate incumbent weights on the current rows and evidence; historical incumbent scores and learning policy do not select the evaluation objective. A and D losses are not numerically comparable across arms.
 
 ## Initial conditions and ownership
 
@@ -85,7 +105,7 @@ These commands are for Victor's terminal. They do not download packages. Setup a
 ```bash
 set -euo pipefail
 T2_SOURCE=/home/pompote/oldata/victor/chipiron-t2-20261217
-T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-01
+T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-01
 python3 "$T2_SOURCE/docs/research/t2/external.py" setup --runtime "$T2_RUNTIME"
 python3 "$T2_SOURCE/docs/research/t2/external.py" focused --runtime "$T2_RUNTIME"
 python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"
@@ -100,7 +120,7 @@ After successful focused/static/regression receipts, prepare the independent coh
 python3 "$T2_SOURCE/docs/research/t2/external.py" cohort --runtime "$T2_RUNTIME"
 T2_PYTHON="$T2_RUNTIME/env/bin/python"
 T2_RECIPE="$T2_RUNTIME/source/docs/research/t2/experiment.py"
-T2_SMOKE=/home/pompote/oldata/victor/experiments/t2-20261217/smoke-01
+T2_SMOKE=/home/pompote/oldata/victor/experiments/t2-20261217/smoke-representative-01
 for arm in A1 D1; do
   "$T2_PYTHON" -I -B "$T2_RECIPE" prepare --root "$T2_SMOKE" --arm "$arm" --seed 1729 --budget smoke
   "$T2_PYTHON" -I -B "$T2_RECIPE" run --root "$T2_SMOKE" --arm "$arm" --seed 1729 --budget smoke
@@ -125,7 +145,7 @@ FULL runs the repository's complete standard non-network test selection (`not in
 After reviewing the completed smoke and successful FULL receipt:
 
 ```bash
-T2_PAIR=/home/pompote/oldata/victor/experiments/t2-20261217/paired-01
+T2_PAIR=/home/pompote/oldata/victor/experiments/t2-20261217/paired-representative-01
 for arm in A1 D1; do
   "$T2_PYTHON" -I -B "$T2_RECIPE" prepare --root "$T2_PAIR" --arm "$arm" --seed 1729 --budget paired
   "$T2_PYTHON" -I -B "$T2_RECIPE" run --root "$T2_PAIR" --arm "$arm" --seed 1729 --budget paired
@@ -144,4 +164,12 @@ A1/D1 do not depend on Agent C's remaining work. A2/D2 are enumerated but fail b
 
 Once Agent C is qualified, integrate its final source into a new reviewed candidate, resolve overlap at Dataset/source-provenance boundaries, retain `owned_cold_model_only_v1`, rerun the full numerical/cache/continuation/restart checks plus Agent C's tracked-evidence suite, and demonstrate alpha=1 equivalence for values, authority, checkpoints and retained provenance. Run all four arms on that one integrated revision, including fresh A1/D1 controls; do not mix earlier-base A1/D1 with later-source EMA arms. Use the same `prepare/run/observe` commands with A2/D2 and the qualification option. No merge or cherry-pick is performed here.
 
-Remaining risks are unexecuted qualification, new full-graph evidence cost, asynchronous selection timing, the common MSE selector's effect on D promotion, limited seed count, retrospective cohort overlap, and EMA's retained-history cost. Research scripts are source-reviewed and formatted but have not been executed. Keep this worktree and any created runtime intact through review; nothing is pushed, merged, published or activated into an existing run.
+Remaining risks are unexecuted qualification, new full-graph evidence cost, asynchronous selection timing, new canonical inventory/canonicalization cost, limited seed count, retrospective cohort overlap, and EMA's retained-history cost. Research scripts are source-reviewed and formatted but have not been executed. Keep this worktree and any created runtime intact through review; nothing is pushed, merged, published or activated into an existing run.
+
+## Focused evidence handoff
+
+Run setup once, then `external.py focused` for this new commit in a fresh runtime. It retains `native-evidence/sampling-terminal-{0,2,24}.json` with separate train/validation histograms, requested/realized terminal counts, a position deeper than the old prefix, FORCED nonterminals, canonical uniqueness/separation, rotation and cold-retry byte identity. Fixture Values are controlled native contracts over legal board geometry; their TERMINAL labels are not claims of independently solved game optima. These tests are prepared, not executed by Codex.
+
+`native-evidence/promotion-{A,D}.json` records the E=40/B=60 constant-model regression: A expects candidate 400 versus incumbent 0 and retention; D expects candidate 0 versus incumbent 400 and promotion. Coverage is native saved-model evaluation, `training_publication._compare_incumbent` plus its receipt verifier, and `promotion._evaluate` plus native Comparison/Reserve/Start/Verify transitions with authenticated receipt IO and tampering rejection. It does not substitute for the existing external full worker/admission/recovery suites and actual native smoke.
+
+Sampling assertions preserve `target_source`, complete `target_confidence` and `value_supervision_evidence` including the bound witness byte-for-byte. The controlled graph includes an exact effective tree value 60 and estimated direct value 40. Later C integration must also run its own exact-effective/estimated-direct case after tracked blend activation, full native backup, checkpoint serialization and cold restore: selecting the effective source must retain its exact authority, while direct evaluation must retain estimated certainty and its blend witness. No selection policy may relabel the direct slot as exact because effective is exact.

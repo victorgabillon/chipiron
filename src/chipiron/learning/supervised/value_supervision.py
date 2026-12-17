@@ -21,15 +21,20 @@ class ValueSupervision:
 
     bounds: torch.Tensor
     statistical_weight: float = 0.25
+    point_objective: bool = False
 
     def to(self, device: torch.device) -> ValueSupervision:
         """Transfer supervision alongside its batch."""
-        return ValueSupervision(self.bounds.to(device), self.statistical_weight)
+        return ValueSupervision(
+            self.bounds.to(device), self.statistical_weight, self.point_objective
+        )
 
     def select(self, indices: torch.Tensor) -> ValueSupervision:
         """Use exactly the same row indices as inputs and point targets."""
         return ValueSupervision(
-            self.bounds.index_select(0, indices), self.statistical_weight
+            self.bounds.index_select(0, indices),
+            self.statistical_weight,
+            self.point_objective,
         )
 
 
@@ -41,11 +46,15 @@ def stack_value_supervision(
         return None
     present = [item for item in items if item is not None]
     if len(present) != len(items) or any(
-        item.statistical_weight != present[0].statistical_weight for item in present
+        (item.statistical_weight, item.point_objective)
+        != (present[0].statistical_weight, present[0].point_objective)
+        for item in present
     ):
         raise ValueError("Inconsistent value supervision within batch.")  # noqa: TRY003
     return ValueSupervision(
-        torch.stack([item.bounds for item in present]), present[0].statistical_weight
+        torch.stack([item.bounds for item in present]),
+        present[0].statistical_weight,
+        present[0].point_objective,
     )
 
 
@@ -57,6 +66,14 @@ def interval_squared_loss(
     Every prediction contributes to the denominator, even when its loss is zero.
     A certified singleton always gives ordinary MSE, for every w.
     """
+    lower, upper = interval_squared_penalties(predictions, supervision)
+    return (lower + upper).mean()
+
+
+def interval_squared_penalties(
+    predictions: torch.Tensor, supervision: ValueSupervision
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return per-target lower/upper contributions using the shared interval algebra."""
     bounds = supervision.bounds.detach()
     weight = supervision.statistical_weight
     if bounds.shape != (*predictions.shape, 4) or not 0 <= weight <= 1:
@@ -72,14 +89,31 @@ def interval_squared_loss(
     soft_upper = torch.minimum(torch.maximum(soft_upper, lower), upper)
     if bool(torch.any(soft_lower > soft_upper)):
         raise ValueError("Inverted projected statistical interval.")  # noqa: TRY003
-    hard_distance = (
-        torch.relu(lower - predictions).square()
-        + torch.relu(predictions - upper).square()
+    hard_lower = torch.relu(lower - predictions).square()
+    hard_upper = torch.relu(predictions - upper).square()
+    return (
+        torch.where(
+            lower == upper,
+            hard_lower,
+            (1 - weight) * hard_lower
+            + weight * torch.relu(soft_lower - predictions).square(),
+        ),
+        torch.where(
+            lower == upper,
+            hard_upper,
+            (1 - weight) * hard_upper
+            + weight * torch.relu(predictions - soft_upper).square(),
+        ),
     )
-    soft_distance = (
-        torch.relu(soft_lower - predictions).square()
-        + torch.relu(predictions - soft_upper).square()
-    )
-    combined = (1 - weight) * hard_distance + weight * soft_distance
-    # Preserve singleton MSE directly, including its floating-point gradient.
-    return torch.where(lower == upper, hard_distance, combined).mean()
+
+
+def supervised_objective(
+    predictions: torch.Tensor,
+    targets: torch.Tensor,
+    supervision: ValueSupervision | None,
+    criterion: torch.nn.Module,
+) -> torch.Tensor:
+    """Use the identical configured numerical objective for optimization and selection."""
+    if supervision is None or supervision.point_objective:
+        return criterion(predictions, targets)
+    return interval_squared_loss(predictions, supervision)

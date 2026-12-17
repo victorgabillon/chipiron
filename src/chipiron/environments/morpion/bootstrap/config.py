@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from chipiron.environments.morpion.learning.target_policy import (
     TargetSource,
@@ -209,13 +209,25 @@ class MorpionBootstrapDatasetConfig:
     family_prediction_blend: float = 0.25
     target_source: TargetSource | None = None
     value_supervision_policy: str | None = None
+    dataset_sampling_policy: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         """Refuse ambiguous combinations without changing historical defaults."""
         from chipiron.environments.morpion.learning.value_supervision import (
             supervision_metadata,
+            validate_sampling_policy,
         )
 
+        validate_sampling_policy(self.dataset_sampling_policy)
+        if self.dataset_sampling_policy is not None and (
+            self.target_source != "effective"
+            or self.family_target_policy != "none"
+            or self.max_rows is None
+            or self.max_rows <= 0
+        ):
+            raise ValueError(  # noqa: TRY003
+                "Representative sampling requires effective targets and a positive Dataset cap."
+            )
         supervision_metadata(self.value_supervision_policy)
         if self.value_supervision_policy is not None and (
             self.target_source != "effective" or self.family_target_policy != "none"
@@ -543,6 +555,7 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
             use_backed_up_value=args.use_backed_up_value,
             target_source=args.dataset_target_source,
             value_supervision_policy=args.value_supervision_policy,
+            dataset_sampling_policy=args.dataset_sampling_policy,
             family_target_policy=args.dataset_family_target_policy,
             family_prediction_blend=args.dataset_family_prediction_blend,
         ),
@@ -636,6 +649,11 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
             **(
                 {"target_source": config.dataset.target_source}
                 if config.dataset.target_source is not None
+                else {}
+            ),
+            **(
+                {"dataset_sampling_policy": config.dataset.dataset_sampling_policy}
+                if config.dataset.dataset_sampling_policy is not None
                 else {}
             ),
             **(
@@ -832,6 +850,9 @@ def bootstrap_config_from_dict(data: object) -> MorpionBootstrapConfig:
                 )
             ),
             target_source=cast("TargetSource | None", dataset.get("target_source")),
+            dataset_sampling_policy=cast(
+                "dict[str, Any] | None", dataset.get("dataset_sampling_policy")
+            ),
             value_supervision_policy=cast(
                 "str | None", dataset.get("value_supervision_policy")
             ),
@@ -1032,6 +1053,17 @@ def validate_bootstrap_config_change(
     )
     if previous.dataset.target_source != current.dataset.target_source:
         unsafe_changes.append("dataset.target_source")
+    unsafe_changes.extend(
+        "dataset." + key
+        for key in ("value_supervision_policy", "dataset_sampling_policy")
+        if getattr(previous.dataset, key) != getattr(current.dataset, key)
+    )
+    if previous.dataset.dataset_sampling_policy is not None:
+        unsafe_changes.extend(
+            key
+            for key in ("validation_fraction", "validation_seed")
+            if getattr(previous, key) != getattr(current, key)
+        )
     if not unsafe_changes:
         return
 
@@ -1051,6 +1083,7 @@ def dataset_stage_owned_bootstrap_fields() -> tuple[str, ...]:
         "use_backed_up_value",
         "dataset_target_source",
         "value_supervision_policy",
+        "dataset_sampling_policy",
         "dataset_family_target_policy",
         "dataset_family_prediction_blend",
         "min_depth",

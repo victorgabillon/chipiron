@@ -1109,6 +1109,10 @@ def _supervised_row_from_dict(
         validate_supervision_metadata,
     )
 
+    if row.metadata.get("dataset_sampling_policy") != (dataset_metadata or {}).get(
+        "dataset_sampling_policy"
+    ):
+        raise ValueError("Row and Dataset sampling policies disagree.")  # noqa: TRY003
     policy = validate_supervision_metadata(row.metadata)
     if policy != validate_supervision_metadata(dataset_metadata or {}):
         raise ValueError("Row and Dataset supervision policies disagree.")  # noqa: TRY003

@@ -116,6 +116,11 @@ def _validate_binding(
         == (
             set(OPTIONS)
             | (
+                {"dataset_sampling_policy", "validation_fraction", "validation_seed"}
+                if admission["options"].get("dataset_sampling_policy") is not None
+                else set()
+            )
+            | (
                 {"value_supervision_policy"}
                 if admission["options"].get("value_supervision_policy") is not None
                 else set()
@@ -186,6 +191,22 @@ def _validate_mixed_rows(
         == admission["options"].get("value_supervision_policy"),
         "Dataset supervision differs from admitted policy.",
     )
+    from .dataset_sampling import validate_sampling_policy
+
+    sampling = metadata.get("dataset_sampling_policy")
+    validate_sampling_policy(sampling)
+    require(
+        sampling == admission["options"].get("dataset_sampling_policy"),
+        "Dataset sampling differs from admitted policy.",
+    )
+    if sampling is not None:
+        receipt = metadata["canonical_sampling"]
+        require(
+            receipt["validation_fraction"]
+            == admission["options"]["validation_fraction"]
+            and receipt["split_seed"] == admission["options"]["validation_seed"],
+            "Dataset sampling split differs from admission.",
+        )
     mixed = validate_source_policy(metadata)
     expected = admission["source"]["scientific_identity"]
     require(
@@ -333,6 +354,12 @@ def admit_dataset(
         options["dataset_target_source"] = args.dataset_target_source
     if args.value_supervision_policy is not None:
         options["value_supervision_policy"] = args.value_supervision_policy
+    if args.dataset_sampling_policy is not None:
+        options.update(
+            dataset_sampling_policy=args.dataset_sampling_policy,
+            validation_fraction=args.validation_fraction,
+            validation_seed=args.validation_seed,
+        )
     claim_path = paths.pipeline_dataset_claim_path_for_generation(generation)
     result: DatasetAttempt | MorpionPipelineGenerationManifest
     with ExitStack() as admission_stack:

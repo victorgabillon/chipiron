@@ -49,7 +49,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.training.f
     flat_cache_batch,
     load_or_materialize_flat_tensor_cache,
 )
-from chipiron.learning.supervised import regression
+from chipiron.learning.supervised import value_supervision as numerical_supervision
 from tests.environments.test_morpion_closed_scientific_snapshot import closed, view
 
 if TYPE_CHECKING:
@@ -159,7 +159,7 @@ def test_actual_trainer_loss_parent_weights_and_adam_survive_restart(
     """Observe the shared loss used before Adam and continue the saved bundle."""
     rows = rows_file(tmp_path, policy)
     consumed = []
-    original = regression.interval_squared_loss
+    original = numerical_supervision.interval_squared_loss
 
     def checked(
         predictions: torch.Tensor, supervision: ValueSupervision
@@ -175,10 +175,11 @@ def test_actual_trainer_loss_parent_weights_and_adam_survive_restart(
             + 0.25 * torch.relu(predictions - upper).square(),
         ).mean()
         torch.testing.assert_close(actual, manual)
-        consumed.append(predictions.numel())
+        if torch.is_grad_enabled():
+            consumed.append(predictions.numel())
         return actual
 
-    monkeypatch.setattr(regression, "interval_squared_loss", checked)
+    monkeypatch.setattr(numerical_supervision, "interval_squared_loss", checked)
     previous = None
     for index in range(2):
         output = tmp_path / f"round-{index}"
@@ -286,6 +287,77 @@ def test_token_cache_supervision_uses_the_same_shuffled_indices(
     torch.testing.assert_close(
         batch.value_supervision.bounds, supervision.bounds[[3, 0, 2]], equal_nan=True
     )
+
+
+@pytest.mark.parametrize("kind", ["flat", "entity", "relational"])
+def test_native_cache_evaluation_uses_interval_evidence(
+    tmp_path: Path, kind: str
+) -> None:
+    """All native cache builders feed the common objective accumulator on uneven batches."""
+    from functools import partial
+
+    from chipiron.environments.morpion.players.evaluators.neural_networks.training.entity_token_cache import (
+        entity_token_cache_batch,
+        load_or_materialize_entity_token_cache,
+    )
+    from chipiron.environments.morpion.players.evaluators.neural_networks.training.relational_entity_token_cache import (
+        load_or_materialize_relational_entity_token_cache,
+        relational_entity_token_cache_batch,
+    )
+    from chipiron.learning.supervised.cached import evaluate_cached_metrics
+
+    source = rows_file(tmp_path)
+    if kind == "flat":
+        cache = load_or_materialize_flat_tensor_cache(
+            rows_path=source, row_chunk_size=3, max_rows=None
+        )
+        builder = partial(
+            flat_cache_batch, requested_feature_names=cache.manifest.feature_names
+        )
+    elif kind == "entity":
+        cache = load_or_materialize_entity_token_cache(
+            rows_path=source, row_chunk_size=3, max_rows=None, entity_max_tokens=128
+        )
+        builder = entity_token_cache_batch
+    else:
+        cache = load_or_materialize_relational_entity_token_cache(
+            rows_path=source, row_chunk_size=3, max_rows=None, entity_max_tokens=128
+        )
+        builder = relational_entity_token_cache_batch
+    supervision = load_cached_value_supervision(
+        source, targets=cache.target_tensor, max_rows=None
+    )
+    assert supervision is not None
+    cache = replace(cache, value_supervision=supervision)
+    build = partial(builder, cache=cache)
+
+    class Constant(torch.nn.Module):
+        """Direct predictions independent of token padding, for a numerical oracle."""
+
+        def forward(self, inputs: torch.Tensor, *_unused: torch.Tensor) -> torch.Tensor:
+            """Return the same scalar for each native input row."""
+            return torch.full((len(inputs), 1), 60.0)
+
+    stats = evaluate_cached_metrics(
+        model=Constant(),
+        batch_size=3,
+        validation_fraction=0.2,
+        validation_indices=frozenset(range(len(cache.target_tensor))),
+        row_count=len(cache.target_tensor),
+        batch_builder=lambda indices: build(row_indices=indices),
+        max_rows=None,
+        split="validation",
+        device=torch.device("cpu"),
+    )
+    bound, exact_upper, _, e = supervision.bounds.unbind(-1)
+    expected = torch.where(
+        torch.isnan(exact_upper),
+        torch.relu(bound - 60).square()
+        + 0.25 * torch.relu(60 - torch.maximum(bound, e)).square(),
+        (60 - e).square(),
+    ).mean()
+    assert stats.loss == pytest.approx(expected.item())
+    assert stats.diagnostics["mse_against_e"] != stats.loss
 
 
 def test_explicit_a_preserves_legacy_mse_weights_and_complete_adam(

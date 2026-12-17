@@ -58,14 +58,19 @@ class IndexedDatasetNodes:
     """Expose repeatable export order and count using the existing view only."""
 
     view: ShardedTrainingGenerationView
+    node_ids: tuple[str, ...] | None = None
 
     def __iter__(self) -> Iterator[TrainingNodeSnapshot]:
         """Reconstruct one node at a time."""
-        return self.view.iter_nodes_in_export_order()
+        return (
+            self.view.iter_nodes_in_export_order()
+            if self.node_ids is None
+            else iter(self.view.load_nodes(self.node_ids))
+        )
 
     def __len__(self) -> int:
         """Return the indexed count without reconstruction."""
-        return self.view.node_count()
+        return self.view.node_count() if self.node_ids is None else len(self.node_ids)
 
 
 @dataclass(frozen=True)
@@ -73,6 +78,7 @@ class IndexedDatasetSource:
     """Small extraction source; never constructs a TrainingTreeSnapshot."""
 
     view: ShardedTrainingGenerationView
+    node_ids: tuple[str, ...] | None = None
 
     @property
     def root_node_id(self) -> str:
@@ -82,7 +88,7 @@ class IndexedDatasetSource:
     @property
     def nodes(self) -> IndexedDatasetNodes:
         """Return a repeatable bounded traversal."""
-        return IndexedDatasetNodes(self.view)
+        return IndexedDatasetNodes(self.view, self.node_ids)
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -394,15 +400,19 @@ class DiskDatasetFamilyContext:
             return self._active_scientific_rows
         return self._iter_rows()
 
-    def _iter_rows(self) -> Generator[MorpionSupervisedRow]:
+    def _iter_rows(
+        self, node_ids: tuple[str, ...] | None = None
+    ) -> Generator[MorpionSupervisedRow]:
         """Repeat exactly the oracle's filter, validation and max_rows order."""
         args = self.args
         for row in iter_morpion_supervised_rows_from_training_snapshot(
-            self.source,
+            IndexedDatasetSource(self.source.view, node_ids),
             require_exact_or_terminal=args.require_exact_or_terminal,
             min_depth=args.min_depth,
             min_visit_count=args.min_visit_count,
-            max_rows=args.max_rows,
+            max_rows=None
+            if args.dataset_sampling_policy is not None
+            else args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
             dataset_target_source=args.dataset_target_source,
             confidence=self.confidence,
@@ -510,7 +520,9 @@ class DiskDatasetFamilyContext:
             require_exact_or_terminal=args.require_exact_or_terminal,
             min_depth=args.min_depth,
             min_visit_count=args.min_visit_count,
-            max_rows=args.max_rows,
+            max_rows=None
+            if args.dataset_sampling_policy is not None
+            else args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
             dataset_target_source=args.dataset_target_source,
             metadata={"bootstrap_generation": generation},
@@ -529,6 +541,29 @@ class DiskDatasetFamilyContext:
             )
         metadata.update(self.summary())
         finalize_confidence_metadata(metadata)
+        if args.dataset_sampling_policy is not None:
+            from .dataset_sampling import sample_dataset
+
+            assert args.max_rows is not None
+            selected, metadata = sample_dataset(
+                self.rows,
+                metadata,
+                policy=args.dataset_sampling_policy,
+                generation=generation,
+                budget=args.max_rows,
+                fraction=args.validation_fraction,
+                split_seed=args.validation_seed,
+                selected_rows=self._iter_rows,
+                creation_generation=lambda key: (
+                    self.source.view.load_creation_generations((key,))[0]
+                ),
+            )
+
+            def verified() -> Iterator[MorpionSupervisedRow]:
+                yield from selected
+                self.source.view.validate_source_identity()
+
+            return MorpionSupervisedRowsStream(rows=verified(), metadata=metadata)
         return MorpionSupervisedRowsStream(rows=self.rows(), metadata=metadata)
 
 

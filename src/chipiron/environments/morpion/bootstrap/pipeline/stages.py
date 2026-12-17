@@ -2237,6 +2237,11 @@ def _run_pipeline_dataset_stage(
         manifest_metadata["dataset_completed_at_utc"] = timestamp_utc
         manifest_metadata["dataset_rows"] = write_stats.row_count
         manifest_metadata["dataset_rows_bytes"] = rows_bytes
+        if args.dataset_sampling_policy is not None:
+            manifest_metadata["dataset_sampling_policy"] = args.dataset_sampling_policy
+            manifest_metadata["sampling_populations"] = streaming_rows.metadata[
+                "canonical_sampling"
+            ]["populations"]
         if args.value_supervision_policy is not None:
             manifest_metadata["value_supervision"] = streaming_rows.metadata[
                 "value_supervision"

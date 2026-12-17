@@ -298,21 +298,64 @@ def observe(work: Path, cohort_path: Path, output: Path, *, smoke: bool) -> None
         decode_morpion_state_ref_payload(row["state_ref_payload"]) for row in frozen
     ]
     rounds = []
+    dataset_generations = []
+    sampling_seen = {"train": set(), "validation": set()}
+    sampling_previous = {"train": set(), "validation": set()}
+    first_sampled = {}
     previous_predictions = None
     for record in sorted(
         publication_records(state.metadata), key=lambda item: item["generation"]
     ):
-        if "accepted_training" not in record:
+        if "accepted_dataset" not in record:
             continue
-        proposal = read_proposal(
-            paths, record["accepted_training"], namespace=TRAINING_NAMESPACE
-        )
         dataset = read_proposal(
             paths, record["accepted_dataset"], namespace=DATASET_NAMESPACE
         )
         rows_path = inside(work, dataset["manifest"]["rows_path"])
         assert sha(rows_path) == dataset["rows_sha256"]
         header = load_morpion_supervised_rows_metadata(rows_path)
+        sampling = header["canonical_sampling"]
+        assert header["dataset_sampling_policy"] == plan["dataset_sampling_policy"]
+        coverage = {}
+        for split in ("train", "validation"):
+            positions = [p for p in sampling["positions"] if p["split"] == split]
+            keys = {p["canonical_sha256"] for p in positions}
+            assert (
+                not keys & sampling_seen["validation" if split == "train" else "train"]
+            )
+            for key in keys:
+                first_sampled.setdefault(key, record["generation"])
+            coverage[split] = dict(
+                cumulative_distinct=len(sampling_seen[split] | keys),
+                new_distinct=len(keys - sampling_seen[split]),
+                retained_from_previous=len(keys & sampling_previous[split]),
+                turnover_fraction=len(keys - sampling_previous[split]) / len(keys)
+                if keys
+                else None,
+                source_age_generations=distribution([
+                    p["age_generations"]
+                    for p in positions
+                    if p["age_generations"] is not None
+                ]),
+                generations_since_first_sample=distribution([
+                    record["generation"] - first_sampled[k] for k in keys
+                ]),
+            )
+            sampling_seen[split].update(keys)
+            sampling_previous[split] = keys
+        dataset_generations.append(
+            dict(
+                generation=record["generation"],
+                consumed_by_training="accepted_training" in record,
+                sampling=sampling,
+                history=coverage,
+            )
+        )
+        if "accepted_training" not in record:
+            continue
+        proposal = read_proposal(
+            paths, record["accepted_training"], namespace=TRAINING_NAMESPACE
+        )
         identities = []
         for row in iter_morpion_supervised_rows_from_path(rows_path):
             raw = row.metadata["value_supervision_evidence"]
@@ -342,6 +385,8 @@ def observe(work: Path, cohort_path: Path, output: Path, *, smoke: bool) -> None
                 )
                 predictions.append(float(evaluator.regressor(*inputs).reshape(-1)[0]))
         rounds.append({
+            "sampling": sampling,
+            "sampling_history": coverage,
             "generation": record["generation"],
             "bundle": model_info,
             "dataset_content_sha256": content_sha256,
@@ -411,6 +456,7 @@ def observe(work: Path, cohort_path: Path, output: Path, *, smoke: bool) -> None
             "trajectory": trajectory,
             "milestones_observed_at_cycle_end": milestones,
             "rounds": rounds,
+            "dataset_generations": dataset_generations,
             "reevaluation": {
                 key: state.metadata.get(key)
                 for key in (
@@ -452,6 +498,10 @@ def compare(reports: list[Path], output: Path) -> None:
                 and a["plan"]["tree"] == d["plan"]["tree"]
             )
             assert a["plan"]["budget"] == d["plan"]["budget"]
+            assert (
+                a["plan"]["dataset_sampling_policy"]
+                == d["plan"]["dataset_sampling_policy"]
+            )
             first = [x["rounds"][0]["continuation"] for x in (a, d)]
             assert (
                 a["rounds"][0]["dataset_content_sha256"]

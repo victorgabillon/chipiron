@@ -97,6 +97,11 @@ def training_target_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("Incomplete explicit Dataset target provenance.")  # noqa: TRY003
     result = copy.deepcopy({
         **(
+            {"dataset_sampling_policy": metadata["dataset_sampling_policy"]}
+            if "dataset_sampling_policy" in metadata
+            else {}
+        ),
+        **(
             {SUPERVISION_KEY: metadata[SUPERVISION_KEY]}
             if SUPERVISION_KEY in metadata
             else {}

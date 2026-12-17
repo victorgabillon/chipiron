@@ -120,6 +120,16 @@ def extract_rows_from_training_snapshot(
     mixed_source: MixedDatasetSource | None = None,
 ) -> MorpionSupervisedRows:
     """Extract and post-process supervised rows from one training snapshot."""
+    if args.dataset_sampling_policy is not None:
+        stream = streaming_rows_from_training_snapshot(
+            args=args,
+            snapshot=snapshot,
+            generation=generation,
+            value_contracts=value_contracts,
+            source_provenance=source_provenance,
+            mixed_source=mixed_source,
+        )
+        return MorpionSupervisedRows(rows=tuple(stream.rows), metadata=stream.metadata)
     confidence = full_dataset_confidence(
         args, value_contracts, source_provenance, mixed_source
     )
@@ -215,6 +225,17 @@ def iter_rows_from_training_snapshot(
     mixed_source: MixedDatasetSource | None = None,
 ) -> Iterable[MorpionSupervisedRow]:
     """Yield post-processed supervised rows from one training snapshot."""
+    if args.dataset_sampling_policy is not None:
+        stream = streaming_rows_from_training_snapshot(
+            args=args,
+            snapshot=snapshot,
+            generation=generation,
+            value_contracts=value_contracts,
+            source_provenance=source_provenance,
+            mixed_source=mixed_source,
+        )
+        yield from stream.rows
+        return
     confidence = full_dataset_confidence(
         args, value_contracts, source_provenance, mixed_source
     )
@@ -289,7 +310,9 @@ def streaming_rows_from_training_snapshot(
             require_exact_or_terminal=args.require_exact_or_terminal,
             min_depth=args.min_depth,
             min_visit_count=args.min_visit_count,
-            max_rows=args.max_rows,
+            max_rows=None
+            if args.dataset_sampling_policy is not None
+            else args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
             dataset_target_source=args.dataset_target_source,
             confidence=confidence,
@@ -307,7 +330,7 @@ def streaming_rows_from_training_snapshot(
         require_exact_or_terminal=args.require_exact_or_terminal,
         min_depth=args.min_depth,
         min_visit_count=args.min_visit_count,
-        max_rows=args.max_rows,
+        max_rows=None if args.dataset_sampling_policy is not None else args.max_rows,
         use_backed_up_value=args.use_backed_up_value,
         dataset_target_source=args.dataset_target_source,
         metadata={"bootstrap_generation": generation},
@@ -322,6 +345,21 @@ def streaming_rows_from_training_snapshot(
         )
     metadata.update(context.summary_for_rows(_adjusted_rows()))
     finalize_confidence_metadata(metadata)
+    if args.dataset_sampling_policy is not None:
+        from .dataset_sampling import sample_dataset
+
+        assert args.max_rows is not None
+        selected, metadata = sample_dataset(
+            _adjusted_rows,
+            metadata,
+            policy=args.dataset_sampling_policy,
+            generation=generation,
+            budget=args.max_rows,
+            fraction=args.validation_fraction,
+            split_seed=args.validation_seed,
+        )
+        return MorpionSupervisedRowsStream(rows=selected, metadata=metadata)
+
     target_source_counts = metadata.get("target_source_counts", {})
     if not isinstance(target_source_counts, dict):
         target_source_counts = {}
