@@ -4,6 +4,7 @@ import json
 import runpy
 import shutil
 from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NoReturn
@@ -16,6 +17,12 @@ from chipiron.environments.morpion.bootstrap import (
 from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
 from chipiron.environments.morpion.bootstrap.learning_policy import (
     MorpionContinualLearningPolicy,
+)
+from chipiron.environments.morpion.bootstrap.learning_schedule import (
+    preparation_environment,
+)
+from chipiron.environments.morpion.bootstrap.prepared_dataset_recipe import (
+    dataset_recipe,
 )
 
 if TYPE_CHECKING:
@@ -94,4 +101,12 @@ def test_recipe_native_arguments_preserve_paired_configuration(
     assert launcher.continual_policy.max_tree_nodes == declared["nodes"]
     if budget != "family":
         assert set(bootstrap.resolved_evaluators_config().evaluators) == {"mlp_10"}
+        monkeypatch.delenv("CHIPIRON_SHARED_PREPARATION", raising=False)
+        with preparation_environment(bootstrap.learning_schedule):
+            shared = dataset_recipe(
+                replace(bootstrap, continual_learning=launcher.continual_policy),
+                bootstrap.work_dir / "pipeline/qualification/rows.jsonl",
+            )
+        assert shared is not None
+        assert shared.seed == args.seed
     assert not bootstrap.work_dir.exists()

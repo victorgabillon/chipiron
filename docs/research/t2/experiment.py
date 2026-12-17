@@ -202,9 +202,9 @@ def main() -> None:
     if args.action == "_prepare":
         prepare(args, runtime)
         return
-    phases = ["focused", "checks", "regressions"] + (
-        [] if args.budget == "smoke" else ["full"]
-    )
+    # Smoke is development validation; scientific budgets require the complete
+    # test/static qualification, which already includes the narrower checks.
+    phases = ["focused"] if args.budget == "smoke" else ["full"]
     for phase in phases:
         receipts = [
             json.loads(p.read_text()) for p in runtime.glob(phase + "-*/RECEIPT.json")

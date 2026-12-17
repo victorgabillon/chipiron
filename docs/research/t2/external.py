@@ -28,6 +28,8 @@ FOCUSED = [
     "tests/environments/test_morpion_representative_sampling.py",
     "tests/environments/test_morpion_objective_promotion.py",
     "tests/environments/test_morpion_t2_recipe.py",
+    "tests/environments/test_morpion_shared_preparation.py",
+    "tests/environments/test_morpion_prepared_dataset.py",
 ]
 REGRESSIONS = [
     "tests/learning/supervised",
@@ -49,6 +51,7 @@ REGRESSIONS = [
     "tests/environments/test_morpion_target_policy.py",
     "tests/environments/test_morpion_progressive_default.py",
     "tests/environments/test_morpion_t2_recipe.py",
+    "tests/environments/test_morpion_prepared_dataset.py",
 ]
 
 

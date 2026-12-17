@@ -104,7 +104,7 @@ These commands are for Victor's terminal. They do not download packages. Setup a
 
 ```bash
 T2_SOURCE=/home/pompote/oldata/victor/chipiron-t2-20261217
-T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-07
+T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-08
 if bash "$T2_SOURCE/docs/research/t2/focused.sh" "$T2_RUNTIME" &&
    python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"; then
   printf 'Focused validation and checks completed. Review the saved receipts.\n'
@@ -125,7 +125,7 @@ The corrected recipe sets the existing native `MorpionBootstrapArgs.validation_s
 
 Runtime-representative-06 completed setup, then its focused gate passed the original 41 tests and failed all 16 new recipe cases before invoking preparation: their monkeypatch targeted `launcher.launcher_execution`, while the recipe correctly imports `execution_profile.launcher_execution`. This test setup is corrected to intercept the actual execution-profile entry point. Production code and the validation-seed recipe fix are unchanged. Preserve the failed runtime and receipt.
 
-Use fresh runtime-representative-07 for this committed source, then fresh smoke-representative-02. Repeat focused/static/regression/cohort gates for this exact source identity; previous receipts are retained as evidence for their original source, not relabeled. Setup reuses the same frozen donors without downloading or reinstalling dependencies. New external checks, native smoke and FULL qualification remain pending.
+Use fresh runtime-representative-08 for this committed source, then fresh smoke-representative-03. Repeat focused/static/regression/cohort gates for this exact source identity; previous receipts are retained as evidence for their original source, not relabeled. Setup reuses the same frozen donors without downloading or reinstalling dependencies. New external checks, native smoke and FULL qualification remain pending.
 
 After reviewing these receipts, run each later phase separately in the terminal, with an explicit failure guard (use the same form to rerun checks only when a new failure or change justifies it):
 
@@ -139,13 +139,13 @@ fi
 
 Use the same guarded command with `regressions` when ready, then follow the existing smoke/FULL gates below. The regression/FULL preflight requires 48 GiB free disk: native fixture reservations can exceed 37 GiB despite small actual outputs. Free capacity through your own storage policy; these scripts never delete historical data. Stop here on any failure and return that phase's `RECEIPT.json`, `pipeline.exit` and relevant log. Setup is single-use; a failed setup is retained for review, not automatically recreated. Focused tests cover formula/gradients, denominator, graph-before-sampling, all cache types, no replay/rebuild, shuffled alignment, actual eager/streaming optimizer consumption, weight/Adam continuation, policy refusal, legacy A numerical parity and resume config. Regressions include chess's shared batch protocol, reachable evidence, scientific extraction, config, caches, continual training and recovery. Static checks use the existing pinned Ruff/mypy/Pyright/Pylint tool environment.
 
-After successful focused/static/regression receipts, prepare the independent cohort and run native smoke:
+After successful focused receipts, prepare the independent cohort and run native smoke. Separate static/regression phases are optional development diagnostics; FULL includes them and remains mandatory before scientific budgets:
 
 ```bash
 python3 "$T2_SOURCE/docs/research/t2/external.py" cohort --runtime "$T2_RUNTIME"
 T2_PYTHON="$T2_RUNTIME/env/bin/python"
 T2_RECIPE="$T2_RUNTIME/source/docs/research/t2/experiment.py"
-T2_SMOKE=/home/pompote/oldata/victor/experiments/t2-20261217/smoke-representative-02
+T2_SMOKE=/home/pompote/oldata/victor/experiments/t2-20261217/smoke-representative-03
 for arm in A1 D1; do
   "$T2_PYTHON" -I -B "$T2_RECIPE" prepare --root "$T2_SMOKE" --arm "$arm" --seed 1729 --budget smoke
   "$T2_PYTHON" -I -B "$T2_RECIPE" run --root "$T2_SMOKE" --arm "$arm" --seed 1729 --budget smoke
@@ -198,3 +198,14 @@ Run the guarded `focused.sh` command above for this new commit in a fresh runtim
 `native-evidence/promotion-{A,D}.json` records the E=40/B=60 constant-model regression: A expects candidate 400 versus incumbent 0 and retention; D expects candidate 0 versus incumbent 400 and promotion. Coverage is native saved-model evaluation, `training_publication._compare_incumbent` plus its receipt verifier, and `promotion._evaluate` plus native Comparison/Reserve/Start/Verify transitions with authenticated receipt IO and tampering rejection. It does not substitute for the existing external full worker/admission/recovery suites and actual native smoke.
 
 Sampling assertions preserve `target_source`, complete `target_confidence` and `value_supervision_evidence` including the bound witness byte-for-byte. The controlled graph includes an exact effective tree value 60 and estimated direct value 40. Later C integration must also run its own exact-effective/estimated-direct case after tracked blend activation, full native backup, checkpoint serialization and cold restore: selecting the effective source must retain its exact authority, while direct evaluation must retain estimated certainty and its blend witness. No selection policy may relabel the direct slot as exact because effective is exact.
+
+
+### Flat-only native preparation and development gates
+
+Runtime-representative-07 (`eb7eaadd`) passed 57 focused tests, all static checks, 590 regression tests (one CUDA-unavailable skip) and cohort freezing. Smoke-representative-02 then failed A1 native preparation: shared preparation required both a flat candidate and a relational transformer. This excluded the explicitly requested standalone MLP10. No learning trajectory was started; retain the failed preparation and its receipt.
+
+Shared preparation eligibility now accepts a nonempty serial flat-only cohort as well as the existing mixed flat/relational cohort. It continues to require at least one flat candidate, supported model kinds, JSONL input, stable matching split/source/chunk settings and the existing relational representation. Disabled/parallel and relational-only cohorts retain their fallback. The existing bundle producer, leases, caches, split ownership, exact targets and optimizer continuation are reused. The bundle still contains both existing tensor representations even for a flat-only consumer; this may do unnecessary relational preparation, but no new storage format or materializer is introduced.
+
+The focused gate now includes shared-preparation and prepared-Dataset tests. The operational gate test checks flat-only leasing; worker handoff/retirement and two-round private-reference weights/Adam parity also run with a normal MLP10 alone. Recipe checks additionally invoke the native eligibility resolver, so they cover the constraint missed by interception before execution.
+
+Smoke is development validation and requires the exact-source focused receipt. Scientific paired/confirmation/family budgets require the exact-source FULL receipt, whose complete standard test selection and strict statics subsume focused/static/regression checks. These requirements replace repeated independent broad gates during small fixes; no scientific qualification is waived. Use fresh runtime-representative-08 and smoke-representative-03. Focused, native smoke and final FULL for this source remain pending. D remains preferred; the existing paired budgets are unchanged.

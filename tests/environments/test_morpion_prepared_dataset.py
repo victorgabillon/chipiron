@@ -49,7 +49,9 @@ def enabled(monitored: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CHIPIRON_STATE_SPLIT_CACHE_DIR", raising=False)
 
 
-def fixture(root: Path, *, training_cadence: int = 1) -> tuple[Any, Any, int]:
+def fixture(
+    root: Path, *, training_cadence: int = 1, flat_only: bool = False
+) -> tuple[Any, Any, int]:
     """Create a small legal real source and qualified flat/relational cohort."""
     family = MorpionEvaluatorsConfig(
         evaluators={
@@ -65,6 +67,18 @@ def fixture(root: Path, *, training_cadence: int = 1) -> tuple[Any, Any, int]:
             ),
         }
     )
+    if flat_only:
+        from chipiron.environments.morpion.bootstrap.evaluator_family import (
+            canonical_morpion_evaluator_specs,
+        )
+
+        family = MorpionEvaluatorsConfig({
+            "mlp_10": replace(
+                canonical_morpion_evaluator_specs()["mlp_10"],
+                num_epochs=1,
+                batch_size=2,
+            )
+        })
     args, paths = setup_continual(
         root, memory_floor_mb=1, evaluators=family, training_cadence=training_cadence
     )
@@ -109,11 +123,12 @@ def child(
 
 @pytest.mark.fast
 @pytest.mark.usefixtures("enabled")
+@pytest.mark.parametrize("flat_only", [False, True])
 def test_real_worker_handoff_and_retirement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flat_only: bool
 ) -> None:
     """Prepare in Dataset, consume actual Training without a second copy/build, replay retired."""
-    args, paths, generation = fixture(tmp_path / "run")
+    args, paths, generation = fixture(tmp_path / "run", flat_only=flat_only)
     assert not torch.cuda.is_initialized()
     rng = torch.get_rng_state().clone()
     run_dataset(args, generation=generation)
@@ -258,7 +273,9 @@ def test_default_off_unsupported_and_budget(
         args,
         evaluators_config=MorpionEvaluatorsConfig(
             evaluators={
-                "linear": args.resolved_evaluators_config().evaluators["linear"]
+                "transformer_v1": args.resolved_evaluators_config().evaluators[
+                    "transformer_v1"
+                ]
             }
         ),
     )
@@ -276,14 +293,15 @@ def test_default_off_unsupported_and_budget(
 
 
 @pytest.mark.usefixtures("enabled")
+@pytest.mark.parametrize("flat_only", [False, True])
 def test_two_round_exact_cohort(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flat_only: bool
 ) -> None:
     """Compare real weights/Adam/RNG/selection with private-copy reference across own parents."""
     outputs: dict[str, list[Any]] = {}
     for mode in ("0", "1"):
         monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", mode)
-        args, paths, generation = fixture(tmp_path / mode / "run")
+        args, paths, generation = fixture(tmp_path / mode / "run", flat_only=flat_only)
         outputs[mode] = []
         for number in range(2):
             if number:
