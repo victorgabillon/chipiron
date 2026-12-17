@@ -179,7 +179,16 @@ def main() -> None:
         ],
     )
     parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="FULL pytest workers; two uses the repository's CI file scheduling",
+    )
     args = parser.parse_args()
+    if args.workers != 1 and args.phase != "full":
+        parser.error("Parallel workers apply only to FULL qualification")
     runtime = args.runtime.resolve()
     if args.phase == "identity":
         identity(runtime / "source")
@@ -212,6 +221,7 @@ def main() -> None:
         "commands": [],
         "success": False,
         "offline": True,
+        "pytest_workers": args.workers,
     }
     save(evidence / "RECEIPT.json", receipt)
     print(evidence, flush=True)
@@ -457,6 +467,11 @@ def main() -> None:
                     "-p",
                     "ci_test_metrics",
                     "-q",
+                    *(
+                        ["-n", "2", "--dist=loadfile", "--no-loadscope-reorder"]
+                        if args.workers == 2
+                        else []
+                    ),
                     "-m",
                     "not integration and not external_data",
                     *tests,
