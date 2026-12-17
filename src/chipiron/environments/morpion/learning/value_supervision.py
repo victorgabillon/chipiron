@@ -53,13 +53,13 @@ def validate_supervision_evidence(
     ):
         raise ValueError("Value-supervision evidence is not bound to this row.")  # noqa: TRY003
     bound = evidence.get("certified_lower")
-    if (
+    invalid_numeric_bound = (
         isinstance(bound, bool)
         or not isinstance(bound, (float, int))
         or not math.isfinite(bound)
         or not math.isfinite(target)
-        or (exact and bound != target)
-    ):
+    )
+    if invalid_numeric_bound or (exact and bound != target):
         raise ValueError("Invalid certified lower bound or exact evidence.")  # noqa: TRY003
 
 
@@ -93,7 +93,9 @@ def validate_sampling_policy(policy: Mapping[str, Any] | None) -> None:
             "terminal_fraction",
         }
         or policy["contract"] != SAMPLING_CONTRACT
-        or type(policy["seed"]) is not int
+        # This persisted contract requires a native int, rejecting bool and
+        # numeric subclasses as before; isinstance would change that boundary.
+        or type(policy["seed"]) is not int  # pylint: disable=unidiomatic-typecheck
     ):
         raise ValueError("Invalid representative sampling policy.")  # noqa: TRY003
     fraction = policy["terminal_fraction"]

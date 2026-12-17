@@ -138,17 +138,17 @@ def sample_dataset(
         "validation_fraction": fraction,
         "populations": {},
         "positions": [
-            dict(
-                canonical_sha256=p.identity,
-                node_id=p.source_id,
-                depth=p.depth,
-                category=p.category,
-                split="validation" if p.validation else "train",
-                creation_generation=p.creation_generation,
-                age_generations=generation - p.creation_generation
+            {
+                "canonical_sha256": p.identity,
+                "node_id": p.source_id,
+                "depth": p.depth,
+                "category": p.category,
+                "split": "validation" if p.validation else "train",
+                "creation_generation": p.creation_generation,
+                "age_generations": generation - p.creation_generation
                 if p.creation_generation is not None
                 else None,
-            )
+            }
             for p in chosen
         ],
     }

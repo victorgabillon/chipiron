@@ -24,6 +24,9 @@ from chipiron.environments.morpion.learning.target_confidence import (
     finalize_confidence_metadata,
     validate_confidence_policy,
 )
+from chipiron.environments.morpion.learning.value_supervision import (
+    supervision_metadata,
+)
 
 from .bootstrap_errors import (
     MissingBootstrapFrontierStatusError,
@@ -46,6 +49,11 @@ from .runtime_capabilities import (
     supports_runtime_capability,
 )
 from .sharded_training_export import load_morpion_sharded_training_tree_snapshot
+from .value_supervision import (
+    build_supervision_evidence,
+    supervised_row,
+    supervision_evidence_summary,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -61,16 +69,6 @@ if TYPE_CHECKING:
     from .profiling.memory_diagnostics import MemoryDiagnostics
     from .run_state import MorpionBootstrapRunState
     from .search_runner_protocol import MorpionSearchRunner
-
-from chipiron.environments.morpion.learning.value_supervision import (
-    supervision_metadata,
-)
-
-from .value_supervision import (
-    build_supervision_evidence,
-    supervised_row,
-    supervision_evidence_summary,
-)
 
 LOGGER = logging.getLogger(__name__)
 

@@ -335,18 +335,22 @@ class MorpionBootstrapArgs:
         )
 
         validate_sampling_policy(self.dataset_sampling_policy)
-        if self.dataset_sampling_policy is not None and (
-            self.dataset_confidence_policy != "selected_value_v2"
-            or self.dataset_family_target_policy != "none"
-            or self.dataset_target_source != "effective"
-            or self.max_rows is None
-            or self.max_rows <= 0
-            or self.training_max_rows is not None
-            or not 0 < self.validation_fraction < 1
-        ):
-            raise ValueError(  # noqa: TRY003
-                "Representative sampling requires scientific effective targets, a positive Dataset cap, held-out split and no training prefix."
+        if self.dataset_sampling_policy is not None:
+            scientific_targets_valid = (
+                self.dataset_confidence_policy == "selected_value_v2"
+                and self.dataset_family_target_policy == "none"
+                and self.dataset_target_source == "effective"
             )
+            sampling_limits_valid = (
+                self.max_rows is not None
+                and self.max_rows > 0
+                and self.training_max_rows is None
+                and 0 < self.validation_fraction < 1
+            )
+            if not scientific_targets_valid or not sampling_limits_valid:
+                raise ValueError(  # noqa: TRY003
+                    "Representative sampling requires scientific effective targets, a positive Dataset cap, held-out split and no training prefix."
+                )
         supervision_metadata(self.value_supervision_policy)
         if self.value_supervision_policy is not None and (
             self.dataset_target_source != "effective"
