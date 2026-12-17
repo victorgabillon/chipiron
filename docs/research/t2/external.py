@@ -28,6 +28,7 @@ FOCUSED = [
     "tests/environments/test_morpion_representative_sampling.py",
     "tests/environments/test_morpion_objective_promotion.py",
     "tests/environments/test_morpion_t2_recipe.py",
+    "tests/environments/test_morpion_t2_observer.py",
     "tests/environments/test_morpion_shared_preparation.py",
     "tests/environments/test_morpion_prepared_dataset.py",
 ]

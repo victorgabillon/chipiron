@@ -192,7 +192,45 @@ def frozen_metrics(
     return result
 
 
-def observe(work: Path, cohort_path: Path, output: Path, *, smoke: bool) -> None:
+def growth_cost(record: dict[str, Any], growth: list[dict[str, Any]]) -> dict[str, int]:
+    """Count completed measured attempts, including retries, at a committed boundary."""
+    boundary = datetime.fromisoformat(record["timestamp_utc"]).timestamp()
+    completed = [item for item in growth if item["finished_unix_s"] <= boundary]
+    assert all(
+        type(item["growth_steps"]) is int and item["growth_steps"] >= 0
+        for item in completed
+    ), "Missing measured native expansion-call evidence"
+    identities = [
+        (item["process_identity"], item["started_unix_s"], item["finished_unix_s"])
+        for item in completed
+    ]
+    assert len(identities) == len(set(identities)), (
+        "Duplicate physical attempt evidence"
+    )
+    matches = [
+        item
+        for item in completed
+        if item["generation"] == record["generation"]
+        and item["cycle_index"] == record["cycle_index"]
+        and item["node_count_after"] == record["tree"]["num_nodes"]
+        and item["branch_count_after"] == record["metadata"]["tree"]["branch_count"]
+    ]
+    assert matches, "Missing native expansion-call evidence for committed cycle"
+    return {
+        "native_growth_steps": sum(item["growth_steps"] for item in completed),
+        "native_growth_attempts": len(completed),
+        "matching_growth_attempts": len(matches),
+    }
+
+
+def observe(
+    work: Path,
+    cohort_path: Path,
+    output: Path,
+    *,
+    smoke: bool,
+    runtime: Path | None = None,
+) -> None:
     """Read authority-linked accepted bundles, never arbitrary staging outputs."""
     import torch
 
@@ -225,9 +263,11 @@ def observe(work: Path, cohort_path: Path, output: Path, *, smoke: bool) -> None
     )
 
     plan = read(work.parent / "PLAN.json")
-    assert (
-        plan["commit"]
-        == read(Path(__file__).resolve().parents[4] / "INSTALL.json")["commit"]
+    runtime = runtime or Path(__file__).resolve().parents[4]
+    installation = read(runtime / "INSTALL.json")
+    assert (plan["commit"], plan["tree"]) == (
+        installation["commit"],
+        installation["tree"],
     )
     paths = MorpionBootstrapPaths.from_work_dir(work)
     initial_state_hash = sha(paths.run_state_path)
@@ -255,34 +295,23 @@ def observe(work: Path, cohort_path: Path, output: Path, *, smoke: bool) -> None
             for s in sessions
         )
 
-    growth = [
-        read(p)
-        for p in (work / "pipeline/performance").glob("generation_*/growth-*.json")
-    ]
+    growth_paths = sorted(
+        (work / "pipeline/performance").glob("generation_*/growth-*.json")
+    )
+    growth = [read(p) for p in growth_paths]
     trajectory = []
-    cumulative_growth_steps = 0
     best = 0
     for record in lines(paths.history_jsonl_path):
         if not record["metadata"].get("cycle_accepted"):
             continue
         best = max(best, record["tree"]["max_depth_present"])
-        observations = [
-            item
-            for item in growth
-            if item["cycle_index"] == record["cycle_index"]
-            and item["node_count_after"] == record["tree"]["num_nodes"]
-            and item["branch_count_after"] == record["metadata"]["tree"]["branch_count"]
-        ]
-        assert len(observations) == 1 and isinstance(
-            observations[0]["growth_steps"], int
-        ), "Ambiguous or missing native expansion-call evidence"
-        cumulative_growth_steps += observations[0]["growth_steps"]
+        costs = growth_cost(record, growth)
         trajectory.append({
             "generation": record["generation"],
             "cycle": record["cycle_index"],
             "operator_active_wall_seconds": seconds(record["timestamp_utc"]),
             "legal_moves_best": best,
-            "native_growth_steps": cumulative_growth_steps,
+            **costs,
             "total_points_best": 36 + best,
             "opened_action_edges": record["metadata"]["tree"]["branch_count"],
             "fully_expanded_nodes": record["tree"].get("num_expanded_nodes"),
@@ -444,6 +473,9 @@ def observe(work: Path, cohort_path: Path, output: Path, *, smoke: bool) -> None
         output,
         {
             "plan": plan,
+            "observer_source_sha256": sha(Path(__file__)),
+            "growth_evidence": {str(p.relative_to(work)): sha(p) for p in growth_paths},
+            "growth_cost_scope": "completed measured attempts before each committed boundary, including retries; interrupted work without a measurement is unavailable",
             "retained_solutions": {
                 "count": len(solutions),
                 "unique_fingerprints": len(solution_ids),
@@ -493,6 +525,7 @@ def compare(reports: list[Path], output: Path) -> None:
             if control not in by_arm or candidate not in by_arm:
                 continue
             a, d = by_arm[control], by_arm[candidate]
+            assert a.get("observer_source_sha256") == d.get("observer_source_sha256")
             assert (
                 a["plan"]["commit"] == d["plan"]["commit"]
                 and a["plan"]["tree"] == d["plan"]["tree"]
@@ -571,8 +604,11 @@ def main() -> None:
     parser.add_argument("--cohort", type=Path)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--reports", type=Path, nargs="+")
+    parser.add_argument("--runtime", type=Path)
     args = parser.parse_args()
-    runtime = Path(__file__).resolve().parents[4]
+    runtime = (
+        args.runtime.resolve() if args.runtime else Path(__file__).resolve().parents[4]
+    )
     assert Path(sys.prefix).resolve() == runtime / "env"
     assert not args.output.exists()
     if args.action == "freeze":
@@ -583,7 +619,11 @@ def main() -> None:
     else:
         assert args.work is not None and args.cohort is not None
         observe(
-            args.work.resolve(), args.cohort.resolve(), args.output, smoke=args.smoke
+            args.work.resolve(),
+            args.cohort.resolve(),
+            args.output,
+            smoke=args.smoke,
+            runtime=runtime,
         )
 
 
