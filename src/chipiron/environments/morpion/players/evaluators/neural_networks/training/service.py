@@ -1019,7 +1019,7 @@ def _train_morpion_regressor_streaming(
                         f"validation_{key}": value
                         for key, value in validation_stats.diagnostics.items()
                     }
-                    if validation_stats is not None and validation_loss is not None
+                    if validation_loss is not None
                     else {}
                 ),
             }

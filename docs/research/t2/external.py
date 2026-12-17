@@ -200,8 +200,15 @@ def main() -> None:
         env[variable] = str(path)
     source = runtime / "source"
     python = runtime / "env/bin/python"
+    failed_checks: list[str] = []
 
-    def command(name: str, argv: list[str | Path], cwd: Path | None = None) -> None:
+    def command(
+        name: str,
+        argv: list[str | Path],
+        cwd: Path | None = None,
+        *,
+        collect_failure: bool = False,
+    ) -> None:
         start = time.monotonic()
         log = evidence / (name + ".log")
         with log.open("x") as stream:
@@ -223,6 +230,11 @@ def main() -> None:
         })
         save(evidence / "RECEIPT.json", receipt)
         (evidence / (name + ".exit")).write_text(str(result.returncode) + "\n")
+        if collect_failure and result.returncode != 0:
+            failed_checks.append(name)
+            receipt["failed_checks"] = list(failed_checks)
+            save(evidence / "RECEIPT.json", receipt)
+            return
         assert result.returncode == 0, (
             f"{name} failed; inspect {log}. No retry or download."
         )
@@ -398,9 +410,17 @@ def main() -> None:
                 ],
             )
             command(
-                "format", [TOOLS / "bin/ruff", "format", "--check", "."], cwd=source
+                "format",
+                [TOOLS / "bin/ruff", "format", "--check", "."],
+                cwd=source,
+                collect_failure=True,
             )
-            command("ruff", [TOOLS / "bin/ruff", "check", "."], cwd=source)
+            command(
+                "ruff",
+                [TOOLS / "bin/ruff", "check", "."],
+                cwd=source,
+                collect_failure=True,
+            )
             command(
                 "mypy",
                 [
@@ -413,6 +433,7 @@ def main() -> None:
                     "src/chipiron",
                 ],
                 cwd=source,
+                collect_failure=True,
             )
             command(
                 "pyright",
@@ -424,6 +445,7 @@ def main() -> None:
                     "src/chipiron",
                 ],
                 cwd=source,
+                collect_failure=True,
             )
             command(
                 "pylint",
@@ -437,6 +459,7 @@ def main() -> None:
                     "src/chipiron",
                 ],
                 cwd=source,
+                collect_failure=True,
             )
         command(
             "identity-after",
@@ -453,6 +476,10 @@ def main() -> None:
         assert (evidence / "identity-before.log").read_bytes() == (
             evidence / "identity-after.log"
         ).read_bytes()
+        assert not failed_checks, (
+            f"Static checks failed: {', '.join(failed_checks)}; inspect {evidence}. "
+            "All check logs and exit codes were saved. No retry or download."
+        )
         receipt["success"] = True
         if args.phase == "setup":
             save(runtime / "INSTALL.json", receipt)
