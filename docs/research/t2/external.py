@@ -21,8 +21,9 @@ DONORS = [
     ),
 ]
 TOOLS = Path("/home/pompote/oldata/victor/chipiron-static-pinned-20261217/env")
-TOX_TOOLS = Path(
-    "/home/pompote/oldata/victor/chipiron-c6-d08053ea-targeted-20261118/tools"
+TOX_SITE = Path("/home/pompote/oldata/victor/ci-tools/tox-4.67.16/site-packages")
+TOX_PYTHON = Path(
+    "/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python"
 )
 REPO = Path(__file__).resolve().parents[3]
 FOCUSED = [
@@ -71,6 +72,43 @@ def sha(path: Path) -> str:
 def save(path: Path, value: Any) -> None:
     """Persist a structured external receipt."""
     Path(path).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def offline_tox(evidence: Path) -> Path:
+    """Use retained Tox 4.67.16 with its existing dependency base, without installs."""
+    assert TOX_PYTHON.is_file(), "Retained Tox dependency interpreter is missing"
+    for package, version in (("tox", "4.67.16"), ("python_discovery", "1.9.0")):
+        metadata = TOX_SITE / f"{package}-{version}.dist-info/METADATA"
+        assert (
+            metadata.is_file()
+            and f"Version: {version}" in metadata.read_text().splitlines()
+        ), f"Retained {package} {version} is missing; do not download it"
+    folder = evidence / "tool-bin"
+    folder.mkdir()
+    launcher = folder / "tox"
+    launcher.write_text(
+        f"#!/usr/bin/env -S {TOX_PYTHON} -I -B\n"
+        "import sys\n"
+        f"sys.path.insert(0, {str(TOX_SITE)!r})\n"
+        "from tox.run import run\n"
+        "sys.exit(run())\n"
+    )
+    launcher.chmod(0o755)
+    save(
+        evidence / "tox-identity.json",
+        {
+            "python": str(TOX_PYTHON),
+            "site": str(TOX_SITE),
+            "launcher_sha256": sha(launcher),
+            "files": {
+                str(path.relative_to(TOX_SITE)): sha(path)
+                for path in TOX_SITE.rglob("*")
+                if path.is_file()
+                and (path.suffix == ".py" or path.name in {"METADATA", "RECORD"})
+            },
+        },
+    )
+    return launcher
 
 
 def identity(source: Path) -> None:
@@ -262,10 +300,13 @@ def main() -> None:
                 "Need 48 GiB free for native fixture reservation guards; preserve historical artifacts"
             )
         if args.phase == "full":
-            tox = TOX_TOOLS / "bin/tox"
-            assert tox.is_file(), "Reuse the retained Tox CLI; do not download it"
+            tox = offline_tox(evidence)
             env["PATH"] = str(tox.parent) + os.pathsep + env.get("PATH", "")
-            receipt["tox_cli"] = {"path": str(tox), "sha256": sha(tox)}
+            receipt["tox_cli"] = {
+                "path": str(tox),
+                "sha256": sha(tox),
+                "identity_sha256": sha(evidence / "tox-identity.json"),
+            }
         if args.phase == "setup":
             assert all(p.is_dir() for p in DONORS), (
                 "A frozen dependency donor is missing"
