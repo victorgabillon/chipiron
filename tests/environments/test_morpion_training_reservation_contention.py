@@ -5,22 +5,31 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from chipiron.environments.morpion.bootstrap import continuous_publication
 from chipiron.environments.morpion.bootstrap import training_publication as training
+from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+    MorpionBootstrapPaths,
+)
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     GrowthOwnershipBlockingIOError,
     growth_receipt_ownership,
     publication_records,
 )
+from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
+    WorkerJobState,
+)
 from chipiron.environments.morpion.bootstrap.pipeline_orchestrator import (
     run_next_pipeline_training_stage_once,
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
-from tests.environments.morpion_fenced_dataset_helpers import run_dataset
+from tests.environments.morpion_fenced_dataset_helpers import (
+    run_dataset as run_fenced_dataset,
+)
 from tests.environments.test_morpion_continual_publication import grow
 from tests.environments.test_morpion_continuous_runtime import continuous as continuous
 from tests.environments.test_morpion_continuous_runtime import fixture
@@ -30,6 +39,18 @@ from tests.environments.test_morpion_learning_schedule import monitored as monit
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def run_dataset(args: Any, **kwargs: Any) -> Any:
+    """Dispatch a real bounded job independently of the pytest process's age."""
+    paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
+    worker = WorkerJobState(paths.work_dir, "dataset_worker")
+    try:
+        worker.update("running", job_id=1, job_started_monotonic_s=time.monotonic())
+        return run_fenced_dataset(args, **kwargs)
+    finally:
+        worker.update("stopped")
+        worker.close()
 
 
 @pytest.mark.usefixtures("continuous")

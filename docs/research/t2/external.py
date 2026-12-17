@@ -21,6 +21,9 @@ DONORS = [
     ),
 ]
 TOOLS = Path("/home/pompote/oldata/victor/chipiron-static-pinned-20261217/env")
+TOX_TOOLS = Path(
+    "/home/pompote/oldata/victor/chipiron-c6-d08053ea-targeted-20261118/tools"
+)
 REPO = Path(__file__).resolve().parents[3]
 FOCUSED = [
     "tests/learning/supervised/test_value_supervision.py",
@@ -177,7 +180,14 @@ def main() -> None:
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("PYTHON", "CHIPIRON_", "MORPION_", "PYTEST_", "CI_TEST_"))
+        if not k.startswith((
+            "PYTHON",
+            "CHIPIRON_",
+            "MORPION_",
+            "PYTEST_",
+            "CI_TEST_",
+            "COVERAGE_",
+        ))
     }
     env.update(
         PIP_NO_INDEX="1",
@@ -186,6 +196,7 @@ def main() -> None:
         PYTHONDONTWRITEBYTECODE="1",
         PYTHONNOUSERSITE="1",
         CHIPIRON_TEST_INSTALLED="1",
+        CHIPIRON_TEST_SOURCE_REPOSITORY=str(REPO),
         QT_QPA_PLATFORM="offscreen",
         OMP_NUM_THREADS="1",
         MKL_NUM_THREADS="1",
@@ -250,6 +261,11 @@ def main() -> None:
             assert shutil.disk_usage(runtime).free >= 48 * 1024**3, (
                 "Need 48 GiB free for native fixture reservation guards; preserve historical artifacts"
             )
+        if args.phase == "full":
+            tox = TOX_TOOLS / "bin/tox"
+            assert tox.is_file(), "Reuse the retained Tox CLI; do not download it"
+            env["PATH"] = str(tox.parent) + os.pathsep + env.get("PATH", "")
+            receipt["tox_cli"] = {"path": str(tox), "sha256": sha(tox)}
         if args.phase == "setup":
             assert all(p.is_dir() for p in DONORS), (
                 "A frozen dependency donor is missing"
@@ -278,7 +294,11 @@ def main() -> None:
             )
             site = runtime / "env/lib/python3.14/site-packages"
             (site / "t2_frozen_dependencies.pth").write_text(
-                "\n".join(map(str, DONORS)) + "\n"
+                # addsitedir also processes donor startup hooks. Merely adding
+                # paths loses coverage's subprocess startup .pth hook.
+                "import site; "
+                + "; ".join(f"site.addsitedir({str(p)!r})" for p in DONORS)
+                + "\n"
             )
             command(
                 "build-chipiron-only",
