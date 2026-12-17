@@ -175,7 +175,9 @@ def test_actual_trainer_loss_parent_weights_and_adam_survive_restart(
             + 0.25 * torch.relu(predictions - upper).square(),
         ).mean()
         torch.testing.assert_close(actual, manual)
-        if torch.is_grad_enabled():
+        # Diagnostics differentiate a detached prediction leaf using the same
+        # loss. Count only forwards connected to the actual model parameters.
+        if torch.is_grad_enabled() and predictions.grad_fn is not None:
             consumed.append(predictions.numel())
         return actual
 

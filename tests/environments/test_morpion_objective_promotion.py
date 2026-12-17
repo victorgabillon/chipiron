@@ -202,8 +202,8 @@ def test_native_current_population_promotion_and_receipts(
         canonical_value.make_estimate_value(score=40), None
     )
     nodes[3].tree_evaluation = Evaluation(
-        canonical_value.make_estimate_value(score=5),
         canonical_value.make_forced_value(score=60),
+        None,
     )
     source = closed(tmp_path / "graph", nodes)
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path / "work")

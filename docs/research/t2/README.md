@@ -103,16 +103,28 @@ Prespecified decision rules:
 These commands are for Victor's terminal. They do not download packages. Setup archives the committed candidate, builds **only Chipiron** without build isolation, installs that small wheel with `--no-index --no-deps` into a new overlay, and exposes the existing frozen Anemone 0.5.0 environment plus its frozen dependency donor through a `.pth`. CPU Torch 2.14.1+cpu is reused, not copied/reinstalled. Existing scientific environments remain untouched. Exact installed Python sources, versions, wheel hash, source commit/tree, commands, logs and exit codes are recorded. The cached PyYAML stub wheel is hash-checked. Missing dependencies stop setup; do not remove offline flags or silently substitute versions.
 
 ```bash
-set -euo pipefail
 T2_SOURCE=/home/pompote/oldata/victor/chipiron-t2-20261217
-T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-01
-python3 "$T2_SOURCE/docs/research/t2/external.py" setup --runtime "$T2_RUNTIME"
-python3 "$T2_SOURCE/docs/research/t2/external.py" focused --runtime "$T2_RUNTIME"
-python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"
-python3 "$T2_SOURCE/docs/research/t2/external.py" regressions --runtime "$T2_RUNTIME"
+T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-02
+if bash "$T2_SOURCE/docs/research/t2/focused.sh" "$T2_RUNTIME"; then
+  printf 'Focused validation completed. Review the saved receipts.\n'
+else
+  printf 'Validation stopped. The terminal stays open; inspect the log path above.\n'
+fi
 ```
 
-The regression/FULL preflight requires 48 GiB free disk: native fixture reservations can exceed 37 GiB despite small actual outputs. Free capacity through your own storage policy; these scripts never delete historical data. Stop here on any failure and return that phase's `RECEIPT.json`, `pipeline.exit` and relevant log. Setup is single-use; a failed setup is retained for review, not automatically recreated. Focused tests cover formula/gradients, denominator, graph-before-sampling, all cache types, no replay/rebuild, shuffled alignment, actual eager/streaming optimizer consumption, weight/Adam continuation, policy refusal, legacy A numerical parity and resume config. Regressions include chess's shared batch protocol, reachable evidence, scientific extraction, config, caches, continual training and recovery. Static checks use the existing pinned Ruff/mypy/Pyright/Pylint tool environment.
+The launcher runs setup and focused validation only, in a child Bash process. Invoke it with `bash`, never `source`; it saves its console log beside the runtime, prints phase log/evidence locations on failure and records the exit code. The surrounding `if` also protects a caller that previously enabled `set -e`. Do not paste `set -euo pipefail` into your interactive shell: a failing command can then terminate that shell and close its terminal window. The previous `runtime-representative-01` is preserved, including successful setup and its completed focused result (35 passed, 6 failed). The new source corrects five inconsistent controlled FORCED fixtures and a test spy that counted diagnostic gradient evaluations. Those fixes await external validation.
+
+After reviewing the focused receipt, run each later phase separately in the terminal, with an explicit failure guard:
+
+```bash
+if python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"; then
+  printf 'Checks completed.\n'
+else
+  printf 'Checks failed. Inspect the printed evidence directory.\n'
+fi
+```
+
+Use the same guarded command with `regressions` when ready, then follow the existing smoke/FULL gates below. The regression/FULL preflight requires 48 GiB free disk: native fixture reservations can exceed 37 GiB despite small actual outputs. Free capacity through your own storage policy; these scripts never delete historical data. Stop here on any failure and return that phase's `RECEIPT.json`, `pipeline.exit` and relevant log. Setup is single-use; a failed setup is retained for review, not automatically recreated. Focused tests cover formula/gradients, denominator, graph-before-sampling, all cache types, no replay/rebuild, shuffled alignment, actual eager/streaming optimizer consumption, weight/Adam continuation, policy refusal, legacy A numerical parity and resume config. Regressions include chess's shared batch protocol, reachable evidence, scientific extraction, config, caches, continual training and recovery. Static checks use the existing pinned Ruff/mypy/Pyright/Pylint tool environment.
 
 After successful focused/static/regression receipts, prepare the independent cohort and run native smoke:
 
@@ -168,7 +180,7 @@ Remaining risks are unexecuted qualification, new full-graph evidence cost, asyn
 
 ## Focused evidence handoff
 
-Run setup once, then `external.py focused` for this new commit in a fresh runtime. It retains `native-evidence/sampling-terminal-{0,2,24}.json` with separate train/validation histograms, requested/realized terminal counts, a position deeper than the old prefix, FORCED nonterminals, canonical uniqueness/separation, rotation and cold-retry byte identity. Fixture Values are controlled native contracts over legal board geometry; their TERMINAL labels are not claims of independently solved game optima. These tests are prepared, not executed by Codex.
+Run the guarded `focused.sh` command above for this new commit in a fresh runtime. It retains `native-evidence/sampling-terminal-{0,2,24}.json` with separate train/validation histograms, requested/realized terminal counts, a position deeper than the old prefix, FORCED nonterminals, canonical uniqueness/separation, rotation and cold-retry byte identity. Fixture Values are controlled native contracts over legal board geometry; their TERMINAL labels are not claims of independently solved game optima. These tests are prepared, not executed by Codex.
 
 `native-evidence/promotion-{A,D}.json` records the E=40/B=60 constant-model regression: A expects candidate 400 versus incumbent 0 and retention; D expects candidate 0 versus incumbent 400 and promotion. Coverage is native saved-model evaluation, `training_publication._compare_incumbent` plus its receipt verifier, and `promotion._evaluate` plus native Comparison/Reserve/Start/Verify transitions with authenticated receipt IO and tampering rejection. It does not substitute for the existing external full worker/admission/recovery suites and actual native smoke.
 

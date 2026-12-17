@@ -130,13 +130,15 @@ def graph(terminal_count: int) -> list[ScientificFixtureNode]:
         main_id, side_id = "0" if depth == 0 else f"{depth:04d}", f"side-{depth:04d}"
         children = (f"{depth + 1:04d}", side_id) if depth < 31 else (side_id,)
         direct = canonical_value.make_estimate_value(score=40)
-        tree = canonical_value.make_forced_value(score=60) if depth % 4 == 0 else None
+        # A tree-derived FORCED value needs a closed child set whose exact
+        # maximum is the same score. Keep the entire main chain consistent.
+        tree = canonical_value.make_forced_value(score=60)
         nodes.append(
             ScientificFixtureNode(
                 main_id,
                 depth,
                 state,
-                Evaluation(direct, tree),
+                Evaluation(direct, tree, all_branches_generated=True),
                 () if depth == 0 else ("0" if depth == 1 else f"{depth - 1:04d}",),
                 children,
                 3,
@@ -148,7 +150,7 @@ def graph(terminal_count: int) -> list[ScientificFixtureNode]:
                 score=depth + 1, over_event=OverEvent(outcome=Outcome.DRAW)
             )
             if depth < terminal_count
-            else canonical_value.make_estimate_value(score=40)
+            else canonical_value.make_forced_value(score=60)
         )
         nodes.append(
             ScientificFixtureNode(
@@ -207,7 +209,14 @@ def test_native_split_sampling_retry_cold_restore_and_provenance(
     assert identities == [canonical_key(r.state_ref_payload) for r in rows]
     assert receipt["duplicate_canonical_rows"] > 0
     assert any(r.is_exact and not r.is_terminal for r in rows)
-    forced_examples = [r for r in rows if r.is_exact and not r.is_terminal]
+    forced_examples = [
+        r
+        for r in rows
+        if r.is_exact
+        and not r.is_terminal
+        and r.metadata["value_supervision_evidence"]["effective_source"] == "tree_child"
+    ]
+    assert forced_examples
     assert all(
         r.metadata["value_supervision_evidence"]["effective"] == 60
         and r.metadata["value_supervision_evidence"]["direct"] == 40
