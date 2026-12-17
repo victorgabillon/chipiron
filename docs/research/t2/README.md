@@ -104,7 +104,7 @@ These commands are for Victor's terminal. They do not download packages. Setup a
 
 ```bash
 T2_SOURCE=/home/pompote/oldata/victor/chipiron-t2-20261217
-T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-08
+T2_RUNTIME=/home/pompote/oldata/victor/experiments/t2-20261217/runtime-representative-09
 if bash "$T2_SOURCE/docs/research/t2/focused.sh" "$T2_RUNTIME" &&
    python3 "$T2_SOURCE/docs/research/t2/external.py" checks --runtime "$T2_RUNTIME"; then
   printf 'Focused validation and checks completed. Review the saved receipts.\n'
@@ -125,7 +125,7 @@ The corrected recipe sets the existing native `MorpionBootstrapArgs.validation_s
 
 Runtime-representative-06 completed setup, then its focused gate passed the original 41 tests and failed all 16 new recipe cases before invoking preparation: their monkeypatch targeted `launcher.launcher_execution`, while the recipe correctly imports `execution_profile.launcher_execution`. This test setup is corrected to intercept the actual execution-profile entry point. Production code and the validation-seed recipe fix are unchanged. Preserve the failed runtime and receipt.
 
-Use fresh runtime-representative-08 for this committed source, then fresh smoke-representative-03. Repeat focused/static/regression/cohort gates for this exact source identity; previous receipts are retained as evidence for their original source, not relabeled. Setup reuses the same frozen donors without downloading or reinstalling dependencies. New external checks, native smoke and FULL qualification remain pending.
+Use fresh runtime-representative-09 for this committed source, then fresh smoke-representative-03. Repeat focused/static/regression/cohort gates for this exact source identity; previous receipts are retained as evidence for their original source, not relabeled. Setup reuses the same frozen donors without downloading or reinstalling dependencies. New external checks, native smoke and FULL qualification remain pending.
 
 After reviewing these receipts, run each later phase separately in the terminal, with an explicit failure guard (use the same form to rerun checks only when a new failure or change justifies it):
 
@@ -208,4 +208,7 @@ Shared preparation eligibility now accepts a nonempty serial flat-only cohort as
 
 The focused gate now includes shared-preparation and prepared-Dataset tests. The operational gate test checks flat-only leasing; worker handoff/retirement and two-round private-reference weights/Adam parity also run with a normal MLP10 alone. Recipe checks additionally invoke the native eligibility resolver, so they cover the constraint missed by interception before execution.
 
-Smoke is development validation and requires the exact-source focused receipt. Scientific paired/confirmation/family budgets require the exact-source FULL receipt, whose complete standard test selection and strict statics subsume focused/static/regression checks. These requirements replace repeated independent broad gates during small fixes; no scientific qualification is waived. Use fresh runtime-representative-08 and smoke-representative-03. Focused, native smoke and final FULL for this source remain pending. D remains preferred; the existing paired budgets are unchanged.
+Smoke is development validation and requires the exact-source focused receipt. Scientific paired/confirmation/family budgets require the exact-source FULL receipt, whose complete standard test selection and strict statics subsume focused/static/regression checks. These requirements replace repeated independent broad gates during small fixes; no scientific qualification is waived. Use fresh runtime-representative-09 and smoke-representative-03. Focused, native smoke and final FULL for this source remain pending. D remains preferred; the existing paired budgets are unchanged.
+
+
+Runtime-representative-08 (`bb45dbb7`) completed setup and passed 132 of 133 focused tests, including the new MLP10 native worker handoff and two-round weights/Adam parity cases. Its sole failure was a new test assertion reading `.row_count` from the tuple returned by `prepare_split`. The test now unpacks `(training_args, metadata)`, checks `metadata["row_count"]` and checks the bound validation indices against the leased split. Production and recipe code are unchanged. Preserve runtime-representative-08; use fresh runtime-representative-09 for focused checks/cohort/native smoke. Broad regressions are not repeated; final FULL remains mandatory before scientific budgets.

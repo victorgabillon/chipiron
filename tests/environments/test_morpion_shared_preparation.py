@@ -411,10 +411,9 @@ def test_operational_cohort_gate_and_unchanged_scientific_identity(
         assert parallel is None
     with prepare_candidate_inputs(jobs[:1], serial=True) as flat_only:
         assert flat_only is not None
-        assert (
-            flat_only.prepare_split(jobs[0].training.training_args, None).row_count
-            == 16
-        )
+        bound, metadata = flat_only.prepare_split(jobs[0].training.training_args, None)
+        assert metadata["row_count"] == 16
+        assert bound.validation_indices == flat_only.split.validation_indices
     with prepare_candidate_inputs(jobs[1:], serial=True) as relational_only:
         assert relational_only is None
     with prepare_candidate_inputs(jobs, serial=True) as prepared:
