@@ -1,0 +1,54 @@
+{
+  "status": "PROPOSED_NOT_LAUNCHABLE",
+  "arms": {
+    "replacement": {
+      "reevaluation_blend_alpha": 1.0
+    },
+    "ema": {
+      "reevaluation_blend_alpha": 0.1
+    }
+  },
+  "common": {
+    "seed": 1729,
+    "initial_position": "fresh G1, identical native RNG and board",
+    "initial_model": null,
+    "initial_model_sha256": null,
+    "held_out_panel_sha256": null,
+    "model_family": "transformer_v1",
+    "training_policy": "continue_from_previous_accepted_weights",
+    "optimizer_state_policy": "continue_adam",
+    "training_loss": "unchanged production loss",
+    "dataset_target_source": "effective",
+    "max_rows": 2048,
+    "training_max_rows": 2048,
+    "activation": "owned_cold_model_only_v1",
+    "cpus": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "memory_max_bytes": 25769803776,
+    "max_group_rss_mb": 8192,
+    "min_available_ram_mb": 16384,
+    "worker_max_seconds": 300,
+    "limit_growth_job_runtime": false,
+    "max_tree_nodes": 200000,
+    "max_elapsed_seconds": 43000
+  },
+  "exposure_gate": {
+    "minimum_subsequent_observations_per_cohort_position": 30,
+    "initial_weight_at_gate": 0.04239115827521624,
+    "freeze_cohort_before_run": true,
+    "global_activations_are_not_observation_counts": true,
+    "insufficient_coverage": "report as incomplete; do not extend or relaunch automatically"
+  },
+  "remaining_bindings": [
+    "Qualified integrated commit/tree/wheel and dependency inventories",
+    "Identical initial Transformer weights and online Adam policy",
+    "Frozen targets, holdout identities and training/selection exclusion",
+    "Identical complete training specification, cadence, promotion, search and RNG configuration",
+    "Fresh output paths, resource preflight and separate owner launch decision",
+    "Owner decision on the proposed 43,000-second ceiling after short-cost measurements; no assurance that every cohort position reaches 30 observations"
+  ]
+}

@@ -173,15 +173,16 @@ def test_model_prediction_keeps_its_own_certainty(
     assert evaluation.tree_value.score == 35
     assert root.tree_node.all_branches_generated and evaluation.has_exact_value()
     before_tree = evaluation.tree_value
+    before_direct = evaluation.direct_value.score
     before_terminal = terminal.tree_evaluation.direct_value
     patch = model_patch(runner, monkeypatch, prediction, tmp_path)
     assert runner.apply_reevaluation_patch(patch) == 2
     # Assert the actual live value first: this fails on the unmodified producer.
     assert evaluation.direct_value.certainty == Certainty.ESTIMATE
     assert patch.rows[0].is_exact is False
-    assert (
-        evaluation.direct_value.score == prediction
-    )  # live exactness bypasses blending
+    assert evaluation.direct_value.score == pytest.approx(
+        (1 - alpha) * before_direct + alpha * prediction
+    )  # A solved tree does not turn its estimated direct slot into a proof.
     assert evaluation.tree_value == before_tree
     assert evaluation.effective_value == before_tree
     assert evaluation.effective_value_source.value == "tree_child"

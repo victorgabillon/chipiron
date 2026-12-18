@@ -111,9 +111,10 @@ To select full activation explicitly, serialize
 `--continuous-pipeline-policy /path/to/full-policy.json`. It retains the original
 full refresh completion and the same six-slot coordinator.
 
- Configure explicit
-`dataset_target_source` (`effective`, `tree` or `direct`) and unblended
-`reevaluation_blend_alpha=1.0`. The existing scientific initializer enables actual
+Configure explicit `dataset_target_source` (`effective`, `tree` or `direct`).
+Replacement remains the default (`reevaluation_blend_alpha=1.0`). New scientific
+runs can instead select tracked EMA with `--reevaluation-blend-alpha 0.1`; this
+coefficient is the weight of the **new** prediction and is fixed at creation. The existing scientific initializer enables actual
 origin tracking and rolling schema 3 together and seals the model-only policy at
 genesis. The Python `initialize_scientific_experiment` and `prepare_continual_experiment`
 APIs choose model-only genesis when no activation policy is supplied; use
@@ -783,8 +784,8 @@ C3 adds opt-in actual-write tracking through
 `AnemoneMorpionSearchRunnerArgs(prediction_origin_tracking=True)` for a fresh
 neural genesis, and `prediction_origin_runner=runner` at the existing genesis
 publisher. `initialize_scientific_experiment(prediction_origin_tracking=True)`
-composes those operations; model-only genesis enables it automatically. Tracking requires
-unblended writes and cannot adopt a historical checkpoint. A tracked committed
+composes those operations; model-only genesis and EMA enable it automatically.
+Tracking cannot adopt a historical checkpoint. A tracked committed
 head restores tracking automatically through the existing Growth session.
 
 The runner observes Anemone's direct-value stores and native patch outcomes.
@@ -1082,3 +1083,10 @@ worker, Training implementation or fabricated production evidence. Before enabli
 this path, C6 must validate actual C3 Growth writes through mixed Dataset creation,
 acceptance/recovery and Training continuation, including crash/retry boundaries
 and the C4 rolling-source retention contract.
+
+Tracked EMA (`0 < alpha < 1`) records a versioned blended origin, its last
+accepted arithmetic step and cumulative observation count. Same-weight revisits
+do not add weight; the existing cursor still advances. Full refresh explicitly
+resets the estimate, while model-only activation preserves it. See
+[the EMA audit and validation protocol](../../../../../docs/research/tracked_ema/README.md)
+for authentication, retention limits, external checks and experiment gates.

@@ -347,6 +347,10 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
     ) -> None:
         """Apply a supported runtime config to the loaded live runtime."""
         runtime = self._require_runtime()
+        if self._prediction_origins is not None:
+            self._prediction_origins.require_blend_config(
+                runtime_config.reevaluation_blend_alpha
+            )
         apply_runtime_config_to_runtime(runtime, runtime_config)
         self._last_applied_runtime_config = runtime_config
 
@@ -399,8 +403,15 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 "Tracked genesis requires a neural model.",
             )
             assert resolved_bundle_path is not None
-            self._prediction_origins = GrowthPredictionOrigins()
-            self._prediction_origins.bind_model(resolved_bundle_path)
+            require(
+                resolved_runtime_config.reevaluation_blend_alpha > 0,
+                "Tracked EMA alpha=0 cannot make reevaluation progress.",
+            )
+            self._prediction_origins = GrowthPredictionOrigins(
+                ema_alpha=resolved_runtime_config.reevaluation_blend_alpha
+                if resolved_runtime_config.reevaluation_blend_alpha < 1
+                else None
+            )
         elif tree_snapshot_path is not None:
             from chipiron.environments.morpion.bootstrap.prediction_origin_publication import (
                 restore_prediction_origins,
@@ -414,6 +425,10 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 or self._prediction_origins is not None,
                 "Cannot infer prediction origins for a historical checkpoint.",
             )
+        if self._prediction_origins is not None:
+            self._prediction_origins.require_blend_config(
+                resolved_runtime_config.reevaluation_blend_alpha
+            )
         if tree_snapshot_path is None:
             LOGGER.info(
                 "[runtime] create_start evaluator_bundle=%s",
@@ -425,6 +440,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 search_args=self._args.search_args,
             )
             if self._prediction_origins is not None:
+                assert resolved_bundle_path is not None
+                self._prediction_origins.bind_model(
+                    resolved_bundle_path,
+                    self._require_runtime().tree_manager.node_evaluator.master_state_value_evaluator,
+                )
                 self._prediction_origins.attach(self._runtime, fresh=True)
             apply_runtime_config_to_runtime(self._runtime, resolved_runtime_config)
             self._install_state_rematerialization_phase_hooks(self._runtime)
@@ -506,7 +526,10 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 "Tracked restore has no committed neural model.",
             )
             assert resolved_bundle_path is not None
-            self._prediction_origins.bind_model(resolved_bundle_path)
+            self._prediction_origins.bind_model(
+                resolved_bundle_path,
+                self._require_runtime().tree_manager.node_evaluator.master_state_value_evaluator,
+            )
             self._prediction_origins.attach(self._require_runtime())
 
     def prediction_origins(self) -> GrowthPredictionOrigins | None:
@@ -1789,12 +1812,27 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         runtime = cast("Any", runtime)
         blend_alpha = self._last_applied_runtime_config.reevaluation_blend_alpha
         proposed_patch = patch
-        if self._prediction_origins is not None:
-            self._prediction_origins.preflight_patch(runtime, patch, blend_alpha)
-            self._prediction_origins.valid = False
-        patch, skipped_exact_node_ids = protect_exact_values_from_model_predictions(
-            runtime=runtime, patch=patch
+        nodes = (
+            runtime._nodes_by_public_id()  # pylint: disable=protected-access
+            if self._prediction_origins is not None or blend_alpha < 1
+            else None
         )
+        patch, skipped_exact_node_ids = protect_exact_values_from_model_predictions(
+            runtime=runtime, patch=patch, nodes_by_id=nodes
+        )
+        if self._prediction_origins is not None:
+            self._prediction_origins.preflight_patch(
+                runtime, proposed_patch, blend_alpha, skipped_exact_node_ids, nodes
+            )
+            self._prediction_origins.valid = False
+            repeated = set(self._prediction_origins.repeated)
+            if repeated:
+                patch = dataclasses_replace(
+                    patch,
+                    rows=tuple(
+                        row for row in patch.rows if row.node_id not in repeated
+                    ),
+                )
         LOGGER.info(
             "[reevaluation-patch] runner_apply_start patch_id=%s rows=%s",
             patch.patch_id,
@@ -1832,6 +1870,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 patch=patch,
                 blend_alpha=blend_alpha,
                 blend_metrics=blend_metrics,
+                nodes_by_id=nodes,
             )
             LOGGER.info(
                 "[reevaluation-blend] patch_id=%s alpha=%s count=%s "
@@ -1846,13 +1885,16 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             )
         if self._prediction_origins is not None:
             self._prediction_origins.apply_patch(
-                runtime, proposed_patch, skipped_exact_node_ids, result
+                runtime, proposed_patch, skipped_exact_node_ids, result, nodes
             )
             self._prediction_origins.valid = True
         self._last_reevaluation_patch_apply_metrics = {
             "patch_id": patch.patch_id,
             "applied": result.applied_count,
             "missing": len(result.missing_node_ids),
+            "repeated_observations": len(self._prediction_origins.repeated)
+            if self._prediction_origins is not None
+            else 0,
             "recomputed": result.recomputed_count,
             "selector_invalidated": selector_invalidated,
         }
@@ -2232,7 +2274,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             require(
                 not reevaluate_tree, "Tracked restore cannot silently refresh origins."
             )
-            self._prediction_origins.bind_model(model_bundle_path)
+            self._prediction_origins.bind_model(model_bundle_path, evaluator)
             self._prediction_origins.allowed_evaluator = evaluator
         if reevaluate_tree:
             if not hasattr(runtime, "refresh_with_evaluator"):
@@ -2312,7 +2354,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 evaluator, self.current_tree_size()
             ) as refresh_evaluator:
                 if self._prediction_origins is not None:
-                    self._prediction_origins.bind_model(model_bundle_path)
+                    self._prediction_origins.bind_model(model_bundle_path, evaluator)
                     self._prediction_origins.allowed_evaluator = refresh_evaluator
                     self._prediction_origins.operation = "full_refresh"
                 report = self._require_runtime().refresh_with_evaluator(

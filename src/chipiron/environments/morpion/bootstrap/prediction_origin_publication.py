@@ -43,7 +43,9 @@ class CommittedPredictionOrigins:
     current_origins: Mapping[str, PredictionOrigin]
 
 
-def _snapshot_inventory(path: Path) -> tuple[dict[str, int], frozenset[str]]:
+def _snapshot_inventory(
+    path: Path, *, direct_values: dict[str, Any] | None = None
+) -> tuple[dict[str, int], frozenset[str]]:
     """Reuse the bounded scientific parser, without a recursive capsule/index reader."""
     from .sharded_training_reader import iter_shard_rows
 
@@ -64,6 +66,10 @@ def _snapshot_inventory(path: Path) -> tuple[dict[str, int], frozenset[str]]:
                 creation[row["node_id"]] = row["creation_generation"]
             elif row["value_contract"]["certainties"]["direct"] == "ESTIMATE":
                 estimates.add(row["node_id"])
+                if direct_values is not None:
+                    direct_values[row["node_id"]] = row["value_contract"]["values"][
+                        "direct"
+                    ]["score"]
     return creation, frozenset(estimates)
 
 
@@ -74,8 +80,9 @@ def _origin(event: dict[str, Any]) -> PredictionOrigin:
             "contract": LINEAGE_CONTRACT,
             "receipt": event["receipt"],
             "disposition": event["disposition"],
+            **({"blend": event["blend"]} if "blend" in event else {}),
         })
-        if event["kind"] == "accepted_patch"
+        if event["kind"] in {"accepted_patch", "ema_patch_v1"}
         else object_digest(event)
     )
     return PredictionOrigin(
@@ -151,6 +158,11 @@ def seal_prediction_origins(
 ) -> dict[str, Any]:
     """Prepare bytes before capsule sealing; this function never commits run state."""
     require(tracker.valid, "Invalidated prediction transaction.")
+    require(
+        tracker.blend_evidence is None
+        or object_digest(tracker.blend_evidence) == tracker.blend_sha256,
+        "EMA application evidence changed.",
+    )
     digest = artifact_digest(checkpoint)
     require(
         tracker.saved == (digest, tracker.revision),
@@ -171,7 +183,7 @@ def seal_prediction_origins(
     for node, write in tracker.writes.items():
         grouped.setdefault(write, []).append(node)
     for (kind, model_sha), nodes in grouped.items():
-        if kind == "accepted_patch":
+        if kind in {"accepted_patch", "ema_patch_v1"}:
             require(receipt is not None, "Applied predictions lack a model receipt.")
             assert receipt is not None
             model_sha = receipt.model_sha256
@@ -191,7 +203,14 @@ def seal_prediction_origins(
             "parent_checkpoint": tracker.parent_checkpoint,
             "written": sorted(nodes),
         }
-        if kind == "accepted_patch":
+        if tracker.ema_alpha is not None:
+            require(
+                model_sha == tracker.model_sha256
+                and tracker.inference_sha256 is not None,
+                "EMA write has no loaded inference identity.",
+            )
+            event["inference_sha256"] = tracker.inference_sha256
+        if kind in {"accepted_patch", "ema_patch_v1"}:
             require(
                 pending is not None
                 and receipt is not None
@@ -208,16 +227,24 @@ def seal_prediction_origins(
                 "Observed patch differs from pending bytes.",
             )
             event.update(
-                receipt=asdict(receipt), disposition=asdict(tracker.disposition)
+                receipt=asdict(receipt),
+                disposition=tracker.disposition.to_metadata(),
+                **(
+                    {"blend": tracker.blend_evidence}
+                    if tracker.blend_evidence is not None
+                    else {}
+                ),
             )
         origin = _origin(event)
-        if kind == "accepted_patch":
+        if kind in {"accepted_patch", "ema_patch_v1"}:
             assert (
                 tracker.disposition is not None
                 and pending is not None
                 and receipt is not None
             )
-            tracker.disposition.validate_receipt(pending, receipt, origin)
+            tracker.disposition.validate_receipt(
+                pending, receipt, origin, tracker.blend_evidence
+            )
         tracker.evidence[origin.evidence_sha256] = event
         for node in nodes:
             tracker.current[node] = origin
@@ -236,7 +263,13 @@ def seal_prediction_origins(
         "Sealed direct origin coverage differs.",
     )
     assert publication.sharded_path is not None
-    actual_creation, actual_estimates = _snapshot_inventory(publication.sharded_path)
+    direct_values: dict[str, Any] = {}
+    actual_creation, actual_estimates = _snapshot_inventory(
+        publication.sharded_path,
+        direct_values=direct_values if tracker.ema_alpha is not None else None,
+    )
+    if tracker.ema_alpha is not None:
+        _validate_current_blends(tracker, direct_values)
     require(
         actual_creation == tracker.creation and actual_estimates == estimates,
         "Observed origins differ from the sealed scientific inventory.",
@@ -267,14 +300,16 @@ def seal_prediction_origins(
         )
         assert pending is not None and tracker.disposition is not None
         origin = PredictionOrigin(
-            "accepted_patch",
+            "accepted_patch" if receipt.blend_alpha == 1.0 else "ema_patch_v1",
             receipt.model_sha256,
             object_digest(producer),
             producer["identity"]["config_sha256"],
             tracker.native_recipe(),
-            tracker.disposition.evidence_sha256(receipt),
+            tracker.disposition.evidence_sha256(receipt, tracker.blend_evidence),
         )
-        tracker.disposition.validate_receipt(pending, receipt, origin)
+        tracker.disposition.validate_receipt(
+            pending, receipt, origin, tracker.blend_evidence
+        )
         sha = receipt.content_sha256
         relative = f"prediction_patches/{sha}.json"
         (stage / relative).parent.mkdir(exist_ok=True)
@@ -285,7 +320,7 @@ def seal_prediction_origins(
         )
         patches[sha] = relative
     for event in events.values():
-        if event["kind"] == "accepted_patch":
+        if event["kind"] in {"accepted_patch", "ema_patch_v1"}:
             sha = event["receipt"]["content_sha256"]
             data = tracker.patch_bytes[sha]
             relative = f"prediction_patches/{sha}.json"
@@ -294,23 +329,39 @@ def seal_prediction_origins(
             path.write_bytes(data)
             require(file_digest(path) == sha, "Preserved patch bytes changed.")
             patches[sha] = relative
+    accepted_patch: dict[str, Any] | None = None
+    if receipt is not None:
+        assert tracker.disposition is not None
+        accepted_patch = {
+            "receipt": asdict(receipt),
+            "disposition": tracker.disposition.to_metadata(),
+        }
+        if tracker.blend_evidence is not None:
+            event_id = tracker.disposition.evidence_sha256(
+                receipt, tracker.blend_evidence
+            )
+            # Only reference an event retained in this very capsule. A repeated-only
+            # patch has no write event and must keep its own complete evidence.
+            accepted_patch.update(
+                {"blend_event": event_id}
+                if event_id in events
+                else {"blend": tracker.blend_evidence}
+            )
     atomic_json(
         stage / EVIDENCE,
         {
             "contract": LINEAGE_CONTRACT,
+            **(
+                {"ema_alpha": tracker.ema_alpha}
+                if tracker.ema_alpha is not None
+                else {}
+            ),
             "creation": tracker.creation,
             "estimates": sorted(estimates),
             "events": events,
             "patches": patches,
             # Even a proof-only/zero-applied patch keeps its actual disposition.
-            "accepted_patch": None
-            if receipt is None
-            else {
-                "receipt": asdict(receipt),
-                "disposition": asdict(tracker.disposition)
-                if tracker.disposition is not None
-                else None,
-            },
+            "accepted_patch": accepted_patch,
         },
     )
     return {
@@ -320,6 +371,27 @@ def seal_prediction_origins(
         "evidence_path": EVIDENCE,
         "evidence_sha256": file_digest(stage / EVIDENCE),
     }
+
+
+def _accepted_blend(
+    accepted: dict[str, Any], events: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Resolve a local reference after event authentication; accept historical inline data."""
+    if "blend_event" not in accepted:
+        return cast("dict[str, Any] | None", accepted.get("blend"))
+    reference = accepted["blend_event"]
+    require(
+        "blend" not in accepted and isinstance(reference, str) and reference in events,
+        "Missing or ambiguous accepted EMA event.",
+    )
+    event = events[reference]
+    require(
+        event["kind"] == "ema_patch_v1"
+        and event["receipt"] == accepted["receipt"]
+        and event["disposition"] == accepted["disposition"],
+        "Accepted EMA event belongs to a different patch.",
+    )
+    return cast("dict[str, Any]", event["blend"])
 
 
 def read_committed_prediction_origins(
@@ -416,15 +488,31 @@ def read_prediction_evidence(
     require(
         set(evidence)
         == {"contract", "creation", "estimates", "events", "patches", "accepted_patch"}
+        | ({"ema_alpha"} if "ema_alpha" in evidence else set())
         and evidence["contract"] == LINEAGE_CONTRACT,
         "Malformed prediction evidence.",
     )
     tracker = GrowthPredictionOrigins(
         generation=record["generation"] + 1,
+        ema_alpha=evidence.get("ema_alpha"),
         parent_checkpoint=lineage.checkpoint_sha256,
         creation=evidence["creation"],
         evidence=evidence["events"],
     )
+    if tracker.ema_alpha is not None:
+        from .prediction_ema import finite
+
+        require(
+            finite(tracker.ema_alpha) and 0 < tracker.ema_alpha < 1,
+            "Invalid immutable EMA coefficient.",
+        )
+        require(
+            read_object(root / "bootstrap_config.json")["runtime"][
+                "reevaluation_blend_alpha"
+            ]
+            == tracker.ema_alpha,
+            "EMA evidence coefficient differs from frozen configuration.",
+        )
     for sha, path in evidence["patches"].items():
         require(
             path == f"prediction_patches/{sha}.json" and inventory.get(path) == sha,
@@ -466,6 +554,19 @@ def read_prediction_evidence(
     for sha, event in tracker.evidence.items():
         origin = _origin(event)
         require(origin.evidence_sha256 == sha, "Fabricated prediction event digest.")
+        if tracker.ema_alpha is not None:
+            inference = event.get("inference_sha256")
+            require(
+                isinstance(inference, str)
+                and len(inference) == 64
+                and all(c in "0123456789abcdef" for c in inference),
+                "EMA write lacks its sealed inference identity.",
+            )
+            if origin.kind == "ema_patch_v1":
+                require(
+                    event["blend"]["models"].get(origin.evaluator_sha256) == inference,
+                    "EMA write and observation inference identities differ.",
+                )
         require(
             event["producer"]["identity"]["evaluator"] == origin.evaluator_sha256,
             "Prediction event model differs from producer.",
@@ -520,11 +621,16 @@ def read_prediction_evidence(
             ),
             "Invalid observed write IDs.",
         )
-        if origin.kind == "accepted_patch":
+        if origin.kind in {"accepted_patch", "ema_patch_v1"}:
             from .checkpoint_patch_receipts import CheckpointPatchReceipt, PendingPatch
             from .pipeline_artifacts import load_reevaluation_patch
 
             receipt = CheckpointPatchReceipt(**event["receipt"])
+            if origin.kind == "ema_patch_v1":
+                require(
+                    receipt.blend_alpha == tracker.ema_alpha,
+                    "EMA receipt coefficient differs from genesis.",
+                )
             disposition = PatchDisposition(**{
                 key: tuple(value) for key, value in event["disposition"].items()
             })
@@ -532,7 +638,12 @@ def read_prediction_evidence(
             pending = PendingPatch(
                 load_reevaluation_patch(path), receipt.content_sha256
             )
-            disposition.validate_receipt(pending, receipt, origin)
+            disposition.validate_receipt(pending, receipt, origin, event.get("blend"))
+            if origin.kind == "ema_patch_v1":
+                require(
+                    event["blend"]["parent_checkpoint"] == event["parent_checkpoint"],
+                    "EMA predecessor checkpoint differs.",
+                )
             require(
                 set(written) == set(disposition.applied),
                 "Proposed IDs differ from actual applied IDs.",
@@ -561,6 +672,10 @@ def read_prediction_evidence(
         from .pipeline_artifacts import load_reevaluation_patch
 
         receipt = CheckpointPatchReceipt(**accepted["receipt"])
+        require(
+            receipt.blend_alpha == (tracker.ema_alpha or 1.0),
+            "Accepted coefficient differs from genesis.",
+        )
         disposition = PatchDisposition(**{
             key: tuple(value) for key, value in accepted["disposition"].items()
         })
@@ -571,15 +686,16 @@ def read_prediction_evidence(
             receipt.content_sha256,
         )
         producer = descriptor["scientific_identity"]["producer"]
+        blend = _accepted_blend(accepted, tracker.evidence)
         origin = PredictionOrigin(
-            "accepted_patch",
+            "accepted_patch" if receipt.blend_alpha == 1.0 else "ema_patch_v1",
             receipt.model_sha256,
             object_digest(producer),
             producer["identity"]["config_sha256"],
             tracker.native_recipe(),
-            disposition.evidence_sha256(receipt),
+            disposition.evidence_sha256(receipt, blend),
         )
-        disposition.validate_receipt(pending, receipt, origin)
+        disposition.validate_receipt(pending, receipt, origin, blend)
         require(
             receipt.checkpoint_path == record["checkpoint_path"]
             and receipt.checkpoint_sha256 == lineage.checkpoint_sha256
@@ -602,9 +718,11 @@ def read_prediction_evidence(
     estimates = frozenset(evidence["estimates"])
     from .generation_publication_io import RETIRED_PAYLOAD_KEY
 
+    direct_values: dict[str, Any] = {}
     if RETIRED_PAYLOAD_KEY not in record:
         creation, actual_estimates = _snapshot_inventory(
-            inside(work_dir, record["tree_snapshot_path"])
+            inside(work_dir, record["tree_snapshot_path"]),
+            direct_values=direct_values if tracker.ema_alpha is not None else None,
         )
         require(
             creation == tracker.creation and actual_estimates == estimates,
@@ -617,12 +735,29 @@ def read_prediction_evidence(
         qualified_origins=frozenset(qualified),
     )
     tracker.current = resolve(lineage, tracker.creation, estimates)
+    if RETIRED_PAYLOAD_KEY not in record and tracker.ema_alpha is not None:
+        _validate_current_blends(tracker, direct_values)
     for node, origin in tracker.current.items():
         require(
             node in tracker.evidence[origin.evidence_sha256]["written"],
             "Node origin was fabricated from a proposed or unrelated write.",
         )
     return tracker
+
+
+def _validate_current_blends(
+    tracker: GrowthPredictionOrigins, values: dict[str, Any]
+) -> None:
+    """Verify serialized arithmetic against the actual current direct slots."""
+    for node, origin in tracker.current.items():
+        if origin.kind == "ema_patch_v1":
+            entry = tracker.evidence[origin.evidence_sha256]["blend"]["updates"].get(
+                node
+            )
+            require(
+                entry is not None and values.get(node) == entry["value"],
+                "EMA evidence differs from checkpoint direct value.",
+            )
 
 
 def restore_prediction_origins(checkpoint: Path) -> GrowthPredictionOrigins | None:

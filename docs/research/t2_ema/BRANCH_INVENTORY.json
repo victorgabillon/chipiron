@@ -1,0 +1,688 @@
+{
+  "common_base": "b86dbc9a97e9a00ef06813c88157fb201ff8e700",
+  "common_base_tree": "eb981bef8c8690bf2a7bdcd78505f8eef74ef8ac",
+  "integration_branch": "integrate/t2-tracked-ema-20261218",
+  "preserved_worktrees": {
+    "/home/pompote/oldata/victor/chipiron-c71-growth-20261124": {
+      "commit": "c145240fd79714c53f91149ac339722d03fd911a",
+      "status": ""
+    },
+    "/home/pompote/oldata/victor/chipiron-t2-20261217": {
+      "commit": "ade6d8be0a200cac0386c2c6178213d1a3b26781",
+      "status": ""
+    }
+  },
+  "shared_changed_paths": [
+    "src/chipiron/environments/morpion/bootstrap/launcher.py"
+  ],
+  "sources": {
+    "EMA": {
+      "commit": "c145240fd79714c53f91149ac339722d03fd911a",
+      "diff_sha256": "8f7eae121fab3c96042d3bdee817520925934ce723823ba63eebe77d4027ca9b",
+      "files": [
+        {
+          "added": 258,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/README.md",
+          "removed": 0,
+          "sha256": "8efc7623c1d6b4ad031cc6303feb425cdd10625e65d278539328ab499a2004e9"
+        },
+        {
+          "added": 263,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/REVIEW_REVISION.md",
+          "removed": 0,
+          "sha256": "1378be4030fe08a2e6c66b4de8f93f0be6474a8acdbcaa1193004dc742a15b20"
+        },
+        {
+          "added": 54,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/comparison.json",
+          "removed": 0,
+          "sha256": "6ca2591a7d92a1e03ef23621251bfcffb82e7e61888c87327236f9eafce546ae"
+        },
+        {
+          "added": 65,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/identity.py",
+          "removed": 0,
+          "sha256": "d07c2ae1d0135b0f0ed2138182c3fb18185e104f1fd0ef4d1e6495bf9dfa24e7"
+        },
+        {
+          "added": 372,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/measure.py",
+          "removed": 0,
+          "sha256": "732daf632144b78d9bd485b0b04802e472598b0d89170e91d1cfcdb3aedb7eca"
+        },
+        {
+          "added": 165,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/provision_static.py",
+          "removed": 0,
+          "sha256": "88702fefd5fa7c06436581ea17e9cb88875431520cefc87b20eb327a901aa591"
+        },
+        {
+          "added": 152,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/retention.py",
+          "removed": 0,
+          "sha256": "6110ad923a621dededf3390fe85442756fa9beb4d9c311d7b33458f0208c2033"
+        },
+        {
+          "added": 37,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/static-tools.json",
+          "removed": 0,
+          "sha256": "d937f8c742634421d34190b987d406f2344f624076329a6d8f2528c4111b5d65"
+        },
+        {
+          "added": 682,
+          "category": "tooling_docs",
+          "path": "docs/research/tracked_ema/validate.py",
+          "removed": 0,
+          "sha256": "0bdcb395c71456bcfa8c5291ca5ed37654c0ff0bde9365eac7223c18ef1a5def"
+        },
+        {
+          "added": 13,
+          "category": "tooling_docs",
+          "path": "src/chipiron/environments/morpion/bootstrap/README.md",
+          "removed": 5,
+          "sha256": "800907592d362a6007348f088edb006aacc7da88e8523179abbcc562fd3c4831"
+        },
+        {
+          "added": 4,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/fork_genesis.py",
+          "removed": 0,
+          "sha256": "83acca48373ce9ba3ba7c859b1d76d2f3ef858c29f7dbc37f22ff8585a0bbd09"
+        },
+        {
+          "added": 2,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/launcher.py",
+          "removed": 1,
+          "sha256": "be6f77dca2019c33ca23c39c350dd747a53cb8e52f19ce8630bfbbfb703b69a1"
+        },
+        {
+          "added": 296,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/prediction_ema.py",
+          "removed": 0,
+          "sha256": "a4410828268c733706dbf43aed2c19f66bef3a94f20fd63827deb20b190c5fa9"
+        },
+        {
+          "added": 64,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/prediction_lineage.py",
+          "removed": 12,
+          "sha256": "7e59eeb1e0bd62cdacccb30321e9c2fff406fce238cdbfec480a59326fdf15ea"
+        },
+        {
+          "added": 161,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/prediction_origin_publication.py",
+          "removed": 26,
+          "sha256": "29c522f956116fbba641a309a8e4f72594c9dd27149cf1aa79a7ea8bd58940a2"
+        },
+        {
+          "added": 186,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/prediction_origin_tracking.py",
+          "removed": 10,
+          "sha256": "673a6be61db24c4f3e9206c52832af28a4abf78b8ea03c12bbaa759bab6cbb04"
+        },
+        {
+          "added": 43,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/runtime/reevaluation_patching.py",
+          "removed": 85,
+          "sha256": "53845cb061c9a8034321befe91a0f54c6fa0b3f98f1bb63f0e6ba09054a47715"
+        },
+        {
+          "added": 52,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/runtime/runner.py",
+          "removed": 10,
+          "sha256": "292f850441a88e5a818029d65dc4958c3dd53a08fba5cdd7c758045d4e7d4ffd"
+        },
+        {
+          "added": 11,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/scientific_publication_initialization.py",
+          "removed": 4,
+          "sha256": "a763b20832b01ee0fb3e124fcf301afb338612c7b8caa0130c2776264f3ef899"
+        },
+        {
+          "added": 10,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/learning/mixed_source.py",
+          "removed": 2,
+          "sha256": "c92387ee41539b4c5c1d2f009517b774d3e055cb8f685dbd373267f61aef8ae1"
+        },
+        {
+          "added": 5,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/learning/target_confidence.py",
+          "removed": 0,
+          "sha256": "651c26869d5f0058ed1c3d55c9d04ff3b39c5ab4879cc9f9c16dc14ecae0d164"
+        },
+        {
+          "added": 9,
+          "category": "tests",
+          "path": "tests/environments/morpion_activation_helpers.py",
+          "removed": 4,
+          "sha256": "0c50efa5d8270c41f0cbb539211061f16ff9844e3d298435523a10d9d865e114"
+        },
+        {
+          "added": 6,
+          "category": "tests",
+          "path": "tests/environments/progressive_default_workload.py",
+          "removed": 1,
+          "sha256": "9d8f80a4f17973db46f8747b0009e641f7059ca0b42da67e3bfc30aa2086fb03"
+        },
+        {
+          "added": 6,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_activation_publication_overlap.py",
+          "removed": 1,
+          "sha256": "4431e91e1339754c6002d90bdfa7a1ca9549ab2ff55e7ecb8b13eddce0ba7983"
+        },
+        {
+          "added": 14,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_anemone_runner.py",
+          "removed": 0,
+          "sha256": "b10767fca9cecedba08cd452630a2cf7b287c883f5f021a79b1d93d52c366b16"
+        },
+        {
+          "added": 2,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_continuous_races.py",
+          "removed": 0,
+          "sha256": "a5e695465b6bb8e15846fd117a8f034cb46576eae557b59f5862aac253b4ea27"
+        },
+        {
+          "added": 2,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_continuous_runtime.py",
+          "removed": 0,
+          "sha256": "78690cf80e27fa1e44a8adadcabaa054e0d880611d767f4138d9c33efc2d0644"
+        },
+        {
+          "added": 14,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_progressive_default.py",
+          "removed": 4,
+          "sha256": "9f8e3e8d4301208dcb2b0ae418898cfd196127358c84e1201f0d0469aaf8503f"
+        },
+        {
+          "added": 928,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_tracked_ema.py",
+          "removed": 0,
+          "sha256": "65b20cf52747547f4a0c4b49b15664cb87ecb195e5849e1eb8a3add4867215fd"
+        },
+        {
+          "added": 4,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_value_certainty.py",
+          "removed": 3,
+          "sha256": "1cf11d68d27988ad31d5b27489876d8496e13b585e0d9722aec01db26bc6e2c9"
+        }
+      ],
+      "loc_delta": {
+        "production": {
+          "added": 834,
+          "removed": 150
+        },
+        "tests": {
+          "added": 985,
+          "removed": 13
+        },
+        "tooling_docs": {
+          "added": 2061,
+          "removed": 5
+        }
+      },
+      "tree": "c684aa30085aa1e7d40927e5e65924dc4a1eadfb"
+    },
+    "T2": {
+      "commit": "ade6d8be0a200cac0386c2c6178213d1a3b26781",
+      "diff_sha256": "4972ae30a6e58694d05ecaec168b96d004058ac680e806df5ee8b74c70a36c72",
+      "files": [
+        {
+          "added": 22,
+          "category": "tooling_docs",
+          "path": "docs/research/t2/FROZEN_INPUTS.json",
+          "removed": 0,
+          "sha256": "7a1c38fe6accd40f1311616f07ff51119b5f117deea11aaefb5da4e423a8cdfe"
+        },
+        {
+          "added": 226,
+          "category": "tooling_docs",
+          "path": "docs/research/t2/README.md",
+          "removed": 0,
+          "sha256": "c578d70cedaa4be505af21a038b00dd57cc80778d6b4fd10c80a80d50f5ae17e"
+        },
+        {
+          "added": 376,
+          "category": "tooling_docs",
+          "path": "docs/research/t2/experiment.py",
+          "removed": 0,
+          "sha256": "4bad51645157b31db7d1a5b5dac1189287ec82c5021b1c8a61d964daa0688036"
+        },
+        {
+          "added": 574,
+          "category": "tooling_docs",
+          "path": "docs/research/t2/external.py",
+          "removed": 0,
+          "sha256": "92f76ffc4598b0a151ded78815eecba6c8fc08e4288d081eafbe3dc0ce3d671e"
+        },
+        {
+          "added": 43,
+          "category": "tooling_docs",
+          "path": "docs/research/t2/focused.sh",
+          "removed": 0,
+          "sha256": "a63499f5bdac6041f19a453fe071894226930f94ddf4ad1954899437375fa07d"
+        },
+        {
+          "added": 643,
+          "category": "tooling_docs",
+          "path": "docs/research/t2/observe.py",
+          "removed": 0,
+          "sha256": "ebf08b24fc0397ebfcb37352a56cdaa6fb271258f573e10eaa561042134d46ad"
+        },
+        {
+          "added": 34,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/bootstrap_args.py",
+          "removed": 0,
+          "sha256": "90c1372a3fa4ee19db7c0bb36fe09e3410bb6ab7ac108c7bd2117103b71bfde4"
+        },
+        {
+          "added": 1,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/candidate_preparation.py",
+          "removed": 2,
+          "sha256": "758c060d7af666016c300348d818113085b0f7dc1158af34d2cfac96183225df"
+        },
+        {
+          "added": 56,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/config.py",
+          "removed": 1,
+          "sha256": "47f6354b14539140ebd559a805273ad2726bf3d32632bb1a014cb20a23d041d0"
+        },
+        {
+          "added": 10,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/continuous_training.py",
+          "removed": 0,
+          "sha256": "b433d6e1adf5d50c300123de347b5e33851c817870533aaf4814739400f13784"
+        },
+        {
+          "added": 99,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/cycle_dataset.py",
+          "removed": 4,
+          "sha256": "5a9e0fc58e6e303a3581494340cb5fbced9da56ac92e5d217f93a89062ae2075"
+        },
+        {
+          "added": 6,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/cycle_training.py",
+          "removed": 1,
+          "sha256": "e8fcfd566c9b253ee56c537c64cd08f4c72b7928519336b05b3dbe21a0e3f540"
+        },
+        {
+          "added": 4,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/dashboard/pages/evaluator.py",
+          "removed": 0,
+          "sha256": "9387a26d9ecd4786a801c7bccc7b472dc67ceae6693ebb1f22a1591d3aa765c6"
+        },
+        {
+          "added": 1,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/dashboard/view_model.py",
+          "removed": 1,
+          "sha256": "28bb8bf8d8613afbb61d98cf09a645c3b0206126d90c1b9a02429673d1768de6"
+        },
+        {
+          "added": 42,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/dataset_publication.py",
+          "removed": 0,
+          "sha256": "6e4a53c6c1efeeaaa1128c59bbcf951328acd2d379c3aa2cd0010db65e551514"
+        },
+        {
+          "added": 190,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/dataset_sampling.py",
+          "removed": 0,
+          "sha256": "da7b032497f3e71bceb8ed3985c31e963712cabbf348080bcf47a10f66c74fe9"
+        },
+        {
+          "added": 22,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/launcher.py",
+          "removed": 0,
+          "sha256": "6f7253a2902c18b008bd8a3e5913525ec2e2ad282e6a94920d8532240b06999a"
+        },
+        {
+          "added": 11,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/pipeline/stages.py",
+          "removed": 1,
+          "sha256": "39fb4e9401c2832ec2bc2790d96cb6ba4d00da981c706b6aa38ab75f3ff25b00"
+        },
+        {
+          "added": 75,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/streaming_dataset.py",
+          "removed": 8,
+          "sha256": "719ba081b4f6a600ed5890d2241ed7f878cd257ebac19b3bfcbf87239fa43a24"
+        },
+        {
+          "added": 48,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/training_publication.py",
+          "removed": 1,
+          "sha256": "984b74c839e2e53c368182edf05f89d0aa232d9d153b53c33ad3197b4e19c3a1"
+        },
+        {
+          "added": 168,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/bootstrap/value_supervision.py",
+          "removed": 0,
+          "sha256": "0551d7c45902e1eef1cffd6a14dcdbc26167d38d4a7c5c4666e6b0e14b12e3a0"
+        },
+        {
+          "added": 29,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/learning/state_identity.py",
+          "removed": 0,
+          "sha256": "45281dad75c24ea43bb9c4c7f84933b0811b1c7ed133c139d539c216b50baf47"
+        },
+        {
+          "added": 93,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/learning/supervision_tensors.py",
+          "removed": 0,
+          "sha256": "a6675c95f639a7c33bd1320bfd9d3db8c2742ee34a6c4cf4458b77e438a32057"
+        },
+        {
+          "added": 26,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/learning/target_policy.py",
+          "removed": 0,
+          "sha256": "c52a9bd70bc68550d48ee67bd8dbe8c5e0fb7d20f787a496f13f5d9057128656"
+        },
+        {
+          "added": 49,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/learning/tree_to_dataset.py",
+          "removed": 6,
+          "sha256": "0957ec82ebbd4ad298d88f2d0825cdc9a2097e99a374c3b0340a7843b511a9ea"
+        },
+        {
+          "added": 111,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/learning/value_supervision.py",
+          "removed": 0,
+          "sha256": "6cf79f8dbcc3e2bc3a3319e343f63a8b3e602b44895fa81db9f3d7876082ea71"
+        },
+        {
+          "added": 16,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/datasets/datasets.py",
+          "removed": 0,
+          "sha256": "383836858f5afa939d55f83be192ee77d840a797d0fcccc2e49b94a4573f457c"
+        },
+        {
+          "added": 13,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/continuation.py",
+          "removed": 2,
+          "sha256": "217923a86ddc257b5e4edfbc00fa31096714e85ba3708f37b83b8759cd21d22b"
+        },
+        {
+          "added": 5,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/entity_token_cache.py",
+          "removed": 0,
+          "sha256": "c1b0d234092c59ed343ce52964bfcf4bdb1ab9d07bd6a02bb4c22819e38164c4"
+        },
+        {
+          "added": 11,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/evaluation.py",
+          "removed": 8,
+          "sha256": "3bc8202005683e873838fafe3ebd37ec90277d8649005e0807357b25180330a8"
+        },
+        {
+          "added": 5,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/flat_tensor_cache.py",
+          "removed": 0,
+          "sha256": "03406f478ed93bd621037518a730b13c9c9237a9b46e9bb82c4bf84a877ff09b"
+        },
+        {
+          "added": 5,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/relational_entity_token_cache.py",
+          "removed": 0,
+          "sha256": "b38abc06554688295456d9ea0ab10b9cfa872ab97a733489886673628ce808b2"
+        },
+        {
+          "added": 4,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/row_batches.py",
+          "removed": 0,
+          "sha256": "d56ad7a2faedc82fea0455e3e84cfcdc6b08a8e3321fac78aeaa9b1fba665676"
+        },
+        {
+          "added": 115,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/service.py",
+          "removed": 2,
+          "sha256": "16510cd617014ab02b06de6e73fa6e200a857a5e9620cba4a1c7019ecbf3f242"
+        },
+        {
+          "added": 21,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/state_split.py",
+          "removed": 3,
+          "sha256": "65cfdd111b8d6c7e9c8b2f72ea198181a70d9e1ded48fb1f7773845a5164b8ce"
+        },
+        {
+          "added": 6,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/streaming.py",
+          "removed": 1,
+          "sha256": "c6c973c8d2b929fa463143eb1ee3b2ef46cfb2570ae395a18846f9a61a31da36"
+        },
+        {
+          "added": 183,
+          "category": "production",
+          "path": "src/chipiron/environments/morpion/players/evaluators/neural_networks/training/supervision_diagnostics.py",
+          "removed": 0,
+          "sha256": "873a49cf95172ea14a7a7f359e39ebdb46fba2d0542965f78cdb0826d587e536"
+        },
+        {
+          "added": 7,
+          "category": "production",
+          "path": "src/chipiron/learning/supervised/batches.py",
+          "removed": 0,
+          "sha256": "87aad3dcf64867a8ab6d601bef5013a345632c0c2efb77c574f208aba25164c3"
+        },
+        {
+          "added": 11,
+          "category": "production",
+          "path": "src/chipiron/learning/supervised/cached.py",
+          "removed": 4,
+          "sha256": "1f8fd37b450935c3b70281f9c4443f64c839dd51c046c7dcfb89656783300e06"
+        },
+        {
+          "added": 97,
+          "category": "production",
+          "path": "src/chipiron/learning/supervised/regression.py",
+          "removed": 4,
+          "sha256": "633cdfaf182ec78cb9b8a2a3703da7a78c1ee753363af25d6f237453c98af7ff"
+        },
+        {
+          "added": 120,
+          "category": "production",
+          "path": "src/chipiron/learning/supervised/value_supervision.py",
+          "removed": 0,
+          "sha256": "ab6d6dea9962cbc18778f9fb895c60b99cd9dda7709db246d122d39a92b6274f"
+        },
+        {
+          "added": 79,
+          "category": "production",
+          "path": "src/chipiron/utils/position_sampling.py",
+          "removed": 0,
+          "sha256": "49f6f921da22af0c59101797ac59a0c20ebbd5794a6e251475803ad6b23a1d62"
+        },
+        {
+          "added": 27,
+          "category": "tests",
+          "path": "tests/environments/test_integer_reduction_tree_evaluator_unit.py",
+          "removed": 9,
+          "sha256": "fab3bc0ba72b3401a8456edf761ade0a446dba2437778f24a74739e98f4a4c63"
+        },
+        {
+          "added": 13,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_mixed_source_admission.py",
+          "removed": 0,
+          "sha256": "8187cf1ac35b045bc2b0c62670d4f1f2fd0852430ad20494dbd97d7db9692a05"
+        },
+        {
+          "added": 377,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_objective_promotion.py",
+          "removed": 0,
+          "sha256": "eed65ce741b36b8708cbf403a5e11958da964f5b70276327c165cc3b0f0eb898"
+        },
+        {
+          "added": 24,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_prepared_dataset.py",
+          "removed": 6,
+          "sha256": "fef21185c4724561fe10c6abe901f3ddbe8d24d2c505a974642bb6f87fa572a9"
+        },
+        {
+          "added": 9,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_progressive_sources.py",
+          "removed": 0,
+          "sha256": "2f7532d407cda61e818f2e3c012283ff63e89a4881d481b9fa13d7b908c6b337"
+        },
+        {
+          "added": 406,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_representative_sampling.py",
+          "removed": 0,
+          "sha256": "ae25b5f098da68092e598bba9dd53436185b835ebe38952aa7ed3c542192c797"
+        },
+        {
+          "added": 6,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_shared_preparation.py",
+          "removed": 1,
+          "sha256": "63daa80ae4d8e298629e421ab3114fb182195c6ce695c66276009c0080f931bd"
+        },
+        {
+          "added": 74,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_t2_observer.py",
+          "removed": 0,
+          "sha256": "a81682f6509de83bf81a3d4b032bf3b0adbb1f57dd3bcec7ca1d0f7ad2c4e623"
+        },
+        {
+          "added": 112,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_t2_recipe.py",
+          "removed": 0,
+          "sha256": "f8efb7f786438693123ded5f231c420f56c5783b5733524e0f38542bea42c9cc"
+        },
+        {
+          "added": 22,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_training_reservation_contention.py",
+          "removed": 1,
+          "sha256": "eeee3683b479df434eb2dd5e32db5e006e4a3f82a92452cb7e0813f10c1c13ca"
+        },
+        {
+          "added": 492,
+          "category": "tests",
+          "path": "tests/environments/test_morpion_value_supervision.py",
+          "removed": 0,
+          "sha256": "4d280ebea6aebabda198e62721058695e5499f447891a8f4e8b004b559b4f7ea"
+        },
+        {
+          "added": 146,
+          "category": "tests",
+          "path": "tests/learning/supervised/test_value_supervision.py",
+          "removed": 0,
+          "sha256": "16575583aea0ae7fcaa9bf48b0f502f88c88e4e53c7646415d63191d55061af1"
+        },
+        {
+          "added": 6,
+          "category": "tests",
+          "path": "tests/maintenance/test_scientific_ci.py",
+          "removed": 2,
+          "sha256": "f20d9902ba88a5a633102b6c19caf1adf02f8e5a4392c753e64165e8e93d541c"
+        }
+      ],
+      "loc_delta": {
+        "production": {
+          "added": 1773,
+          "removed": 49
+        },
+        "tests": {
+          "added": 1714,
+          "removed": 19
+        },
+        "tooling_docs": {
+          "added": 1884,
+          "removed": 0
+        }
+      },
+      "tree": "5ae258aa65ef1ef4dfc38e5204166c944ab3d573"
+    }
+  },
+  "t2_qualification": {
+    "path": "/home/pompote/oldata/victor/audits/chipiron-t2-representative-20261217/qualified-ade6d8be/QUALIFICATION.json",
+    "sha256": "7e848c2b7ba7b50f56cc9f1520253aaa38c143356a716aeeaf9d0c81ad2debd3",
+    "tests": {
+      "execution_errors": [],
+      "failed": 0,
+      "passed": 5181,
+      "pytest_seconds": 3898.817737007048,
+      "selected": 5183,
+      "selected_ids_match_original_plus_one_regression": true,
+      "skipped": [
+        {
+          "name": "test_relational_model_inputs_move_to_cuda_without_dtype_change",
+          "reason": "CUDA unavailable"
+        },
+        {
+          "name": "test_multi_input_batch_moves_all_inputs_to_cuda",
+          "reason": "CUDA unavailable"
+        }
+      ],
+      "worker_collections_identical": true,
+      "workers": 2
+    },
+    "verified_artifacts": [
+      "/home/pompote/oldata/victor/experiments/t2-20261217/runtime-qualified-12.console.PF5nVJmS.log",
+      "/home/pompote/oldata/victor/experiments/t2-20261217/runtime-qualified-12.console.PF5nVJmS.log.exit",
+      "/home/pompote/oldata/victor/experiments/t2-20261217/runtime-qualified-12/full-6x0iyo42/junit.xml",
+      "/home/pompote/oldata/victor/experiments/t2-20261217/runtime-qualified-12/full-6x0iyo42/pytest.log",
+      "/home/pompote/oldata/victor/experiments/t2-20261217/runtime-qualified-12/full-6x0iyo42/test-identities.json"
+    ]
+  }
+}

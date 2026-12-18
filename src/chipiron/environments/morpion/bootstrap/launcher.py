@@ -1835,7 +1835,8 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         default=1.0,
         help=(
             "Blend new reevaluation direct values with existing live values. "
-            "1.0 replaces values exactly; lower values smooth updates."
+            "1.0 replaces values exactly (default). Scientific EMA uses 0 < alpha < 1, "
+            "fixed at creation, and skips repeated observations of the same model."
         ),
     )
     return parser

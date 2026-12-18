@@ -1,0 +1,37 @@
+{
+  "missing_wheels": [
+    {
+      "filename": "ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "bytes": 10645279,
+      "sha256": "aa3b08254a732acba246891089a152c47c5733dc36b8ecb76ce8602f8326e5e4",
+      "url": "https://files.pythonhosted.org/packages/be/48/3df7d81249fd69ee6a49519b149fb5d11e13118fd7d0e8d65329a237087b/ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "filename": "mypy-2.4.1-py3-none-any.whl",
+      "bytes": 2801286,
+      "sha256": "1784648d6ec8c2b5465e3f26241b845a0b3cb4e56c993c64abe16989e7698999",
+      "url": "https://files.pythonhosted.org/packages/21/5c/6e8010f8f2c4ad817364592d4b3883633417269b913fc9d5174fdeb7e565/mypy-2.4.1-py3-none-any.whl"
+    },
+    {
+      "filename": "pylint-4.1.4-py3-none-any.whl",
+      "bytes": 591735,
+      "sha256": "b39fcc762ec4a7fe385d01b8e170fd996847297cdc0e3850bdda1435c74cfd95",
+      "url": "https://files.pythonhosted.org/packages/b4/89/5235509abac00f5c470d5d8edae908bcec79d1c09803485ce57c25ccbed1/pylint-4.1.4-py3-none-any.whl"
+    }
+  ],
+  "cached_dependencies": {
+    "pyright": "1.1.414",
+    "nodeenv": "1.12.0",
+    "typing_extensions": "4.16.0",
+    "mypy_extensions": "1.2.0",
+    "pathspec": "1.1.1",
+    "librt": "0.16.0",
+    "ast_serialize": "0.13.1",
+    "astroid": "4.3.4",
+    "dill": "0.4.1",
+    "isort": "9.0.2",
+    "mccabe": "0.7.0",
+    "platformdirs": "4.13.7",
+    "tomlkit": "0.15.2"
+  }
+}

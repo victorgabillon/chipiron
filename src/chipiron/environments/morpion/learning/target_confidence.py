@@ -207,6 +207,8 @@ class DatasetConfidenceContext:
                     effective_source=node.effective_value_source,
                     certainty=certainty,
                     direct_origin=direct_origin,
+                    blended=direct_origin is not None
+                    and self.mixed_source.origins[direct_origin].kind == "ema_patch_v1",
                 ),
             }
         return {
@@ -384,6 +386,9 @@ def validate_confident_row(
             effective_source=(row_metadata or {}).get("effective_value_source", ""),
             certainty=raw_certainty,
             direct_origin=direct_origin,
+            blended=direct_origin is not None
+            and provenance["prediction_origins"][direct_origin]["kind"]
+            == "ema_patch_v1",
         )
         if confidence.get("raw_target_origin") != expected_origin:
             raise DatasetConfidenceError(

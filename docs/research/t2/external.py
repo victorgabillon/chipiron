@@ -27,6 +27,9 @@ TOX_PYTHON = Path(
 )
 REPO = Path(__file__).resolve().parents[3]
 FOCUSED = [
+    "tests/environments/test_morpion_t2_ema_integration.py",
+    "tests/environments/test_morpion_t2_ema_parity.py",
+    "tests/environments/test_morpion_tracked_ema.py",
     "tests/learning/supervised/test_value_supervision.py",
     "tests/environments/test_morpion_value_supervision.py",
     "tests/environments/test_morpion_representative_sampling.py",
@@ -37,6 +40,11 @@ FOCUSED = [
     "tests/environments/test_morpion_prepared_dataset.py",
 ]
 REGRESSIONS = [
+    "tests/environments/test_morpion_prediction_origin_writes.py",
+    "tests/environments/test_morpion_progressive_activation.py",
+    "tests/environments/test_morpion_model_activation_crashes.py",
+    "tests/environments/test_morpion_activation_publication_overlap.py",
+    "tests/environments/test_morpion_rolling_reevaluation.py",
     "tests/learning/supervised",
     "tests/learning/test_chess_supervised_batch_common_kernel.py",
     "tests/environments/test_morpion_reachable_evidence.py",
@@ -171,6 +179,7 @@ def main() -> None:
         choices=[
             "setup",
             "focused",
+            "parity",
             "regressions",
             "checks",
             "full",
@@ -429,6 +438,115 @@ def main() -> None:
                 runtime,
             ],
         )
+        if args.phase == "parity":
+            # Reuse the qualified T2 wheel read-only; all new files belong here.
+            baseline = Path(
+                "/home/pompote/oldata/victor/experiments/t2-20261217/runtime-qualified-12"
+            )
+            qualification = Path(
+                "/home/pompote/oldata/victor/audits/chipiron-t2-representative-20261217/qualified-ade6d8be/QUALIFICATION.json"
+            )
+            qualified = json.loads(qualification.read_text())
+            assert qualified["success"] and qualified["qualification"] == "FULL"
+            assert qualified["commit"] == "ade6d8be0a200cac0386c2c6178213d1a3b26781"
+            assert qualified["tree"] == "5ae258aa65ef1ef4dfc38e5204166c944ab3d573"
+            assert (
+                json.loads((baseline / "INSTALL.json").read_text())["commit"]
+                == qualified["commit"]
+            )
+            receipt["baseline_qualification"] = {
+                "path": str(qualification),
+                "sha256": sha(qualification),
+            }
+            base_python = baseline / "env/bin/python"
+            base_identity = [
+                base_python,
+                "-I",
+                "-B",
+                baseline / "source/docs/research/t2/external.py",
+                "identity",
+                "--runtime",
+                baseline,
+            ]
+            command("baseline-identity-before", base_identity)
+            baseline_environment = json.loads(
+                (evidence / "baseline-identity-before.log").read_text()
+            )
+            integrated_environment = json.loads(
+                (evidence / "identity-before.log").read_text()
+            )
+            assert (
+                baseline_environment["packages"] == integrated_environment["packages"]
+            )
+            assert (
+                baseline_environment["distribution_records"]
+                == integrated_environment["distribution_records"]
+            )
+            for package in baseline_environment["sources"]:
+                if package != "chipiron":
+                    assert (
+                        baseline_environment["sources"][package]
+                        == integrated_environment["sources"][package]
+                    )
+            outputs = {}
+            for label, interpreter in (
+                ("baseline", base_python),
+                ("integrated", python),
+            ):
+                destination = evidence / label
+                destination.mkdir()
+                for variable in ("CHIPIRON_OUTPUT_DIR", "XDG_CACHE_HOME", "TMPDIR"):
+                    folder = destination / variable.lower()
+                    folder.mkdir()
+                    env[variable] = str(folder)
+                env["T2_VALIDATION_EVIDENCE_DIR"] = str(destination / "native-evidence")
+                env["CI_TEST_METRICS_OUTPUT"] = str(
+                    destination / "test-identities.json"
+                )
+                env["COVERAGE_FILE"] = str(destination / ".coverage")
+                command(
+                    label + "-parity",
+                    [
+                        interpreter,
+                        "-I",
+                        "-B",
+                        "-c",
+                        "import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))",
+                        source / "scripts",
+                        "-p",
+                        "ci_test_metrics",
+                        "-q",
+                        "tests/environments/test_morpion_t2_ema_parity.py",
+                        "tests/environments/test_morpion_objective_promotion.py::test_native_current_population_promotion_and_receipts[D]",
+                        "--junitxml=" + str(destination / "junit.xml"),
+                        "--basetemp=" + str(destination / "pytest-tmp"),
+                        "-o",
+                        "cache_dir=" + str(destination / "pytest-cache"),
+                        "--cov-report=json:" + str(destination / "coverage.json"),
+                    ],
+                    cwd=source,
+                )
+                native = destination / "native-evidence"
+                promotion = json.loads((native / "promotion-D.json").read_text())
+                outputs[label] = {
+                    "training": json.loads(
+                        (native / "mlp-d-alpha1-oracle.json").read_text()
+                    ),
+                    "promotion_losses": promotion["losses"],
+                    "decision": promotion["continual_decision"]["decision"],
+                    "validation_count": promotion["current_population"][
+                        "validation_count"
+                    ],
+                    "train_count": promotion["current_population"]["train_count"],
+                }
+            command("baseline-identity-after", base_identity)
+            assert (evidence / "baseline-identity-before.log").read_bytes() == (
+                evidence / "baseline-identity-after.log"
+            ).read_bytes()
+            save(evidence / "PARITY.json", outputs)
+            assert outputs["baseline"] == outputs["integrated"], (
+                "Deterministic T2 alpha=1 oracle changed"
+            )
         if args.phase == "cohort":
             command(
                 "freeze-cohort",
