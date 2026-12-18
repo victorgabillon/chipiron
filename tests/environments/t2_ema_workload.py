@@ -17,6 +17,8 @@ from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
 from chipiron.environments.morpion.bootstrap.execution_profile import launcher_execution
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     committed_evaluator,
+    publication_records,
+    read_object,
 )
 from chipiron.environments.morpion.bootstrap.launcher import (
     _scientific_args,
@@ -188,7 +190,20 @@ def extend(root: Path) -> None:
             with preparation_job(paths, "growth"):
                 # Consumption happens inside a Growth cycle, not at startup.
                 final = grow(args, paths)
-            assert receipt_ledger(final)[duplicate.patch_id].rows_applied == 0
+            receipt = receipt_ledger(final)[duplicate.patch_id]
+            head = publication_records(final.metadata)[-1]
+            evidence = read_object(
+                (root / head["descriptor_path"]).parent / "prediction_evidence.json"
+            )
+            accepted_patch = evidence["accepted_patch"]
+            assert accepted_patch["receipt"] == asdict(receipt)
+            disposition = accepted_patch["disposition"]
+            # The historical receipt count includes certified reuse. Only
+            # neural applications would give this model additional EMA weight.
+            assert not disposition["applied"]
+            assert disposition["repeated"]
+            assert not disposition["missing"] and not disposition["protected"]
+            assert receipt.rows_applied == len(disposition["certified_reuse"])
             assert not paths.pipeline_reevaluation_patch_path.exists()
             duplicate_values, duplicate_events = direct_cold(paths)
             duplicate_origins = tracked(paths).current_origins
@@ -206,7 +221,10 @@ def extend(root: Path) -> None:
             assert direct_cold(paths) == (duplicate_values, duplicate_events)
             observations["duplicate_observation"] = dict(
                 patch=duplicate.patch_id,
-                rows_applied=0,
+                rows_applied=receipt.rows_applied,
+                ema_rows_applied=len(disposition["applied"]),
+                certified_rows_reused=len(disposition["certified_reuse"]),
+                repeated_predictions=len(disposition["repeated"]),
                 previous_nodes_verified=len(previous[0]),
                 completed_full_pass_count=cursor["completed_full_pass_count"],
             )

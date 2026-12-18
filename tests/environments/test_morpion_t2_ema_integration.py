@@ -194,7 +194,10 @@ def test_installed_native_d_training_activation_and_recovery(
     assert observations["training"] and observations["cold"]["terminal"]
     if alpha < 1:
         assert observations["second_blend"]["nodes"]
-        assert observations["duplicate_observation"]["rows_applied"] == 0
+        duplicate = observations["duplicate_observation"]
+        assert duplicate["ema_rows_applied"] == 0
+        assert duplicate["rows_applied"] == duplicate["certified_rows_reused"]
+        assert duplicate["repeated_predictions"] > 0
     for repeat in (1, 2):
         dest = tmp_path / f"cold-{repeat}.json"
         invoke(
