@@ -90,7 +90,7 @@ def training_evidence(paths: MorpionBootstrapPaths) -> list[dict[str, Any]]:
 
 
 def extend(root: Path) -> None:
-    """A second genuinely promoted model updates an already averaged node."""
+    """Update an already averaged node with a second genuinely promoted model."""
     paths = MorpionBootstrapPaths.from_work_dir(root)
     config = load_bootstrap_config(paths.bootstrap_config_path)
     parsed = launcher_args_from_cli([

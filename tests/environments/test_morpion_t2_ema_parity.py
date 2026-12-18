@@ -34,7 +34,6 @@ from tests.environments.test_morpion_representative_sampling import (
 )
 from tests.environments.test_morpion_value_supervision import args_for
 
-
 if TYPE_CHECKING:
     from pathlib import Path
 
