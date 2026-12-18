@@ -415,7 +415,12 @@ def test_operational_cohort_gate_and_unchanged_scientific_identity(
         assert metadata["row_count"] == 16
         assert bound.validation_indices == flat_only.split.validation_indices
     with prepare_candidate_inputs(jobs[1:], serial=True) as relational_only:
-        assert relational_only is None
+        assert relational_only is not None
+        bound, metadata = relational_only.prepare_split(
+            jobs[1].training.training_args, None
+        )
+        assert metadata["row_count"] == 16
+        assert bound.validation_indices == relational_only.split.validation_indices
     with prepare_candidate_inputs(jobs, serial=True) as prepared:
         assert prepared is not None
     assert asdict(jobs[0]) == original

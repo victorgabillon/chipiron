@@ -67,15 +67,12 @@ def preparation_recipe(
         first = streams[0]
         base = first.training_args
         kinds = [stream.training_args.model_kind for stream in streams]
-        if not (
-            any(is_flat_morpion_training_model_kind(kind) for kind in kinds)
-            and all(
-                is_flat_morpion_training_model_kind(kind)
-                or is_relational_entity_token_model_kind(kind)
-                for kind in kinds
-            )
+        if not all(
+            is_flat_morpion_training_model_kind(kind)
+            or is_relational_entity_token_model_kind(kind)
+            for kind in kinds
         ):
-            reason = "requires flat candidates with optional relational-v1 candidates"
+            reason = "requires flat or relational-v1 candidates"
         elif Path(base.dataset_file).suffix != ".jsonl":
             reason = "requires JSONL rows"
         else:

@@ -355,6 +355,11 @@ def streaming_rows_from_training_snapshot(
             budget=args.max_rows,
             fraction=args.validation_fraction,
             split_seed=args.validation_seed,
+            creation_generation=(
+                mixed_source.creation_generations.__getitem__
+                if mixed_source is not None
+                else None
+            ),
         )
         return MorpionSupervisedRowsStream(rows=selected, metadata=metadata)
 

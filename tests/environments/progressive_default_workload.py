@@ -122,6 +122,12 @@ def run(root: Path) -> None:
                 run_morpion_bootstrap_experiment(parsed)
             state = load_bootstrap_run_state(paths.run_state_path)
             with preparation_job(paths, "dataset"):
+                if config.dataset.value_supervision_policy is not None:
+                    from chipiron.environments.morpion.bootstrap.prepared_dataset import (
+                        reconcile,
+                    )
+
+                    reconcile(paths, args)
                 run_dataset(args, generation=state.generation)
             with preparation_job(paths, "training"):
                 assert (

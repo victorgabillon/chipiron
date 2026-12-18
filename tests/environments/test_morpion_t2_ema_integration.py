@@ -53,10 +53,25 @@ def test_independent_configuration_survives_restart(
     selected["training"] = dict(num_epochs=3, batch_size=8, learning_rate=0.0007)
     selected["sampling"]["nonterminal_sampling"] = "uniform_over_distinct_positions"
     selected["sampling"]["terminal_fraction"] = None
-    args = configured(selected, tmp_path).bootstrap_args
-    saved = bootstrap_config_from_dict(
-        bootstrap_config_to_dict(bootstrap_config_from_args(args))
+    from chipiron.environments.morpion.bootstrap.learning_schedule import (
+        preparation_environment,
     )
+
+    parsed = configured(selected, tmp_path)
+    # Mirror native prepare-continuous resolution before asking the serializer
+    # to validate a continuous config. Unprepared CLI arguments are not a config.
+    args = replace(
+        parsed.bootstrap_args,
+        continual_learning=parsed.continual_policy,
+        pipeline_mode="artifact_pipeline",
+        runtime_checkpoint_format="sharded",
+        training_export_mode="sharded",
+        save_after_seconds=0.0,
+    )
+    with preparation_environment(args.learning_schedule):
+        saved = bootstrap_config_from_dict(
+            bootstrap_config_to_dict(bootstrap_config_from_args(args))
+        )
     restored = _bootstrap_args_with_persisted_config(args, persisted_config=saved)
     assert restored.dataset_sampling_policy == selected["sampling"]
     assert restored.max_rows == rows and restored.training_max_rows is None
@@ -96,7 +111,9 @@ def test_installed_native_d_training_activation_and_recovery(
     )
     selected = recipe()
     selected.update(architecture=architecture, alpha=alpha, rows=32)
-    selected["training"]["batch_size"] = 8 if architecture == "transformer_v1" else 64
+    # A finite learning fixture, not the one-epoch scientific recipe: the
+    # archived first MLP update remained negative and legitimately lost to seed.
+    selected["training"].update(num_epochs=8, batch_size=8)
     selected["native_options"] = [
         "--execution-profile",
         "strict_math",
@@ -195,7 +212,7 @@ def test_installed_native_d_training_activation_and_recovery(
     args = _scientific_args(configured(selected, work).bootstrap_args, config)
     assert args.reevaluation_blend_alpha == alpha and args.training_max_rows is None
     assert args.dataset_sampling_policy == selected["sampling"]
-    assert args.resolved_evaluators_config().evaluators[architecture].num_epochs == 1
+    assert args.resolved_evaluators_config().evaluators[architecture].num_epochs == 8
     for repeat in (1, 2):
         dest = tmp_path / f"resumed-cold-{repeat}.json"
         invoke(

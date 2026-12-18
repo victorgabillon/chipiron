@@ -113,6 +113,11 @@ def extend(root: Path) -> None:
             for _ in range(3):
                 state = load_bootstrap_run_state(paths.run_state_path)
                 with preparation_job(paths, "dataset"):
+                    from chipiron.environments.morpion.bootstrap.prepared_dataset import (
+                        reconcile,
+                    )
+
+                    reconcile(paths, args)
                     assert (
                         run_dataset(args, generation=state.generation).dataset_status
                         == "done"

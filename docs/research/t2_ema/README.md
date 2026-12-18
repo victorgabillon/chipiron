@@ -137,3 +137,44 @@ latency, durable nodes, exact scores, reevaluation coverage and retained evidenc
 size. EMA history can accumulate across generations; the external retention
 measurement remains a separate prepared diagnostic, with no deletion or new storage
 engine. Scientific benefit is unmeasured on this integrated source.
+
+## First integrated focused result and correction
+
+Owner-run `runtime-130d2822-concurrent-01` completed setup and deterministic parity
+successfully. Both installed wheels produced identical MLP10/D sampled rows,
+weights/Adam counters and objective metrics; native D promotion oracles also
+matched. Focused validation recorded 190 passes and 20 failures on `130d2822`.
+Those results remain attributed to that source, and its runtime/evidence is kept.
+
+Sixteen config-only tests serialized raw launcher arguments before native
+`prepare-continuous` resolved continual policy, sharded publication and save
+settings. The matrix now constructs that resolved config under the existing
+preparation environment; it still checks restart equality and the second-cap
+refusal. It does not initialize a scientific run.
+
+Two Transformer entrypoint cases exposed a real cohort restriction: shared input
+eligibility demanded at least one flat candidate even though the same native
+producer/consumer already supports a lone relational-v1 Transformer. Eligibility
+now accepts any nonempty serial cohort wholly composed of the previously supported
+flat/relational representations. All common-source/split/shape checks remain.
+The existing shared-preparation regression now verifies a genuine relational-only
+split rather than expecting fallback; no cache or training implementation changes.
+
+The MLP entrypoint did train under D twice and legitimately retained seed. Its
+recorded validation prediction means were negative (-.213 and -.112); the first
+round's D loss was 3731.77 versus seed's 3703.5. The fixture then admitted another
+Dataset without invoking native prepared-input reconciliation, hitting the two-slot
+backpressure guard. Supervised fixtures now call the existing reconciliation
+routine, as the normal worker does. These bounded lifecycle fixtures explicitly
+use eight epochs/batch eight so they can genuinely earn a promotion; they never
+force a winner. Scientific JSON recipes remain one epoch and are unchanged.
+
+Finally, rows from the mixed EMA source agreed between indexed and reference
+extraction, but sampling metadata and its extraction digest differed: the reference
+path omitted authenticated creation generations. It now supplies the original
+mixed-source map to the existing sampler, preserving ages and identity rather than
+weakening the equality assertion. D, exactness and EMA arithmetic are unchanged.
+
+The revised candidate requires a fresh external setup/parity/checks/focused result.
+No test, build or static suite was run inside Codex. The original Anemone L/U API
+source and its provenance remain untouched; no dependency or loss change is made.
