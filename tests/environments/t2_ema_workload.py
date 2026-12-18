@@ -42,7 +42,7 @@ from tests.environments import progressive_default_workload as original
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
 from tests.environments.test_morpion_growth_activation_boundary import preparation_job
 from tests.environments.test_morpion_prediction_origin_writes import grow, tracked
-from tests.environments.test_morpion_rolling_reevaluation import propose
+from tests.environments.test_morpion_rolling_reevaluation import accepted, propose
 from tests.environments.test_morpion_tracked_ema import cold as direct_cold
 
 
@@ -180,15 +180,35 @@ def extend(root: Path) -> None:
             )
             # A fresh cursor pass of the SAME inference model must only acknowledge.
             previous = direct_cold(paths)
+            previous_origins = dict(tracked(paths).current_origins)
+            previous_cursor = accepted(paths)
             with preparation_job(paths, "reevaluation"):
                 assert propose(args, 100000).patch_written
             duplicate = load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
             with preparation_job(paths, "growth"):
-                final = grow(args, paths, max_cycles=0)
+                # Consumption happens inside a Growth cycle, not at startup.
+                final = grow(args, paths)
             assert receipt_ledger(final)[duplicate.patch_id].rows_applied == 0
-            assert direct_cold(paths) == previous
+            assert not paths.pipeline_reevaluation_patch_path.exists()
+            duplicate_values, duplicate_events = direct_cold(paths)
+            duplicate_origins = tracked(paths).current_origins
+            # Ordinary Growth can add nodes and birth evidence. It must not
+            # change any previous direct value, observation origin or evidence.
+            assert all(duplicate_values[k] == v for k, v in previous[0].items())
+            assert all(duplicate_events[k] == v for k, v in previous[1].items())
+            assert all(duplicate_origins[k] == v for k, v in previous_origins.items())
+            cursor = accepted(paths)
+            assert cursor["last_patch_id"] == duplicate.patch_id
+            assert (
+                cursor["completed_full_pass_count"]
+                == previous_cursor["completed_full_pass_count"] + 1
+            )
+            assert direct_cold(paths) == (duplicate_values, duplicate_events)
             observations["duplicate_observation"] = dict(
-                patch=duplicate.patch_id, rows_applied=0
+                patch=duplicate.patch_id,
+                rows_applied=0,
+                previous_nodes_verified=len(previous[0]),
+                completed_full_pass_count=cursor["completed_full_pass_count"],
             )
         observations["training"] = training_evidence(paths)
         observations["cold"] = original.cold(paths)

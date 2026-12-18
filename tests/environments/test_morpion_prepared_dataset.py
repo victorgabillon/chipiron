@@ -273,9 +273,12 @@ def test_default_off_unsupported_and_budget(
         args,
         evaluators_config=MorpionEvaluatorsConfig(
             evaluators={
-                "transformer_v1": args.resolved_evaluators_config().evaluators[
-                    "transformer_v1"
-                ]
+                # Relational-only cohorts are supported. A different token
+                # capacity still cannot borrow the relational1536 cache.
+                "transformer_v1": replace(
+                    args.resolved_evaluators_config().evaluators["transformer_v1"],
+                    entity_max_tokens=512,
+                )
             }
         ),
     )
