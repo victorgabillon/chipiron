@@ -542,11 +542,15 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         return metrics
 
     reference = run(None)
-    assert reference["selected_ids"] == sorted([
-        *full_ids(),
-        *(f"{name}::test_skip" for name in {n.split("::")[0] for n in full_ids()}),
-        *(f"{name}::test_pedantic" for name in {n.split("::")[0] for n in full_ids()}),
-    ])
+    files = sorted({nodeid.split("::")[0] for nodeid in full_ids()})
+    assert reference["selected_ids"] == [
+        f"{filename}::{case}"
+        for filename in files
+        for case in ("test_ok[0]", "test_ok[1]", "test_skip", "test_pedantic")
+    ]
+    assert reference["pedantic_ids"] == [
+        f"{filename}::test_pedantic" for filename in files
+    ]
     seen: list[str] = []
     for index in range(SHARD_COUNT):
         metrics = run(index)
