@@ -150,7 +150,7 @@ def invoke(
         assert child.returncode == 0, log.read_text()
 
 
-@pytest.mark.parametrize("mode", ["default", "full"])
+@pytest.mark.parametrize("mode", ["default", "full", "ema"])
 def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) -> None:
     """The actual start command, installed worker paths and new cold processes agree."""
     import chipiron
@@ -188,6 +188,10 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
         "200",
         "--max-rows",
         "32",
+        # Bound this tiny fixture's output reservation; retain the production
+        # 20 GiB free-disk floor and 4 GiB scratch allowance.
+        "--max-workspace-mb",
+        "8192",
         "--max-tree-nodes",
         "20000",
         "--max-elapsed-seconds",
@@ -199,6 +203,8 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
         "--shutdown-grace-seconds",
         "5",
     ]
+    if mode == "ema":
+        recipe += ["--reevaluation-blend-alpha", "0.1"]
     if mode == "full":
         policy_path = tmp_path / "full-policy.json"
         policy_path.write_text(
@@ -233,10 +239,14 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     config = load_bootstrap_config(paths.bootstrap_config_path)
     learning = policy_from_metadata(config.metadata)
     assert learning is not None and learning.seed == 1729
+    assert learning.max_workspace_mb == 8192
+    assert learning.min_free_disk_mb == 20480
+    assert learning.max_scratch_mb == 4096
+    assert config.runtime.reevaluation_blend_alpha == (0.1 if mode == "ema" else 1.0)
     assert config.search.rollout.enabled
     assert config.search.rollout.max_extra_steps == 200
     state = load_bootstrap_run_state(paths.run_state_path)
-    expected = Policy() if mode == "default" else Policy(activation="owned_cold_full")
+    expected = Policy(activation="owned_cold_full") if mode == "full" else Policy()
     assert schedule_from_metadata(config.metadata) == expected
     # Recognition of BOTH persisted hashes must work independently of Policy().
     frame = load_frame(paths, state)
@@ -244,7 +254,7 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     resumed = _scientific_args(MorpionBootstrapArgs(root), config)
     assert resumed.learning_schedule == expected
     assert activation_policy(paths, state) == (
-        MODEL_ONLY_POLICY if mode == "default" else POLICY
+        POLICY if mode == "full" else MODEL_ONLY_POLICY
     )
     assert observations["mode"] == expected.activation
     assert observations["grown"]["nodes"] > observations["switch"]["nodes"]
@@ -286,7 +296,7 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     assert preview["last_endpoint"]["reason"] == "supervisor_exit"
     assert preview["managed_session"]["authorized_seconds"] == 420
     assert preview["managed_session"]["grants"] == []
-    if mode == "default":
+    if mode != "full":
         from chipiron.environments.morpion.bootstrap.fork import plan_fork
 
         target = tmp_path / "unsupported-fork"

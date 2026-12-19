@@ -23,8 +23,16 @@ if TYPE_CHECKING:
 
     from .checkpoint_patch_receipts import CheckpointPatchReceipt, PendingPatch
 
-OriginKind = Literal["genesis", "full_refresh", "growth_birth", "accepted_patch"]
-_ORIGIN_KINDS = frozenset({"genesis", "full_refresh", "growth_birth", "accepted_patch"})
+OriginKind = Literal[
+    "genesis", "full_refresh", "growth_birth", "accepted_patch", "ema_patch_v1"
+]
+_ORIGIN_KINDS = frozenset({
+    "genesis",
+    "full_refresh",
+    "growth_birth",
+    "accepted_patch",
+    "ema_patch_v1",
+})
 
 
 class PredictionLineageError(ValueError):
@@ -66,6 +74,8 @@ class PredictionOrigin:
     Producer/config/numeric recipe hashes refer to the exact qualified records.
     Evidence identifies a proven genesis/full refresh, owned birth transaction or
     accepted patch plus its application disposition, not Training acceptance.
+    For ema_patch_v1, evaluator_sha256 identifies the last observation, never
+    the exclusive author of the accumulated value.
     """
 
     kind: OriginKind
@@ -104,6 +114,14 @@ class PatchDisposition:
     protected: tuple[str, ...]
     missing: tuple[str, ...]
     certified_reuse: tuple[str, ...]
+    repeated: tuple[str, ...] = ()
+
+    def to_metadata(self) -> dict[str, Any]:
+        """Preserve historical replacement receipt bytes exactly."""
+        result = asdict(self)
+        if not self.repeated:
+            result.pop("repeated")
+        return result
 
     def validate(self, requested: tuple[str, ...]) -> None:
         """Require an exact, disjoint partition without guessed count reconciliation."""
@@ -113,6 +131,7 @@ class PatchDisposition:
             self.protected,
             self.missing,
             self.certified_reuse,
+            self.repeated,
         )
         for group in groups:
             _require(
@@ -120,7 +139,13 @@ class PatchDisposition:
                 and len(group) == len(set(group)),
                 "Duplicate or invalid disposition node ID",
             )
-        actual = self.applied + self.protected + self.missing + self.certified_reuse
+        actual = (
+            self.applied
+            + self.protected
+            + self.missing
+            + self.certified_reuse
+            + self.repeated
+        )
         _require(
             len(actual) == len(set(actual)) and set(actual) == set(requested),
             "Patch disposition is not an exact disjoint partition",
@@ -131,6 +156,7 @@ class PatchDisposition:
         pending: PendingPatch,
         receipt: CheckpointPatchReceipt,
         origin: PredictionOrigin,
+        blend_evidence: dict[str, Any] | None = None,
     ) -> None:
         """Bind dispositions to existing exact patch/receipt identities and counts.
 
@@ -151,19 +177,36 @@ class PatchDisposition:
             and receipt.rows_applied == len(self.applied) + len(self.certified_reuse),
             "Patch disposition differs from accepted receipt",
         )
+        from .prediction_ema import ORIGIN_KIND, validate_blend
+
+        if receipt.blend_alpha == 1.0:
+            _require(
+                blend_evidence is None and not self.repeated,
+                "Replacement has EMA evidence",
+            )
+        else:
+            _require(blend_evidence is not None, "Blended writes require EMA evidence")
+            assert blend_evidence is not None
+            validate_blend(
+                blend_evidence,
+                alpha=receipt.blend_alpha,
+                model=receipt.model_sha256,
+                numeric_recipe=origin.numeric_recipe_sha256,
+                predictions={row.node_id: row.direct_value for row in patch.rows},
+                applied=self.applied,
+                repeated=self.repeated,
+            )
         _require(
-            receipt.blend_alpha == 1.0, "Blended writes have no B4 origin contract"
-        )
-        _require(
-            origin.kind == "accepted_patch"
+            origin.kind
+            == ("accepted_patch" if receipt.blend_alpha == 1.0 else ORIGIN_KIND)
             and origin.evaluator_sha256 == receipt.model_sha256
-            and origin.evidence_sha256 == self.evidence_sha256(receipt),
+            and origin.evidence_sha256 == self.evidence_sha256(receipt, blend_evidence),
             "Prediction origin differs from accepted patch evidence",
         )
-        applied = set(self.applied)
+        observed = set(self.applied) | set(self.repeated)
         reused = set(self.certified_reuse)
         for row in patch.rows:
-            if row.node_id in applied:
+            if row.node_id in observed:
                 _require(
                     row.metadata.get("source") == "active_model_reevaluation"
                     and row.is_exact is False
@@ -180,7 +223,11 @@ class PatchDisposition:
                     "Certified reuse requires an existing terminal value",
                 )
 
-    def evidence_sha256(self, receipt: CheckpointPatchReceipt) -> str:
+    def evidence_sha256(
+        self,
+        receipt: CheckpointPatchReceipt,
+        blend_evidence: dict[str, Any] | None = None,
+    ) -> str:
         """Bind existing receipt identity and disposition with the capsule JSON digest.
 
         C3 must seal these exact records and the referenced patch bytes. Computing
@@ -189,7 +236,8 @@ class PatchDisposition:
         return object_digest({
             "contract": LINEAGE_CONTRACT,
             "receipt": asdict(receipt),
-            "disposition": asdict(self),
+            "disposition": self.to_metadata(),
+            **({"blend": blend_evidence} if blend_evidence is not None else {}),
         })
 
 
@@ -315,6 +363,10 @@ def validate_homogeneous_direct_claim(
         bool(origins), "No direct origins establish a homogeneous prediction claim"
     )
     for origin in origins:
+        _require(
+            origin.kind != "ema_patch_v1",
+            "Homogeneous claim cannot describe blended predictions",
+        )
         _require(
             (
                 origin.evaluator_sha256,

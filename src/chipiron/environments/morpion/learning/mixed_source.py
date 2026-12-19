@@ -243,7 +243,12 @@ def read_mixed_dataset_source(
 
 
 def selected_origin(
-    *, slot: str, effective_source: str, certainty: object, direct_origin: int | None
+    *,
+    slot: str,
+    effective_source: str,
+    certainty: object,
+    direct_origin: int | None,
+    blended: bool = False,
 ) -> dict[str, Any]:
     """Describe the raw selected slot, without assigning a model to a tree backup."""
     if certainty in {"FORCED", "TERMINAL"}:
@@ -252,7 +257,10 @@ def selected_origin(
         require(
             direct_origin is not None, "Direct estimate lacks an authenticated origin."
         )
-        return {"kind": "direct_prediction", "origin_index": direct_origin}
+        return {
+            "kind": "blended_prediction" if blended else "direct_prediction",
+            "origin_index": direct_origin,
+        }
     return {"kind": "derived_search_value"}
 
 

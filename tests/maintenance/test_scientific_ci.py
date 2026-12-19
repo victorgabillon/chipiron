@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -409,11 +410,14 @@ def test_replay_contract_preserves_pre_e3_dependency_identities() -> None:
     root = Path(__file__).resolve().parents[2]
     path = ".github/ci-source-contracts.json"
     contract = json.loads((root / path).read_text())
+    # Archived source has no .git directory. An offline runner may supply the
+    # original repository for these two read-only, immutable history queries.
+    history = Path(os.environ.get("CHIPIRON_TEST_SOURCE_REPOSITORY", str(root)))
     frozen = json.loads(
-        git(root, "show", f"f6ff2fba53e307f7e56738fde9c276bb28f3ceed:{path}")
+        git(history, "show", f"f6ff2fba53e307f7e56738fde9c276bb28f3ceed:{path}")
     )
     forward = json.loads(
-        git(root, "show", f"5bcceff7ab7aa8c549167b949563a663c84616be:{path}")
+        git(history, "show", f"5bcceff7ab7aa8c549167b949563a663c84616be:{path}")
     )
     assert contract["packages"] == frozen["packages"]
     assert contract["python"] == frozen["python"]
@@ -446,7 +450,7 @@ def test_replay_contract_preserves_pre_e3_dependency_identities() -> None:
     [
         ("parsley-coco", "parsley", "0.2.0", "0.3.0"),
         ("atomheart", "atomheart", "0.3.0", "0.3.2"),
-        ("algorhino-anemone", "anemone", "0.3.1", "0.5.0"),
+        ("algorhino-anemone", "anemone", "0.3.1", "0.6.0"),
     ],
 )
 @pytest.mark.parametrize(

@@ -318,10 +318,17 @@ def initialize_scientific_experiment(
     from .continuous_contract import Policy as ContinuousPolicy
 
     model_only_activation = resolve_model_only_activation(args, model_only_activation)
-    prediction_origin_tracking = prediction_origin_tracking or model_only_activation
+    ema = args.reevaluation_blend_alpha < 1.0
+    prediction_origin_tracking = (
+        prediction_origin_tracking or model_only_activation or ema
+    )
     require(
-        not prediction_origin_tracking or args.reevaluation_blend_alpha == 1.0,
-        "Prediction tracking requires unblended Growth writes.",
+        args.reevaluation_blend_alpha > 0,
+        "Scientific EMA alpha=0 cannot make reevaluation progress.",
+    )
+    require(
+        not ema or args.dataset_target_source in {"effective", "tree", "direct"},
+        "Tracked EMA requires an explicit scientific Dataset target source.",
     )
     from chipiron.learning.torch_runtime import (
         torch_execution_profile_metadata,
@@ -518,7 +525,7 @@ def initialize_scientific_experiment(
             durable_training=True,
             model_activation=True,
             prediction_origin_runner=runner if prediction_origin_tracking else None,
-            rolling_reevaluation=model_only_activation,
+            rolling_reevaluation=model_only_activation or ema,
             model_only_activation=model_only_activation,
         )
     finally:

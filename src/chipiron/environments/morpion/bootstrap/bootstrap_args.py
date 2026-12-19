@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from chipiron.environments.morpion.learning.target_confidence import (
     DatasetConfidencePolicy,
@@ -235,6 +236,8 @@ class MorpionBootstrapArgs:
     max_rows: int | None = None
     use_backed_up_value: bool | None = True
     dataset_confidence_policy: DatasetConfidencePolicy = "legacy_v1"
+    value_supervision_policy: str | None = None
+    dataset_sampling_policy: dict[str, Any] | None = None
     dataset_family_target_policy: PvFamilyTargetPolicy = "none"
     dataset_family_prediction_blend: float = 0.25
     memory_diagnostics: bool = False
@@ -326,6 +329,37 @@ class MorpionBootstrapArgs:
 
     def __post_init__(self) -> None:
         """Validate cross-cutting scalar controls."""
+        from chipiron.environments.morpion.learning.value_supervision import (
+            supervision_metadata,
+            validate_sampling_policy,
+        )
+
+        validate_sampling_policy(self.dataset_sampling_policy)
+        if self.dataset_sampling_policy is not None:
+            scientific_targets_valid = (
+                self.dataset_confidence_policy == "selected_value_v2"
+                and self.dataset_family_target_policy == "none"
+                and self.dataset_target_source == "effective"
+            )
+            sampling_limits_valid = (
+                self.max_rows is not None
+                and self.max_rows > 0
+                and self.training_max_rows is None
+                and 0 < self.validation_fraction < 1
+            )
+            if not scientific_targets_valid or not sampling_limits_valid:
+                raise ValueError(  # noqa: TRY003
+                    "Representative sampling requires scientific effective targets, a positive Dataset cap, held-out split and no training prefix."
+                )
+        supervision_metadata(self.value_supervision_policy)
+        if self.value_supervision_policy is not None and (
+            self.dataset_target_source != "effective"
+            or self.dataset_family_target_policy != "none"
+            or self.dataset_confidence_policy != "selected_value_v2"
+        ):
+            raise ValueError(  # noqa: TRY003
+                "A/D supervision requires scientific effective targets without family adjustment."
+            )
         validate_target_policy(self.dataset_target_source, self.use_backed_up_value)
         if not isinstance(self.diagnostic_stop_after_growth, bool):
             raise _invalid_diagnostic_stop_after_growth_error()

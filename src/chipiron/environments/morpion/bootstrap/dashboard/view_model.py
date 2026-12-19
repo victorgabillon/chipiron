@@ -527,7 +527,7 @@ def active_model_summary(snapshot: BootstrapDashboardSnapshot) -> JsonObject:
         "Loss name": metadata.get("loss_name"),
         "Validation MSE": metadata.get("validation_loss")
         if metadata.get("loss_name") == "mse"
-        else validation.get("mse"),
+        else metadata.get("validation_mse_against_e", validation.get("mse")),
         "Validation MAE": metadata.get("validation_mae", validation.get("mae")),
         "Metric provenance": "Active bundle metadata; flat current fields take precedence over legacy training_config/validation_metrics. Never latest Training result.",
     }

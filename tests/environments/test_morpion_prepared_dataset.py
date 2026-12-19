@@ -36,6 +36,7 @@ from chipiron.environments.morpion.bootstrap.run_state import (
     save_bootstrap_run_state,
 )
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
+from tests.environments.morpion_job_helpers import preparation_job
 from tests.environments.test_morpion_candidate_execution import assert_state_equal
 from tests.environments.test_morpion_continual_publication import grow, setup_continual
 from tests.environments.test_morpion_learning_schedule import monitored as monitored
@@ -49,7 +50,9 @@ def enabled(monitored: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CHIPIRON_STATE_SPLIT_CACHE_DIR", raising=False)
 
 
-def fixture(root: Path, *, training_cadence: int = 1) -> tuple[Any, Any, int]:
+def fixture(
+    root: Path, *, training_cadence: int = 1, flat_only: bool = False
+) -> tuple[Any, Any, int]:
     """Create a small legal real source and qualified flat/relational cohort."""
     family = MorpionEvaluatorsConfig(
         evaluators={
@@ -65,6 +68,18 @@ def fixture(root: Path, *, training_cadence: int = 1) -> tuple[Any, Any, int]:
             ),
         }
     )
+    if flat_only:
+        from chipiron.environments.morpion.bootstrap.evaluator_family import (
+            canonical_morpion_evaluator_specs,
+        )
+
+        family = MorpionEvaluatorsConfig({
+            "mlp_10": replace(
+                canonical_morpion_evaluator_specs()["mlp_10"],
+                num_epochs=1,
+                batch_size=2,
+            )
+        })
     args, paths = setup_continual(
         root, memory_floor_mb=1, evaluators=family, training_cadence=training_cadence
     )
@@ -109,14 +124,16 @@ def child(
 
 @pytest.mark.fast
 @pytest.mark.usefixtures("enabled")
+@pytest.mark.parametrize("flat_only", [False, True])
 def test_real_worker_handoff_and_retirement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flat_only: bool
 ) -> None:
     """Prepare in Dataset, consume actual Training without a second copy/build, replay retired."""
-    args, paths, generation = fixture(tmp_path / "run")
+    args, paths, generation = fixture(tmp_path / "run", flat_only=flat_only)
     assert not torch.cuda.is_initialized()
     rng = torch.get_rng_state().clone()
-    run_dataset(args, generation=generation)
+    with preparation_job(paths, "dataset"):
+        run_dataset(args, generation=generation)
     assert torch.equal(rng, torch.get_rng_state())
     assert not torch.cuda.is_initialized()
     key, record = one(paths)
@@ -142,7 +159,8 @@ def test_real_worker_handoff_and_retirement(
         "_compare_incumbent",
         lambda *a, **k: pytest.fail("accepted retry recomputed"),
     )
-    result = run_pipeline_training_stage(args, generation=generation)
+    with preparation_job(paths, "training"):
+        result = run_pipeline_training_stage(args, generation=generation)
     assert result.training_status == "done"
 
 
@@ -175,7 +193,8 @@ def test_real_producer_death_restart(tmp_path: Path, point: str) -> None:
 def test_preconsumer_integrity(tmp_path: Path, damage: str) -> None:
     """Refuse invalid content without changing accepted rows or replacing current inputs."""
     args, paths, generation = fixture(tmp_path / "run")
-    run_dataset(args, generation=generation)
+    with preparation_job(paths, "dataset"):
+        run_dataset(args, generation=generation)
     key, record = one(paths)
     original = storage.verify_reference(paths, record["rows"]).read_bytes()
     root = storage.directory(paths, key)
@@ -202,7 +221,8 @@ def test_preconsumer_integrity(tmp_path: Path, damage: str) -> None:
         target.write_bytes(b"bad digest")
     if damage == "recipe":
         # Incompatible pre-consumption recipes deliberately keep the old private path.
-        result = run_pipeline_training_stage(args, generation=generation)
+        with preparation_job(paths, "training"):
+            result = run_pipeline_training_stage(args, generation=generation)
         assert result.training_status == "done"
     else:
         with pytest.raises((ValueError, OSError)):
@@ -214,7 +234,8 @@ def test_preconsumer_integrity(tmp_path: Path, damage: str) -> None:
 def test_owned_consumer_corruption_and_retirement_refusal(tmp_path: Path) -> None:
     """Keep the native lease throughout readers and fail after consumed-input corruption."""
     args, paths, generation = fixture(tmp_path / "run")
-    run_dataset(args, generation=generation)
+    with preparation_job(paths, "dataset"):
+        run_dataset(args, generation=generation)
     key, record = one(paths)
     from chipiron.environments.morpion.bootstrap.control import load_bootstrap_control
     from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
@@ -229,9 +250,12 @@ def test_owned_consumer_corruption_and_retirement_refusal(tmp_path: Path) -> Non
         args.resolved_evaluators_config(),
         load_bootstrap_control(paths.control_path),
     )
-    with training.admit_training(
-        paths, manifest, config, ttl_seconds=60, owner=None
-    ) as attempt:
+    with (
+        preparation_job(paths, "training"),
+        training.admit_training(
+            paths, manifest, config, ttl_seconds=60, owner=None
+        ) as attempt,
+    ):
         assert isinstance(attempt, training.TrainingAttempt)
         with (
             pytest.raises(ValueError, match=r"changed|checksum"),
@@ -251,21 +275,28 @@ def test_default_off_unsupported_and_budget(
     args, paths, generation = fixture(tmp_path / "run")
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "0")
     assert dataset_recipe(args, paths.work_dir / "rows.jsonl") is None
-    run_dataset(args, generation=generation)
+    with preparation_job(paths, "dataset"):
+        run_dataset(args, generation=generation)
     assert storage.KEY not in load_bootstrap_run_state(paths.run_state_path).metadata
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
     unsupported = replace(
         args,
         evaluators_config=MorpionEvaluatorsConfig(
             evaluators={
-                "linear": args.resolved_evaluators_config().evaluators["linear"]
+                # Relational-only cohorts are supported. A different token
+                # capacity still cannot borrow the relational1536 cache.
+                "transformer_v1": replace(
+                    args.resolved_evaluators_config().evaluators["transformer_v1"],
+                    entity_max_tokens=512,
+                )
             }
         ),
     )
     assert dataset_recipe(unsupported, paths.work_dir / "rows.jsonl") is None
     args2, paths2, generation2 = fixture(tmp_path / "other")
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION_MAX_SCRATCH_MB", "1")
-    run_dataset(args2, generation=generation2)
+    with preparation_job(paths2, "dataset"):
+        run_dataset(args2, generation=generation2)
     assert not storage.entries(load_bootstrap_run_state(paths2.run_state_path))
     assert (
         "accepted_dataset"
@@ -276,20 +307,23 @@ def test_default_off_unsupported_and_budget(
 
 
 @pytest.mark.usefixtures("enabled")
+@pytest.mark.parametrize("flat_only", [False, True])
 def test_two_round_exact_cohort(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flat_only: bool
 ) -> None:
     """Compare real weights/Adam/RNG/selection with private-copy reference across own parents."""
     outputs: dict[str, list[Any]] = {}
     for mode in ("0", "1"):
         monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", mode)
-        args, paths, generation = fixture(tmp_path / mode / "run")
+        args, paths, generation = fixture(tmp_path / mode / "run", flat_only=flat_only)
         outputs[mode] = []
         for number in range(2):
             if number:
                 generation = grow(args).generation
-            run_dataset(args, generation=generation)
-            result = run_pipeline_training_stage(args, generation=generation)
+            with preparation_job(paths, "dataset"):
+                run_dataset(args, generation=generation)
+            with preparation_job(paths, "training"):
+                result = run_pipeline_training_stage(args, generation=generation)
             state = load_bootstrap_run_state(paths.run_state_path)
             accepted = publication_records(state.metadata)[-1]["accepted_training"]
             proposal = training._proposal(paths, accepted)

@@ -190,7 +190,12 @@ def _candidate_continuation(
         (parent is None) == (path is None),
         "Accepted parent path is missing or ambiguous.",
     )
-    seed = candidate_training_seed(args.continual_learning.seed, name, generation)
+    seed = candidate_training_seed(
+        args.continual_learning.seed,
+        name,
+        generation,
+        paired_initial=args.value_supervision_policy is not None and parent is None,
+    )
     return MorpionTrainingContinuation(
         candidate_name=name,
         seed=seed,

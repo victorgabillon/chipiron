@@ -68,6 +68,10 @@ def initialize_fork_genesis(
         or args.learning_schedule.activation == "owned_cold_full",
         "Model-only fork requires an origin-preserving fork protocol.",
     )
+    require(
+        args.reevaluation_blend_alpha == 1.0,
+        "EMA fork requires an origin-preserving fork protocol.",
+    )
     require_args_profile(args, stage="initialize")
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     require(

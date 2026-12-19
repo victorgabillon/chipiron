@@ -478,6 +478,16 @@ def _scientific_args(
         raise ValueError(  # noqa: TRY003
             "Dataset target policy changed on resume; start a new experiment."
         )
+    if (
+        args.value_supervision_policy is not None
+        and args.value_supervision_policy != config.dataset.value_supervision_policy
+    ):
+        raise ValueError("Value supervision changed on resume; start a new experiment.")  # noqa: TRY003
+    if (
+        args.dataset_sampling_policy is not None
+        and args.dataset_sampling_policy != config.dataset.dataset_sampling_policy
+    ):
+        raise ValueError("Dataset sampling changed on resume; start a new experiment.")  # noqa: TRY003
     validate_explicit_epoch_requests(args, config)
     args = args_with_policy(args, config)
     from dataclasses import asdict
@@ -980,6 +990,14 @@ def _bootstrap_args_with_persisted_config(
         max_rows=persisted_config.dataset.max_rows,
         use_backed_up_value=persisted_config.dataset.use_backed_up_value,
         dataset_target_source=persisted_config.dataset.target_source,
+        value_supervision_policy=persisted_config.dataset.value_supervision_policy,
+        dataset_sampling_policy=persisted_config.dataset.dataset_sampling_policy,
+        dataset_confidence_policy="selected_value_v2"
+        if (
+            persisted_config.dataset.value_supervision_policy is not None
+            or persisted_config.dataset.dataset_sampling_policy is not None
+        )
+        else args.dataset_confidence_policy,
         dataset_family_target_policy=persisted_config.dataset.family_target_policy,
         dataset_family_prediction_blend=persisted_config.dataset.family_prediction_blend,
         evaluator_update_policy=persisted_config.evaluator_update_policy,
@@ -1398,6 +1416,8 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-depth", type=int, default=None)
     parser.add_argument("--min-visit-count", type=int, default=None)
     parser.add_argument("--max-rows", type=int, default=None)
+    parser.add_argument("--dataset-sampling-policy", type=json.loads, default=None)
+    parser.add_argument("--value-supervision-policy", choices=("A", "D"), default=None)
     parser.add_argument(
         "--dataset-target-source",
         choices=("effective", "tree", "direct"),
@@ -1815,7 +1835,8 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         default=1.0,
         help=(
             "Blend new reevaluation direct values with existing live values. "
-            "1.0 replaces values exactly; lower values smooth updates."
+            "1.0 replaces values exactly (default). Scientific EMA uses 0 < alpha < 1, "
+            "fixed at creation, and skips repeated observations of the same model."
         ),
     )
     return parser
@@ -1984,6 +2005,8 @@ def launcher_args_from_cli(
         max_rows=parsed.max_rows,
         use_backed_up_value=parsed.use_backed_up_value,
         dataset_target_source=parsed.dataset_target_source,
+        value_supervision_policy=parsed.value_supervision_policy,
+        dataset_sampling_policy=parsed.dataset_sampling_policy,
         dataset_confidence_policy="selected_value_v2"
         if parsed.dataset_target_source is not None
         else "legacy_v1",

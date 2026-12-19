@@ -5,7 +5,7 @@ import multiprocessing
 import os
 import signal
 import time
-from contextlib import closing, contextmanager, suppress
+from contextlib import suppress
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -34,7 +34,6 @@ from chipiron.environments.morpion.bootstrap.learning_policy import (
     MorpionContinualLearningPolicy,
 )
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
-    WorkerJobState,
     monitored_identity,
     read_job_status,
 )
@@ -46,6 +45,7 @@ from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run
 from tests.environments import test_morpion_continual_publication as continual_fixture
 from tests.environments.growth_activation_boundary_workload import worker
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
+from tests.environments.morpion_job_helpers import preparation_job
 from tests.environments.test_morpion_activation_publication_overlap import (
     finished,
     workers,
@@ -57,7 +57,6 @@ from tests.environments.test_morpion_learning_schedule import monitored as monit
 from tests.environments.test_morpion_model_activation_edges import propose
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -72,24 +71,6 @@ def accepted(state: Any) -> dict[int, Any]:
         for r in publication_records(state.metadata)
         if "accepted_dataset" in r
     }
-
-
-@contextmanager
-def preparation_job(paths: Any, stage: str) -> Iterator[WorkerJobState]:
-    """Give real fixture work its own dispatch clock, not the age of pytest."""
-    worker = {"dataset": "dataset_worker", "training": "training_worker"}.get(
-        stage, stage
-    )
-    with closing(WorkerJobState(paths.work_dir, worker)) as job:
-        job.update("running", job_id=1)
-        exit_code = 1
-        try:
-            yield job
-            exit_code = 0
-        finally:
-            job.update("stopped", exit_code=exit_code)
-            with (paths.work_dir.parent / "preparation-jobs.jsonl").open("a") as log:
-                log.write(json.dumps(job.record) + "\n")
 
 
 @pytest.mark.fast

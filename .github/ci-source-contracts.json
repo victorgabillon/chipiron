@@ -96,10 +96,11 @@
         "anemone/dynamics/normalize.py": "d57efcfdcb37efa2d57de60014157e506ab1e9e5ef616e4b327521558fd8592b",
         "anemone/dynamics/search_dynamics.py": "2d61a4a33b57db2522b6337e82e96d9a47ff6cbd7cd934581780ef15032d444a",
         "anemone/dynamics/stateless_adapter.py": "a5e7ae0eea4ba6f956725fbdee9e8d9c16febc3aaefcdc21011e57398c84ea67",
-        "anemone/evidence/__init__.py": "0f10c4d0ef7b275c4a9785a770654600ad83a74bba73bf08bf630d121d5bdbd3",
+        "anemone/evidence/__init__.py": "58ca1ce74c57396493160fecafe8936ee620f35f5e8aecebd45ec36dbc860eb6",
         "anemone/evidence/adapters.py": "35cc8b108710cea4e3a40ab513eae0e8af690f7034faa8f6acbfb3538f8aba32",
         "anemone/evidence/incremental.py": "b223fd348dd2f1535b8890b1ff0c24eece8846f97ea6b647d7daded50b771c5c",
-        "anemone/evidence/reachable.py": "3ac481ce0ee77a8c214d6b8063cf5f6189d6ba65bd4aaf09cb5dceba41bf5e05",
+        "anemone/evidence/reachable.py": "fe0065f6679d3bde7a69757e037ad6b5689cb94352482f64d694475a1be9e764",
+        "anemone/evidence/statistical.py": "753e84bf755a6d4debc3a5fe684d101432aeed2242450eb440cb13ec6dd9d1cd",
         "anemone/factory.py": "8d8044cf749497a8d6cc82207d6df77a4eb6ede805e5ba4803095c5d94e237c6",
         "anemone/hooks/__init__.py": "61018b5f17c4a2eed23d54aac13ef5e51156267eecde5c9a9714fc6f545030f5",
         "anemone/hooks/search_hooks.py": "5de75dfb77e6118c95ba406a9238ea12d3c2674e91a8b215a8d65dc1482c0392",
@@ -307,7 +308,7 @@
         "anemone/values/evaluation_ordering.py": "6a82ef1e33c6a751112b8e3aa0faab8ea8ab8103322db65915537491e1c29ca3"
       },
       "module": "anemone",
-      "version": "0.5.0"
+      "version": "0.6.0"
     },
     "atomheart": {
       "files": {

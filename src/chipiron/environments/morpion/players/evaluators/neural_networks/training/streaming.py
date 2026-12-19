@@ -113,7 +113,12 @@ def train_streaming_epoch(
                 synchronize_cuda=synchronize_cuda,
                 timings=epoch_timings,
             )
-            squared_error_sum += batch_stats.squared_error_sum
+            squared_error_sum += (
+                batch_stats.loss * batch_stats.target_count
+                if sample_batch.value_supervision is not None
+                and not sample_batch.value_supervision.point_objective
+                else batch_stats.squared_error_sum
+            )
             value_count += batch_stats.target_count
         if progress_callback is not None:
             with epoch_timings.time_phase("progress_callback"):

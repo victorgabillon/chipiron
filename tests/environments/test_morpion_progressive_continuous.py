@@ -30,6 +30,7 @@ from chipiron.environments.morpion.bootstrap.pipeline.stages import (
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
+from tests.environments.morpion_job_helpers import preparation_job
 from tests.environments.test_morpion_continual_publication import grow, setup_continual
 from tests.environments.test_morpion_continuous_runtime import candidate_family
 from tests.environments.test_morpion_continuous_runtime import continuous as continuous
@@ -95,8 +96,10 @@ def test_real_comparison_abc_and_candidate_adam(
         state = grow(args)
         cursor = accepted(paths)
         generation = state.generation
-        run_dataset(args, generation=generation)
-        result = run_pipeline_training_stage(args, generation=generation)
+        with preparation_job(paths, "dataset"):
+            run_dataset(args, generation=generation)
+        with preparation_job(paths, "training"):
+            result = run_pipeline_training_stage(args, generation=generation)
         assert result.training_status == "done"
         state = load_bootstrap_run_state(paths.run_state_path)
         ref = next(
@@ -123,7 +126,11 @@ def test_real_comparison_abc_and_candidate_adam(
                 )
             previous_steps[name] = steps
             previous_weights[name] = weights
-        assert promotion.service(paths, args, ttl_seconds=120, owner=None) == generation
+        with preparation_job(paths, "training"):
+            assert (
+                promotion.service(paths, args, ttl_seconds=120, owner=None)
+                == generation
+            )
         reservation = promotion.reservation(
             paths, load_bootstrap_run_state(paths.run_state_path)
         )

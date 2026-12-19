@@ -268,8 +268,13 @@ def test_reserved_promotion_preserves_concurrent_ready_and_training(
 
     # The one-action endgame is exhausted at G2; use the existing branching
     # fixture so G3 is real new work available to the concurrent publishers.
+    # Bound this 128-row/two-model fixture's workspace so admission reserves
+    # capacity appropriate to the test. Keep the 20 GiB disk floor and 4 GiB scratch.
     args, paths = activation_fixture(
-        tmp_path / "work", monkeypatch, supervisor_limit_seconds=600
+        tmp_path / "work",
+        monkeypatch,
+        supervisor_limit_seconds=600,
+        workspace_mb=8192,
     )
     generation = learn(args, paths)
     learned = load_bootstrap_run_state(paths.run_state_path)

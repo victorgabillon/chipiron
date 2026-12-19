@@ -490,6 +490,7 @@ def activation_fixture(
     monkeypatch: pytest.MonkeyPatch,
     *,
     supervisor_limit_seconds: int = 180,
+    workspace_mb: int = 32768,
 ) -> tuple[Any, Any]:
     """Use real branching activation with bounded CI launch headroom."""
     from atomheart.games.morpion import MorpionDynamics, initial_state
@@ -514,6 +515,7 @@ def activation_fixture(
             proof=True,
             extra_steps=64,
             supervisor_limit_seconds=supervisor_limit_seconds,
+            workspace_mb=workspace_mb,
         )
 
 

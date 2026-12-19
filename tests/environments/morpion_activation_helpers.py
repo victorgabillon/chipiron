@@ -56,9 +56,10 @@ def setup_activation(
     prediction_origin_tracking: bool = False,
     rolling_reevaluation: bool = False,
     model_only_activation: bool = False,
+    blend_alpha: float = 1.0,
 ) -> Any:
     """No historical inputs or fake checkpoints; train a tiny accepted candidate."""
-    if model_only_activation:
+    if model_only_activation or blend_alpha != 1:
         prediction_origin_tracking = True
         rolling_reevaluation = True
         target_source = target_source or "effective"
@@ -91,7 +92,7 @@ def setup_activation(
         ),
     )
     if prediction_origin_tracking:
-        args = replace(args, reevaluation_blend_alpha=1.0)
+        args = replace(args, reevaluation_blend_alpha=blend_alpha)
     paths = MorpionBootstrapPaths.from_work_dir(root)
     paths.ensure_directories()
     config = bootstrap_config_from_args(args)
@@ -134,7 +135,11 @@ def setup_activation(
     )
 
     runner.load_or_create(
-        None, bundle, MorpionBootstrapEffectiveRuntimeConfig(branch_limit)
+        None,
+        bundle,
+        MorpionBootstrapEffectiveRuntimeConfig(
+            branch_limit, args.reevaluation_blend_alpha
+        ),
     )
     while runner.current_tree_size() < count:
         runner.grow(1)
@@ -162,7 +167,7 @@ def setup_activation(
             "bootstrap_config_hash": bootstrap_config_sha256(config),
             "bootstrap_effective_runtime": {
                 "tree_branch_limit": branch_limit,
-                "reevaluation_blend_alpha": 1.0,
+                "reevaluation_blend_alpha": args.reevaluation_blend_alpha,
             },
         },
     )

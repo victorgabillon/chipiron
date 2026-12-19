@@ -28,6 +28,7 @@ from chipiron.environments.morpion.bootstrap.pipeline.stages import (
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
+from tests.environments.morpion_job_helpers import preparation_job
 from tests.environments.test_morpion_comparison_publication_contention import (
     consumed_proofs,
 )
@@ -59,7 +60,8 @@ def test_completed_training_waits_then_accepts_once_in_same_worker(
     monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "15")
     args, paths = fixture(tmp_path / "work", supervisor_limit_seconds=180)
     generation = grow(args).generation
-    run_dataset(args, generation=generation)
+    with preparation_job(paths, "dataset"):
+        run_dataset(args, generation=generation)
     signals = tmp_path / "signals"
     signals.mkdir()
     receipt: dict[str, Any] = {"generation": generation, "generic_wait_seconds": 15}
@@ -189,7 +191,8 @@ def test_training_acceptance_revalidates_under_ownership(
     """Clock/claim changes and I/O errors after ownership must refuse the result."""
     args, paths = fixture(tmp_path / "work", supervisor_limit_seconds=180)
     generation = grow(args).generation
-    run_dataset(args, generation=generation)
+    with preparation_job(paths, "dataset"):
+        run_dataset(args, generation=generation)
     accept = training.accept_training
     ownership = training.growth_receipt_ownership
     observed = []
@@ -258,7 +261,7 @@ def test_training_acceptance_revalidates_under_ownership(
         "launch-expiry": "allowance exhausted|deadline exhausted",
     }[fault]
     assert args.continual_learning is not None
-    with pytest.raises(error, match=message):
+    with preparation_job(paths, "training"), pytest.raises(error, match=message):
         run_pipeline_training_stage(
             args,
             generation=generation,

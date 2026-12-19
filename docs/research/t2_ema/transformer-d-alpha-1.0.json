@@ -1,0 +1,63 @@
+{
+  "architecture": "transformer_v1",
+  "training": {
+    "num_epochs": 1,
+    "batch_size": 8,
+    "learning_rate": 0.001
+  },
+  "seed": 1729,
+  "rows": 8192,
+  "objective": "D",
+  "alpha": 1.0,
+  "sampling": {
+    "contract": "canonical_representative_v1",
+    "seed": 1729,
+    "nonterminal_sampling": "uniform_over_depths",
+    "terminal_sampling": "uniform_over_distinct_terminals",
+    "terminal_fraction": 0.2
+  },
+  "native_options": [
+    "--execution-profile",
+    "strict_math",
+    "--training-device",
+    "cpu",
+    "--torch-intra-op-threads",
+    "1",
+    "--torch-inter-op-threads",
+    "1",
+    "--max-growth-steps-per-cycle",
+    "8",
+    "--rollout-after-opening",
+    "--rollout-max-extra-steps",
+    "64",
+    "--rollout-action-selector-kind",
+    "random_legal_prefer_openable",
+    "--rollout-random-seed",
+    "1729",
+    "--max-tree-nodes",
+    "200000",
+    "--max-elapsed-seconds",
+    "7200",
+    "--worker-max-seconds",
+    "300",
+    "--no-limit-growth-job-runtime",
+    "--max-group-rss-mb",
+    "8192",
+    "--min-available-ram-mb",
+    "16384",
+    "--min-free-disk-mb",
+    "20480",
+    "--max-workspace-mb",
+    "32768",
+    "--max-scratch-mb",
+    "4096",
+    "--training-row-chunk-size",
+    "256",
+    "--automatic-activation"
+  ],
+  "service": {
+    "AllowedCPUs": "2-5",
+    "MemoryMax": "24G",
+    "outer_seconds": 10800
+  }
+}

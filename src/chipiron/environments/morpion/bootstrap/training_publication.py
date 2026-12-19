@@ -604,6 +604,19 @@ def _validate(
                 inside(paths.work_dir, expected) / "morpion_manifest.json"
             )
             validate_torch_execution_profile(manifest.get("metadata", {}))
+            from chipiron.environments.morpion.learning.value_supervision import (
+                objective_name,
+            )
+
+            expected_loss = objective_name(manifest["metadata"])
+            require(
+                "value_supervision" not in manifest["metadata"]
+                or (
+                    status.evaluator_results[name].loss_name == expected_loss
+                    and manifest["metadata"]["loss_name"] == expected_loss
+                ),
+                "Published validation objective differs from model provenance.",
+            )
             if "parents" in admission:
                 _validate_continuation(paths, admission, name, model)
     if verify:
@@ -687,6 +700,24 @@ def _validate_continuation(
         trained, _, manifest = load_morpion_model_bundle(
             inside(paths.work_dir, model["path"])
         )
+    from chipiron.environments.morpion.learning.value_supervision import (
+        supervision_metadata,
+    )
+
+    from .config import load_bootstrap_config
+
+    dataset_config = load_bootstrap_config(paths.bootstrap_config_path).dataset
+    supervision_policy = dataset_config.value_supervision_policy
+    require(
+        manifest.metadata.get("dataset_sampling_policy")
+        == dataset_config.dataset_sampling_policy,
+        "Trained sampling differs from immutable experiment policy.",
+    )
+    require(
+        manifest.metadata.get("value_supervision")
+        == supervision_metadata(supervision_policy).get("value_supervision"),
+        "Trained supervision differs from the immutable experiment policy.",
+    )
     evidence = manifest.metadata["continuation"]
     parent = admission["parents"][name]
     policy = admission["configuration"]["continual_learning"]
@@ -715,7 +746,12 @@ def _validate_continuation(
     )
     require(
         evidence["seed"]
-        == candidate_training_seed(policy["seed"], name, admission["generation"])
+        == candidate_training_seed(
+            policy["seed"],
+            name,
+            admission["generation"],
+            paired_initial=supervision_policy is not None and parent is None,
+        )
         and evidence["optimizer_state_loaded"]
         == (inherits and policy["optimizer_state_policy"] == "continue_adam")
         and evidence["optimizer_sha256"]
@@ -1233,6 +1269,7 @@ def _compare_incumbent(
     import math
     from dataclasses import fields
 
+    from chipiron.environments.morpion.learning.value_supervision import objective_name
     from chipiron.environments.morpion.players.evaluators.neural_networks.bundle import (
         load_morpion_model_bundle,
     )
@@ -1271,6 +1308,16 @@ def _compare_incumbent(
                 for key, value in expected_targets.items()
             ),
             "Candidate target provenance differs from the current Dataset.",
+        )
+        require(
+            "value_supervision" not in expected_targets
+            or (
+                result.evaluator_metrics[name].loss_name
+                == objective_name(expected_targets)
+                and candidate_manifest["metadata"]["loss_name"]
+                == objective_name(expected_targets)
+            ),
+            "Candidate selection objective differs from current Dataset.",
         )
         populations.append(candidate_manifest["metadata"]["state_split"])
         loss = result.evaluator_metrics[name].validation_loss

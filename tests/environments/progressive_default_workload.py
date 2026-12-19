@@ -109,7 +109,11 @@ def run(root: Path) -> None:
     observations: dict[str, Any] = {"mode": schedule.activation, "rounds": []}
     with launcher_execution(parsed, process_start=True) as configured:
         args = _scientific_args(configured.bootstrap_args, config)
-        assert len(config.evaluators.evaluators) == 9
+        assert (
+            len(config.evaluators.evaluators) == 9
+            if config.dataset.value_supervision_policy is None
+            else len(config.evaluators.evaluators) == 1
+        )
         initial = load_bootstrap_run_state(paths.run_state_path)
         initial_model = committed_evaluator(root, initial)[0]
         # A finite bounded fixture: comparisons must really promote, never force a winner.
@@ -118,6 +122,12 @@ def run(root: Path) -> None:
                 run_morpion_bootstrap_experiment(parsed)
             state = load_bootstrap_run_state(paths.run_state_path)
             with preparation_job(paths, "dataset"):
+                if config.dataset.value_supervision_policy is not None:
+                    from chipiron.environments.morpion.bootstrap.prepared_dataset import (
+                        reconcile,
+                    )
+
+                    reconcile(paths, args)
                 run_dataset(args, generation=state.generation)
             with preparation_job(paths, "training"):
                 assert (
@@ -212,7 +222,12 @@ def run(root: Path) -> None:
                 key
                 for key, origin in tracked(paths).current_origins.items()
                 if key in old["origins"]
-                and origin.kind == "accepted_patch"
+                and origin.kind
+                == (
+                    "ema_patch_v1"
+                    if config.runtime.reevaluation_blend_alpha < 1
+                    else "accepted_patch"
+                )
                 and origin.evaluator_sha256 == model["sha256"]
             ]
             assert reevaluated_old

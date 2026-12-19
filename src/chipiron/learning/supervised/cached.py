@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 
 import torch
 
+from chipiron.learning.supervised.regression import RegressionMetricAccumulator
 from chipiron.learning.timing import PhaseDurations
 from chipiron.learning.torch_runtime import synchronize_torch_device_if_needed
 
@@ -128,7 +129,12 @@ def train_cached_epoch(
             synchronize_cuda=synchronize_cuda,
             timings=epoch_timings,
         )
-        squared_error_sum += batch_stats.squared_error_sum
+        squared_error_sum += (
+            batch_stats.loss * batch_stats.target_count
+            if sample_batch.value_supervision is not None
+            and not sample_batch.value_supervision.point_objective
+            else batch_stats.squared_error_sum
+        )
         value_count += batch_stats.target_count
         processed_train_rows += len(row_indices)
         if progress_callback is not None:
@@ -175,7 +181,7 @@ def evaluate_cached_metrics(
     synchronize_torch_device_if_needed(device)
     evaluation_started_at = perf_counter()
     timings = PhaseDurations()
-    squared_error_sum = 0.0
+    totals = RegressionMetricAccumulator()
     absolute_error_sum = 0.0
     sample_count = 0
     target_count = 0
@@ -208,7 +214,7 @@ def evaluate_cached_metrics(
                 synchronize_cuda=synchronize_cuda,
                 timings=timings,
             )
-            squared_error_sum += batch_metrics.squared_error_sum
+            totals.add(batch_metrics)
             absolute_error_sum += batch_metrics.absolute_error_sum
             target_count += batch_metrics.target_count
     synchronize_torch_device_if_needed(device)
@@ -223,7 +229,8 @@ def evaluate_cached_metrics(
             elapsed_seconds=elapsed_seconds,
         )
     return RegressionEvaluationStats(
-        loss=squared_error_sum / target_count,
+        loss=totals.loss,
+        diagnostics=totals.diagnostics(),
         mae=absolute_error_sum / target_count,
         sample_count=sample_count,
         target_count=target_count,

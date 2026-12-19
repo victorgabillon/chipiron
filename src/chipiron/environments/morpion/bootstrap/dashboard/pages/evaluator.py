@@ -115,9 +115,13 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         [
             ("Train loss", metrics.get("train_loss", result.get("final_loss"))),
             ("Validation loss", metrics.get("validation_loss")),
+            ("Objective", metrics.get("loss_name", result.get("loss_name"))),
             ("Train MAE", metrics.get("train_mae")),
             ("Validation MAE", metrics.get("validation_mae")),
         ],
+    )
+    st.caption(
+        "Validation loss uses the configured objective on that generation's Dataset. Values across generations are descriptive."
     )
     losses = loss_rows(snapshot, selected)
     trend(

@@ -24,6 +24,9 @@ from chipiron.environments.morpion.learning.target_confidence import (
     finalize_confidence_metadata,
     validate_confidence_policy,
 )
+from chipiron.environments.morpion.learning.value_supervision import (
+    supervision_metadata,
+)
 
 from .bootstrap_errors import (
     MissingBootstrapFrontierStatusError,
@@ -46,6 +49,11 @@ from .runtime_capabilities import (
     supports_runtime_capability,
 )
 from .sharded_training_export import load_morpion_sharded_training_tree_snapshot
+from .value_supervision import (
+    build_supervision_evidence,
+    supervised_row,
+    supervision_evidence_summary,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -110,11 +118,28 @@ def extract_rows_from_training_snapshot(
     mixed_source: MixedDatasetSource | None = None,
 ) -> MorpionSupervisedRows:
     """Extract and post-process supervised rows from one training snapshot."""
+    if args.dataset_sampling_policy is not None:
+        stream = streaming_rows_from_training_snapshot(
+            args=args,
+            snapshot=snapshot,
+            generation=generation,
+            value_contracts=value_contracts,
+            source_provenance=source_provenance,
+            mixed_source=mixed_source,
+        )
+        return MorpionSupervisedRows(rows=tuple(stream.rows), metadata=stream.metadata)
     confidence = full_dataset_confidence(
         args, value_contracts, source_provenance, mixed_source
     )
     if confidence is not None:
         confidence.require_generation(generation)
+    evidence = None
+    if args.value_supervision_policy is not None:
+        if value_contracts is None:
+            raise ValueError(  # noqa: TRY003
+                "Value supervision requires authenticated scientific input."
+            )
+        evidence = build_supervision_evidence(snapshot, value_contracts.__getitem__)
     rows = training_tree_snapshot_to_morpion_supervised_rows(
         snapshot,
         require_exact_or_terminal=args.require_exact_or_terminal,
@@ -135,6 +160,19 @@ def extract_rows_from_training_snapshot(
         dataset_target_source=args.dataset_target_source,
         confidence=confidence,
     )
+    if evidence is not None:
+        assert args.value_supervision_policy is not None
+        rows = MorpionSupervisedRows(
+            rows=tuple(
+                supervised_row(row, evidence, args.value_supervision_policy)
+                for row in rows.rows
+            ),
+            metadata=finalize_confidence_metadata({
+                **rows.metadata,
+                **supervision_metadata(args.value_supervision_policy),
+                "supervision_evidence_summary": supervision_evidence_summary(evidence),
+            }),
+        )
     target_source_counts = rows.metadata.get("target_source_counts", {})
     LOGGER.info(
         "[dataset-targets] generation=%s rows=%s backed_up=%s exact_or_terminal_direct=%s direct_frontier_fallback=%s skipped_no_target=%s",
@@ -185,11 +223,29 @@ def iter_rows_from_training_snapshot(
     mixed_source: MixedDatasetSource | None = None,
 ) -> Iterable[MorpionSupervisedRow]:
     """Yield post-processed supervised rows from one training snapshot."""
+    if args.dataset_sampling_policy is not None:
+        stream = streaming_rows_from_training_snapshot(
+            args=args,
+            snapshot=snapshot,
+            generation=generation,
+            value_contracts=value_contracts,
+            source_provenance=source_provenance,
+            mixed_source=mixed_source,
+        )
+        yield from stream.rows
+        return
     confidence = full_dataset_confidence(
         args, value_contracts, source_provenance, mixed_source
     )
     if confidence is not None:
         confidence.require_generation(generation)
+    evidence = None
+    if args.value_supervision_policy is not None:
+        if value_contracts is None:
+            raise ValueError(  # noqa: TRY003
+                "Value supervision requires authenticated scientific input."
+            )
+        evidence = build_supervision_evidence(snapshot, value_contracts.__getitem__)
     context = build_dataset_family_target_context(
         snapshot=snapshot,
         family_target_policy=args.dataset_family_target_policy,
@@ -208,7 +264,11 @@ def iter_rows_from_training_snapshot(
         dataset_target_source=args.dataset_target_source,
         confidence=confidence,
     ):
-        yield context.adjust_row(row)
+        adjusted = context.adjust_row(row)
+        if evidence is not None:
+            assert args.value_supervision_policy is not None
+            adjusted = supervised_row(adjusted, evidence, args.value_supervision_policy)
+        yield adjusted
 
 
 def streaming_rows_from_training_snapshot(
@@ -226,6 +286,13 @@ def streaming_rows_from_training_snapshot(
     )
     if confidence is not None:
         confidence.require_generation(generation)
+    evidence = None
+    if args.value_supervision_policy is not None:
+        if value_contracts is None:
+            raise ValueError(  # noqa: TRY003
+                "Value supervision requires authenticated scientific input."
+            )
+        evidence = build_supervision_evidence(snapshot, value_contracts.__getitem__)
     context = build_dataset_family_target_context(
         snapshot=snapshot,
         family_target_policy=args.dataset_family_target_policy,
@@ -241,19 +308,27 @@ def streaming_rows_from_training_snapshot(
             require_exact_or_terminal=args.require_exact_or_terminal,
             min_depth=args.min_depth,
             min_visit_count=args.min_visit_count,
-            max_rows=args.max_rows,
+            max_rows=None
+            if args.dataset_sampling_policy is not None
+            else args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
             dataset_target_source=args.dataset_target_source,
             confidence=confidence,
         ):
-            yield context.adjust_row(row)
+            adjusted = context.adjust_row(row)
+            if evidence is not None:
+                assert args.value_supervision_policy is not None
+                adjusted = supervised_row(
+                    adjusted, evidence, args.value_supervision_policy
+                )
+            yield adjusted
 
     metadata = morpion_supervised_rows_metadata_from_training_snapshot(
         snapshot,
         require_exact_or_terminal=args.require_exact_or_terminal,
         min_depth=args.min_depth,
         min_visit_count=args.min_visit_count,
-        max_rows=args.max_rows,
+        max_rows=None if args.dataset_sampling_policy is not None else args.max_rows,
         use_backed_up_value=args.use_backed_up_value,
         dataset_target_source=args.dataset_target_source,
         metadata={"bootstrap_generation": generation},
@@ -261,8 +336,33 @@ def streaming_rows_from_training_snapshot(
     )
     # TODO: compute family-target summary during the write pass once row metadata
     # can be finalized after streaming, e.g. via a sidecar rows manifest.
+    metadata.update(supervision_metadata(args.value_supervision_policy))
+    if evidence is not None:
+        metadata["supervision_evidence_summary"] = supervision_evidence_summary(
+            evidence
+        )
     metadata.update(context.summary_for_rows(_adjusted_rows()))
     finalize_confidence_metadata(metadata)
+    if args.dataset_sampling_policy is not None:
+        from .dataset_sampling import sample_dataset
+
+        assert args.max_rows is not None
+        selected, metadata = sample_dataset(
+            _adjusted_rows,
+            metadata,
+            policy=args.dataset_sampling_policy,
+            generation=generation,
+            budget=args.max_rows,
+            fraction=args.validation_fraction,
+            split_seed=args.validation_seed,
+            creation_generation=(
+                mixed_source.creation_generations.__getitem__
+                if mixed_source is not None
+                else None
+            ),
+        )
+        return MorpionSupervisedRowsStream(rows=selected, metadata=metadata)
+
     target_source_counts = metadata.get("target_source_counts", {})
     if not isinstance(target_source_counts, dict):
         target_source_counts = {}

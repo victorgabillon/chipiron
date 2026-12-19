@@ -6,7 +6,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
-from anemone.evidence import ReachableObservation
+from anemone.evidence import (
+    ReachableObservation,
+    StatisticalInput,
+    StatisticalSource,
+    recursive_estimates,
+)
 from anemone.training_export import TrainingNodeSnapshot, TrainingTreeSnapshot
 
 from chipiron.environments.morpion.bootstrap.closed_scientific_snapshot import (
@@ -66,7 +71,7 @@ def _generation() -> ScientificGeneration:
 
 def test_installed_reducer_terminal_and_exact_nonterminal_are_distinct() -> None:
     """Exact nonterminals bound L but never invent terminal witnesses for T."""
-    assert importlib.metadata.version("algorhino-anemone") == "0.5.0"
+    assert importlib.metadata.version("algorhino-anemone") == "0.6.0"
     generation = _generation()
     before = copy.deepcopy(generation)
     result = reachable_training_evidence(
@@ -81,12 +86,36 @@ def test_installed_reducer_terminal_and_exact_nonterminal_are_distinct() -> None
     assert generation == before
 
 
+def test_public_recursive_estimates_available_without_changing_training_evidence() -> (
+    None
+):
+    """The released L/U API is available, independent of the existing D inputs."""
+    assert importlib.metadata.version("algorhino-anemone") == "0.6.0"
+    facts = {
+        "seed": StatisticalInput(direct=3),
+        "exact": StatisticalInput(exact=5, terminal=True),
+        "root": StatisticalInput(direct=10, fully_expanded=False),
+    }
+    before = dict(facts)
+    estimates = recursive_estimates(
+        ("seed", "exact", "root"),
+        node_id=lambda key: key,
+        child_ids=lambda key: ("seed", "exact") if key == "root" else (),
+        local_input=facts.__getitem__,
+    )
+    assert estimates["root"].pessimistic == 4
+    assert estimates["root"].optimistic == 10
+    assert estimates["root"].source == StatisticalSource.RECURSIVE
+    assert estimates["exact"].source == StatisticalSource.EXACT_INPUT
+    assert facts == before
+
+
 def test_existing_closed_reader_supplies_on_demand_evidence(tmp_path: Path) -> None:
-    """Read an actual small 0.5.0 export; keep all targets and provenance intact."""
+    """Read an actual small 0.6.0 export; keep all targets and provenance intact."""
     path = closed(tmp_path / "snapshot")
     generation = load_closed_scientific_snapshot(path)
     before = copy.deepcopy(generation)
-    assert generation.provenance["producer"]["packages"]["algorhino-anemone"] == "0.5.0"
+    assert generation.provenance["producer"]["packages"]["algorhino-anemone"] == "0.6.0"
     result = reachable_training_evidence(
         generation, played_moves={n.node_id: n.depth for n in generation.snapshot.nodes}
     )
