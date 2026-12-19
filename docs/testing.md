@@ -21,10 +21,11 @@ mathematics nor checkpoint schemas and does not enable progressive activation.
 ```bash
 make test-fast                 # representative science and real recovery, no coverage
 make test-pr                   # broader regression set, no coverage
-make test-full                 # every normally selected test, with coverage
+make test-normal               # ordinary cases, excluding pedantic, with coverage
+make test-pedantic             # complete FULL selection, with coverage
 ```
 
-Set `PYTHON=/path/to/venv/bin/python` when needed. All three commands use the existing
+Set `PYTHON=/path/to/venv/bin/python` when needed. These commands use the existing
 test-identity reporter and two local pytest processes with `--dist=loadfile`.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
@@ -36,13 +37,15 @@ concurrency; use `TEST_COMMON='-n 0 --strict-markers'` for serial experiments.
 
 | Level | Marker expression (plus normal exclusions) | Purpose |
 | --- | --- | --- |
-| FAST | `fast` | Explicit representative tests; includes real subprocess deaths before and after commit. |
-| PR | `not exhaustive` | FAST plus the ordinary regression suite, representative fault boundaries and concurrency tests. |
-| FULL | No new marker filtering | All existing cases, including complete scale, process-death and fsync matrices. |
+| FAST | `fast`, normal profile | Explicit representative tests; includes real subprocess deaths before and after commit. |
+| PR | `not exhaustive`, normal profile | FAST plus the ordinary regression suite, representative fault boundaries and concurrency tests. |
+| Normal | Existing exclusions plus removal of `pedantic` | All ordinary regression cases, including shorter exhaustive cases. |
+| FULL / pedantic | No pedantic filtering | All existing cases, including complete scale, process-death and fsync matrices. |
 
 The normal exclusions remain `not integration and not external_data`. Markers
-change selection only; they do not skip or alter assertions. Unmarked new tests
-enter PR and FULL automatically. Add `fast` deliberately when a test strengthens
+change selection only; they do not skip or alter assertions. Unclassified new tests
+enter normal and FULL automatically. Reviewed cases over 60 seconds receive the
+`pedantic` marker and leave normal CI. Add `fast` deliberately when a test strengthens
 the small scientific suite. Do not combine `fast` and `exhaustive` on one case.
 Large matrices use parameter-level markers so their representative cases can stay
 in PR or FAST. No automatic dependency inference or result cache is involved.
@@ -74,21 +77,24 @@ make test-full TEST_ARGS='tests/environments/test_morpion_durable_training*.py'
 ```
 
 Those are component runs, not whole-repository FULL passes. Changes spanning
-boundaries require the union of their groups. Changes to shared publication,
-checkpoint, recovery, dependencies or CI infrastructure require whole-repository
-FULL at the final integration boundary. Keep real process termination; never
+boundaries require the union of their groups. For shared publication, checkpoint,
+recovery, dependency or CI infrastructure
+changes, explicitly choose complete pedantic qualification when full validation is
+required; normal CI no longer supplies it automatically. Keep real process
+termination; never
 replace it with mocked exceptions to make a selected suite pass faster.
 
 During iteration run the affected regression tests and relevant static and installed
 scientific checks. FAST is optional broader local feedback; ordinary changes do
 not require a local whole-repository FULL or PR run. Keep affected exhaustive
-matrices when they validate the changed behavior. The authoritative complete
-validation belongs on the exact PR merge candidate in GitHub, including the
-existing quality, static, installed scientific, and integration gates.
+matrices when they validate the changed behavior. Normal GitHub feedback validates
+its declared reduced selection, including quality,
+static and installed scientific gates. Complete qualification requires the explicit
+pedantic profile on the intended candidate.
 
-GitHub runs four file-preserving FULL shards, independent FAST and PR lanes, and
-integration. Every FULL shard uses the original tox selection and coverage
-configuration with the original two workers. An independent unsharded collection
+GitHub runs four file-preserving test shards, independent FAST and dashboard lanes,
+and integration. Each shard uses the original base tox exclusions and coverage
+configuration with two workers, filtered by the declared profile. An independent unsharded collection
 and the aggregate evidence gate require exactly the same selected identities,
 each executed once with complete phases. The final required check remains `test`;
 failed, cancelled, missing or unexpectedly skipped work cannot pass it. Matrix
@@ -96,8 +102,9 @@ fail-fast remains disabled.
 
 The narrow documentation policy and authenticated post-merge reuse policy are
 specified in [CI validation](ci_validation.md). Scoped/reused runs explicitly say
-that they did not execute runtime tests. Scheduled and manually dispatched runs
-always execute complete validation. Releases retain their existing full gate,
+that they did not execute runtime tests. Scheduled and default manual runs execute
+the normal profile. Manual runs with
+`pedantic=true` execute complete validation. Releases retain their existing full gate,
 ancestry checks and publication permissions. No branch protection is changed.
 
 ## Strict source checks
@@ -204,3 +211,39 @@ Do not repeat FULL for a documentation-only descendant when verified unchanged
 executable, test and configuration content has already passed. Record the actual
 tested commit and the documentation-only relationship. Any relevant behavior
 change after FULL requires an appropriately justified new final validation.
+
+## Pedantic cases over one minute
+
+Normal push/PR/scheduled CI excludes `pedantic` cases in every runtime lane,
+including FAST and integration. Run the existing **ci** workflow manually with the
+**pedantic** checkbox enabled to include them. It runs the complete suite; it is
+not a second automatic PR requirement. Local commands use an existing compatible
+environment and install nothing:
+
+```bash
+make test-normal PYTHON=/absolute/path/to/existing/env/bin/python
+make test-pedantic PYTHON=/absolute/path/to/existing/env/bin/python
+# Only the pedantic cases, when intentionally requested:
+make test-pedantic PYTHON=/absolute/path/to/existing/env/bin/python TEST_ARGS='-m "pedantic and not integration and not external_data"'
+```
+
+`.github/ci-pedantic-tests.json` is the authoritative reviewed classification.
+Its initial 21 exact parameterized IDs exceed 60 seconds in the maximum recorded
+sum of setup/call/teardown from the retained covered bee248a3 FULL and G100
+follow-up run. The latter completed tests but failed qualification because of an
+unrelated Git-history launcher error; it is timing evidence only. Evidence hashes
+and commits are retained in the plan. Sub-minute siblings stay in normal CI.
+The shard duration plan and placement algorithm are unchanged.
+
+This is historical classification, not a 60-second timeout or a guarantee about
+future host speed. Metrics retain `over_minute_cases` for newly slow cases, whose
+classification must then be reviewed and committed. Nothing is killed or silently
+marked passed at 60 seconds. Use the same isolated coverage/thread configuration
+for comparable timing reviews; shared fixture setup is charged where pytest
+reports it. Tests not yet measured may exceed the budget on their first run.
+
+The independent reference always collects the complete unsharded selection without
+executing it. Normal shards must execute exactly that reference minus its pedantic
+cases; pedantic shards must execute the complete reference. Artifacts record the
+profile and `full_qualification`; normal coverage does not claim complete FULL
+qualification. Direct unprofiled FULL/tox and release validation remain complete.

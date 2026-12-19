@@ -132,6 +132,7 @@ addopts = "--cov=chipiron --cov-config=pyproject.toml --cov-report=term-missing"
 testpaths = ["tests"]
 norecursedirs = ["src"]
 markers = [
+  "pedantic: reviewed cases over 60 seconds; excluded from normal CI",
   "fast: representative scientific and recovery checks for developer feedback",
   "exhaustive: expensive scale or fault matrix; retained in unfiltered FULL validation",
   "integration: marks integration tests (deselect with '-m \"not integration\"')",
@@ -372,6 +373,7 @@ commands = [["python", "scripts/check_toolchain_versions.py"]]
 [tool.tox.env.py314]
 deps = ["build==1.6.1", "pytest-xdist==3.8.0"]
 description = "Build + install package, run tests"
+pass_env = ["CHIPIRON_CI_PROFILE"]
 extras = ["test", "dashboard"]
 set_env = { CHIPIRON_TEST_INSTALLED = "1", PYTHONPATH = "", QT_QPA_PLATFORM = "offscreen" }
 changedir = "{toxinidir}"

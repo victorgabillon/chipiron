@@ -1,19 +1,46 @@
 # CI validation scope and evidence
 
 Local development uses focused regression tests and relevant static/scientific
-checks. Qualifying PRs validate their exact GitHub merge candidate completely.
-Nightly and manual runs independently perform FULL. Existing release validation
-is unchanged. No local FULL is required merely to repeat the forthcoming PR run.
+checks. Normal push/PR/scheduled CI validates the exact candidate minus reviewed
+pedantic cases over 60 seconds. Complete FULL qualification is available through
+manual dispatch with `pedantic=true`. Existing release validation stays complete.
+No local FULL is required merely to repeat a forthcoming normal PR run.
+
+## Explicit normal and pedantic profiles
+
+The reviewed individual-case list is `.github/ci-pedantic-tests.json`; its source
+identity is authenticated with all other CI inputs. The metrics plugin marks
+these cases before marker selection and excludes pedantic cases before normal
+sharding. FAST, dashboard and integration respect the same profile. No assertions
+or tests are deleted. No shard cost or placement algorithm is changed.
+
+The independent unsharded reference always uses the pedantic profile for
+collection only. The aggregate derives the expected normal selection by removing
+its declared pedantic cases, and checks each identity and every execution phase
+exactly once. Pedantic execution retains the entire original selection.
+Every runtime receipt binds its profile. Mixed profiles and a normal receipt
+claiming FULL qualification are rejected. Post-merge evidence can satisfy only
+the same requested profile.
+
+`complete=true` means the declared profile completed, not that excluded tests ran.
+`full_qualification=true` is set only after complete pedantic execution and coverage
+verification. Existing `full-*` lane/artifact filenames are retained for stable
+provenance plumbing; the explicit profile and required-check summary determine
+their scope. Normal coverage is the union of normal shards, not complete FULL
+coverage. Newly observed `over_minute_cases` are retained for classification review.
+Pedantic is an explicit manual option, with a separate concurrency group so it
+does not cancel normal feedback. Its final check is named `pedantic`, leaving the
+required normal `test` check separate. Default manual and scheduled runs stay normal.
 
 ## Four FULL jobs and early feedback
 
-The original `tox -e py314` marker selection, coverage, two xdist workers,
+The original base `tox -e py314` exclusions, coverage, two xdist workers,
 `--dist=loadfile`, timeouts and thread limits remain unchanged. The metrics plugin
 partitions the **already filtered** collection using reviewed median phase durations
 in `.github/ci-test-durations.json`. Costs place units longest-first across eight
 virtual worker slots (two per runner); lexical and slot ties are deterministic.
-Unknown files cost one second per collected case. Historical costs never select,
-skip or recreate tests. The duration plan is part of the authenticated source inputs.
+Unknown files cost one second per collected case. Shard-placement costs never select, skip or recreate tests. The separate pedantic
+classification controls the explicitly requested profile. The duration plan is part of the authenticated source inputs.
 
 Files remain intact except the two G100 publication-order parameters, each of which
 already creates its own real G1–G100 history under its own `tmp_path`. Each shard
@@ -32,17 +59,18 @@ against the current candidate, without freezing a historical test count.
 Each shard retains original line/branch/subprocess coverage and its raw database.
 The aggregate installs the tested wheel at the original environment path and
 combines the four databases. It checks identical source and statement/branch
-universes, exclusions, and the exact union of executed lines and branches. Partial
-coverage is never labeled complete. Every runtime lane preserves its original
+universes, exclusions, and the exact union of executed lines and branches. Coverage is complete only for its declared profile; normal coverage is not FULL. Every runtime lane preserves its original
 before/after installed scientific verification, origin check and `pip check`.
 Every FULL shard also retains strict distribution checks.
 
-FAST and integration retain their original selections and uncovered execution.
+FAST and integration retain their base selections and uncovered execution, with
+pedantic cases excluded in normal runs.
 The dashboard now has its own short serial job, retaining its explicit Streamlit
 and installed entry-point imports and both regression files. Three small CI
 contract probes in that job give early feedback directly related to this CI patch.
 `make test-pr` remains available locally; CI no longer repeats its broad selection.
-FULL still executes every crash, recovery and concurrency case previously included.
+The explicit pedantic profile still executes every crash, recovery and concurrency
+case previously included.
 This deliberately drops a second uncovered execution of cases outside FAST and
 integration: identical IDs do not imply identical timing or process-global state.
 It is not a proof that the removed execution could never expose another defect.
@@ -91,7 +119,7 @@ are established through the repository's read-only GitHub API and artifact bytes
   coverage, the independent FULL collection, and the tested wheel and sdist.
 - All runtime installed identities agree before/after and across runners, match
   the tested candidate and frozen scientific dependency contract, and pass the
-  complete phase/selection checks again. The aggregate coverage must be complete.
+  complete phase/selection checks again. The aggregate coverage must be complete for the same requested profile.
 - Evidence is at most seven days old. Discovery is bounded; ambiguous pagination,
   unavailable artifacts/API data, malformed or contradictory receipts fail closed.
 

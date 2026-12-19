@@ -24,7 +24,9 @@ from .ci_test_metrics import (
     SHARD_COUNT,
     TestMetrics,
     assign_shards,
+    pedantic_plan,
     select_shard,
+    validation_profile,
 )
 
 FULL_LANES = tuple(f"full-{i}" for i in range(SHARD_COUNT))
@@ -47,6 +49,7 @@ INPUTS = (
     ".github/ci-source-contracts.json",
     ".github/ci-cpu-constraints.txt",
     ".github/ci-test-durations.json",
+    ".github/ci-pedantic-tests.json",
     ".github/workflows/ci.yaml",
 )
 # Deliberately literal, reviewed prose paths: no general docs/** or suffix rule.
@@ -138,7 +141,9 @@ def check_execution(metrics: dict[str, Any], *, workers_expected: int = 2) -> No
         require(
             worker["selected"] == recorder.selected
             and worker["deselected"] == metrics["deselected_ids"]
-            and worker.get("shard") == metrics.get("shard"),
+            and worker.get("shard") == metrics.get("shard")
+            and worker["profile"] == metrics["profile"]
+            and worker["pedantic_ids"] == metrics["pedantic_ids"],
             "Worker disagreement",
         )
 
@@ -146,6 +151,12 @@ def check_execution(metrics: dict[str, Any], *, workers_expected: int = 2) -> No
 def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     """Validate all scientific receipts and exact FULL partition equivalence."""
     require(q["schema"] == 1 and q["source"] == source, "Wrong qualification source")
+    profile = q["profile"]
+    require(profile in {"normal", "pedantic"}, "Unknown qualification profile")
+    require(
+        q["full_qualification"] == (profile == "pedantic" and q["complete"]),
+        "Normal evidence cannot claim FULL qualification",
+    )
     require(set(q["lanes"]) == set(LANES), "Missing/extra runtime lane")
     contract = read_json(Path(".github/ci-source-contracts.json"))
     packages = contract["packages"] | contract.get("candidate_package_overrides", {})
@@ -157,8 +168,17 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
         and reference.get("shard") is None,
         "Invalid independent unsharded reference",
     )
+    require(reference["profile"] == "pedantic", "Reference must collect all cases")
     full = reference["selected_ids"]
     excluded = reference["deselected_ids"]
+    marked = set(reference["pedantic_ids"])
+    require(
+        set(full).intersection(pedantic_plan()["seconds_by_nodeid"]) <= marked,
+        "Reference omitted a classified pedantic case",
+    )
+    if profile == "normal":
+        excluded = [*excluded, *(nodeid for nodeid in full if nodeid in marked)]
+        full = [nodeid for nodeid in full if nodeid not in marked]
     require(
         bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
     )
@@ -237,6 +257,19 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
             "Missing scientific receipt hashes",
         )
         metrics = record["metrics"]
+        require(
+            candidate["profile"] == metrics["profile"] == profile,
+            "Mixed validation profiles",
+        )
+        if profile == "normal":
+            require(
+                not set(metrics["selected_ids"]).intersection({
+                    *marked,
+                    *pedantic_plan()["seconds_by_nodeid"],
+                    *metrics["pedantic_ids"],
+                }),
+                "Pedantic case executed in normal CI",
+            )
         check_execution(metrics, workers_expected=0 if lane == "dashboard" else 2)
         if lane in FULL_LANES:
             index = FULL_LANES.index(lane)
@@ -307,6 +340,8 @@ def assemble(inputs: Path) -> None:
     q: dict[str, Any] = {
         "schema": 1,
         "source": source,
+        "profile": validation_profile(),
+        "full_qualification": False,
         "complete": False,
         "run_id": os.environ["GITHUB_RUN_ID"],
         "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
@@ -385,6 +420,7 @@ def check_coverage(inputs: Path, combined: Path) -> None:
     )
     write_json(combined, final)
     q["complete"] = True
+    q["full_qualification"] = q["profile"] == "pedantic"
     q["coverage"] = {"sha256": digest(combined.read_bytes()), "totals": final["totals"]}
     write_json(Path(".ci-reports/qualification.json"), q)
 
@@ -494,7 +530,8 @@ def check_reuse(
         "Unauthenticated tested commit",
     )
     require(
-        q["event"] == "pull_request"
+        q["profile"] == validation_profile()
+        and q["event"] == "pull_request"
         and q["run_id"] == str(run["id"])
         and q["run_attempt"] == str(run["run_attempt"])
         and q["complete"] is True
@@ -677,6 +714,7 @@ def route() -> None:
         zipfile.BadZipFile,
     ) as error:
         result = {"mode": "full", "reason": f"Evidence reuse refused: {error}"}
+    result["profile"] = validation_profile()
     result["tests_executed_by_scope_job"] = False
     write_json(Path(".ci-reports/validation-route.json"), result)
     print(json.dumps(result, indent=2))

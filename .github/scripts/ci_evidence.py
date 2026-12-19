@@ -27,6 +27,7 @@ def main() -> None:
             ".github/ci-source-contracts.json",
             ".github/ci-cpu-constraints.txt",
             ".github/ci-test-durations.json",
+            ".github/ci-pedantic-tests.json",
             ".github/workflows/ci.yaml",
         )
     }
@@ -43,6 +44,7 @@ def main() -> None:
                     ["git", "show", "-s", "--format=%P", candidate], text=True
                 ).split(),
                 "lane": os.environ["CI_TEST_LANE"],
+                "profile": os.environ.get("CHIPIRON_CI_PROFILE", "pedantic"),
                 "run_id": os.environ["GITHUB_RUN_ID"],
                 "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
                 "event": os.environ["GITHUB_EVENT_NAME"],

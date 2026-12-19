@@ -38,8 +38,16 @@ pytestmark = pytest.mark.fast
 
 def execution(ids: list[str], shard: dict[str, Any] | None = None) -> dict[str, Any]:
     """Make complete receipt fixtures; real plugin execution is exercised separately."""
-    worker = {"selected": ids, "deselected": [], "shard": shard}
+    worker = {
+        "selected": ids,
+        "deselected": [],
+        "shard": shard,
+        "profile": gate.validation_profile(),
+        "pedantic_ids": [],
+    }
     return {
+        "profile": gate.validation_profile(),
+        "pedantic_ids": [],
         "selected_ids": ids,
         "deselected_ids": [],
         "collect_only": False,
@@ -133,6 +141,8 @@ def evidence() -> dict[str, Any]:
     ids = full_ids()
     q: dict[str, Any] = {
         "schema": 1,
+        "profile": gate.validation_profile(),
+        "full_qualification": gate.validation_profile() == "pedantic",
         "source": source,
         "run_id": "7",
         "run_attempt": "1",
@@ -141,6 +151,8 @@ def evidence() -> dict[str, Any]:
         "lanes": {},
         "coverage": {"sha256": "f" * 64},
         "reference": {
+            "profile": "pedantic",
+            "pedantic_ids": [],
             "collect_only": True,
             "exit_code": 0,
             "reports": [],
@@ -200,6 +212,7 @@ def evidence() -> dict[str, Any]:
             "candidate": {
                 **source,
                 "lane": lane,
+                "profile": gate.validation_profile(),
                 "run_id": "7",
                 "run_attempt": "1",
                 "event": "pull_request",
@@ -347,6 +360,7 @@ def test_reuse_refuses_incomplete_or_changed_evidence(
         evidence["run"]["conclusion"] = "cancelled"
     elif fault == "partial":
         q["complete"] = False
+        q["full_qualification"] = False
     elif fault == "wrong_attempt":
         q["run_attempt"] = "2"
     elif fault == "fork":
@@ -434,11 +448,16 @@ def test_artifact_redirect_strips_github_credential() -> None:
     assert redirected is not None and not redirected.has_header("Authorization")
 
 
-def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_real_four_shard_xdist_selection_matches_unsharded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
     """Resolve the actual workflow through Tox, then execute its real pytest argv."""
+    monkeypatch.setenv("CHIPIRON_CI_PROFILE", profile)
     for name in {n.split("::")[0] for n in full_ids()}:
         (tmp_path / name).write_text(
             "import pytest\n@pytest.mark.parametrize('x',[0,1])\ndef test_ok(x): assert x < 2\n@pytest.mark.skip(reason='setup skip')\ndef test_skip(): pass\n"
+            "@pytest.mark.pedantic\ndef test_pedantic(): pass\n"
         )
     (tmp_path / "conftest.py").write_text(
         "import json\nfrom pathlib import Path\n"
@@ -526,14 +545,21 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
     assert reference["selected_ids"] == sorted([
         *full_ids(),
         *(f"{name}::test_skip" for name in {n.split("::")[0] for n in full_ids()}),
+        *(f"{name}::test_pedantic" for name in {n.split("::")[0] for n in full_ids()}),
     ])
     seen: list[str] = []
     for index in range(SHARD_COUNT):
         metrics = run(index)
         gate.check_execution(metrics)
-        assert metrics["shard"]["full_selected_ids"] == reference["selected_ids"]
+        expected = [
+            n
+            for n in reference["selected_ids"]
+            if profile == "pedantic" or n not in reference["pedantic_ids"]
+        ]
+        assert metrics["shard"]["full_selected_ids"] == expected
+        assert metrics["profile"] == profile
         seen.extend(metrics["selected_ids"])
-    assert Counter(seen) == Counter(reference["selected_ids"])
+    assert Counter(seen) == Counter(expected)
     assert all(count == 1 for count in Counter(seen).values())
 
 
@@ -607,7 +633,7 @@ def test_documentation_policy_checks_content_paths_modes_and_nonempty_diff(
 def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts() -> (
     None
 ):
-    """No marker/time/resource change is hidden in the job partition."""
+    """Explicit profiles preserve resource, installed identity and aggregate checks."""
     workflow = yaml.load(
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
@@ -636,6 +662,8 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     assert len(verify) == 2 and verify[-1]["if"] == "always()"
     assert "pip check" in verify[-1]["run"]
     assert jobs["test"]["if"] == "${{ always() }}"
+    assert "inputs.pedantic" in jobs["test"]["name"]
+    assert "'pedantic' || 'test'" in jobs["test"]["name"]
     assert set(jobs["test"]["needs"]) == {
         "scope",
         "quality",
@@ -644,6 +672,18 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         "full-evidence",
     }
     assert "schedule" in workflow["on"]
+    assert (
+        workflow["on"]["workflow_dispatch"]["inputs"]["pedantic"]["default"] == "false"
+    )
+    profile = workflow["env"]["CHIPIRON_CI_PROFILE"]
+    assert "workflow_dispatch" in profile and "inputs.pedantic" in profile
+    assert "'pedantic' || 'normal'" in profile
+    collect = next(
+        step
+        for step in steps
+        if step.get("name") == "Collect unchanged unsharded FULL reference"
+    )
+    assert "--ci-profile=pedantic" in collect["run"]
     assert workflow["permissions"] == {"contents": "read"}
     assert "pull_request_target" not in workflow["on"]
     assert jobs["scope"]["permissions"] == {
@@ -1134,6 +1174,7 @@ def test_coverage_gate_rechecks_qualification_before_completion(
     monkeypatch.chdir(tmp_path)
     q = copy.deepcopy(evidence["q"])
     q["complete"] = False
+    q["full_qualification"] = False
     contract = tmp_path / ".github/ci-source-contracts.json"
     contract.parent.mkdir()
     contract.write_bytes((ROOT / ".github/ci-source-contracts.json").read_bytes())
@@ -1148,3 +1189,52 @@ def test_coverage_gate_rechecks_qualification_before_completion(
     with pytest.raises(ValueError):
         gate.check_coverage(tmp_path / "inputs", tmp_path / "combined.json")
     assert gate.read_json(Path(".ci-reports/qualification.json"))["complete"] is False
+
+
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_qualification_checks_profile_without_claiming_normal_is_full(
+    evidence: dict[str, Any], profile: str
+) -> None:
+    """Identical complete receipts retain their explicit validation scope."""
+    q = evidence["q"]
+    q["profile"] = profile
+    q["full_qualification"] = profile == "pedantic"
+    for lane in q["lanes"].values():
+        lane["candidate"]["profile"] = profile
+        lane["metrics"]["profile"] = profile
+        for worker in lane["metrics"]["worker_collections"].values():
+            worker["profile"] = profile
+    gate.check_qualification(q, q["source"])
+    q["full_qualification"] = not q["full_qualification"]
+    with pytest.raises(ValueError, match="cannot claim FULL"):
+        gate.check_qualification(q, q["source"])
+
+
+@pytest.mark.parametrize(
+    "fault", ["mixed_profile", "unclassified_reference", "slow_in_normal"]
+)
+def test_profile_gate_refuses_missing_or_contradictory_selection(
+    evidence: dict[str, Any], fault: str
+) -> None:
+    """Neither a profile mismatch nor an incorrectly filtered case can pass."""
+    q = evidence["q"]
+    q["profile"] = "normal"
+    q["full_qualification"] = False
+    for lane in q["lanes"].values():
+        lane["candidate"]["profile"] = "normal"
+        lane["metrics"]["profile"] = "normal"
+        for worker in lane["metrics"]["worker_collections"].values():
+            worker["profile"] = "normal"
+    if fault == "mixed_profile":
+        q["lanes"]["integration"]["candidate"]["profile"] = "pedantic"
+        message = "Mixed validation profiles"
+    elif fault == "unclassified_reference":
+        slow = next(iter(gate.pedantic_plan()["seconds_by_nodeid"]))
+        q["reference"]["selected_ids"] = [*q["reference"]["selected_ids"], slow]
+        message = "omitted a classified"
+    else:
+        slow = next(iter(gate.pedantic_plan()["seconds_by_nodeid"]))
+        q["lanes"]["integration"]["metrics"]["selected_ids"] = [slow]
+        message = "Pedantic case executed"
+    with pytest.raises(ValueError, match=message):
+        gate.check_qualification(q, q["source"])
