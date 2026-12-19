@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -21,12 +22,19 @@ DONORS = [
     ),
 ]
 TOOLS = Path("/home/pompote/oldata/victor/chipiron-static-pinned-20261217/env")
+ANEMONE_WHEEL = Path(
+    "/home/pompote/oldata/victor/audits/anemone-release-0.6.0-20261219/public-01/algorhino_anemone-0.6.0-py3-none-any.whl"
+)
+ANEMONE_SHA256 = "3762f0bff71cfdd910f32d847d34eb3139e7f7afe5a2c3ae18950aef69a70c86"
 TOX_SITE = Path("/home/pompote/oldata/victor/ci-tools/tox-4.67.16/site-packages")
 TOX_PYTHON = Path(
     "/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python"
 )
 REPO = Path(__file__).resolve().parents[3]
 FOCUSED = [
+    "tests/environments/test_morpion_scientific_dependencies.py",
+    "tests/environments/test_morpion_reachable_evidence.py",
+    "tests/maintenance/test_scientific_ci.py",
     "tests/environments/test_morpion_t2_ema_integration.py",
     "tests/environments/test_morpion_t2_ema_parity.py",
     "tests/environments/test_morpion_tracked_ema.py",
@@ -166,8 +174,39 @@ def identity(source: Path) -> None:
             for key in ("RECORD", "METADATA", "direct_url.json")
             for value in (distribution.read_text(key),)
         }
-    assert result["packages"]["algorhino-anemone"] == "0.5.0"
+    assert result["packages"]["algorhino-anemone"] == "0.6.0"
     assert result["packages"]["atomheart"] == "0.3.2"
+    # Bind the imported dependency to the public wheel, not just its version.
+    assert sha(ANEMONE_WHEEL) == ANEMONE_SHA256
+    anemone_root = Path(result["sources"]["anemone"]["path"])
+    assert anemone_root.is_relative_to(Path(sys.prefix)), "Use the isolated wheel"
+    with zipfile.ZipFile(ANEMONE_WHEEL) as wheel:
+        expected_anemone = {
+            name.removeprefix("anemone/"): hashlib.sha256(wheel.read(name)).hexdigest()
+            for name in wheel.namelist()
+            if name.startswith("anemone/") and not name.endswith("/")
+        }
+    assert {
+        str(path.relative_to(anemone_root)): sha(path)
+        for path in anemone_root.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    } == expected_anemone, "Installed Anemone differs from the public wheel"
+    distribution = importlib.metadata.distribution("algorhino-anemone")
+    installed_artifact = json.loads(distribution.read_text("direct_url.json") or "{}")
+    assert (
+        installed_artifact.get("archive_info", {}).get("hashes", {}).get("sha256")
+        == ANEMONE_SHA256
+    ), "Installed Anemone artifact hash differs from the public wheel"
+    from anemone.evidence import recursive_estimates
+
+    assert callable(recursive_estimates)
+    result["anemone_wheel"] = {
+        "path": str(ANEMONE_WHEEL),
+        "sha256": ANEMONE_SHA256,
+        "installed_artifact": installed_artifact,
+        "members_verified": len(expected_anemone),
+        "recursive_estimates": recursive_estimates.__module__,
+    }
     print(json.dumps(result, sort_keys=True))
 
 
@@ -330,6 +369,7 @@ def main() -> None:
             assert all(p.is_dir() for p in DONORS), (
                 "A frozen dependency donor is missing"
             )
+            assert sha(ANEMONE_WHEEL) == ANEMONE_SHA256, "Wrong public wheel"
             archive = runtime / "source.tar"
             with archive.open("xb") as stream:
                 subprocess.run(
@@ -359,6 +399,24 @@ def main() -> None:
                 "import site; "
                 + "; ".join(f"site.addsitedir({str(p)!r})" for p in DONORS)
                 + "\n"
+            )
+            command(
+                "install-public-anemone-only",
+                [
+                    python,
+                    "-I",
+                    "-B",
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-index",
+                    "--no-deps",
+                    "--no-compile",
+                    "--ignore-installed",
+                    "--target",
+                    site,
+                    ANEMONE_WHEEL,
+                ],
             )
             command(
                 "build-chipiron-only",
@@ -425,6 +483,9 @@ def main() -> None:
                 wheel_sha256=sha(wheels[0]),
                 archive_sha256=sha(archive),
                 donors=list(map(str, DONORS)),
+                anemone_version="0.6.0",
+                anemone_wheel=str(ANEMONE_WHEEL),
+                anemone_wheel_sha256=ANEMONE_SHA256,
             )
         command(
             "identity-before",
@@ -475,15 +536,22 @@ def main() -> None:
             integrated_environment = json.loads(
                 (evidence / "identity-before.log").read_text()
             )
-            assert (
-                baseline_environment["packages"] == integrated_environment["packages"]
-            )
-            assert (
-                baseline_environment["distribution_records"]
-                == integrated_environment["distribution_records"]
-            )
+            # The frozen qualified T2 baseline remains on 0.5.0. Only Anemone
+            # changes; keep every other dependency byte/metadata identity exact.
+            assert baseline_environment["packages"]["algorhino-anemone"] == "0.5.0"
+            assert integrated_environment["packages"]["algorhino-anemone"] == "0.6.0"
+            for field in ("packages", "distribution_records"):
+                assert {
+                    key: value
+                    for key, value in baseline_environment[field].items()
+                    if key != "algorhino-anemone"
+                } == {
+                    key: value
+                    for key, value in integrated_environment[field].items()
+                    if key != "algorhino-anemone"
+                }
             for package in baseline_environment["sources"]:
-                if package != "chipiron":
+                if package not in {"chipiron", "anemone"}:
                     assert (
                         baseline_environment["sources"][package]
                         == integrated_environment["sources"][package]

@@ -1,6 +1,6 @@
 # Representative sampling, D objectives and tracked EMA integration
 
-Prepared candidate, not an executed qualification. Source parents are qualified T2
+Integration sources are qualified T2
 `ade6d8be0a200cac0386c2c6178213d1a3b26781` (tree
 `5ae258aa65ef1ef4dfc38e5204166c944ab3d573`) and frozen EMA
 `c145240fd79714c53f91149ac339722d03fd911a` (tree
@@ -19,9 +19,12 @@ The native launcher, scientific publication, Dataset admission/Ready, Training,
 current-row objective evaluation, promotion, model-only activation, rolling
 Reevaluation, atomic checkpoint/receipt/cursor publication and cold reader remain
 the owners of their existing responsibilities. No new trainer, scheduler, journal,
-model implementation or locking protocol is introduced. T2 already uses the
-qualified Anemone 0.5.0 reachable-evidence reducer for B. D requires B and E only;
-no alternative statistical reducer or dependency upgrade is necessary here.
+model implementation or locking protocol is introduced. The final candidate pins the public Anemone 0.6.0 wheel. Its reachable-evidence
+reducer still supplies certified B; D requires B and E only. The recursive L/U
+statistical API is available for future consumers and does not change D.
+The completed FULL on `4c7cde46` used Anemone 0.5.0; it is retained as historical
+evidence and does not qualify the dependency update. See
+[dependency adoption](anemone_060.md) for wheel identity and owner-run gates.
 
 ## Independent choices and the two row limits
 
@@ -74,8 +77,9 @@ existing runs nor the unsupported tracked/model-only fork protocol are migrated.
 Run after native experiments finish; the script checks for native bootstrap
 processes and never terminates them. Use a fresh runtime and keep failed outputs.
 All setup is offline: the small Chipiron wheel is built/installed into an overlay;
-Anemone 0.5.0, Atomheart 0.3.2 and CPU Torch plus pinned static tools are reused
-read-only. No package download or GPU reinstall is performed.
+Anemone 0.6.0 is installed from its hash-verified cached public wheel into a
+new small overlay; Atomheart 0.3.2, CPU Torch and the remaining frozen
+dependencies are reused read-only. No package download or GPU reinstall is performed.
 
 ```bash
 INTEGRATION_SOURCE=/home/pompote/oldata/victor/chipiron-t2-ema-20261218
