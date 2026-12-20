@@ -252,6 +252,7 @@ class MorpionBootstrapArgs:
     min_available_ram_mb: int | None = None
     tree_branch_limit: int = DEFAULT_MORPION_TREE_BRANCH_LIMIT
     reevaluation_blend_alpha: float = 1.0
+    queued_reevaluation: bool = False
     batch_size: int = 64
     # None means omitted; explicit one must remain distinguishable on resume.
     num_epochs: int | None = None

@@ -228,6 +228,13 @@ def validate(
     if marker is None and data is None:
         return None
     from .config import bootstrap_config_sha256
+    from .reevaluation_queue import configured_policy
+    from .reevaluation_queue import policy as queue_policy
+
+    require(
+        configured_policy(config.metadata) == queue_policy(state),
+        "Managed reevaluation queue differs from its sealed configuration.",
+    )
 
     require(
         isinstance(marker, dict) and isinstance(data, dict),

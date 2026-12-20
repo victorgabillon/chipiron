@@ -47,9 +47,9 @@ DEFAULT_POLICY = {
 }
 
 
-def policy(state: MorpionBootstrapRunState) -> dict[str, int] | None:
-    """Require explicit recorded opt-in; never change a historical run implicitly."""
-    data = state.metadata.get(KEY)
+def configured_policy(metadata: dict[str, Any]) -> dict[str, int] | None:
+    """Read the same bounded policy from the sealed config and run-state copy."""
+    data = metadata.get(KEY)
     if data is None:
         return None
     require(
@@ -60,12 +60,20 @@ def policy(state: MorpionBootstrapRunState) -> dict[str, int] | None:
         and data["chunk_rows"] <= data["capacity_rows"],
         "Malformed Reevaluation queue policy.",
     )
+    return dict(data)
+
+
+def policy(state: MorpionBootstrapRunState) -> dict[str, int] | None:
+    """Require explicit recorded opt-in; never change a historical run implicitly."""
+    data = configured_policy(state.metadata)
+    if data is None:
+        return None
     tx = transaction_state(state)
     require(
         tx is not None and tx["schema_version"] == 3,
         "Queued Reevaluation requires the finite rolling protocol.",
     )
-    return dict(data)
+    return data
 
 
 def directory(paths: MorpionBootstrapPaths) -> Path:

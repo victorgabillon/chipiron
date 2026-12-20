@@ -628,44 +628,6 @@ def main() -> None:
                     runtime / "frozen-cohort.json",
                 ],
             )
-        if args.phase in ("focused", "regressions", "full"):
-            tests = (
-                FOCUSED
-                if args.phase == "focused"
-                else REGRESSIONS
-                if args.phase == "regressions"
-                else ["tests"]
-            )
-            assert all((source / p).exists() for p in tests), (
-                "Validation inventory has a missing test path"
-            )
-            env["T2_VALIDATION_EVIDENCE_DIR"] = str(evidence / "native-evidence")
-            env["CI_TEST_METRICS_OUTPUT"] = str(evidence / "test-identities.json")
-            command(
-                "pytest",
-                [
-                    python,
-                    "-I",
-                    "-B",
-                    "-c",
-                    "import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))",
-                    source / "scripts",
-                    "-p",
-                    "ci_test_metrics",
-                    "-q",
-                    *(
-                        ["-n", "2", "--dist=loadfile", "--no-loadscope-reorder"]
-                        if args.workers == 2
-                        else []
-                    ),
-                    "-m",
-                    "not integration and not external_data",
-                    *tests,
-                    "--junitxml=" + str(evidence / "junit.xml"),
-                    "--basetemp=" + str(evidence / "pytest-tmp"),
-                ],
-                cwd=source,
-            )
         if args.phase in ("checks", "full"):
             command(
                 "tool-versions",
@@ -728,6 +690,45 @@ def main() -> None:
                 ],
                 cwd=source,
                 collect_failure=True,
+            )
+        # Fail cheap gates before running the long installed regression suite.
+        if not failed_checks and args.phase in ("focused", "regressions", "full"):
+            tests = (
+                FOCUSED
+                if args.phase == "focused"
+                else REGRESSIONS
+                if args.phase == "regressions"
+                else ["tests"]
+            )
+            assert all((source / p).exists() for p in tests), (
+                "Validation inventory has a missing test path"
+            )
+            env["T2_VALIDATION_EVIDENCE_DIR"] = str(evidence / "native-evidence")
+            env["CI_TEST_METRICS_OUTPUT"] = str(evidence / "test-identities.json")
+            command(
+                "pytest",
+                [
+                    python,
+                    "-I",
+                    "-B",
+                    "-c",
+                    "import sys; sys.path.insert(0,sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))",
+                    source / "scripts",
+                    "-p",
+                    "ci_test_metrics",
+                    "-q",
+                    *(
+                        ["-n", "2", "--dist=loadfile", "--no-loadscope-reorder"]
+                        if args.workers == 2
+                        else []
+                    ),
+                    "-m",
+                    "not integration and not external_data",
+                    *tests,
+                    "--junitxml=" + str(evidence / "junit.xml"),
+                    "--basetemp=" + str(evidence / "pytest-tmp"),
+                ],
+                cwd=source,
             )
         command(
             "identity-after",

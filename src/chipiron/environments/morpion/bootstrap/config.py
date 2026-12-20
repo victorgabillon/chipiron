@@ -498,6 +498,8 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
     """Build the canonical persisted bootstrap config from current args."""
     from .execution_policy import policy_metadata
     from .execution_policy import validate_supported as validate_execution_policy
+    from .reevaluation_queue import DEFAULT_POLICY as QUEUE_POLICY
+    from .reevaluation_queue import KEY as QUEUE_KEY
 
     validate_execution_policy(args)
     if args.learning_schedule is not None:
@@ -568,6 +570,7 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
         pipeline_mode=args.pipeline_mode,
         training_export_mode=args.training_export_mode,
         metadata=policy_metadata(args)
+        | ({QUEUE_KEY: dict(QUEUE_POLICY)} if args.queued_reevaluation else {})
         | (
             {
                 **(

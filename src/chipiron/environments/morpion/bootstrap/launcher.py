@@ -980,8 +980,16 @@ def _bootstrap_args_with_persisted_config(
     persisted_config: MorpionBootstrapConfig,
 ) -> MorpionBootstrapArgs:
     """Apply the persisted bootstrap config to one stage's runtime args."""
+    from .reevaluation_queue import configured_policy
+
+    queued = configured_policy(persisted_config.metadata) is not None
+    if args.queued_reevaluation and not queued:
+        raise ValueError(
+            "Queued reevaluation requires fresh preparation; resume cannot enable it."
+        )  # noqa: TRY003
     return replace(
         args,
+        queued_reevaluation=queued,
         save_after_tree_growth_factor=persisted_config.runtime.save_after_tree_growth_factor,
         save_after_seconds=persisted_config.runtime.save_after_seconds,
         require_exact_or_terminal=persisted_config.dataset.require_exact_or_terminal,
@@ -1839,6 +1847,11 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
             "fixed at creation, and skips repeated observations of the same model."
         ),
     )
+    parser.add_argument(
+        "--queued-reevaluation",
+        action="store_true",
+        help="Fresh scientific runs: compute bounded rolling chunks ahead of Growth; persist the policy at genesis.",
+    )
     return parser
 
 
@@ -1928,6 +1941,8 @@ def launcher_args_from_cli(
     )
     parser = build_launcher_argument_parser()
     parsed = parser.parse_args(argv_list)
+    if parsed.queued_reevaluation and not parsed.scientific:
+        parser.error("--queued-reevaluation requires --scientific")
     legacy_target_explicit = any(
         a.split("=", 1)[0] in ("--use-backed-up-value", "--no-use-backed-up-value")
         for a in argv_list
@@ -2093,6 +2108,7 @@ def launcher_args_from_cli(
         min_available_ram_mb=parsed.min_available_ram_mb,
         tree_branch_limit=parsed.tree_branch_limit,
         reevaluation_blend_alpha=parsed.reevaluation_blend_alpha,
+        queued_reevaluation=parsed.queued_reevaluation,
         search=MorpionBootstrapSearchConfig(
             rollout=MorpionBootstrapRolloutConfig(
                 enabled=parsed.rollout_after_opening,

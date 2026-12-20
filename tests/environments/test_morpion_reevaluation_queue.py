@@ -69,6 +69,72 @@ def queued(paths: Any) -> Any:
         return queue.plan(paths, load_bootstrap_run_state(paths.run_state_path))
 
 
+def test_fresh_queue_flag_is_sealed_and_restored(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """The owner recipe enables real producers without modifying saved metadata."""
+    from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        capsule_path,
+        publication_records,
+        read_object,
+        validate_capsule,
+    )
+    from chipiron.environments.morpion.bootstrap.launcher import _scientific_args
+
+    root = tmp_path / "work"
+    local_leaderboard(monkeypatch, root)
+    args, paths, _ = setup_activation(
+        root,
+        count=8,
+        model_only_activation=True,
+        blend_alpha=0.1,
+        queued_reevaluation=True,
+    )
+    state = load_bootstrap_run_state(paths.run_state_path)
+    config = load_bootstrap_config(paths.bootstrap_config_path)
+    assert queue.policy(state) == config.metadata[queue.KEY] == queue.DEFAULT_POLICY
+    record = publication_records(state.metadata)[0]
+    validate_capsule(root, record)
+    sealed = read_object(capsule_path(root, record["id"], 3) / "bootstrap_config.json")
+    assert sealed["metadata"][queue.KEY] == queue.DEFAULT_POLICY
+    restored = _scientific_args(replace(args, queued_reevaluation=False), config)
+    assert restored.queued_reevaluation
+    before = paths.run_state_path.read_bytes()
+    assert propose(restored).patch_written and propose(restored).patch_written
+    assert len(queued(paths).chunks) == 2
+    assert paths.run_state_path.read_bytes() == before
+    grow(paths)
+    assert not queued(paths).chunks
+
+
+def test_cli_queue_opt_in_cannot_upgrade_old_configuration(tmp_path: Path) -> None:
+    from chipiron.environments.morpion.bootstrap.config import (
+        bootstrap_config_from_args,
+    )
+    from chipiron.environments.morpion.bootstrap.launcher import (
+        _bootstrap_args_with_persisted_config,
+        launcher_args_from_cli,
+    )
+
+    parsed = launcher_args_from_cli([
+        "--scientific",
+        "--scientific-operation",
+        "prepare-continuous",
+        "--work-dir",
+        str(tmp_path / "fresh"),
+        "--queued-reevaluation",
+    ])
+    assert parsed.bootstrap_args.queued_reevaluation
+    original = replace(parsed.bootstrap_args, queued_reevaluation=False)
+    old_config = bootstrap_config_from_args(original)
+    assert queue.KEY not in old_config.metadata
+    with pytest.raises(ValueError, match="fresh preparation"):
+        _bootstrap_args_with_persisted_config(
+            parsed.bootstrap_args, persisted_config=old_config
+        )
+
+
 def test_compute_ahead_grouped_native_commit_and_continue(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

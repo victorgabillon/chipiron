@@ -1,5 +1,17 @@
 # Queued reevaluation candidate
 
+Current owner decision (2026-12-20): restart from scratch, publish through main, and remove the December 19–20 experiment payloads. The old continuation review below is historical; do not run it against the removed workspace. Fresh runs opt in with `--queued-reevaluation`. The native initializer seals the policy in configuration and run state; normal resume preserves it and refuses enabling it on an old unqueued run. The new installed-entrypoint regression covers queued EMA preparation, promotion, Growth, checkpoint restoration and resume.
+
+Publication uses the existing GitHub CI FULL workflow and its required `test` check. The new fresh-start cases have not yet been executed. The previously reviewed 34 passing cases remain evidence for the earlier queue implementation only. No scientific launch is qualified by that earlier result alone.
+
+The prepared owner launcher is `/home/pompote/oldata/victor/audits/queued-reevaluation-fresh-20261220/owner.sh`. It will check the exact PR head and successful required CI result once, merge to main without bypassing protection, freeze that same source using the existing offline setup, and launch one new seed-1729 trajectory. It does not poll CI or start if the gate is pending/failed. Main's existing protection requires `test` and enforces the rule for administrators; repository auto-merge is disabled.
+
+Fresh recipe: original zero search evaluator, independently initialized candidate weights/Adam (no R16 or previous learned bundles), canonical nine-model family, D with soft-upper weight 0.25, effective targets, representative depth sampling with 20% true terminals, 5,120 total rows (normally 4,096 train plus 1,024 held out), candidate-native minibatches, one epoch, continued Adam after each candidate's first round, EMA 0.1, strict-math CPU with 1/1 Torch threads, original rollout settings, 500,000-node cap and 43,200-second active-time cap. Independent worker watchdogs are disabled; the total-time and resource limits remain active.
+
+Storage plan: one fresh experiment directory and its native `-inputs` sibling, plus one reusable frozen runtime under the audit directory. The runtime shares the existing dependency donors read-only and installs only locally available Chipiron/Anemone/stub wheels; it downloads nothing and creates no Git worktree or clone. Launch admission reserves 32 GiB workspace + 4 GiB scratch + 20 GiB free-space floor + 2 GiB runtime allowance = 58 GiB. Queue capacities remain 16,384 rows / 16 MiB and the raw-prediction cache is capped at 256 MiB; cache exhaustion is an explicit stop, not silent history deletion. No production throughput result is claimed yet.
+
+Owner-authorized cleanup removed `experiments/morpion-bootstrap-family-20261220-005403`, its `-inputs` sibling, and `experiments/t2-transformer-live-20261219`. It recovered 11.94 GiB (126.42 GiB free immediately afterward). Compact summaries and the deletion manifest are retained under `/home/pompote/oldata/victor/audits/approved-results-cleanup-20261220-n4wudu4c`; qualification environments, other experiments, worktrees and dependency caches were preserved. The old dashboard was stopped before removal.
+
 The producer can compute immutable chunks ahead of Growth. Growth remains the only tree writer and folds a contiguous group into one ordinary native proposal, one ancestor-update call and one checkpoint-bound receipt. A produced cursor is speculative and is never saved as the accepted cursor.
 
 ## Implementation
