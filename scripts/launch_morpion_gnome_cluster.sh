@@ -472,7 +472,7 @@ launch_worker_terminal() {
     # between calls (including idle/pending-patch polls).
     cache_setup="last_source=''"
     if [[ "$worker_name" == "REEVALUATION" ]]; then
-      cache_rotate="source=\$(\"$PYTHON_BIN\" -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"latest_tree_snapshot_path\"])' '$MORPION_WORK_DIR/run_state.json') || exit 1
+      cache_rotate="source=\$(\"$PYTHON_BIN\" -m chipiron.environments.morpion.bootstrap.reevaluation_reader_source '$MORPION_WORK_DIR') || exit 1
 if [[ \"\$source\" != \"\$last_source\" ]]; then rm -rf -- '$CLUSTER_CACHE_ROOT/$worker_name'; last_source=\$source; fi"
     else
       cache_rotate="rm -rf -- '$CLUSTER_CACHE_ROOT/$worker_name'"

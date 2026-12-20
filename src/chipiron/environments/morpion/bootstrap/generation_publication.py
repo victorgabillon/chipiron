@@ -971,6 +971,7 @@ class DurableGenerationPublication:
             self.paths.pipeline_active_model_path,
             self.paths.pipeline_reevaluation_patch_path,
             self.paths.pipeline_reevaluation_cursor_path,
+            self.paths.pipeline_dir / "reevaluation_queue_v1",
         })
         if "fork_origin_v1" in state.metadata:
             from .fork_origin import seeds

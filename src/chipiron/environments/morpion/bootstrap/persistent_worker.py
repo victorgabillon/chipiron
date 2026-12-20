@@ -124,7 +124,13 @@ class _ReaderScope:
             return None
         paths = MorpionBootstrapPaths.from_work_dir(self.launcher.work_dir)
         state = load_bootstrap_run_state(paths.run_state_path)
-        source = str(state.latest_tree_snapshot_path)
+        from .reevaluation_reader_source import reader_source
+
+        source = (
+            reader_source(paths.work_dir)
+            if self.launcher.pipeline_stage == "reevaluation"
+            else str(state.latest_tree_snapshot_path)
+        )
         if self.launcher.pipeline_stage == "dataset_worker" or source != self.source:
             self.close()
         if self.scope is None:

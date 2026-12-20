@@ -664,6 +664,9 @@ class GrowthPatchReceiptSession:
         runtime_config: MorpionBootstrapEffectiveRuntimeConfig,
     ) -> MorpionReevaluationPatchConsumptionResult:
         """Apply one captured identity once to this restored runtime, retaining the file."""
+        from .reevaluation_queue import promote
+
+        promote(self.paths, state)
         pending = observe_pending_patch(self.paths.pipeline_reevaluation_patch_path)
         if pending is None:
             return MorpionReevaluationPatchConsumptionResult(
@@ -1262,6 +1265,9 @@ class GrowthPatchReceiptSession:
             == pending,
             "Pending patch changed during acknowledgement.",
         )
+        from .reevaluation_queue import acknowledge
+
+        acknowledge(self.paths, pending.patch)
         self.paths.pipeline_reevaluation_patch_path.unlink()
         sync_directory(self.paths.pipeline_dir)
         return True
