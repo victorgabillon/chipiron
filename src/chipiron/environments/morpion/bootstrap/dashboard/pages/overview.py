@@ -17,7 +17,13 @@ if TYPE_CHECKING:
 
 
 def trend(
-    st: Any, *, title: str, rows: list[dict[str, Any]], color: str, key: str
+    st: Any,
+    *,
+    title: str,
+    rows: list[dict[str, Any]],
+    color: str,
+    key: str,
+    log_scale: bool = False,
 ) -> None:
     """Render bounded interactive time data without changing reusable plot APIs."""
     import plotly.graph_objects as go
@@ -27,6 +33,7 @@ def trend(
         if not rows:
             st.caption("Waiting for the first saved observation.")
             return
+        rows = loss_plot_rows(st, rows, log_scale=log_scale)
         figure = go.Figure()
         groups = sorted({str(row.get("series", title)) for row in rows})
         for index, group in enumerate(groups):
@@ -62,11 +69,45 @@ def trend(
             showlegend=len(groups) > 1,
             legend={"orientation": "h", "y": 1.25},
             xaxis={"showgrid": False, "title": None, "nticks": 3, "tickangle": 0},
-            yaxis={"gridcolor": "#edf0eb", "zeroline": False, "title": None},
+            yaxis={
+                "gridcolor": "#edf0eb",
+                "zeroline": False,
+                "title": None,
+                "type": "log" if log_scale else "linear",
+            },
         )
         st.plotly_chart(
             figure, width="stretch", config={"displayModeBar": False}, key=key
         )
+
+
+def loss_scale(st: Any, *, key: str) -> bool:
+    """Keep the chosen loss axis stable across automatic dashboard refreshes."""
+    return (
+        st.radio(
+            "Loss Y-axis",
+            ("Linear", "Log"),
+            index=1,
+            horizontal=True,
+            key=key,
+            help="Log makes small recent losses visible alongside large early losses. Hover values stay in the original loss units.",
+        )
+        == "Log"
+    )
+
+
+def loss_plot_rows(
+    st: Any, rows: list[dict[str, Any]], *, log_scale: bool
+) -> list[dict[str, Any]]:
+    """Leave nonpositive log observations as gaps, never invent a positive floor."""
+    if not log_scale or all(row["value"] > 0 for row in rows):
+        return rows
+    st.caption(
+        "Zero or negative losses cannot appear on a log axis. Switch to Linear to see them."
+    )
+    return [
+        {**row, "value": row["value"] if row["value"] > 0 else None} for row in rows
+    ]
 
 
 def history_rows(
@@ -220,12 +261,14 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         snapshot, str(snapshot.evaluator_name) if snapshot.evaluator_name else None
     )
     with right:
+        logarithmic = loss_scale(st, key="overview-loss-scale")
         trend(
             st,
             title="Evaluator learning · saved loss",
             rows=losses,
             color=PALETTE["green"],
             key="overview-loss",
+            log_scale=logarithmic,
         )
     st.caption(
         "Certified results and frontier estimates are distinct. Saved training loss does not establish gameplay strength."
