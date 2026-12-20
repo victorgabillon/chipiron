@@ -83,7 +83,7 @@ def trend(
 
 def loss_scale(st: Any, *, key: str) -> bool:
     """Keep the chosen loss axis stable across automatic dashboard refreshes."""
-    return (
+    return bool(
         st.radio(
             "Loss Y-axis",
             ("Linear", "Log"),

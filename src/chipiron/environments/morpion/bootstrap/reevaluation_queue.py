@@ -118,7 +118,7 @@ class Plan:
 
 
 def _chunks(paths: MorpionBootstrapPaths, settings: dict[str, int]) -> list[Chunk]:
-    chunks = []
+    chunks: list[Chunk] = []
     total_bytes = 0
     require(not directory(paths).is_symlink(), "Queue directory must not be a symlink.")
     for path in sorted(directory(paths).glob("*.json")):
@@ -141,6 +141,14 @@ def _chunks(paths: MorpionBootstrapPaths, settings: dict[str, int]) -> list[Chun
             Chunk(path, patch, hashlib.sha256(payload).hexdigest(), len(payload))
         )
     return chunks
+
+
+def _envelope(patch: MorpionReevaluationPatch) -> dict[str, Any]:
+    """Narrow untrusted metadata before traversing a speculative cursor chain."""
+    envelope = patch.metadata.get(TRANSACTION_KEY)
+    require(isinstance(envelope, dict), "Malformed queue transaction envelope.")
+    assert isinstance(envelope, dict)
+    return envelope
 
 
 def virtual_state(
@@ -181,14 +189,13 @@ def plan(paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState) -> Plan:
         matches = [
             c
             for c in chunks
-            if c.patch.metadata.get(TRANSACTION_KEY, {}).get("expected_cursor_sha256")
-            == cursor_digest(cursor)
+            if _envelope(c.patch).get("expected_cursor_sha256") == cursor_digest(cursor)
         ]
         require(
             len(matches) == 1, "Reevaluation queue has a fork or a missing cursor link."
         )
         chunk = matches[0]
-        envelope = chunk.patch.metadata[TRANSACTION_KEY]
+        envelope = _envelope(chunk.patch)
         require(
             all(envelope.get(k) == v for k, v in tx.items() if k != "accepted_cursor"),
             "Queue chunk belongs to another workspace/epoch/producer.",
@@ -199,7 +206,7 @@ def plan(paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState) -> Plan:
             "Queue tail does not identify its chunk.",
         )
         if ordered:
-            first = ordered[0].patch.metadata[TRANSACTION_KEY]
+            first = _envelope(ordered[0].patch)
             require(
                 envelope["source"] == first["source"]
                 and envelope["model"] == first["model"],
@@ -264,8 +271,8 @@ def promote(paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState) -> No
     if not current.chunks:
         return
     first, last = current.chunks[0].patch, current.chunks[-1].patch
-    first_envelope = first.metadata[TRANSACTION_KEY]
-    last_envelope = last.metadata[TRANSACTION_KEY]
+    first_envelope = _envelope(first)
+    last_envelope = _envelope(last)
     rows = tuple(row for chunk in current.chunks for row in chunk.patch.rows)
     group = [{"id": c.patch.patch_id, "sha256": c.sha256} for c in current.chunks]
     combined = replace(
@@ -297,6 +304,7 @@ def acknowledge(paths: MorpionBootstrapPaths, patch: MorpionReevaluationPatch) -
     if group is None:
         return
     require(isinstance(group, list) and bool(group), "Malformed queue receipt group.")
+    assert isinstance(group, list)
     for entry in group:
         require(
             isinstance(entry, dict)

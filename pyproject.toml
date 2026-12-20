@@ -503,4 +503,6 @@ description = "require clean strict mypy, Pyright and Pylint results"
 package = "editable"
 extras = ["lint", "typecheck"]
 pass_env = ["CI"]
+# Collect every diagnostic in one run; any command failure still fails Tox.
+ignore_errors = true
 commands = [["python", "-m", "mypy", "--strict", "src/chipiron"], ["python", "-m", "pyright", "--pythonpath", "{envpython}", "src/chipiron"], ["python", "-m", "pylint", "src/chipiron"]]

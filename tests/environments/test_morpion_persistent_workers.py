@@ -358,13 +358,12 @@ print('ready',flush=True);time.sleep(30)
 @pytest.mark.fast
 @pytest.mark.parametrize("stage", ["dataset_worker", "reevaluation"])
 def test_private_reader_scope_rotation_preserves_foreign_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+    tmp_path: Path, stage: str
 ) -> None:
     """Only existing same-source Reevaluation disk reuse survives a job boundary."""
-    from types import SimpleNamespace
-
-    source = SimpleNamespace(latest_tree_snapshot_path="generation-1")
-    monkeypatch.setattr(worker, "load_bootstrap_run_state", lambda _: source)
+    source = {"latest_tree_snapshot_path": "generation-1", "metadata": {}}
+    state_path = tmp_path / "run_state.json"
+    state_path.write_text(json.dumps(source))
     parent = tmp_path / "supervisor-cache"
     parent.mkdir()
     sentinel = parent / "foreign"
@@ -382,7 +381,8 @@ def test_private_reader_scope_rotation_preserves_foreign_files(
         assert second != first and not first.exists()
     else:
         assert second == first and marker.read_bytes() == b"immutable private index"
-    source.latest_tree_snapshot_path = "generation-2"
+    source["latest_tree_snapshot_path"] = "generation-2"
+    state_path.write_text(json.dumps(source))
     third = scope.next()
     assert third is not None and third != second and not second.exists()
     scope.close()

@@ -231,4 +231,3 @@ def test_uncapped_job_keeps_original_finite_claim_deadline(
             original_deadline(paths, policy.job_budget_seconds, claim, _identity())
     finally:
         state.close()
-

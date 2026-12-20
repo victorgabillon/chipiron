@@ -109,6 +109,9 @@ def test_fresh_queue_flag_is_sealed_and_restored(
 
 
 def test_cli_queue_opt_in_cannot_upgrade_old_configuration(tmp_path: Path) -> None:
+    from chipiron.environments.morpion.bootstrap.bootstrap_args import (
+        MorpionBootstrapArgs,
+    )
     from chipiron.environments.morpion.bootstrap.config import (
         bootstrap_config_from_args,
     )
@@ -126,7 +129,7 @@ def test_cli_queue_opt_in_cannot_upgrade_old_configuration(tmp_path: Path) -> No
         "--queued-reevaluation",
     ])
     assert parsed.bootstrap_args.queued_reevaluation
-    original = replace(parsed.bootstrap_args, queued_reevaluation=False)
+    original = MorpionBootstrapArgs(work_dir=tmp_path / "old")
     old_config = bootstrap_config_from_args(original)
     assert queue.KEY not in old_config.metadata
     with pytest.raises(ValueError, match="fresh preparation"):
