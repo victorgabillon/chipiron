@@ -44,7 +44,42 @@ Current experiment: `/home/pompote/oldata/victor/experiments/morpion-bootstrap-f
 
 Its frozen installation, controller and data remain unchanged. The new implementation is opt-in and not yet qualified. After focused evidence review, complete the integrated qualification and prepare an explicit native source/scheduling transition against a CLOSED managed session. Verify the saved tree, all nine candidate weights and Adam states, pending work, exact dependencies and remaining cumulative budget. Retain the pre-upgrade endpoint and record the queue policy and new source identity. The watchdog-only recovery exception does not authorize changing scientific worker code; do not reuse it as a source-upgrade bypass. The existing generic fork refuses prediction-tracked/model-only sources, so it is not a suitable workaround.
 
-The continuation command and policy-enabling transition are deliberately not supplied at this unvalidated gate. They remain required work after the owner returns focused results. No push, new worktree, environment or scientific run has been created.
+The continuation command and policy-enabling transition remain required work. No push, new worktree, environment or scientific run has been created.
+
+## Focused evidence reviewed on 2026-12-20
+
+Owner evidence: `/home/pompote/oldata/victor/audits/reevaluation-queue-check-XXdyQOvb`.
+
+- 34 tests passed in 51.80 seconds; JUnit reports zero failures, errors or skips.
+- Commit before/after: `bf56324fb46856a4bd966311a9ef77f9878996b2`.
+- Tree before/after: `80747872e3751383502a6f3643d7fd6b691e4a7e`; clean status and empty source diffs.
+- Verified log SHA-256: `a27634b90eb394f2d3190c1ebab002bd46b757bf0fa4a6f96361dc774d5ab5e7`.
+- Python 3.14.10, CPU Torch 2.14.1+cpu, Anemone 0.6.0, pytest 9.2.0.
+
+These results establish the focused queue cases, not integrated qualification or production throughput. The later checkpoint-review scripts do not change the tested worker implementation.
+
+The saved experiment has a closed `operator_SIGINT` endpoint with confirmed shutdown, no forced cleanup and no reported worker failure. Its recorded consumed time is 15,114.346812603995 seconds of 43,200, leaving 28,085.653187396005 seconds (7h 48m 06s). The read-only process snapshot found the dashboard but no scientific worker. Available disk was 114.48 GiB and available RAM approximately 69 GiB. These are review-time measurements, not future launch guarantees.
+
+Generation 54 retains a pending reevaluation proposal, a suspended extraction and a reserved promotion comparison. Ordinary managed resume classifies this interrupt as requiring explicit recovery. A code upgrade also conflicts with the original producer and supervisor identities. Do not remove these checks or re-label old capsules. Interrupted jobs must retain their original deadlines; an expired unaccepted job needs the existing explicit lifecycle disposition, not a renewed clock. Accepted candidates and Adam states must remain untouched.
+
+### Next owner gate: verify the saved payloads
+
+The command below performs one read-only checkpoint restoration and authenticates all nine accepted model bundles, loads their Adam states, checks the pending reevaluation proposal and reports interrupted-job clocks. It runs with the original frozen installation. It does not execute pytest, grow the tree, take an optimizer step, settle jobs, enable the queue or launch an experiment.
+
+It creates one `queue-resume-review-*` audit directory with `review.log`, exit codes, source identity before/after and `result/REVIEW.json`. It reuses the existing environment with no downloads. Reserve 4 GiB for temporary reader scratch while retaining the existing 20 GiB experiment free-space floor; the script checks 24 GiB free on the experiment filesystem and 4 GiB on the evidence filesystem. The wall-time ceiling is 900 seconds plus at most 20 seconds for shutdown; it is not an estimate of expected duration. No scientific time is added or consumed.
+
+```bash
+if bash /home/pompote/oldata/victor/chipiron-t2-20261217/scripts/review_queued_reevaluation_resume.sh \
+  /home/pompote/oldata/victor/audits/chipiron-t2-ema-20261218/runtime-bee248a3-anemone060-01/env/bin/python \
+  /home/pompote/oldata/victor/experiments/morpion-bootstrap-family-20261220-005403 \
+  /home/pompote/oldata/victor/audits; then
+  printf 'Saved-state review completed. Return the printed evidence directory.\n'
+else
+  printf 'Stopped. Preserve the printed evidence and logs.\n'
+fi
+```
+
+The saved-state review itself has not yet been executed. After its evidence returns, the remaining work is the explicit source/scheduling transition, its focused validation and one integrated qualification before the owner continuation command. The new source must have its own producer provenance, with original historical capsules retained. The existing watchdog-only recovery does not supply that transition.
 
 ## Performance acceptance
 
