@@ -439,7 +439,7 @@ def _capture(
         "reserved_output_bytes": output_ceiling,
         "dataset_policy": "regenerate_local",
         "preparation_limits": {
-            "seconds": policy.worker_max_seconds,
+            "seconds": policy.job_budget_seconds,
             "rss_mb": policy.max_group_rss_mb,
             "workspace_mb": policy.max_workspace_mb,
             "scratch_mb": policy.max_scratch_mb,

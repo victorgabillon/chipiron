@@ -98,6 +98,17 @@ def add_continual_arguments(parser: ArgumentParser) -> None:
                 help="Limit verified persistent Growth job age; global/resource limits always apply.",
             )
             continue
+        if name == "worker_max_seconds":
+            # Deferred until launcher parsing, after both modules are initialized.
+            from .launcher import _parse_optional_positive_int  # pylint: disable=cyclic-import
+
+            parser.add_argument(
+                "--worker-max-seconds",
+                type=_parse_optional_positive_int,
+                default=default,
+                help="Optional per-worker timeout in seconds; default none. Total run and resource limits always apply.",
+            )
+            continue
         if name == "transformer_cpu_threads":
             parser.add_argument(
                 "--transformer-cpu-threads",
@@ -324,7 +335,8 @@ def resource_limit_reason(
         (sample["workspace_mb"] > policy.max_workspace_mb, "maximum_workspace_disk"),
         (sample["scratch_mb"] > policy.max_scratch_mb, "maximum_scratch_disk"),
         (
-            (
+            policy.worker_max_seconds is not None
+            and (
                 sample["longest_worker_seconds"]
                 if policy.limit_growth_job_runtime
                 else sample.get(
@@ -554,8 +566,8 @@ def _run_monitored(
     environment: dict[str, str] = {}
 
     def runtime_limited(reading: WorkerJobStatus) -> bool:
-        """Only a native identity-checked persistent Growth status grants exemption."""
-        return (
+        """Apply an opted-in cap, respecting the verified persistent Growth exemption."""
+        return policy.worker_max_seconds is not None and (
             policy.limit_growth_job_runtime
             or reading.record is None
             or reading.record["worker"] != "growth"
@@ -616,7 +628,7 @@ def _run_monitored(
             ),
         )
         current["longest_limited_worker_seconds"] = max(
-            ordinary_age,
+            ordinary_age if policy.worker_max_seconds is not None else 0.0,
             max(
                 (
                     reading.active_age(shutdown, now)
@@ -644,6 +656,7 @@ def _run_monitored(
                     and reading.shutdown_failure(shutdown, now) is None
                 )
             )
+            and policy.worker_max_seconds is not None
             and reading.active_age(shutdown, now) > policy.worker_max_seconds
             for _pid, reading in readings
         )
@@ -801,7 +814,10 @@ def _run_monitored(
                 ordinary_longest,
                 *(reading.active_age(shutdown, now) for _pid, reading in readings),
             )
-        ordinary_overrun = ordinary_longest > policy.worker_max_seconds
+        ordinary_overrun = (
+            policy.worker_max_seconds is not None
+            and ordinary_longest > policy.worker_max_seconds
+        )
         ordinary_age = ordinary_longest
         for key in peaks:
             peaks[key] = max(peaks[key], current[key])

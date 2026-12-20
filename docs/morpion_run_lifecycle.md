@@ -13,6 +13,36 @@ Canonical recipe options follow `--`. Omitted options on resume inherit the
 persisted recipe; explicit conflicts refuse. Preparation fixes its existing
 artifact/sharded publication settings; omit overrides for those fixed fields.
 
+New runs have no independent per-worker timeout (`--worker-max-seconds none`,
+also the default). The cumulative managed time budget, memory/disk limits,
+worker failure detection, ownership leases and shutdown grace still apply.
+Dataset/Training admission and candidate subprocesses retain finite job ceilings
+derived from the configured total run allowance; existing claim expiry can be
+earlier. Disabling the watchdog never renews a claim or grants extra run time.
+To opt into a shorter worker timeout, supply a positive number of seconds.
+It applies to ordinary workers as well as persistent jobs; the existing
+`--no-limit-growth-job-runtime` exemption is narrower and only covers verified
+persistent Growth jobs.
+
+Historical saved policies retain their recorded timeout (including 600 seconds);
+metadata without that field retains its historical 7200-second default. Explicit
+JSON `null` identifies the new uncapped-worker policy. This source change is not
+a migration of an existing run: resume still rejects a changed recipe or producer
+identity. Do not edit historical configuration, receipts or frozen runtimes to
+disable their watchdog.
+
+Focused owner validation (no installation, new environment, training or search):
+
+```bash
+bash scripts/validate_optional_worker_timeout.sh \
+  /path/to/existing/env/bin/python /path/to/existing/evidence-parent
+```
+
+The script saves source commit/tree, dependency versions, pytest arguments, JUnit,
+the detailed log and exit codes in one `worker-timeout-check-*` directory. It
+exercises fake-clock monitor shutdowns and original job deadlines; it does not
+qualify a replacement scientific runtime or migrate an existing workspace.
+
 `--mode resume` requires committed state. `--mode fresh` requires an absent or
 empty destination. The default `auto` selects between these two actions. Partial,
 corrupt, foreign, legacy, sealed experiment or incompatible source/runtime/profile

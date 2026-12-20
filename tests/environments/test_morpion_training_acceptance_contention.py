@@ -265,7 +265,7 @@ def test_training_acceptance_revalidates_under_ownership(
         run_pipeline_training_stage(
             args,
             generation=generation,
-            claim_ttl_seconds=2 * args.continual_learning.worker_max_seconds,
+            claim_ttl_seconds=2 * args.continual_learning.job_budget_seconds,
         )
     assert observed == [fault]
     state = load_bootstrap_run_state(paths.run_state_path)

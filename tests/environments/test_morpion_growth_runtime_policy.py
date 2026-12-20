@@ -45,7 +45,7 @@ def policy(*, limited: bool = False) -> MorpionContinualLearningPolicy:
 
 @pytest.mark.fast
 def test_growth_policy_is_explicit_and_roundtrips() -> None:
-    """Historical defaults stay capped; fresh CLI/metadata can opt out for Growth."""
+    """An explicit worker cap retains the optional persistent Growth exemption."""
     default = MorpionContinualLearningPolicy()
     assert default.limit_growth_job_runtime
     assert "limit_growth_job_runtime" not in default.to_metadata()
@@ -383,13 +383,13 @@ def test_original_other_worker_deadline_is_not_extended(
     try:
         clock[0] = 1299.5
         end, wall_end = original_deadline(
-            paths, policy().worker_max_seconds, claim, _identity()
+            paths, policy().job_budget_seconds, claim, _identity()
         )
         assert end == 1300 and wall_end == 10300
         clock[0] = 1300
         with pytest.raises(
             ValueError, match="Original Dataset job allowance exhausted"
         ):
-            original_deadline(paths, policy().worker_max_seconds, claim, _identity())
+            original_deadline(paths, policy().job_budget_seconds, claim, _identity())
     finally:
         state.close()

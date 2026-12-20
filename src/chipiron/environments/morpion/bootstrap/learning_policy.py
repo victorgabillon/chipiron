@@ -25,7 +25,7 @@ class MorpionContinualLearningPolicy:
     activation_every_rounds: int = 1
     max_tree_nodes: int = 200_000
     max_elapsed_seconds: int = 43_000
-    worker_max_seconds: int = 7_200
+    worker_max_seconds: int | None = None
     limit_growth_job_runtime: bool = True
     max_group_rss_mb: int = 8_192
     min_available_ram_mb: int = 8_192
@@ -56,12 +56,22 @@ class MorpionContinualLearningPolicy:
             isinstance(self.limit_growth_job_runtime, bool),
             "limit_growth_job_runtime must be boolean.",
         )
+        require(
+            self.worker_max_seconds is None
+            or (
+                isinstance(self.worker_max_seconds, int)
+                and not isinstance(self.worker_max_seconds, bool)
+                and self.worker_max_seconds > 0
+            ),
+            "worker_max_seconds must be a positive integer or None.",
+        )
         for key, value in asdict(self).items():
             if key not in {
                 "training_policy",
                 "optimizer_state_policy",
                 "automatic_activation",
                 "limit_growth_job_runtime",
+                "worker_max_seconds",
                 "seed",
                 "transformer_cpu_threads",
             }:
@@ -87,6 +97,19 @@ class MorpionContinualLearningPolicy:
             "transformer_cpu_threads must be omitted, 1 or 2.",
         )
 
+    @property
+    def job_budget_seconds(self) -> int:
+        """Keep job claims finite without imposing a shorter worker timeout.
+
+        The monitor still owns the cumulative managed session deadline. This
+        ceiling cannot grant additional run time or renew an existing job clock.
+        """
+        return (
+            self.max_elapsed_seconds
+            if self.worker_max_seconds is None
+            else self.worker_max_seconds
+        )
+
     def to_metadata(self) -> dict[str, Any]:
         """Keep historical identities unless an optional policy is explicitly changed."""
         payload = asdict(self)
@@ -109,7 +132,9 @@ def policy_from_metadata(
 
         require(False, "continual_learning must be an explicit policy object.")
     assert isinstance(raw, dict)
-    return MorpionContinualLearningPolicy(**raw)
+    # Missing fields in historical metadata retain the old two-hour default;
+    # new uncapped policies explicitly persist JSON null.
+    return MorpionContinualLearningPolicy(**{"worker_max_seconds": 7_200, **raw})
 
 
 def validate_continual_context(

@@ -28,7 +28,7 @@ def _deadline(
     """Capture original claim/job bounds, never a renewed preparation timeout."""
     assert args.continual_learning is not None
     return original_deadline(
-        paths, args.continual_learning.worker_max_seconds, claim, owner
+        paths, args.continual_learning.job_budget_seconds, claim, owner
     )
 
 

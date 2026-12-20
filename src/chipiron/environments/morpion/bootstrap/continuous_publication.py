@@ -650,7 +650,7 @@ def authenticate_job(
     require(
         budget.launch == job.payload.managed_launch
         and budget.consumed_job_seconds < budget.max_job_seconds
-        and budget.max_job_seconds == policy.worker_max_seconds
+        and budget.max_job_seconds == policy.job_budget_seconds
         and budget.limits_sha256 == object_digest(policy.to_metadata())
         and budget.reserved_output_bytes <= policy.max_workspace_mb * 2**20
         and budget.reserved_scratch_bytes <= policy.max_scratch_mb * 2**20,
@@ -669,7 +669,7 @@ def authenticate_job(
 
     original, _ = original_deadline(
         paths,
-        policy.worker_max_seconds,
+        policy.job_budget_seconds,
         load_pipeline_stage_claim(expected_claim),
         owner,
     )
