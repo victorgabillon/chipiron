@@ -13,6 +13,7 @@ from pathlib import Path
 
 
 def main() -> int:
+    """Authenticate the reviewed controller and invoke native recovery."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--expect-close", required=True)
@@ -25,13 +26,15 @@ def main() -> int:
     )
 
     if not Path(chipiron.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
-        raise ValueError("Use the original frozen installed Python.")
+        message = "Use the original frozen installed Python."
+        raise ValueError(message)
     source = (
         Path(__file__).resolve().parents[1]
         / "src/chipiron/environments/morpion/bootstrap/continual_operator.py"
     )
     if hashlib.sha256(source.read_bytes()).hexdigest() != args.controller_sha256:
-        raise ValueError("Reviewed controller changed; inspect before recovery.")
+        message = "Reviewed controller changed; inspect before recovery."
+        raise ValueError(message)
     name = "chipiron.environments.morpion.bootstrap.reviewed_continual_operator"
     spec = importlib.util.spec_from_file_location(name, source)
     assert spec is not None and spec.loader is not None
@@ -39,7 +42,8 @@ def main() -> int:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     if hashlib.sha256(source.read_bytes()).hexdigest() != args.controller_sha256:
-        raise ValueError("Controller changed during loading.")
+        message = "Controller changed during loading."
+        raise ValueError(message)
     return module.execute_worker_timeout_recovery(
         MorpionBootstrapPaths.from_work_dir(args.work_dir.resolve()),
         args.expect_close,

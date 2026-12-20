@@ -1,8 +1,7 @@
 """Queued real neural predictions retain the native checkpoint/EMA contract."""
 
 from dataclasses import replace
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -35,8 +34,12 @@ from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
 from tests.environments.test_morpion_payload_retirement import grow
 from tests.environments.test_morpion_rolling_reevaluation import inventory, propose
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 
 def setup(root: Path, monkeypatch: Any) -> Any:
+    """Prepare a disposable rolling EMA fixture with native model activation."""
     local_leaderboard(monkeypatch, root)
     return setup_activation(
         root,
@@ -65,6 +68,7 @@ def enable(paths: Any, *, capacity: int = 4) -> None:
 
 
 def queued(paths: Any) -> Any:
+    """Inspect the speculative queue while holding Growth receipt ownership."""
     with growth_receipt_ownership(paths):
         return queue.plan(paths, load_bootstrap_run_state(paths.run_state_path))
 
@@ -109,6 +113,7 @@ def test_fresh_queue_flag_is_sealed_and_restored(
 
 
 def test_cli_queue_opt_in_cannot_upgrade_old_configuration(tmp_path: Path) -> None:
+    """Reject enabling the queue while restoring a pre-queue configuration."""
     from chipiron.environments.morpion.bootstrap.bootstrap_args import (
         MorpionBootstrapArgs,
     )
@@ -141,6 +146,7 @@ def test_cli_queue_opt_in_cannot_upgrade_old_configuration(tmp_path: Path) -> No
 def test_compute_ahead_grouped_native_commit_and_continue(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
+    """Commit computed chunks together and resume from the accepted cursor."""
     args, paths, _ = setup(tmp_path / "work", monkeypatch)
     enable(paths, capacity=2)
     initial = paths.run_state_path.read_bytes()
@@ -175,6 +181,7 @@ def test_compute_ahead_grouped_native_commit_and_continue(
 def test_compute_while_group_is_pending_and_tail_survives_ack(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
+    """Keep the uncommitted tail when Growth acknowledges an earlier group."""
     args, paths, _ = setup(tmp_path / "work", monkeypatch)
     enable(paths)
     assert propose(args).patch_written
@@ -194,6 +201,7 @@ def test_compute_while_group_is_pending_and_tail_survives_ack(
 def test_ack_interruption_replays_no_second_ema(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
+    """Recover partial acknowledgement without applying a second EMA observation."""
     args, paths, _ = setup(tmp_path / "work", monkeypatch)
     enable(paths)
     assert propose(args).patch_written and propose(args).patch_written
@@ -207,7 +215,8 @@ def test_ack_interruption_replays_no_second_ema(
             patch.metadata[queue.GROUP_KEY][0]["id"] + ".json"
         )
         first.unlink()  # crash after part of acknowledgement, not before commit
-        raise OSError("injected acknowledgement interruption")
+        message = "injected acknowledgement interruption"
+        raise OSError(message)
 
     with monkeypatch.context() as fault:
         fault.setattr(queue, "acknowledge", interrupt)
@@ -231,6 +240,7 @@ def test_ack_interruption_replays_no_second_ema(
 def test_activation_drains_legacy_mailbox_and_queued_tail(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
+    """Drain both publication forms before activating a different model."""
     args, paths, _ = setup(tmp_path / "work", monkeypatch)
     assert propose(args).patch_written  # pre-upgrade legacy singleton
     legacy = load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
@@ -257,6 +267,7 @@ def test_activation_drains_legacy_mailbox_and_queued_tail(
 def test_forged_queue_chain_refuses_without_mutating_authority(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
+    """Refuse a damaged cursor chain without advancing committed run state."""
     import json
 
     args, paths, _ = setup(tmp_path / "work", monkeypatch)
@@ -275,6 +286,7 @@ def test_forged_queue_chain_refuses_without_mutating_authority(
 def test_raw_prediction_cache_reopens_and_rejects_position_alias(
     tmp_path: Path,
 ) -> None:
+    """Reuse persisted raw predictions only for the same model and position."""
     path = tmp_path / "predictions.sqlite3"
     with PredictionCache(path, max_bytes=1024 * 1024).batch() as cache:
         assert cache.get("model1:recipe", "0", "position") is None
@@ -289,6 +301,7 @@ def test_raw_prediction_cache_reopens_and_rejects_position_alias(
 def test_reader_cache_tracks_frozen_sweep_and_queued_next_source(
     tmp_path: Path,
 ) -> None:
+    """Keep the reader on its fixed sweep while Growth advances independently."""
     import json
 
     from chipiron.environments.morpion.bootstrap.reevaluation_reader_source import (
@@ -328,10 +341,13 @@ def test_reader_cache_tracks_frozen_sweep_and_queued_next_source(
 
 
 def test_damaged_prediction_cache_value_refuses(tmp_path: Path) -> None:
+    """Refuse a cached value whose recorded integrity digest no longer matches."""
     path = tmp_path / "cache.sqlite3"
     with PredictionCache(path, max_bytes=1024 * 1024).batch() as cache:
         cache.put("model:recipe", "0", "input", 65.0)
         cache.connection.execute("UPDATE predictions SET value=6.5")
-    with PredictionCache(path, max_bytes=1024 * 1024).batch() as cache:
-        with pytest.raises(ValueError, match="invalid value"):
-            cache.get("model:recipe", "0", "input")
+    with (
+        PredictionCache(path, max_bytes=1024 * 1024).batch() as cache,
+        pytest.raises(ValueError, match="invalid value"),
+    ):
+        cache.get("model:recipe", "0", "input")

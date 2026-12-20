@@ -377,6 +377,7 @@ def validate_worker_timeout_recovery(
         endpoint is not None and endpoint["reason"] == "maximum_worker_runtime",
         "Only a worker-watchdog endpoint supports this recovery.",
     )
+    assert endpoint is not None
     receipt = read_object(
         paths.work_dir / "resource_monitor" / f"session_{endpoint['session']}.json"
     )
@@ -390,7 +391,7 @@ def validate_worker_timeout_recovery(
         and receipt["shutdown_grace_expired"] is False
         and decision["worker_failures"] == []
         and decision["control_failure"] is None
-        and type(receipt["supervisor_exit_code"]) is int
+        and type(receipt["supervisor_exit_code"]) is int  # pylint: disable=unidiomatic-typecheck
         and receipt["supervisor_exit_code"] in (0, 143),
         "Recovery requires clean timeout shutdown, not a crash or forced cleanup.",
     )
@@ -417,7 +418,8 @@ def plan_worker_timeout_recovery(
     paths: MorpionBootstrapPaths, expected_close: str
 ) -> dict[str, Any]:
     """Reuse ordinary resume's source, recipe, head, parent and receipt checks."""
-    from .lifecycle import plan_start
+    # Defer the ordinary launcher dependency until recovery is requested.
+    from .lifecycle import plan_start  # pylint: disable=cyclic-import
 
     plan = plan_start(paths.work_dir, "resume", [], None)
     require(

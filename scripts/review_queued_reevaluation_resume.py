@@ -25,6 +25,7 @@ def write(path: Path, value: Any) -> None:
 
 
 def review(root: Path, evidence: Path) -> dict[str, Any]:
+    """Verify saved tree, models, optimizer states and outstanding work read-only."""
     import torch
 
     import chipiron
@@ -286,6 +287,7 @@ def review(root: Path, evidence: Path) -> dict[str, Any]:
 
 
 def main() -> int:
+    """Check review resources and save evidence outside the experiment."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", required=True, type=Path)
     parser.add_argument("--evidence", required=True, type=Path)
@@ -296,14 +298,14 @@ def main() -> int:
         or not evidence.is_dir()
         or any(evidence.iterdir())
     ):
-        raise ValueError("Pass an empty evidence directory outside the experiment.")
+        message = "Pass an empty evidence directory outside the experiment."
+        raise ValueError(message)
     # Reader scratch belongs to the wrapper's sibling directory, not this folder.
     source = Path(__file__).resolve().parents[1]
     free = shutil.disk_usage(root).free
     if free < 24 * 1024**3 or shutil.disk_usage(evidence).free < 4 * 1024**3:
-        raise ValueError(
-            "Need 4 GiB review scratch plus the experiment's 20 GiB free-space floor; no deletion."
-        )
+        message = "Need 4 GiB review scratch plus the experiment's 20 GiB free-space floor; no deletion."
+        raise ValueError(message)
     write(
         evidence / "source.json",
         {

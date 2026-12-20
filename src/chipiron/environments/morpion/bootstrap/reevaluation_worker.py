@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from anemone.node_evaluation.direct import scale_nonterminal_score
 from anemone.training_export import (
@@ -71,7 +71,6 @@ from .sharded_training_reader import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import Any
 
     from .bootstrap_args import MorpionBootstrapArgs
     from .run_state import MorpionBootstrapRunState
@@ -440,7 +439,7 @@ class MorpionActiveModelNodeReevaluationEvaluator:
         atomheart_state = self._state_codec.load_state_ref(payload)
         return self._dynamics.wrap_atomheart_state(atomheart_state)
 
-    def _resolved_evaluator(self) -> object:
+    def resolved_evaluator(self) -> object:
         """Load and memoize the active-model evaluator bundle."""
         if self._evaluator is None:
             self._evaluator = (
@@ -473,7 +472,7 @@ class MorpionActiveModelNodeReevaluationEvaluator:
             "Unsupported Reevaluation numeric policy.",
         )
         load_started = time.perf_counter()
-        evaluator = self._resolved_evaluator()
+        evaluator = self.resolved_evaluator()
         self.last_model_load_s = time.perf_counter() - load_started
         self.last_inference_s = 0.0
         rows: list[MorpionReevaluationPatchRow] = []
@@ -1372,7 +1371,7 @@ def _run_morpion_reevaluation_worker_once(
                 settings = queue.policy(captured_state)
                 assert settings is not None
                 active_model_evaluator.reuse_loaded_model = True
-                loaded = active_model_evaluator._resolved_evaluator()
+                loaded = active_model_evaluator.resolved_evaluator()
                 model_path = active_model_evaluator.sealed_model_bundle_path
                 assert model_path is not None
                 active_model_evaluator.observation_identity = (
@@ -1511,6 +1510,7 @@ def _run_morpion_reevaluation_worker_once(
         if view is not None and view.format_version == 2:
             view.validate_source_identity()
         validate_manifest_publication(paths.work_dir, manifest)
+        publication_state = None
         with ExitStack() as publication_stack:
             if captured is not None:
                 # Inference stays outside ownership. Recheck the captured proposal
@@ -1574,13 +1574,13 @@ def _run_morpion_reevaluation_worker_once(
                     # Adopt an observed post-replace head before publishing work
                     # derived from it, including after the previous owner died.
                     sync_artifact(paths.run_state_path, paths.work_dir)
-            published = (
-                _save_reevaluation_patch_exclusive(
+            if queue_plan is None:
+                published = _save_reevaluation_patch_exclusive(
                     patch, paths.pipeline_reevaluation_patch_path
                 )
-                if queue_plan is None
-                else queue.publish(paths, publication_state, patch)
-            )
+            else:
+                assert publication_state is not None
+                published = queue.publish(paths, publication_state, patch)
         if not published:
             pending_patch_path = _relative_to_work_dir(
                 paths,

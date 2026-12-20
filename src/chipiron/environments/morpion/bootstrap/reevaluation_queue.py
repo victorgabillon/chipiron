@@ -12,10 +12,12 @@ import json
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .generation_publication_io import require, sync_directory
 from .pipeline_artifacts import (
+    MorpionReevaluationPatch,
     load_reevaluation_patch,
     reevaluation_patch_to_dict,
 )
@@ -30,10 +32,8 @@ from .reevaluation_transaction import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
     from .bootstrap_paths import MorpionBootstrapPaths
-    from .pipeline_artifacts import MorpionReevaluationPatch
     from .run_state import MorpionBootstrapRunState
 
 KEY = "reevaluation_queue_v1"
@@ -56,7 +56,7 @@ def configured_policy(metadata: dict[str, Any]) -> dict[str, int] | None:
         isinstance(data, dict)
         and set(data) == set(DEFAULT_POLICY)
         and data["schema_version"] == 1
-        and all(type(value) is int and value > 0 for value in data.values())
+        and all(type(value) is int and value > 0 for value in data.values())  # pylint: disable=unidiomatic-typecheck
         and data["chunk_rows"] <= data["capacity_rows"],
         "Malformed Reevaluation queue policy.",
     )
@@ -152,17 +152,18 @@ def _envelope(patch: MorpionReevaluationPatch) -> dict[str, Any]:
 
 
 def virtual_state(
-    state: MorpionBootstrapRunState, plan: Plan
+    state: MorpionBootstrapRunState, queued_plan: Plan
 ) -> MorpionBootstrapRunState:
     """Validation-only state; NEVER save this speculative cursor to run_state."""
     return replace(
-        state, metadata={**state.metadata, TRANSACTION_KEY: plan.transaction}
+        state, metadata={**state.metadata, TRANSACTION_KEY: queued_plan.transaction}
     )
 
 
 def plan(paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState) -> Plan:
     """Read a coherent queue under Growth ownership; reject forks and missing links."""
-    from .checkpoint_patch_receipts import receipt_ledger
+    # Defer access to the consumer-owned ledger; never duplicate receipt parsing.
+    from .checkpoint_patch_receipts import receipt_ledger  # pylint: disable=cyclic-import
 
     settings = policy(state)
     require(settings is not None, "Queue is not enabled.")
@@ -299,7 +300,7 @@ def promote(paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState) -> No
 
 
 def acknowledge(paths: MorpionBootstrapPaths, patch: MorpionReevaluationPatch) -> None:
-    """Called ONLY after native receipt verification, before removing its mailbox."""
+    """Remove chunks ONLY after native receipt verification, before their mailbox."""
     group = patch.metadata.get(GROUP_KEY)
     if group is None:
         return

@@ -1,8 +1,7 @@
 """Focused recovery checks: no scientific workers, real time waits or downloads."""
 
 import json
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -16,9 +15,13 @@ from chipiron.environments.morpion.bootstrap.learning_policy import (
 from chipiron.environments.morpion.bootstrap.operator_cli import build_parser
 from tests.environments.test_morpion_monitor_accounting import run_sample
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 
 @pytest.fixture
 def endpoint(tmp_path: Path) -> tuple[MorpionBootstrapPaths, dict[str, Any], Path]:
+    """Create a closed watchdog endpoint with matching native recovery evidence."""
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     paths.run_state_path.write_text('{"saved": "tree and accepted parents"}')
     paths.bootstrap_config_path.write_text('{"worker_max_seconds": 600}')
@@ -58,6 +61,7 @@ def endpoint(tmp_path: Path) -> tuple[MorpionBootstrapPaths, dict[str, Any], Pat
 
 @pytest.mark.fast
 def test_recovery_is_bound_to_saved_state_and_budget(endpoint: Any) -> None:
+    """Bind recovery authorization to the saved payload and cumulative budget."""
     paths, summary, _ = endpoint
     before = {p: p.read_bytes() for p in paths.work_dir.rglob("*") if p.is_file()}
     result = operator.validate_worker_timeout_recovery(paths, summary, "a" * 64)
@@ -77,6 +81,7 @@ def test_recovery_is_bound_to_saved_state_and_budget(endpoint: Any) -> None:
     "damage", ["stale", "active", "missing", "reason", "spent", "clock", "ready"]
 )
 def test_recovery_refuses_other_endpoints(endpoint: Any, damage: str) -> None:
+    """Reject stale, active, unrelated or exhausted recovery predecessors."""
     paths, summary, _ = endpoint
     expected = "a" * 64
     if damage == "stale":
@@ -111,6 +116,7 @@ def test_recovery_refuses_other_endpoints(endpoint: Any, damage: str) -> None:
     ],
 )
 def test_recovery_refuses_uncertain_cleanup(endpoint: Any, damage: str) -> None:
+    """Reject recovery when shutdown evidence does not establish clean closure."""
     paths, summary, path = endpoint
     receipt = json.loads(path.read_text())
     if damage in {"worker_failures", "control_failure"}:
@@ -130,6 +136,7 @@ def test_recovery_refuses_uncertain_cleanup(endpoint: Any, damage: str) -> None:
 def test_recovery_uses_existing_monitor_without_rewriting_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, persistent: bool
 ) -> None:
+    """Apply the recovery exception without rewriting the saved timeout policy."""
     policy = MorpionContinualLearningPolicy(
         max_elapsed_seconds=1200, worker_max_seconds=600, shutdown_grace_seconds=1
     )
@@ -162,6 +169,7 @@ def test_recovery_uses_existing_monitor_without_rewriting_policy(
 def test_recovery_keeps_cumulative_deadline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Stop recovery at the original cumulative time limit."""
     result = run_sample(
         tmp_path,
         monkeypatch,
@@ -183,6 +191,7 @@ def test_recovery_keeps_cumulative_deadline(
 def test_recovery_keeps_memory_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Retain the memory guard while recovering a watchdog endpoint."""
     result = run_sample(
         tmp_path,
         monkeypatch,
@@ -203,6 +212,7 @@ def test_recovery_keeps_memory_stop(
 def test_recovery_keeps_worker_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Retain native worker-failure detection during recovery."""
     result = run_sample(
         tmp_path,
         monkeypatch,
@@ -220,6 +230,7 @@ def test_recovery_keeps_worker_failure(
 
 @pytest.mark.fast
 def test_operator_exposes_explicit_recovery() -> None:
+    """Expose the predecessor-bound recovery action through the public CLI."""
     args = build_parser().parse_args([
         "recover-worker-timeout",
         "--work-dir",
@@ -233,6 +244,7 @@ def test_operator_exposes_explicit_recovery() -> None:
 
 @pytest.mark.fast
 def test_recovery_cannot_grant_time(tmp_path: Path) -> None:
+    """Reject adding time through the watchdog recovery action."""
     from chipiron.environments.morpion.bootstrap.managed_sessions import (
         AdditionalTimeRequest,
     )
@@ -259,9 +271,9 @@ def test_public_monitor_rechecks_recovery_under_ownership(
 
     from chipiron.environments.morpion.bootstrap import (
         execution_profile,
+        generation_publication_io,
         managed_sessions,
     )
-    from chipiron.environments.morpion.bootstrap import generation_publication_io
     from chipiron.environments.morpion.bootstrap.derived import cli
 
     paths, summary, _ = endpoint

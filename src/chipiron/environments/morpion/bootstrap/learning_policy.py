@@ -134,7 +134,8 @@ def policy_from_metadata(
     assert isinstance(raw, dict)
     # Missing fields in historical metadata retain the old two-hour default;
     # new uncapped policies explicitly persist JSON null.
-    return MorpionContinualLearningPolicy(**{"worker_max_seconds": 7_200, **raw})
+    parameters: dict[str, Any] = {"worker_max_seconds": 7_200, **raw}
+    return MorpionContinualLearningPolicy(**parameters)
 
 
 def validate_continual_context(

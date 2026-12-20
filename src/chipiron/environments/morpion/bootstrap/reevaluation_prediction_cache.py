@@ -18,6 +18,7 @@ class PredictionCache:
     """One producer writes; identity includes tensors, inference policy and node."""
 
     def __init__(self, path: Path, *, max_bytes: int) -> None:
+        """Open bounded durable storage for this producer's raw predictions."""
         path.parent.mkdir(parents=True, exist_ok=True)
         require(not path.is_symlink(), "Prediction cache cannot be a symlink.")
         self.connection = sqlite3.connect(path)
@@ -43,6 +44,7 @@ class PredictionCache:
         ).hexdigest()
 
     def get(self, observation: str, node: str, input_digest: str) -> float | None:
+        """Read an authenticated prediction or report a cache miss."""
         row = self.connection.execute(
             "SELECT input,value,digest FROM predictions WHERE observation=? AND node=?",
             (observation, node),
@@ -58,6 +60,7 @@ class PredictionCache:
         return float(row[1])
 
     def put(self, observation: str, node: str, input_digest: str, value: float) -> None:
+        """Stage one finite prediction with its position and value identities."""
         require(math.isfinite(value), "Cannot cache a nonfinite prediction.")
         self.connection.execute(
             "INSERT INTO predictions(observation,node,input,value,digest) VALUES(?,?,?,?,?)",

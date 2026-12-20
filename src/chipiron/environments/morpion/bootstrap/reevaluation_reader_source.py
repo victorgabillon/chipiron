@@ -16,9 +16,12 @@ def reader_source(work_dir: Path) -> str:
     transaction = metadata.get("atomic_reevaluation", {})
     cursor = transaction.get("accepted_cursor")
     generation = None
-    if transaction.get("schema_version") == 3 and cursor is not None:
-        if cursor["next_node_cursor"] is not None:
-            generation = cursor["tree_generation"]
+    if (
+        transaction.get("schema_version") == 3
+        and cursor is not None
+        and cursor["next_node_cursor"] is not None
+    ):
+        generation = cursor["tree_generation"]
     if generation is None and "reevaluation_queue_v1" in metadata:
         for path in sorted(
             (work_dir / "pipeline/reevaluation_queue_v1").glob("*.json")

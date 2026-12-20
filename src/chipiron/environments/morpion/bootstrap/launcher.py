@@ -984,9 +984,10 @@ def _bootstrap_args_with_persisted_config(
 
     queued = configured_policy(persisted_config.metadata) is not None
     if args.queued_reevaluation and not queued:
-        raise ValueError(
+        message = (
             "Queued reevaluation requires fresh preparation; resume cannot enable it."
-        )  # noqa: TRY003
+        )
+        raise ValueError(message)
     return replace(
         args,
         queued_reevaluation=queued,
