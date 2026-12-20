@@ -111,3 +111,28 @@ No-argument dashboard and run prepared-script delegation keep their behavior.
 Existing advanced unmanaged APIs retain their policy/receipt contracts. Frozen
 experiment wrappers/reporters are not managed-run completion authorities; use the
 new normal status/accounting view. This interface adds no scheduler or training loop.
+
+### Explicit recovery after a worker watchdog stop
+
+`recover-worker-timeout --work-dir RUN --expect-close CLOSE_SHA256 --dry-run`
+uses the ordinary resume preview and requires a positively closed
+`maximum_worker_runtime` endpoint, confirmed admission closure, no surviving
+process group, no worker/control failure, and remaining original cumulative time.
+Omit `--dry-run` only after reviewing the preview. The exact predecessor is checked
+again under monitor/Growth ownership; a completed successor cannot be replayed.
+This operation cannot grant additional time.
+
+Recovery uses the existing monitor, native admission reopening and worker restore.
+It appends a recovery record and binds the operational exception into the next
+native session receipt. It leaves the scientific configuration, publications,
+weights, Adam state and old receipts unchanged. Only the monitor's independent
+worker-age watchdog is disabled for this recovery session. Existing finite
+Dataset/Training claim deadlines remain part of the frozen scientific policy.
+Resource limits, total elapsed time, tree limits and failure detection still apply.
+
+For an older frozen installation, `scripts/recover_worker_timeout.py` loads just
+this reviewed controller under a distinct module name, pinned by SHA256. It calls
+the same native recovery entrypoint, without replacing installed modules or
+changing scientific child-process imports. The native producer checks continue
+to verify the original installed scientific sources. The new controller's digest
+is recorded separately. No installation, environment or new trajectory is needed.

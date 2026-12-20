@@ -46,6 +46,7 @@ args = [
     "--basetemp=" + str(evidence / "pytest-tmp"),
     "--junitxml=" + str(evidence / "junit.xml"),
     "tests/environments/test_morpion_optional_worker_timeout.py",
+    "tests/environments/test_morpion_worker_timeout_recovery.py",
     "tests/environments/test_morpion_growth_runtime_policy.py",
     "tests/environments/test_morpion_monitor_accounting.py",
     "tests/environments/test_morpion_candidate_execution.py::test_opt_in_and_cpu_reserve",
