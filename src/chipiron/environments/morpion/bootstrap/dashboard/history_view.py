@@ -6,6 +6,7 @@ import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, cast
 
 from anemone.training_export import load_training_tree_snapshot
@@ -45,6 +46,17 @@ from chipiron.environments.morpion.bootstrap.run_state import (
 )
 from chipiron.environments.morpion.bootstrap.sharded_training_export import (
     load_morpion_sharded_training_tree_snapshot,
+)
+from chipiron.environments.morpion.bootstrap.sharded_training_reader import (
+    ShardedTrainingGenerationView,
+    _source_kind,
+)
+from chipiron.environments.morpion.bootstrap.sharded_training_v2_contract import (
+    CLOSED_KIND,
+    KIND,
+)
+from chipiron.environments.morpion.bootstrap.streaming_dataset import (
+    IndexedDatasetSource,
 )
 from chipiron.environments.morpion.learning import (
     InvalidMorpionStateRefPayloadError,
@@ -920,13 +932,30 @@ def build_current_certified_record_board_view(
     if snapshot_path is None:
         return None
 
-    snapshot = _load_resolved_training_tree_snapshot(resolved_snapshot)
-    if snapshot is None:
-        return None
-
-    candidate = select_best_certified_record_candidate_from_training_tree_snapshot(
-        snapshot
-    )
+    if _source_kind(snapshot_path) in (CLOSED_KIND, KIND):
+        # Reuse the authenticated, bounded reader. Keep only the best witness;
+        # dispose of its index so browsing successive records cannot fill disk.
+        with (
+            TemporaryDirectory(prefix="morpion-record-board-") as cache,
+            ShardedTrainingGenerationView(
+                snapshot_path,
+                cache_dir=cache,
+                allow_scientific_v2=True,
+                allow_closed_snapshot=True,
+            ) as view,
+        ):
+            candidate = (
+                select_best_certified_record_candidate_from_training_tree_snapshot(
+                    IndexedDatasetSource(view)
+                )
+            )
+    else:
+        snapshot = _load_resolved_training_tree_snapshot(resolved_snapshot)
+        if snapshot is None:
+            return None
+        candidate = select_best_certified_record_candidate_from_training_tree_snapshot(
+            snapshot
+        )
     if candidate is None:
         return None
 

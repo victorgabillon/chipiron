@@ -665,16 +665,21 @@ def authenticate_job(
         clock["owner"]["boot"] == owner["boot"], "Original job clock predates boot."
     )
     from .pipeline_artifacts import load_pipeline_stage_claim
-    from .prepared_dataset_intent import original_deadline
+    from .prepared_dataset_intent import dispatch_deadline
 
-    original, _ = original_deadline(
+    original = dispatch_deadline(
         paths,
         policy.job_budget_seconds,
         load_pipeline_stage_claim(expected_claim),
         owner,
     )
+    # Compare each immutable bound in its own clock domain. Reprojecting the
+    # claim's UTC expiry onto today's monotonic clock rejects ordinary wall-clock
+    # slewing even when _remaining accepts it and neither real bound has expired.
     require(
-        clock["deadline"] <= original + 0.1,
+        clock["deadline"] <= original + 0.1
+        and clock["utc_deadline"]
+        <= datetime.fromisoformat(claim["expires_at_utc"]).timestamp() + 0.1,
         "Job clock exceeds original dispatch or claim.",
     )
 
