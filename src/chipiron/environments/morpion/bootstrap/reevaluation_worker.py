@@ -757,9 +757,14 @@ def run_morpion_reevaluation_worker_once(
         else None
     )
     queued = state is not None and queue.policy(state) is not None
+    from .reevaluation_reader_source import active_reader_session
+
+    session = active_reader_session()
+    if session is not None:
+        session.produced = False
     try:
         with queue.producer_ownership(paths, enabled=queued):
-            return _run_morpion_reevaluation_worker_once(
+            result = _run_morpion_reevaluation_worker_once(
                 args,
                 evaluator=evaluator,
                 max_nodes_per_patch=max_nodes_per_patch,
@@ -770,6 +775,9 @@ def run_morpion_reevaluation_worker_once(
                 reader_cache_dir=reader_cache_dir,
                 allow_scientific_v2=allow_scientific_v2,
             )
+            if session is not None:
+                session.produced = result.patch_written
+            return result
     except ReevaluationModelActivatedError as changed:
         # The implementation's ExitStacks released source pins and Growth ownership.
         # No proposal/cursor was published; the next ordinary job rereads authority.
@@ -1182,20 +1190,28 @@ def _run_morpion_reevaluation_worker_once(
             ) and not is_sharded_generation_manifest(snapshot_path):
                 fallback_reason = "legacy_flat_snapshot"
             else:
+                from .reevaluation_reader_source import reevaluation_reader
+
+                closed = bool(
+                    captured_state is not None
+                    and captured_state.metadata.get(PUBLICATION_KEY, {}).get(
+                        "evaluator_contract"
+                    )
+                    == 1
+                )
                 view = reader_stack.enter_context(
-                    ShardedTrainingGenerationView(
+                    reevaluation_reader(
                         snapshot_path,
                         cache_dir=reader_cache_dir,
                         allow_scientific_v2=allow_scientific_v2,
-                        **(
-                            {"allow_closed_snapshot": True}
-                            if captured_state is not None
-                            and captured_state.metadata.get(PUBLICATION_KEY, {}).get(
-                                "evaluator_contract"
-                            )
-                            == 1
-                            else {}
-                        ),
+                        allow_closed_snapshot=closed,
+                    )
+                    if queue_plan is not None
+                    else ShardedTrainingGenerationView(
+                        snapshot_path,
+                        cache_dir=reader_cache_dir,
+                        allow_scientific_v2=allow_scientific_v2,
+                        allow_closed_snapshot=closed,
                     )
                 )
                 reader_mode = "sharded_indexed"
@@ -1511,6 +1527,8 @@ def _run_morpion_reevaluation_worker_once(
             view.validate_source_identity()
         validate_manifest_publication(paths.work_dir, manifest)
         publication_state = None
+        publication_wait_started = time.perf_counter()
+        publication_acquired = publication_wait_started
         with ExitStack() as publication_stack:
             if captured is not None:
                 # Inference stays outside ownership. Recheck the captured proposal
@@ -1552,6 +1570,7 @@ def _run_morpion_reevaluation_worker_once(
                         tree_generation=tree_generation,
                         model_bundle_path=active_model.model_bundle_path,
                     )
+                publication_acquired = time.perf_counter()
                 publication_state = load_bootstrap_run_state(paths.run_state_path)
                 if queue_plan is None:
                     validate_proposal(publication_state, patch, work_dir=paths.work_dir)
@@ -1580,7 +1599,8 @@ def _run_morpion_reevaluation_worker_once(
                 )
             else:
                 assert publication_state is not None
-                published = queue.publish(paths, publication_state, patch)
+                published = queue.publish(paths, publication_state, patch, reader=view)
+        publication_finished = time.perf_counter()
         if not published:
             pending_patch_path = _relative_to_work_dir(
                 paths,
@@ -1707,6 +1727,8 @@ def _run_morpion_reevaluation_worker_once(
                 ),
                 patch_rows_build_s=patch_rows_elapsed_s,
                 patch_build_write_s=patch_build_write_s,
+                publication_lock_wait_s=publication_acquired - publication_wait_started,
+                publication_lock_held_s=publication_finished - publication_acquired,
                 start_cursor=selected_start_cursor,
                 end_cursor=selected_end_cursor,
                 next_node_cursor=next_node_cursor,

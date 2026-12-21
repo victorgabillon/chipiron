@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
     from .bootstrap_paths import MorpionBootstrapPaths
     from .run_state import MorpionBootstrapRunState
+    from .sharded_training_reader import ShardedTrainingGenerationView
 
 KEY = "reevaluation_queue_v1"
 GROUP_KEY = "reevaluation_queue_group_v1"
@@ -42,7 +43,7 @@ DEFAULT_POLICY = {
     "schema_version": 1,
     "capacity_rows": 16384,
     "capacity_bytes": 16 * 1024 * 1024,
-    "chunk_rows": 256,
+    "chunk_rows": 2048,
     "prediction_cache_bytes": 256 * 1024 * 1024,
 }
 
@@ -236,6 +237,8 @@ def publish(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
     patch: MorpionReevaluationPatch,
+    *,
+    reader: ShardedTrainingGenerationView | None = None,
 ) -> bool:
     """Append a durable chunk under Growth ownership; no accepted cursor mutation."""
     settings = policy(state)
@@ -243,7 +246,9 @@ def publish(
     current = plan(paths, state)
     if current.reason is not None:
         return False
-    validate_proposal(virtual_state(state, current), patch, work_dir=paths.work_dir)
+    validate_proposal(
+        virtual_state(state, current), patch, work_dir=paths.work_dir, reader=reader
+    )
     size = len(
         (
             json.dumps(reevaluation_patch_to_dict(patch), indent=2, sort_keys=True)

@@ -659,6 +659,10 @@ class ShardedTrainingGenerationView:
             f"{self.index_path.as_uri()}?mode=ro", uri=True
         )
         _configure_connection(self._connection)
+        self._authenticated_index_stamp = self._index_stamp()
+        self._authenticated_data_version = self._connection.execute(
+            "PRAGMA data_version"
+        ).fetchone()
         self._count = int(
             self._connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]
         )
@@ -1413,6 +1417,32 @@ class ShardedTrainingGenerationView:
                 if self.format_version == 1
                 else "Training export changed during scientific consumption"
             )
+            raise ValueError(message)
+
+    def _index_stamp(self) -> tuple[int, int, int, int, int]:
+        """Identify the already fully authenticated index, including replacements."""
+        stat = self.index_path.stat()
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+        )
+
+    def validate_reuse(self) -> None:
+        """Keep source hashing; reject any change to a lifetime-authenticated index.
+
+        The initial open still checks the full SQLite integrity/content digest.
+        A retained connection never accepts a modified or replaced cache as trusted.
+        """
+        self.validate_source_identity()
+        if (
+            self._index_stamp() != self._authenticated_index_stamp
+            or self._connection.execute("PRAGMA data_version").fetchone()
+            != self._authenticated_data_version
+        ):
+            message = "Authenticated reader index changed during reuse"
             raise ValueError(message)
 
     @contextmanager

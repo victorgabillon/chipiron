@@ -17,6 +17,7 @@ MORPION_CLUSTER_HEADLESS="${MORPION_CLUSTER_HEADLESS:-0}"
 MORPION_CLUSTER_MAX_SECONDS="${MORPION_CLUSTER_MAX_SECONDS:-42900}"
 MORPION_CLUSTER_STOP_GRACE_SECONDS="${MORPION_CLUSTER_STOP_GRACE_SECONDS:-60}"
 CLUSTER_PIDS=()
+PERSISTENT_PIDS=()
 CLUSTER_CACHE_ROOT=""
 MORPION_SCIENTIFIC="${MORPION_SCIENTIFIC:-0}"
 MORPION_USE_INSTALLED_PACKAGES="${MORPION_USE_INSTALLED_PACKAGES:-0}"
@@ -24,16 +25,24 @@ CLUSTER_STOPPED=0
 CLUSTER_STOP_FAILED=0
 CLUSTER_WORKER_FAILED=0
 MORPION_PERSISTENT_WORKERS="${MORPION_PERSISTENT_WORKERS:-0}"
+MORPION_PERSISTENT_REEVALUATION="${MORPION_PERSISTENT_REEVALUATION:-auto}"
+if [[ "$MORPION_PERSISTENT_REEVALUATION" != "auto" && "$MORPION_PERSISTENT_REEVALUATION" != "0" && "$MORPION_PERSISTENT_REEVALUATION" != "1" ]]; then
+  echo "MORPION_PERSISTENT_REEVALUATION must be auto, 0 or 1." >&2
+  exit 1
+fi
 if [[ "$MORPION_PERSISTENT_WORKERS" != "0" && "$MORPION_PERSISTENT_WORKERS" != "1" ]]; then
   echo "MORPION_PERSISTENT_WORKERS must be 0 or 1." >&2
   exit 1
 fi
-if [[ "$MORPION_PERSISTENT_WORKERS" == "1" &&
+require_persistent_monitor() {
+if [[ ( "$MORPION_PERSISTENT_WORKERS" == "1" || "$MORPION_PERSISTENT_REEVALUATION" == "1" ) &&
       ( "$MORPION_SCIENTIFIC" != "1" || "$MORPION_CLUSTER_HEADLESS" != "1" ||
         -z "${MORPION_RESOURCE_MONITOR_PID:-}" || -z "${MORPION_RESOURCE_MONITOR_START_TICKS:-}" ) ]]; then
   echo "Persistent workers require the monitored scientific headless launcher." >&2
   exit 1
 fi
+}
+require_persistent_monitor
 # SIGKILL is asynchronous; reserve a bounded confirmation phase after TERM grace.
 CLUSTER_KILL_CONFIRM_SECONDS=5
 
@@ -458,6 +467,8 @@ launch_worker_terminal() {
   local launcher_args="$4"
   local log_name="$5"
   local startup_message="$6"
+  local persistent="$MORPION_PERSISTENT_WORKERS"
+  if [[ "$worker_name" == "REEVALUATION" && "$MORPION_PERSISTENT_REEVALUATION" == "1" ]]; then persistent=1; fi
   local command source_path cache_args="" cache_setup="" cache_rotate=""
   if [[ "$MORPION_SCIENTIFIC" == "1" ]]; then
     startup_message="[$worker_name] work_dir=$MORPION_WORK_DIR\n[$worker_name] protocol=closed-scientific-v2; configuration=bootstrap_config.json + control.json; evaluator=committed run_state; checkpoint shard rows=1024"
@@ -480,7 +491,7 @@ if [[ \"\$source\" != \"\$last_source\" ]]; then rm -rf -- '$CLUSTER_CACHE_ROOT/
   fi
   local worker_stop_trap='echo; echo "worker stopped; terminal kept open"; exec bash'
   if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then worker_stop_trap='exit 143'; fi
-  if [[ "$MORPION_PERSISTENT_WORKERS" == "1" ]]; then
+  if [[ "$persistent" == "1" ]]; then
     # One Python lifetime; failures end this group. The existing supervisor
     # stops every group before cache cleanup or an explicit monitored restart.
     command=$(cat <<EOF
@@ -569,6 +580,7 @@ EOF
       exec setsid bash -lc "$command"
     ) &
     CLUSTER_PIDS+=("$!")
+    if [[ "$persistent" == "1" ]]; then PERSISTENT_PIDS+=("$!"); fi
     echo "[CLUSTER] $worker_name process_group=$!"
   else
     gnome-terminal --title="$worker_name" -- bash -lc "$command"
@@ -647,7 +659,25 @@ if [[ "$MORPION_SCIENTIFIC" == "1" ]]; then
   GROWTH_ARGS="--scientific --pipeline-stage growth --max-cycles $MORPION_GROWTH_WORKER_MAX_CYCLES"
   DATASET_ARGS="--scientific --pipeline-stage dataset_worker"
   TRAINING_ARGS="--scientific --pipeline-stage training_worker --training-row-chunk-size $MORPION_TRAINING_ROW_CHUNK_SIZE --skip-evaluator-diagnostics"
-  REEVALUATION_ARGS="--scientific --pipeline-stage reevaluation --reevaluation-max-nodes-per-patch ${MORPION_REEVALUATION_MAX_NODES_PER_PATCH:-256}"
+  # Read the recorded policy, never replace an older run's 256-row setting with
+  # this revision's fresh default. Native admission validates the complete policy.
+  REEVALUATION_CHUNK_ROWS=256
+  if [[ -f "$MORPION_WORK_DIR/bootstrap_config.json" ]]; then
+    REEVALUATION_CHUNK_ROWS=$("$PYTHON_BIN" -I -B -c '
+import json,sys
+p=json.load(open(sys.argv[1]))["metadata"].get("reevaluation_queue_v1")
+n=256 if p is None else p["chunk_rows"]
+assert type(n) is int and n > 0
+print(n if p is not None else 0)
+' "$MORPION_WORK_DIR/bootstrap_config.json") || exit 1
+    if [[ "$REEVALUATION_CHUNK_ROWS" != "0" ]]; then
+      if [[ "$MORPION_PERSISTENT_REEVALUATION" == "auto" ]]; then MORPION_PERSISTENT_REEVALUATION=1; fi
+    else
+      REEVALUATION_CHUNK_ROWS=256
+    fi
+  fi
+  REEVALUATION_ARGS="--scientific --pipeline-stage reevaluation --reevaluation-max-nodes-per-patch ${MORPION_REEVALUATION_MAX_NODES_PER_PATCH:-$REEVALUATION_CHUNK_ROWS}"
+  require_persistent_monitor
 fi
 
 if should_launch_worker growth; then
@@ -673,11 +703,14 @@ if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
       break
     fi
     alive=0
-    persistent_group_exited=0
     for pid in "${CLUSTER_PIDS[@]}"; do
-      if kill -0 "$pid" 2>/dev/null; then alive=1; else persistent_group_exited=1; fi
+      if kill -0 "$pid" 2>/dev/null; then alive=1; fi
     done
-    if [[ "$MORPION_PERSISTENT_WORKERS" == "1" && "$persistent_group_exited" == "1" ]]; then
+    persistent_group_exited=0
+    for pid in "${PERSISTENT_PIDS[@]}"; do
+      if ! kill -0 "$pid" 2>/dev/null; then persistent_group_exited=1; fi
+    done
+    if [[ "$persistent_group_exited" == "1" ]]; then
       echo "[CLUSTER] persistent worker exited; stopping all owned groups before restart" >&2
       persistent_failure=1
       break
@@ -691,11 +724,9 @@ if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
   done
   if (( SECONDS >= CLUSTER_DEADLINE )) && [[ "$persistent_failure" == "0" ]]; then
     # Do not authenticate a worker that exited before the shutdown request.
-    if [[ "$MORPION_PERSISTENT_WORKERS" == "1" ]]; then
-      for pid in "${CLUSTER_PIDS[@]}"; do
-        if ! kill -0 "$pid" 2>/dev/null; then persistent_failure=1; fi
-      done
-    fi
+    for pid in "${PERSISTENT_PIDS[@]}"; do
+      if ! kill -0 "$pid" 2>/dev/null; then persistent_failure=1; fi
+    done
     if [[ "$persistent_failure" == "0" ]]; then
       supervisor_shutdown_intent || persistent_failure=1
     fi
