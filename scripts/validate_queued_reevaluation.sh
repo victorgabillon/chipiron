@@ -64,6 +64,7 @@ if suite == "all":
         "tests/environments/test_morpion_reevaluation_probe.py",
         "tests/environments/test_morpion_reevaluation_queue.py",
         "tests/environments/test_morpion_reevaluation_reuse.py",
+        "tests/environments/test_morpion_numeric_policy.py",
         "tests/environments/test_morpion_rolling_reevaluation.py::test_abc_progress_and_new_nodes_wait_for_next_finite_pass",
         "tests/environments/test_morpion_rolling_reevaluation.py::test_obsolete_inference_discards_only_batch_and_stale_packet_refuses",
         "tests/environments/test_morpion_tracked_ema.py::test_same_model_on_next_pass_does_not_accumulate",

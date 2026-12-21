@@ -1211,7 +1211,7 @@ def _run_morpion_reevaluation_worker_once(
                         snapshot_path,
                         cache_dir=reader_cache_dir,
                         allow_scientific_v2=allow_scientific_v2,
-                        allow_closed_snapshot=closed,
+                        **({"allow_closed_snapshot": True} if closed else {}),
                     )
                 )
                 reader_mode = "sharded_indexed"
