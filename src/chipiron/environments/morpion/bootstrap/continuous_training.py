@@ -168,7 +168,7 @@ def reader_job(
         paths, state, policy, dataset=False, comparison=reserved_id is not None
     )
     owner = monitored_identity()
-    end, wall = original_deadline(paths, policy.worker_max_seconds, claim, owner)
+    end, wall = original_deadline(paths, policy.job_budget_seconds, claim, owner)
     launch = publication.put_proof(paths, state.metadata[MANAGED]["active"])
     clock = publication.put_proof(
         paths, {"owner": owner, "deadline": end, "utc_deadline": wall}
@@ -179,7 +179,7 @@ def reader_job(
             frame.context,
             Budget(
                 launch,
-                policy.worker_max_seconds,
+                policy.job_budget_seconds,
                 0.0,
                 clock,
                 output_bytes,

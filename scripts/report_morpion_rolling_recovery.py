@@ -55,6 +55,7 @@ from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
     load_pipeline_training_cursor,
     load_pipeline_training_status_file,
     load_reevaluation_cursor,
+    load_reevaluation_patch,
 )
 from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
     complete_cursor,
@@ -77,6 +78,7 @@ def _controls(paths: MorpionBootstrapPaths) -> dict[str, str]:
     """Fingerprint observed control files; detect changes, not future quiescence."""
     files = [paths.run_state_path, *paths.pipeline_dir.glob("*.json")]
     files += list(paths.pipeline_dir.glob("generation_*/*"))
+    files += list((paths.pipeline_dir / "reevaluation_queue_v1").glob("*.json"))
     return {
         str(p.relative_to(paths.work_dir)): file_digest(
             inside(paths.work_dir, str(p.relative_to(paths.work_dir)))
@@ -162,6 +164,19 @@ def _work_roots(
         require(not cursor.metadata, "Unknown producer cursor dependencies.")
         retain(cursor.tree_generation, "producer-cursor")
         model(cursor.model_bundle_path)
+    for queued_path in sorted(
+        (paths.pipeline_dir / "reevaluation_queue_v1").glob("*.json")
+    ):
+        require(not queued_path.is_symlink(), "Symlinked queue dependency.")
+        queued_patch = load_reevaluation_patch(queued_path)
+        retain(queued_patch.tree_generation, "queued-reevaluation")
+        envelope = queued_patch.metadata.get("atomic_reevaluation", {})
+        queued_model = envelope.get("model", {})
+        require(
+            queued_model.get("path") == queued_patch.model_bundle_path,
+            "Queued model dependency mismatch.",
+        )
+        model(queued_patch.model_bundle_path, queued_model.get("sha256"))
     pending = observe_pending_patch(paths.pipeline_reevaluation_patch_path)
     if pending is not None:
         patch = pending.patch

@@ -57,6 +57,7 @@ def setup_activation(
     rolling_reevaluation: bool = False,
     model_only_activation: bool = False,
     blend_alpha: float = 1.0,
+    queued_reevaluation: bool = False,
 ) -> Any:
     """No historical inputs or fake checkpoints; train a tiny accepted candidate."""
     if model_only_activation or blend_alpha != 1:
@@ -75,6 +76,7 @@ def setup_activation(
         dataset_target_source=target_source,
         skip_evaluator_diagnostics=True,
         training_device="cpu",
+        queued_reevaluation=queued_reevaluation,
         training_row_chunk_size=16,
         max_rows=8,
         validation_fraction=0.5,

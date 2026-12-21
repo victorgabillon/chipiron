@@ -124,7 +124,13 @@ class _ReaderScope:
             return None
         paths = MorpionBootstrapPaths.from_work_dir(self.launcher.work_dir)
         state = load_bootstrap_run_state(paths.run_state_path)
-        source = str(state.latest_tree_snapshot_path)
+        from .reevaluation_reader_source import reader_source
+
+        source = (
+            reader_source(paths.work_dir)
+            if self.launcher.pipeline_stage == "reevaluation"
+            else str(state.latest_tree_snapshot_path)
+        )
         if self.launcher.pipeline_stage == "dataset_worker" or source != self.source:
             self.close()
         if self.scope is None:
@@ -137,6 +143,11 @@ class _ReaderScope:
 
     def close(self) -> None:
         """Remove only this process's private scope after synchronous consumers return."""
+        from .reevaluation_reader_source import active_reader_session
+
+        session = active_reader_session()
+        if session is not None:
+            session.close()
         if self.scope is not None:
             shutil.rmtree(self.scope)
             self.scope = None
@@ -166,6 +177,13 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
     reader = _ReaderScope(launcher)
     exit_code = 1
     with ExitStack() as resources:
+        from .reevaluation_reader_source import persistent_reevaluation_reader
+
+        reader_session = (
+            resources.enter_context(persistent_reevaluation_reader())
+            if launcher.pipeline_stage == "reevaluation"
+            else None
+        )
         for sig in (signal.SIGINT, signal.SIGTERM):
             previous = signal.signal(sig, _interrupt)
             resources.callback(signal.signal, sig, previous)
@@ -196,6 +214,8 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     message = "Scientific terminal wait exceeded supervised lifetime"
                     raise TimeoutError(message)
                 job_id += 1
+                if reader_session is not None:
+                    reader_session.produced = False
                 state.update(
                     "running", job_id=job_id, job_started_monotonic_s=time.monotonic()
                 )
@@ -262,6 +282,10 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         terminal = True
                         continue
                     break
+                # A successful queued producer has another bounded job ready.
+                # Queue-full, ownership and missing-input outcomes retain idle polls.
+                if reader_session is not None and reader_session.produced:
+                    continue
                 waiting = StageMeasurement()
                 completed_wait = False
                 try:

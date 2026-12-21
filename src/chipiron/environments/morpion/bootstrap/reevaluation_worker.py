@@ -7,8 +7,9 @@ import time
 import uuid
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from anemone.node_evaluation.direct import scale_nonterminal_score
 from anemone.training_export import (
@@ -70,7 +71,6 @@ from .sharded_training_reader import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import Any
 
     from .bootstrap_args import MorpionBootstrapArgs
     from .run_state import MorpionBootstrapRunState
@@ -404,6 +404,12 @@ class MorpionWindowNodeReevaluationEvaluator(Protocol):
         ...
 
 
+@lru_cache(maxsize=1)
+def _queued_loaded_evaluator(sealed_path: Path) -> object:
+    """Reuse only a model pin authenticated afresh at every native admission."""
+    return load_morpion_evaluator_from_model_bundle(sealed_path)
+
+
 @dataclass(slots=True)
 class MorpionActiveModelNodeReevaluationEvaluator:
     """Reevaluation adapter backed by the currently selected active model bundle."""
@@ -422,6 +428,9 @@ class MorpionActiveModelNodeReevaluationEvaluator:
     )
     _evaluator: object | None = field(default=None, init=False, repr=False)
     sealed_model_bundle_path: Path | None = None
+    reuse_loaded_model: bool = False
+    prediction_cache: Any = None
+    observation_identity: str | None = None
     last_inference_s: float = field(default=0.0, init=False)
     last_model_load_s: float = field(default=0.0, init=False)
 
@@ -430,11 +439,15 @@ class MorpionActiveModelNodeReevaluationEvaluator:
         atomheart_state = self._state_codec.load_state_ref(payload)
         return self._dynamics.wrap_atomheart_state(atomheart_state)
 
-    def _resolved_evaluator(self) -> object:
+    def resolved_evaluator(self) -> object:
         """Load and memoize the active-model evaluator bundle."""
         if self._evaluator is None:
-            self._evaluator = load_morpion_evaluator_from_model_bundle(
-                self.sealed_model_bundle_path or self.model_bundle_path
+            self._evaluator = (
+                _queued_loaded_evaluator(self.sealed_model_bundle_path)
+                if self.reuse_loaded_model and self.sealed_model_bundle_path is not None
+                else load_morpion_evaluator_from_model_bundle(
+                    self.sealed_model_bundle_path or self.model_bundle_path
+                )
             )
         return self._evaluator
 
@@ -459,7 +472,7 @@ class MorpionActiveModelNodeReevaluationEvaluator:
             "Unsupported Reevaluation numeric policy.",
         )
         load_started = time.perf_counter()
-        evaluator = self._resolved_evaluator()
+        evaluator = self.resolved_evaluator()
         self.last_model_load_s = time.perf_counter() - load_started
         self.last_inference_s = 0.0
         rows: list[MorpionReevaluationPatchRow] = []
@@ -474,13 +487,32 @@ class MorpionActiveModelNodeReevaluationEvaluator:
                 )
                 source = "terminal_existing_value"
             else:
-                state = self._load_snapshot_state(node.state_ref_payload)
-                inference_started = time.perf_counter()
-                raw_evaluation = cast("Any", evaluator).evaluate(state)
-                self.last_inference_s += time.perf_counter() - inference_started
-                direct_value = _extract_score(raw_evaluation, node_id=node_id)
-                if self.numeric_policy == GROWTH_NUMERIC_POLICY:
-                    direct_value = scale_nonterminal_score(direct_value, node.depth)
+                cached = None
+                input_digest = None
+                if self.prediction_cache is not None:
+                    input_digest = self.prediction_cache.input_digest(
+                        node.state_ref_payload, node.depth
+                    )
+                    cached = self.prediction_cache.get(
+                        self.observation_identity, node_id, input_digest
+                    )
+                if cached is None:
+                    state = self._load_snapshot_state(node.state_ref_payload)
+                    inference_started = time.perf_counter()
+                    raw_evaluation = cast("Any", evaluator).evaluate(state)
+                    self.last_inference_s += time.perf_counter() - inference_started
+                    direct_value = _extract_score(raw_evaluation, node_id=node_id)
+                    if self.numeric_policy == GROWTH_NUMERIC_POLICY:
+                        direct_value = scale_nonterminal_score(direct_value, node.depth)
+                    if self.prediction_cache is not None:
+                        self.prediction_cache.put(
+                            self.observation_identity,
+                            node_id,
+                            input_digest,
+                            direct_value,
+                        )
+                else:
+                    direct_value = cached
                 source = "active_model_reevaluation"
             rows.append(
                 MorpionReevaluationPatchRow(
@@ -716,18 +748,36 @@ def run_morpion_reevaluation_worker_once(
 
     require_managed_execution(MorpionBootstrapPaths.from_work_dir(args.work_dir))
     measurement = StageMeasurement()
+    from . import reevaluation_queue as queue
+
+    paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
+    state = (
+        load_bootstrap_run_state(paths.run_state_path)
+        if paths.run_state_path.exists()
+        else None
+    )
+    queued = state is not None and queue.policy(state) is not None
+    from .reevaluation_reader_source import active_reader_session
+
+    session = active_reader_session()
+    if session is not None:
+        session.produced = False
     try:
-        return _run_morpion_reevaluation_worker_once(
-            args,
-            evaluator=evaluator,
-            max_nodes_per_patch=max_nodes_per_patch,
-            now_unix_s=now_unix_s,
-            patch_id=patch_id,
-            use_snapshot_value_fallback=use_snapshot_value_fallback,
-            use_streaming_sharded_reader=use_streaming_sharded_reader,
-            reader_cache_dir=reader_cache_dir,
-            allow_scientific_v2=allow_scientific_v2,
-        )
+        with queue.producer_ownership(paths, enabled=queued):
+            result = _run_morpion_reevaluation_worker_once(
+                args,
+                evaluator=evaluator,
+                max_nodes_per_patch=max_nodes_per_patch,
+                now_unix_s=now_unix_s,
+                patch_id=patch_id,
+                use_snapshot_value_fallback=use_snapshot_value_fallback,
+                use_streaming_sharded_reader=use_streaming_sharded_reader,
+                reader_cache_dir=reader_cache_dir,
+                allow_scientific_v2=allow_scientific_v2,
+            )
+            if session is not None:
+                session.produced = result.patch_written
+            return result
     except ReevaluationModelActivatedError as changed:
         # The implementation's ExitStacks released source pins and Growth ownership.
         # No proposal/cursor was published; the next ordinary job rereads authority.
@@ -778,8 +828,10 @@ def _run_morpion_reevaluation_worker_once(
     allow_scientific_v2: bool = False,
 ) -> MorpionReevaluationWorkerResult:
     """Propose one bounded batch; atomic-mode continuation advances only at Growth commit."""
+    from . import reevaluation_queue as queue
     from .execution_profile import require_args_profile
 
+    queue_plan = None
     require_args_profile(args, stage="reevaluation")
     if max_nodes_per_patch < 0:
         raise _negative_max_nodes_per_patch_error()
@@ -878,7 +930,27 @@ def _run_morpion_reevaluation_worker_once(
         active_model.model_bundle_path,
     )
 
-    if paths.pipeline_reevaluation_patch_path.exists():
+    if authority is not None and queue.policy(authority) is not None:
+        with growth_receipt_ownership(paths, wait=True):
+            current_authority = load_bootstrap_run_state(paths.run_state_path)
+            queue_plan = queue.plan(paths, current_authority)
+        settings = queue.policy(current_authority)
+        assert settings is not None
+        max_nodes_per_patch = min(max_nodes_per_patch, settings["chunk_rows"])
+        if queue_plan.reason is not None:
+            return MorpionReevaluationWorkerResult(
+                patch_written=False,
+                reason=queue_plan.reason,
+                patch_id=None,
+                num_rows=0,
+                evaluator_generation=active_model.generation,
+                evaluator_name=active_model.evaluator_name,
+                start_cursor=None,
+                end_cursor=None,
+                completed_full_pass_count=None,
+            )
+
+    if queue_plan is None and paths.pipeline_reevaluation_patch_path.exists():
         pending_patch_path = _relative_to_work_dir(
             paths,
             paths.pipeline_reevaluation_patch_path,
@@ -920,7 +992,11 @@ def _run_morpion_reevaluation_worker_once(
         from .generation_publication_io import publication_records
         from .reevaluation_transaction import rolling_source_generation
 
-        frozen = rolling_source_generation(authority)
+        frozen = rolling_source_generation(
+            authority
+            if queue_plan is None
+            else queue.virtual_state(authority, queue_plan)
+        )
         if frozen is not None:
             record = next(
                 r
@@ -1065,6 +1141,8 @@ def _run_morpion_reevaluation_worker_once(
                 ),
                 "Active model changed before proposal admission.",
             )
+        if queue_plan is not None:
+            captured = queue_plan.transaction
         numeric_policy = (
             RAW_NUMERIC_POLICY
             if captured is None
@@ -1112,20 +1190,28 @@ def _run_morpion_reevaluation_worker_once(
             ) and not is_sharded_generation_manifest(snapshot_path):
                 fallback_reason = "legacy_flat_snapshot"
             else:
+                from .reevaluation_reader_source import reevaluation_reader
+
+                closed = bool(
+                    captured_state is not None
+                    and captured_state.metadata.get(PUBLICATION_KEY, {}).get(
+                        "evaluator_contract"
+                    )
+                    == 1
+                )
                 view = reader_stack.enter_context(
-                    ShardedTrainingGenerationView(
+                    reevaluation_reader(
                         snapshot_path,
                         cache_dir=reader_cache_dir,
                         allow_scientific_v2=allow_scientific_v2,
-                        **(
-                            {"allow_closed_snapshot": True}
-                            if captured_state is not None
-                            and captured_state.metadata.get(PUBLICATION_KEY, {}).get(
-                                "evaluator_contract"
-                            )
-                            == 1
-                            else {}
-                        ),
+                        allow_closed_snapshot=closed,
+                    )
+                    if queue_plan is not None
+                    else ShardedTrainingGenerationView(
+                        snapshot_path,
+                        cache_dir=reader_cache_dir,
+                        allow_scientific_v2=allow_scientific_v2,
+                        **({"allow_closed_snapshot": True} if closed else {}),
                     )
                 )
                 reader_mode = "sharded_indexed"
@@ -1293,7 +1379,32 @@ def _run_morpion_reevaluation_worker_once(
                 captured_state=captured_state,
             )
             active_model_evaluator.numeric_policy = numeric_policy
-            if view is not None:
+            if queue_plan is not None:
+                from .prediction_ema import inference_identity
+                from .reevaluation_prediction_cache import PredictionCache
+
+                assert captured_state is not None
+                settings = queue.policy(captured_state)
+                assert settings is not None
+                active_model_evaluator.reuse_loaded_model = True
+                loaded = active_model_evaluator.resolved_evaluator()
+                model_path = active_model_evaluator.sealed_model_bundle_path
+                assert model_path is not None
+                active_model_evaluator.observation_identity = (
+                    inference_identity(loaded, model_path) + ":" + numeric_policy
+                )
+                cache = PredictionCache(
+                    paths.pipeline_dir / "reevaluation_predictions.sqlite3",
+                    max_bytes=settings["prediction_cache_bytes"],
+                )
+                # Commit before publication, not at the outer reader-stack exit.
+                with cache.batch():
+                    active_model_evaluator.prediction_cache = cache
+                    patch_rows = active_model_evaluator.evaluate_node_window(
+                        selected_nodes
+                    )
+                active_model_evaluator.prediction_cache = None
+            elif view is not None:
                 patch_rows = active_model_evaluator.evaluate_node_window(selected_nodes)
             else:
                 assert snapshot is not None
@@ -1325,7 +1436,7 @@ def _run_morpion_reevaluation_worker_once(
             ),
         )
 
-        if paths.pipeline_reevaluation_patch_path.exists():
+        if queue_plan is None and paths.pipeline_reevaluation_patch_path.exists():
             pending_patch_path = _relative_to_work_dir(
                 paths,
                 paths.pipeline_reevaluation_patch_path,
@@ -1415,6 +1526,9 @@ def _run_morpion_reevaluation_worker_once(
         if view is not None and view.format_version == 2:
             view.validate_source_identity()
         validate_manifest_publication(paths.work_dir, manifest)
+        publication_state = None
+        publication_wait_started = time.perf_counter()
+        publication_acquired = publication_wait_started
         with ExitStack() as publication_stack:
             if captured is not None:
                 # Inference stays outside ownership. Recheck the captured proposal
@@ -1456,8 +1570,12 @@ def _run_morpion_reevaluation_worker_once(
                         tree_generation=tree_generation,
                         model_bundle_path=active_model.model_bundle_path,
                     )
+                publication_acquired = time.perf_counter()
                 publication_state = load_bootstrap_run_state(paths.run_state_path)
-                validate_proposal(publication_state, patch, work_dir=paths.work_dir)
+                if queue_plan is None:
+                    validate_proposal(publication_state, patch, work_dir=paths.work_dir)
+                # Queue publication validates its latest speculative tail below,
+                # under this same lease. Do not rebuild its reader twice here.
                 publication_model = current_model_identity(paths)
                 if publication_model != captured_model:
                     raise_for_committed_activation(
@@ -1475,9 +1593,14 @@ def _run_morpion_reevaluation_worker_once(
                     # Adopt an observed post-replace head before publishing work
                     # derived from it, including after the previous owner died.
                     sync_artifact(paths.run_state_path, paths.work_dir)
-            published = _save_reevaluation_patch_exclusive(
-                patch, paths.pipeline_reevaluation_patch_path
-            )
+            if queue_plan is None:
+                published = _save_reevaluation_patch_exclusive(
+                    patch, paths.pipeline_reevaluation_patch_path
+                )
+            else:
+                assert publication_state is not None
+                published = queue.publish(paths, publication_state, patch, reader=view)
+        publication_finished = time.perf_counter()
         if not published:
             pending_patch_path = _relative_to_work_dir(
                 paths,
@@ -1528,7 +1651,12 @@ def _run_morpion_reevaluation_worker_once(
             _metric_value(patch.end_cursor),
         )
         patch_output_path = _relative_to_work_dir(
-            paths, paths.pipeline_reevaluation_patch_path
+            paths,
+            (
+                paths.pipeline_reevaluation_patch_path
+                if queue_plan is None
+                else queue.directory(paths) / f"{patch.patch_id}.json"
+            ),
         )
         LOGGER.info(
             "[reevaluation-patch] %s",
@@ -1599,6 +1727,8 @@ def _run_morpion_reevaluation_worker_once(
                 ),
                 patch_rows_build_s=patch_rows_elapsed_s,
                 patch_build_write_s=patch_build_write_s,
+                publication_lock_wait_s=publication_acquired - publication_wait_started,
+                publication_lock_held_s=publication_finished - publication_acquired,
                 start_cursor=selected_start_cursor,
                 end_cursor=selected_end_cursor,
                 next_node_cursor=next_node_cursor,

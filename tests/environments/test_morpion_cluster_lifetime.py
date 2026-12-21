@@ -141,8 +141,9 @@ def test_scientific_cache_cleanup_follows_group_quiescence(
 
 
 @pytest.mark.parametrize("stop", ["worker_death", "term", "int", "monitor_death"])
+@pytest.mark.parametrize("persistence", ["all", "queued"])
 def test_persistent_supervisor_reaps_orphans_before_cache_cleanup(
-    tmp_path: Path, stop: str
+    tmp_path: Path, stop: str, persistence: str
 ) -> None:
     """Python is its group leader; even an orphan holding stdout cannot hide death."""
     import sys
@@ -153,9 +154,20 @@ def test_persistent_supervisor_reaps_orphans_before_cache_cleanup(
         """
 import json,os,signal,subprocess,sys,time
 from pathlib import Path
-assert '--persistent-worker' in sys.argv
+if '-c' in sys.argv:
+    index=sys.argv.index('-c'); code=sys.argv[index+1]
+    sys.argv=[sys.argv[0], *sys.argv[index+2:]]
+    exec(code)
+    sys.exit(0)
+if '--pipeline-stage' not in sys.argv:
+    print('source')
+    sys.exit(0)
 stage=sys.argv[sys.argv.index('--pipeline-stage')+1]
-assert '--worker-poll-seconds' in sys.argv
+persistent=os.environ['MORPION_PERSISTENT_WORKERS']=='1' or stage=='reevaluation'
+assert ('--persistent-worker' in sys.argv)==persistent
+assert ('--worker-poll-seconds' in sys.argv)==persistent
+if stage=='reevaluation':
+    assert sys.argv[sys.argv.index('--reevaluation-max-nodes-per-patch')+1]=='2048'
 if '--reader-cache-dir' in sys.argv:
     cache=Path(sys.argv[sys.argv.index('--reader-cache-dir')+1]);cache.mkdir(parents=True,exist_ok=True)
     (cache/'owned.sqlite3').write_bytes(b'private')
@@ -169,10 +181,14 @@ time.sleep(60)
     (tmp_path / "run_state.json").write_text(
         '{"latest_tree_snapshot_path":"source"}', encoding="utf-8"
     )
+    (tmp_path / "bootstrap_config.json").write_text(
+        '{"metadata":{"reevaluation_queue_v1":{"chunk_rows":2048}}}'
+    )
     owner = subprocess.Popen(["sleep", "60"])
     env = dict(
         os.environ,
-        MORPION_PERSISTENT_WORKERS="1",
+        MORPION_PERSISTENT_WORKERS="1" if persistence == "all" else "0",
+        MORPION_PERSISTENT_REEVALUATION="auto",
         MORPION_SCIENTIFIC="1",
         MORPION_WORK_DIR=str(tmp_path),
         PYTHON_BIN=str(stub),
@@ -208,7 +224,8 @@ time.sleep(60)
         assert all((tmp_path / f"{s}.json").exists() for s in stages)
         pids = {s: json.loads((tmp_path / f"{s}.json").read_text()) for s in stages}
         if stop == "worker_death":
-            os.kill(pids["training_worker"]["pid"], signal.SIGKILL)
+            stage = "training_worker" if persistence == "all" else "reevaluation"
+            os.kill(pids[stage]["pid"], signal.SIGKILL)
         elif stop == "monitor_death":
             owner.kill()
             owner.wait(timeout=3)

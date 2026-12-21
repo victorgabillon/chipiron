@@ -319,6 +319,58 @@ def test_success_waits_only_after_cleanup_and_failure_never_retries(
     assert record.get("completed_jobs", 0) == (2 if fail_at is None else 0)
 
 
+def test_queued_dispatch_skips_idle_only_when_chunk_was_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Progress runs another bounded job; no progress sleeps after cleanup."""
+    from chipiron.environments.morpion.bootstrap import launcher
+    from chipiron.environments.morpion.bootstrap.reevaluation_reader_source import (
+        active_reader_session,
+    )
+
+    _unmanaged_configuration(tmp_path)
+    (tmp_path / "run_state.json").write_text(
+        '{"metadata":{},"latest_tree_snapshot_path":null}'
+    )
+    monkeypatch.setattr(
+        worker, "monitored_identity", lambda: {**_identity(), "session": os.getpid()}
+    )
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    events: list[str] = []
+
+    @contextmanager
+    def execution(
+        args: MorpionBootstrapLauncherArgs,
+    ) -> Iterator[MorpionBootstrapLauncherArgs]:
+        yield args
+
+    def job(_args: MorpionBootstrapLauncherArgs, *, _job_id: int | None = None) -> int:
+        session = active_reader_session()
+        assert session is not None and not session.produced
+        session.produced = _job_id != 2
+        events.append(f"job-{_job_id}")
+        return 0
+
+    sleep = time.sleep
+
+    def paced(seconds: float) -> None:
+        assert events[-2:] == ["job-2", "cleanup"]
+        sleep(seconds)
+
+    monkeypatch.setattr(worker, "launcher_execution", execution)
+    monkeypatch.setattr(launcher, "_run_launcher_cli", job)
+    monkeypatch.setattr(worker, "_cleanup", lambda: events.append("cleanup"))
+    monkeypatch.setattr(worker.time, "sleep", paced)
+    assert (
+        worker.run_persistent_worker(
+            _launcher(tmp_path, pipeline_stage="reevaluation", worker_max_jobs=3)
+        )
+        == 0
+    )
+    assert events == ["job-1", "cleanup", "job-2", "cleanup", "job-3", "cleanup"]
+    assert active_reader_session() is None
+
+
 def test_actual_monitor_ancestry_and_process_death_release_registration(
     tmp_path: Path,
 ) -> None:
@@ -358,13 +410,12 @@ print('ready',flush=True);time.sleep(30)
 @pytest.mark.fast
 @pytest.mark.parametrize("stage", ["dataset_worker", "reevaluation"])
 def test_private_reader_scope_rotation_preserves_foreign_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+    tmp_path: Path, stage: str
 ) -> None:
     """Only existing same-source Reevaluation disk reuse survives a job boundary."""
-    from types import SimpleNamespace
-
-    source = SimpleNamespace(latest_tree_snapshot_path="generation-1")
-    monkeypatch.setattr(worker, "load_bootstrap_run_state", lambda _: source)
+    source = {"latest_tree_snapshot_path": "generation-1", "metadata": {}}
+    state_path = tmp_path / "run_state.json"
+    state_path.write_text(json.dumps(source))
     parent = tmp_path / "supervisor-cache"
     parent.mkdir()
     sentinel = parent / "foreign"
@@ -382,7 +433,8 @@ def test_private_reader_scope_rotation_preserves_foreign_files(
         assert second != first and not first.exists()
     else:
         assert second == first and marker.read_bytes() == b"immutable private index"
-    source.latest_tree_snapshot_path = "generation-2"
+    source["latest_tree_snapshot_path"] = "generation-2"
+    state_path.write_text(json.dumps(source))
     third = scope.next()
     assert third is not None and third != second and not second.exists()
     scope.close()

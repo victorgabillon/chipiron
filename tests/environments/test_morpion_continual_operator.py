@@ -177,7 +177,7 @@ def test_resource_guards_report_the_actual_limit(
     metric: str, value: int, reason: str
 ) -> None:
     """Each independent declared guard has a distinct durable termination reason."""
-    policy = MorpionContinualLearningPolicy()
+    policy = MorpionContinualLearningPolicy(worker_max_seconds=7200)
     sample = {
         "available_ram_mb": 20000,
         "free_disk_mb": 50000,

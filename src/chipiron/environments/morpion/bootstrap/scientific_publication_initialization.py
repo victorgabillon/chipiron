@@ -171,6 +171,18 @@ def initialize_scientific_v2_publication(
             metadata[TRANSACTION_KEY] = initial_transaction(
                 growth_scoring=growth_scoring, rolling=rolling_reevaluation
             )
+        from .reevaluation_queue import KEY as QUEUE_KEY
+        from .reevaluation_queue import configured_policy
+
+        queue_policy = configured_policy(
+            load_bootstrap_config(paths.bootstrap_config_path).metadata
+        )
+        if queue_policy is not None:
+            require(
+                closed_scientific_snapshot and rolling_reevaluation,
+                "Queued reevaluation requires fresh closed rolling genesis.",
+            )
+            metadata[QUEUE_KEY] = queue_policy
         metadata[RECEIPTS_METADATA_KEY] = {
             "schema_version": 2 if atomic_reevaluation else 1,
             "generation": 1,
@@ -320,7 +332,10 @@ def initialize_scientific_experiment(
     model_only_activation = resolve_model_only_activation(args, model_only_activation)
     ema = args.reevaluation_blend_alpha < 1.0
     prediction_origin_tracking = (
-        prediction_origin_tracking or model_only_activation or ema
+        prediction_origin_tracking
+        or model_only_activation
+        or ema
+        or args.queued_reevaluation
     )
     require(
         args.reevaluation_blend_alpha > 0,
@@ -525,7 +540,9 @@ def initialize_scientific_experiment(
             durable_training=True,
             model_activation=True,
             prediction_origin_runner=runner if prediction_origin_tracking else None,
-            rolling_reevaluation=model_only_activation or ema,
+            rolling_reevaluation=model_only_activation
+            or ema
+            or args.queued_reevaluation,
             model_only_activation=model_only_activation,
         )
     finally:

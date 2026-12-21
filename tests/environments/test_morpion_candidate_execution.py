@@ -207,6 +207,7 @@ def test_opt_in_and_cpu_reserve(monkeypatch: pytest.MonkeyPatch) -> None:
         9, MorpionContinualLearningPolicy(min_available_ram_mb=1), "cpu"
     )
     assert resolved is not None and resolved.workers == 1
+    assert resolved.timeout_s == MorpionContinualLearningPolicy().max_elapsed_seconds
 
 
 @pytest.mark.parametrize("death_signal", ["SIGTERM", "SIGKILL"])

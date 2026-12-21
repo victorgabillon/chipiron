@@ -172,6 +172,13 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="Canonical fresh recipe options after --",
     )
+    recover = commands.add_parser(
+        "recover-worker-timeout",
+        parents=[shared],
+        help="Continue an exactly identified clean watchdog stop without that watchdog",
+    )
+    recover.add_argument("--expect-close", required=True)
+    recover.add_argument("--dry-run", action="store_true")
     commands.add_parser(
         "settled-discard",
         parents=[shared],
@@ -251,6 +258,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "start":
             return _start(args)
         work_dir = resolve_work_dir(args.work_dir)
+        if args.command == "recover-worker-timeout":
+            from .bootstrap_paths import MorpionBootstrapPaths
+            from .continual_operator import execute_worker_timeout_recovery
+
+            try:
+                return execute_worker_timeout_recovery(
+                    MorpionBootstrapPaths.from_work_dir(work_dir),
+                    args.expect_close,
+                    dry_run=args.dry_run,
+                )
+            except (ValueError, KeyError, TypeError) as exc:
+                print(f"Recovery refused: {exc}", file=sys.stderr)
+                return 2
         if args.command == "current":
             print(work_dir)
             return 0

@@ -71,7 +71,7 @@ def job_owned(
             frame.context,
             Budget(
                 launch,
-                policy.worker_max_seconds,
+                policy.job_budget_seconds,
                 0.0,
                 clock,
                 output_bytes,
