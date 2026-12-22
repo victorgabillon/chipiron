@@ -24,14 +24,14 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1]
 AUDIT = Path(
-    "/home/pompote/oldata/victor/audits/anemone-selective-rollout-20261222/full-06"
+    "/home/pompote/oldata/victor/audits/anemone-release-0.7.0-20261222/packaging-01"
 )
-WHEEL = AUDIT / "dist/algorhino_anemone-0.6.0-py3-none-any.whl"
-WHEEL_SHA256 = "2193925eaee4108c4d745fcef77929463f4f9fb2e0e75a101aec666810530060"
-ANEMONE = AUDIT / "installed-wheel"
-ANEMONE_COMMIT = "089da034d818a0866c2f2fc7926154c7046b8083"
-ANEMONE_TREE = "249f70ffc7b2017aa615ce510706413dcd6a50fd"
+WHEEL = AUDIT / "dist/algorhino_anemone-0.7.0-py3-none-any.whl"
+WHEEL_SHA256 = "4165f12aaacaecaeb0b7d02614d3a74b16a82cc69c633d447d29456f3d7e4ed3"
+ANEMONE_COMMIT = "4e1a795fdbb5bec8183270658235f6871eb5033b"
+ANEMONE_TREE = "e2e903a68fe8c8d6eeaec3358f0e32d1dacbe033"
 EXPECTED = {
+    "algorhino-anemone": "0.7.0",
     "torch": "2.14.1+cpu",
     "pytest": "9.2.0",
     "atomheart": "0.3.2",
@@ -57,30 +57,33 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def preflight() -> dict[str, object]:
-    """Authenticate the already-extracted qualified wheel; reuse it read-only."""
+def preflight(output: Path) -> dict[str, object]:
+    """Authenticate and unpack the exact release wheel inside this gate's output."""
     require(
         sys.version_info[:2] == (3, 14), "Use the existing Python 3.14 environment."
     )
     require(sha(WHEEL) == WHEEL_SHA256, "The qualified Anemone wheel changed.")
+    anemone_root = output / "anemone-wheel"
+    anemone_root.mkdir(exist_ok=False)
     with zipfile.ZipFile(WHEEL) as archive:
+        archive.extractall(anemone_root)
         names = {
             name
             for name in archive.namelist()
             if name.startswith("anemone/") and not name.endswith("/")
         }
         actual = {
-            str(path.relative_to(ANEMONE))
-            for path in (ANEMONE / "anemone").rglob("*")
+            str(path.relative_to(anemone_root))
+            for path in (anemone_root / "anemone").rglob("*")
             if path.is_file() and "__pycache__" not in path.parts
         }
         require(actual == names, "Qualified extracted Anemone inventory changed.")
         for name in names:
             require(
-                (ANEMONE / name).read_bytes() == archive.read(name),
+                (anemone_root / name).read_bytes() == archive.read(name),
                 f"Qualified Anemone bytes changed: {name}",
             )
-    sys.path[:0] = [str(ANEMONE), str(SOURCE / "src"), str(SOURCE)]
+    sys.path[:0] = [str(anemone_root), str(SOURCE / "src"), str(SOURCE)]
     versions = {name: importlib.metadata.version(name) for name in EXPECTED}
     require(
         versions == EXPECTED,
@@ -91,7 +94,8 @@ def preflight() -> dict[str, object]:
     import chipiron
 
     require(
-        Path(anemone.__file__).is_relative_to(ANEMONE), "Wrong Anemone import source."
+        Path(anemone.__file__).is_relative_to(anemone_root),
+        "Wrong Anemone import source.",
     )
     require(
         Path(chipiron.__file__).is_relative_to(SOURCE / "src"),
@@ -123,7 +127,7 @@ def preflight() -> dict[str, object]:
 
 def child(mode: str, output: Path) -> int:
     """Execute only the explicitly selected bounded owner gate."""
-    environment = preflight()
+    environment = preflight(output)
     (output / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
     if mode == "focused":
         import pytest
@@ -143,6 +147,9 @@ def child(mode: str, output: Path) -> int:
                 "tests/environments/test_morpion_selective_publication.py",
                 "tests/environments/test_morpion_bootstrap_config.py",
                 "tests/environments/test_morpion_unique_node_budget.py",
+                "tests/environments/test_morpion_scientific_dependencies.py",
+                "tests/environments/test_morpion_reachable_evidence.py",
+                "tests/maintenance/test_scientific_ci.py",
             ])
         )
     sys.argv = [str(SOURCE / "scripts/morpion_selective_diagnostic.py"), str(output)]
@@ -166,6 +173,9 @@ def test_summary(output: Path) -> tuple[bool, dict[str, object]]:
         "test_morpion_selective_publication",
         "test_morpion_bootstrap_config",
         "test_morpion_unique_node_budget",
+        "test_morpion_scientific_dependencies",
+        "test_morpion_reachable_evidence",
+        "test_scientific_ci",
     )
     collected = {case.get("classname", "") for case in suites.iter("testcase")}
     complete = (
@@ -251,7 +261,9 @@ def main() -> None:
         "HF_HUB_OFFLINE": "1",
         "CHIPIRON_OUTPUT_DIR": str(output / "test-output"),
         "MORPION_LEADERBOARD_PATH": str(output / "leaderboard.json"),
-        "PYTHONPATH": os.pathsep.join((str(ANEMONE), str(SOURCE / "src"), str(SOURCE))),
+        "PYTHONPATH": os.pathsep.join(
+            (str(output / "anemone-wheel"), str(SOURCE / "src"), str(SOURCE))
+        ),
     }
     environment.pop("CHIPIRON_TEST_INSTALLED", None)
     started = time.monotonic()

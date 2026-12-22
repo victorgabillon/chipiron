@@ -10,8 +10,13 @@ The dependency baseline is Anemone commit
 `249f70ffc7b2017aa615ce510706413dcd6a50fd`, qualified wheel SHA256
 `2193925eaee4108c4d745fcef77929463f4f9fb2e0e75a101aec666810530060`.
 The qualified local wheel's `0.6.0` version alone is insufficient identification.
-The production dependency targets Anemone `0.7.0`; focused integration explicitly
-overlays the qualified wheel above without changing any installed environment.
+Release packaging verified that all 305 runtime files in the local `0.7.0` wheel
+are identical to that qualified baseline. The production dependency, scientific
+publication admission and current validation now require `0.7.0`, wheel SHA256
+`4165f12aaacaecaeb0b7d02614d3a74b16a82cc69c633d447d29456f3d7e4ed3`.
+Focused validation unpacks that wheel into its own output directory without
+changing any installed environment. Older scientific producer identities remain
+rejected; this release does not migrate historical artifacts.
 
 ## Admitted configuration and recovery
 
