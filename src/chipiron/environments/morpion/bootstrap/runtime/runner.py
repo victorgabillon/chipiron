@@ -1,5 +1,6 @@
 """Real Anemone-backed Morpion search runner for bootstrap cycles."""
 
+import copy
 import gc
 import logging
 import os
@@ -22,6 +23,7 @@ from anemone.checkpoints import (
     DeltaCheckpointStatePayload,
     RestoreMemoryPhaseLogger,
     build_search_checkpoint_payload,
+    load_checkpoint_json_payload,
     load_search_from_checkpoint_payload,
     load_search_from_sharded_checkpoint,
     read_sharded_checkpoint_manifest,
@@ -158,6 +160,13 @@ from .selection_logging import (
     selector_heap_detail_fields,
     selector_report_row_count,
 )
+from .selective_rollouts import (
+    policy_identity,
+    report_nodes,
+    save_checkpoint_policy,
+    selective_policy,
+    validate_checkpoint_policy,
+)
 from .state_eviction import (
     MorpionGrowthStateEvictionMetrics,
     _dump_live_state_parent_branch_for_checkpoint,
@@ -256,6 +265,10 @@ class AnemoneMorpionSearchRunnerArgs:
 
     search_args: SearchArgs = field(default_factory=default_search_args)
     random_seed: int = 0
+    rollout_allocator: Any | None = None
+    rollout_action_selector: Any | None = None
+    allocation_policy_identity: str = "uniform_without_replacement_v1"
+    continuation_policy_identity: str | None = None
     prediction_origin_tracking: bool = False
     reevaluation_scope: str = "leaves"
     restore_memory_profile: bool = False
@@ -286,6 +299,22 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             "Morpion requires Anemone checkpoint format 3 (90c7ef4454ed or its validated successor).",
         )
         self._args = args if args is not None else AnemoneMorpionSearchRunnerArgs()
+        self._selective_policy = selective_policy(self._args)
+        require(
+            self._args.rollout_allocator is None
+            or self._args.allocation_policy_identity
+            != "uniform_without_replacement_v1",
+            "An injected allocator requires its own immutable policy identity.",
+        )
+        require(
+            self._args.rollout_action_selector is None
+            or self._args.continuation_policy_identity is not None,
+            "An injected continuation selector requires an immutable policy identity.",
+        )
+        self._action_comparisons: Any | None = None
+        self._action_comparison_generation = 0
+        self._action_comparison_step = 0
+        self._action_collection_seconds = 0.0
         self._prediction_origins: GrowthPredictionOrigins | None = None
         self._runtime: object | None = None
         self._runtime_collection_pending = False
@@ -595,6 +624,87 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         )
         self._args = dataclasses_replace(self._args, max_tree_nodes=maximum)
 
+    def configure_action_comparisons(
+        self, *, run_id: str, source_identity: Mapping[str, str], generation: int
+    ) -> None:
+        """Bind a fresh private Growth attempt to its accepted publication source."""
+        if self._selective_policy is None:
+            return
+        from chipiron.environments.morpion.bootstrap.action_comparisons import (
+            ActionComparisonCollector,
+        )
+
+        require(self._action_comparisons is None, "Action collection is already bound.")
+        self._action_comparisons = ActionComparisonCollector(
+            run_id=run_id,
+            source_identity=source_identity,
+            policy_identity=policy_identity(self._selective_policy),
+        )
+        self._action_comparison_generation = generation
+        self._action_comparison_step = 0
+        self._action_collection_seconds = 0.0
+
+    def action_comparison_policy(self) -> dict[str, Any] | None:
+        """Expose the admitted policy without leaking mutable collector state."""
+        return copy.deepcopy(self._selective_policy)
+
+    def action_comparison_chunk(self) -> bytes | None:
+        """Serialize only this attempt; authority belongs to the capsule commit."""
+        if self._selective_policy is None:
+            return None
+        return (
+            None
+            if self._action_comparisons is None
+            else self._action_comparisons.serialize_pending()
+        )
+
+    def action_comparison_metrics(self) -> dict[str, object]:
+        """Expose accepted evidence counts and attempted collection cost separately."""
+        if self._action_comparisons is None:
+            return {}
+        return {
+            **self._action_comparisons.diagnostics(),
+            "attempted_collection_seconds": self._action_collection_seconds,
+        }
+
+    def _capture_action_comparisons(self, runtime: Any, step_report: Any) -> None:
+        """Capture accepted native paths before state eviction, never search values."""
+        if self._action_comparisons is None:
+            return
+        from chipiron.environments.morpion.bootstrap.action_comparisons import (
+            EvidenceNode,
+        )
+
+        started = perf_counter()
+        nodes = report_nodes(runtime, step_report)
+
+        def resolve(identifier: str) -> EvidenceNode:
+            node = nodes[identifier]
+            return EvidenceNode(
+                state=node.state,
+                depth=node.tree_depth,
+                children={
+                    key: str(child.id)
+                    for key, child in node.branches_children.items()
+                    if child is not None
+                },
+            )
+
+        self._action_comparisons.capture(
+            runtime.tree_manager.latest_rollout_report,
+            generation=self._action_comparison_generation,
+            step=self._action_comparison_step,
+            resolve_node=resolve,
+            execution_identity={
+                "configuration": policy_identity(self._selective_policy)[
+                    "configuration"
+                ],
+                "constructor_search_seed": str(self._args.random_seed),
+            },
+        )
+        self._action_comparison_step += 1
+        self._action_collection_seconds += perf_counter() - started
+
     def grow(self, max_growth_steps: int) -> None:
         """Advance the live runtime by up to ``max_growth_steps`` iterations."""
         runtime = self._require_runtime()
@@ -620,6 +730,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         budget_checkpoint: Path | None = None
         budget_start_step = 0
         budget_origins = None
+        budget_comparisons = None
+        budget_comparison_step = 0
         for _step_index in range(max_growth_steps):
             node_limit = self._args.max_tree_nodes
             if node_limit is not None:
@@ -641,7 +753,13 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 )
                 assert extra is not None
                 max_depth = max(runtime.tree.descendants, default=0)
-                upper_bound = 20 * (36 + max_depth) * (1 + extra)
+                initial_bound = 20 * (36 + max_depth)
+                allocation = expansion.rollout.allocation
+                upper_bound = (
+                    initial_bound * (1 + extra)
+                    if allocation is None
+                    else initial_bound + min(initial_bound, allocation.count) * extra
+                )
                 if (
                     budget_checkpoint is None
                     and node_limit - _live_tree_node_count(runtime) <= upper_bound
@@ -657,6 +775,9 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                     self.save_checkpoint(budget_checkpoint)
                     if self._prediction_origins is not None:
                         budget_origins = self._prediction_origins.fork()
+                    if self._action_comparisons is not None:
+                        budget_comparisons = self._action_comparisons.snapshot()
+                        budget_comparison_step = self._action_comparison_step
                     budget_start_step = steps_executed
             if runtime.tree.root_node.tree_evaluation.has_exact_value():
                 stop_reason = "exact_solution_found"
@@ -689,6 +810,9 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                     model_bundle_path=self._current_evaluator_bundle_path,
                 )
                 self._runtime = runtime
+                if budget_comparisons is not None:
+                    self._action_comparisons.restore(budget_comparisons)
+                    self._action_comparison_step = budget_comparison_step
                 if budget_origins is not None:
                     self._prediction_origins = budget_origins.fork()
                     self._prediction_origins.attach(runtime, rollback=True)
@@ -708,6 +832,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 stop_reason = "next_complete_expansion_exceeds_unique_node_budget"
                 self.last_node_budget_stop_reason = stop_reason
                 break
+            self._capture_action_comparisons(runtime, step_report)
             tree = getattr(runtime, "tree", None)
             branch_count = getattr(tree, "branch_count", None)
             selected_node_id = None
@@ -1798,6 +1923,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             self._runtime_collection_pending = True
         self._runtime = None
         self._prediction_origins = None
+        self._action_comparisons = None
+        self._action_comparison_step = 0
         self._current_evaluator_bundle_path = None
         self._last_reevaluation_patch_apply_metrics = None
         self._reset_growth_state_eviction_runtime()
@@ -1947,6 +2074,12 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         search_args: SearchArgs,
     ) -> object:
         """Create a fresh single-tree Morpion runtime with the selected evaluator."""
+        require(
+            self._selective_policy is None
+            or search_args.opening_expansion.rollout.allocation.random_seed
+            != self._args.random_seed,
+            "Allocation RNG seed must differ from the initial search seed.",
+        )
         evaluator = self._build_master_evaluator(model_bundle_path)
         return cast(
             "object",
@@ -1959,6 +2092,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 master_state_evaluator=evaluator,
                 state_representation_factory=None,
                 node_tree_evaluation_factory=NodeMaxEvaluationFactory(),
+                rollout_allocator=self._args.rollout_allocator,
+                rollout_action_selector=self._args.rollout_action_selector,
             ),
         )
 
@@ -1970,6 +2105,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         model_bundle_path: Path | None = None,
     ) -> object:
         """Restore one live runtime from a persisted checkpoint JSON file."""
+        validate_checkpoint_policy(tree_snapshot_path, self._selective_policy)
         LOGGER.info("[checkpoint] load_start path=%s", str(tree_snapshot_path))
         started_at = time.perf_counter()
         log_morpion_checkpoint_memory_phase(
@@ -2023,6 +2159,10 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 str(tree_snapshot_path),
             )
         node_count, anchor_count, delta_count = _checkpoint_node_counts(payload)
+        require(
+            self._selective_policy is None or payload.rng_state is not None,
+            "Selective checkpoint requires saved search RNG state.",
+        )
         restore_selector_state_fields = checkpoint_selector_state_fields(
             payload,
             prefix="restore_checkpoint",
@@ -2077,6 +2217,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                     random_generator=self._random_generator,
                     state_representation_factory=None,
                     node_tree_evaluation_factory=NodeMaxEvaluationFactory(),
+                    rollout_allocator=self._args.rollout_allocator,
+                    rollout_action_selector=self._args.rollout_action_selector,
                     restore_memory_phase_logger=(
                         None
                         if restore_memory_logger is None
@@ -2166,6 +2308,23 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         manifest = read_sharded_checkpoint_manifest(
             tree_snapshot_path / "manifest.json"
         )
+        if self._selective_policy is not None:
+            metadata_refs = [
+                reference
+                for reference in manifest.shards
+                if reference.kind == "metadata"
+            ]
+            require(
+                len(metadata_refs) == 1,
+                "Selective checkpoint requires one RNG metadata shard.",
+            )
+            metadata = load_checkpoint_json_payload(
+                tree_snapshot_path / metadata_refs[0].path
+            )
+            require(
+                metadata.get("rng_state") is not None,
+                "Selective checkpoint requires saved search RNG state.",
+            )
         node_count = manifest.total_node_count
         branch_count = manifest.total_branch_count
         rss_before_mb = current_rss_mb()
@@ -2184,6 +2343,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 random_generator=self._random_generator,
                 state_representation_factory=None,
                 node_tree_evaluation_factory=NodeMaxEvaluationFactory(),
+                rollout_allocator=self._args.rollout_allocator,
+                rollout_action_selector=self._args.rollout_action_selector,
                 restore_memory_phase_logger=(
                     None
                     if restore_memory_logger is None
@@ -2469,6 +2630,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             write_stats = write_checkpoint_json_payload(payload, output)
             checkpoint_bytes = write_stats.compressed_bytes
             del payload
+        save_checkpoint_policy(output, self._selective_policy)
         log_morpion_checkpoint_memory_phase(
             "after_checkpoint_save_write",
             path=output,

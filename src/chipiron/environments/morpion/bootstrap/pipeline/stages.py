@@ -446,7 +446,20 @@ def run_pipeline_growth_stage(
     )
 
     require_args_profile(args, stage="growth")
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        require,
+    )
+
     _require_artifact_pipeline_mode(args)
+    if args.search.rollout.allocation_count is not None:
+        require(
+            checkpoint_bound_receipts
+            and durable_generation_publication
+            and closed_scientific_snapshot
+            and scientific_v2_producer is not None
+            and args.runtime_checkpoint_format == "sharded",
+            "Selective Growth requires the closed durable sharded publication protocol.",
+        )
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     from chipiron.environments.morpion.bootstrap.learning_schedule import (
         validate_supported,
@@ -1142,6 +1155,15 @@ def _run_one_pipeline_growth_cycle_impl(
         reevaluate_tree=reevaluate_tree,
     )
     restored_tree_size = runner.current_tree_size()
+    from chipiron.environments.morpion.bootstrap.action_comparison_publication import (
+        configure_growth_collection,
+    )
+
+    configure_growth_collection(
+        runner,
+        None if receipt_session is None else receipt_session.publication,
+        run_state,
+    )
     restored_branch_count = _current_tree_branch_count(runner)
     effective_runtime_config, growth_budget_metadata = growth_budget_runtime_config(
         args=args,
@@ -1740,6 +1762,11 @@ def _run_one_pipeline_growth_cycle_impl(
         effective_runtime_config=effective_runtime_config,
     )
     run_state_metadata.update(observability_metadata)
+    action_metrics = optional_runner_mapping(runner, "action_comparison_metrics")
+    if action_metrics:
+        tree_metrics = run_state_metadata["tree"]
+        assert isinstance(tree_metrics, dict)
+        tree_metrics["action_comparison_metrics"] = action_metrics
     if node_budget_stop is not None:
         assert args.continual_learning is not None
         run_state_metadata["growth_status"] = "growth_budget_already_exhausted"

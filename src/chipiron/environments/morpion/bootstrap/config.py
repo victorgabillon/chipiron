@@ -244,7 +244,9 @@ class MorpionBootstrapRolloutConfig:
 
     Disabled by default to preserve old Python launcher behavior.
     ``max_extra_steps=None`` means Anemone rollout continues until a normal stop
-    condition.
+    condition. An explicit ``allocation_count`` opts into uniform selective
+    allocation and requires bounded rollout and a separate allocation seed.
+    Selective settings are fixed for the lifetime of a persisted run.
     """
 
     enabled: bool = False
@@ -252,6 +254,8 @@ class MorpionBootstrapRolloutConfig:
     action_selector_kind: str = "random_legal_prefer_openable"
     random_seed: int | None = 0
     stop_on_existing_node: bool = False
+    allocation_count: int | None = None
+    allocation_random_seed: int | None = None
 
     def __post_init__(self) -> None:
         """Validate rollout scalar controls."""
@@ -267,6 +271,31 @@ class MorpionBootstrapRolloutConfig:
             raise MalformedMorpionBootstrapConfigError.invalid_int(
                 "search.rollout.random_seed"
             )
+        if self.allocation_count is None:
+            if self.allocation_random_seed is not None:
+                message = "An allocation seed requires an explicit allocation count."
+                raise MalformedMorpionBootstrapConfigError(message)
+            return
+        if (
+            isinstance(self.allocation_count, bool)
+            or not isinstance(cast("object", self.allocation_count), int)
+            or self.allocation_count <= 0
+        ):
+            raise MalformedMorpionBootstrapConfigError.invalid_int(
+                "search.rollout.allocation_count"
+            )
+        if isinstance(self.allocation_random_seed, bool) or not isinstance(
+            self.allocation_random_seed, int
+        ):
+            raise MalformedMorpionBootstrapConfigError.invalid_int(
+                "search.rollout.allocation_random_seed"
+            )
+        if not self.enabled or self.max_extra_steps is None:
+            message = "Selective allocation requires enabled, bounded rollouts."
+            raise MalformedMorpionBootstrapConfigError(message)
+        if self.random_seed is None or self.random_seed == self.allocation_random_seed:
+            message = "Selective allocation requires distinct explicit continuation and allocation seeds."
+            raise MalformedMorpionBootstrapConfigError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +500,8 @@ GROWTH_SEARCH_BOOTSTRAP_STAGE_VALUE_FIELDS = frozenset({
     "rollout_action_selector_kind",
     "rollout_random_seed",
     "rollout_stop_on_existing_node",
+    "rollout_allocation_count",
+    "rollout_allocation_random_seed",
 })
 
 GROWTH_SEARCH_BOOTSTRAP_CONFIG_DIFF_FIELDS = frozenset({
@@ -479,6 +510,8 @@ GROWTH_SEARCH_BOOTSTRAP_CONFIG_DIFF_FIELDS = frozenset({
     "search.rollout.action_selector_kind",
     "search.rollout.random_seed",
     "search.rollout.stop_on_existing_node",
+    "search.rollout.allocation_count",
+    "search.rollout.allocation_random_seed",
 })
 
 STAGE_IRRELEVANT_BOOTSTRAP_CONFIG_FIELDS: dict[str, frozenset[str]] = {
@@ -674,6 +707,14 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
                 "action_selector_kind": config.search.rollout.action_selector_kind,
                 "random_seed": config.search.rollout.random_seed,
                 "stop_on_existing_node": config.search.rollout.stop_on_existing_node,
+                **(
+                    {
+                        "allocation_count": config.search.rollout.allocation_count,
+                        "allocation_random_seed": config.search.rollout.allocation_random_seed,
+                    }
+                    if config.search.rollout.allocation_count is not None
+                    else {}
+                ),
             }
         },
         "evaluators": _evaluators_config_to_dict(config.evaluators),
@@ -1054,6 +1095,17 @@ def validate_bootstrap_config_change(
             prefix="experiment",
         )
     )
+    if (
+        previous.search.rollout.allocation_count is not None
+        or current.search.rollout.allocation_count is not None
+    ):
+        unsafe_changes.extend(
+            _diff_dataclass_section(
+                previous.search.rollout,
+                current.search.rollout,
+                prefix="search.rollout",
+            )
+        )
     if previous.dataset.target_source != current.dataset.target_source:
         unsafe_changes.append("dataset.target_source")
     unsafe_changes.extend(
@@ -1147,6 +1199,8 @@ def growth_stage_owned_bootstrap_fields() -> tuple[str, ...]:
         "rollout_action_selector_kind",
         "rollout_random_seed",
         "rollout_stop_on_existing_node",
+        "rollout_allocation_count",
+        "rollout_allocation_random_seed",
         "evaluator_update_policy",
         "training_export_mode",
     )
@@ -1195,6 +1249,8 @@ def validate_stage_bootstrap_config_compatibility(
         if (
             stage in {"growth", "loop"}
             and field_name in GROWTH_SEARCH_BOOTSTRAP_STAGE_VALUE_FIELDS
+            and persisted_config.search.rollout.allocation_count is None
+            and requested_config.search.rollout.allocation_count is None
         ):
             continue
         if field_name in irrelevant_fields:
@@ -1240,10 +1296,10 @@ def _resolve_diff_value(
     config: MorpionBootstrapConfig, dotted_field_name: str
 ) -> object:
     """Resolve one dotted config field path against one config object."""
-    if "." not in dotted_field_name:
-        return getattr(config, dotted_field_name)
-    section_name, field_name = dotted_field_name.split(".", maxsplit=1)
-    return getattr(getattr(config, section_name), field_name)
+    value: object = config
+    for field_name in dotted_field_name.split("."):
+        value = getattr(value, field_name)
+    return value
 
 
 def _stage_bootstrap_config_field_values(
@@ -1296,6 +1352,8 @@ def _stage_bootstrap_config_field_values(
         "rollout_action_selector_kind": config.search.rollout.action_selector_kind,
         "rollout_random_seed": config.search.rollout.random_seed,
         "rollout_stop_on_existing_node": config.search.rollout.stop_on_existing_node,
+        "rollout_allocation_count": config.search.rollout.allocation_count,
+        "rollout_allocation_random_seed": config.search.rollout.allocation_random_seed,
         "require_exact_or_terminal": config.dataset.require_exact_or_terminal,
         "min_depth": config.dataset.min_depth,
         "min_visit_count": config.dataset.min_visit_count,
@@ -1377,6 +1435,14 @@ def _search_config_from_payload(value: object) -> MorpionBootstrapSearchConfig:
             stop_on_existing_node=_required_bool(
                 rollout.get("stop_on_existing_node"),
                 field_name="search.rollout.stop_on_existing_node",
+            ),
+            allocation_count=_optional_int(
+                rollout.get("allocation_count"),
+                field_name="search.rollout.allocation_count",
+            ),
+            allocation_random_seed=_optional_int(
+                rollout.get("allocation_random_seed"),
+                field_name="search.rollout.allocation_random_seed",
             ),
         )
     )

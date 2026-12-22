@@ -132,6 +132,8 @@ def _recipe(
         "rollout_action_selector_kind": "action_selector_kind",
         "rollout_random_seed": "random_seed",
         "rollout_stop_on_existing_node": "stop_on_existing_node",
+        "rollout_allocation_count": "allocation_count",
+        "rollout_allocation_random_seed": "allocation_random_seed",
     }
     explicit = set()
     for token in tokens:

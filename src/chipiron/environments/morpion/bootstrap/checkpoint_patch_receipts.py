@@ -20,6 +20,7 @@ from .generation_publication_io import (
     PUBLICATION_KEY,
     artifact_stat_identity,
     committed_evaluator,
+    publication_records,
     require_growth_source,
 )
 from .generation_publication_io import (
@@ -863,12 +864,42 @@ class GrowthPatchReceiptSession:
             )
             ledger[receipt.patch_id] = receipt
         if self.publication is not None:
-            from .runtime_capabilities import PredictionOriginRuntime
+            from .action_comparison_publication import (
+                configure_growth_collection,
+                stage_action_chunk,
+            )
+            from .runtime_capabilities import (
+                ActionComparisonRuntime,
+                PredictionOriginRuntime,
+            )
 
             # Bind this attempt even when no new patch was applied. A cold
             # post-drain cutover inherits sealed origins, not a second receipt.
             self.publication.prediction_pending = self.pending
             self.publication.prediction_receipt = receipt
+            if supports_runtime_capability(self.runner, ActionComparisonRuntime):
+                policy = self.runner.action_comparison_policy()
+                if policy is not None:
+                    data = self.runner.action_comparison_chunk()
+                    if data is None:
+                        _require(
+                            state.cycle_index == previous.cycle_index,
+                            "Selective Growth lacks its native evidence context.",
+                        )
+                        configure_growth_collection(
+                            self.runner, self.publication, previous
+                        )
+                        data = self.runner.action_comparison_chunk()
+                    assert data is not None and self.publication.staging is not None
+                    self.publication.action_comparisons = stage_action_chunk(
+                        self.publication.staging,
+                        data,
+                        generation=state.generation,
+                        policy=policy,
+                        parent_descriptor_sha256=publication_records(previous.metadata)[
+                            -1
+                        ]["descriptor_sha256"],
+                    )
             if supports_runtime_capability(self.runner, PredictionOriginRuntime):
                 tracking = self.runner.prediction_origins()
                 self.publication.prediction_origins = tracking
