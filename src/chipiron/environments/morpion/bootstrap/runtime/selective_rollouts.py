@@ -142,5 +142,6 @@ def report_nodes(runtime: Any, step_report: Any) -> dict[str, Any]:
                 child is not None and str(child.id) == edge.child_node_id,
                 "Reported continuation is not an actual tree edge.",
             )
+            assert child is not None
             nodes[str(child.id)] = child
     return nodes

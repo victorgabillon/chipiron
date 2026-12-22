@@ -4,7 +4,9 @@ import hashlib
 from typing import TYPE_CHECKING, Any
 
 from .action_comparisons import (
+    CHUNK_PATH,
     CONTRACT,
+    KEY,
     ActionComparisonChunk,
     read_action_comparison_chunk,
 )
@@ -13,6 +15,7 @@ from .generation_publication_io import (
     publication_records,
     read_committed_descriptor,
     require,
+    validate_action_reference,
 )
 from .runtime.selective_rollouts import policy_identity
 from .runtime_capabilities import ActionComparisonRuntime, supports_runtime_capability
@@ -20,9 +23,6 @@ from .runtime_capabilities import ActionComparisonRuntime, supports_runtime_capa
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
     from pathlib import Path
-
-KEY = "action_comparisons"
-CHUNK_PATH = "action_comparisons/observations.json"
 
 
 def configure_growth_collection(runner: object, publication: Any, source: Any) -> None:
@@ -36,6 +36,7 @@ def configure_growth_collection(runner: object, publication: Any, source: Any) -
         publication is not None and publication.version == 3,
         "Selective Growth requires closed durable publication.",
     )
+    assert publication is not None
     head = publication_records(source.metadata)[-1]
     descriptor = read_committed_descriptor(publication.paths.work_dir, head)
     reference = descriptor.get(KEY)
@@ -43,6 +44,7 @@ def configure_growth_collection(runner: object, publication: Any, source: Any) -
         isinstance(reference, dict) and reference["policy"] == policy,
         "Selective policy must be admitted at fresh genesis; migration is refused.",
     )
+    assert isinstance(reference, dict)
     runner.configure_action_comparisons(
         run_id=reference["run_id"],
         source_identity={
@@ -104,33 +106,6 @@ def stage_action_chunk(
         "policy": dict(policy),
         "parent_descriptor_sha256": parent_descriptor_sha256,
     }
-
-
-def validate_action_reference(
-    descriptor: Mapping[str, Any], record: Mapping[str, Any]
-) -> None:
-    """Bind the tiny reference to the seal inventory, including empty generations."""
-    reference = descriptor.get(KEY)
-    require(
-        reference == record.get(KEY),
-        "Action evidence reference differs from the committed record.",
-    )
-    if reference is None:
-        return
-    require(
-        isinstance(reference, dict)
-        and reference.get("contract") == CONTRACT
-        and reference.get("path") == CHUNK_PATH,
-        "Unsupported action evidence reference.",
-    )
-    entries = [entry for entry in descriptor["files"] if entry["path"] == CHUNK_PATH]
-    require(
-        len(entries) == 1
-        and entries[0]["sha256"] == reference.get("sha256")
-        and entries[0]["size"] == reference.get("size")
-        and reference.get("generation") == record["generation"],
-        "Action evidence is not bound to the committed file inventory.",
-    )
 
 
 def iter_committed_action_chunks(

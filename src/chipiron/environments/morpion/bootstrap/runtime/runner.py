@@ -671,6 +671,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         """Capture accepted native paths before state eviction, never search values."""
         if self._action_comparisons is None:
             return
+        require(
+            self._selective_policy is not None,
+            "Action collection requires an admitted selective policy.",
+        )
+        assert self._selective_policy is not None
         from chipiron.environments.morpion.bootstrap.action_comparisons import (
             EvidenceNode,
         )
@@ -811,6 +816,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 )
                 self._runtime = runtime
                 if budget_comparisons is not None:
+                    require(
+                        self._action_comparisons is not None,
+                        "Action collection disappeared during budget rollback.",
+                    )
+                    assert self._action_comparisons is not None
                     self._action_comparisons.restore(budget_comparisons)
                     self._action_comparison_step = budget_comparison_step
                 if budget_origins is not None:
@@ -2074,10 +2084,13 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         search_args: SearchArgs,
     ) -> object:
         """Create a fresh single-tree Morpion runtime with the selected evaluator."""
+        allocation = search_args.opening_expansion.rollout.allocation
         require(
             self._selective_policy is None
-            or search_args.opening_expansion.rollout.allocation.random_seed
-            != self._args.random_seed,
+            or (
+                allocation is not None
+                and allocation.random_seed != self._args.random_seed
+            ),
             "Allocation RNG seed must differ from the initial search seed.",
         )
         evaluator = self._build_master_evaluator(model_bundle_path)

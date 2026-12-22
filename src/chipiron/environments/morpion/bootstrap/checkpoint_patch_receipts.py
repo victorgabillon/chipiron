@@ -714,7 +714,6 @@ class GrowthPatchReceiptSession:
         if self.publication is not None and self.publication.version in (2, 3):
             from .generation_publication_io import (
                 committed_scientific_source,
-                publication_records,
             )
 
             matching = [

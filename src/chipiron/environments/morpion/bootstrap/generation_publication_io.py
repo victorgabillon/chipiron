@@ -31,7 +31,7 @@ from .sharded_training_v2_contract import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
     from pathlib import Path
 
     from .bootstrap_paths import MorpionBootstrapPaths
@@ -601,6 +601,41 @@ def capsule_payload_files(descriptor: dict[str, Any]) -> set[str]:
     }
 
 
+def validate_action_reference(
+    descriptor: Mapping[str, Any], record: Mapping[str, Any]
+) -> None:
+    """Bind the tiny reference to the seal inventory, including empty generations."""
+    from .action_comparisons import (
+        CHUNK_PATH,
+        KEY,
+    )
+    from .action_comparisons import (
+        CONTRACT as ACTION_CONTRACT,
+    )
+
+    reference = descriptor.get(KEY)
+    require(
+        reference == record.get(KEY),
+        "Action evidence reference differs from the committed record.",
+    )
+    if reference is None:
+        return
+    require(
+        isinstance(reference, dict)
+        and reference.get("contract") == ACTION_CONTRACT
+        and reference.get("path") == CHUNK_PATH,
+        "Unsupported action evidence reference.",
+    )
+    entries = [entry for entry in descriptor["files"] if entry["path"] == CHUNK_PATH]
+    require(
+        len(entries) == 1
+        and entries[0]["sha256"] == reference.get("sha256")
+        and entries[0]["size"] == reference.get("size")
+        and reference.get("generation") == record["generation"],
+        "Action evidence is not bound to the committed file inventory.",
+    )
+
+
 def validate_capsule(
     work_dir: Path, record: dict[str, Any], *, retired_evidence: bool = False
 ) -> dict[str, Any]:
@@ -698,8 +733,6 @@ def validate_capsule(
                 "Prediction reference is not bound to the capsule inventory.",
             )
     if "action_comparisons" in descriptor or "action_comparisons" in record:
-        from .action_comparison_publication import validate_action_reference
-
         validate_action_reference(descriptor, record)
     return descriptor
 

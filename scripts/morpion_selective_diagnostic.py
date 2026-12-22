@@ -179,9 +179,10 @@ def main(output: Path) -> None:
         json.dumps(metrics, indent=2, sort_keys=True) + "\n"
     )
     if not completed:
-        raise RuntimeError(
+        message = (
             "Three native Growth publications with accepted selections are required."
         )
+        raise RuntimeError(message)
 
 
 if __name__ == "__main__":

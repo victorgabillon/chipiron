@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from anemone.rollouts.report import RolloutExpansionReport, RolloutPathReport
 
 CONTRACT = "morpion_action_comparisons_v1"
+KEY = "action_comparisons"
+CHUNK_PATH = "action_comparisons/observations.json"
 # Dacite needs runtime generic aliases when decoding nested immutable tuples.
 Identity = tuple[tuple[str, str], ...]
 StateRef = tuple[int, tuple[int, ...]]
@@ -805,7 +807,10 @@ def read_action_comparison_chunk(
         json.loads(data),
         # Dacite must see a tuple before decoding this heterogeneous pair;
         # casting afterward treats both JSON elements as the first field's type.
-        config=Config(type_hooks={StateRef: tuple}, cast=[tuple], strict=True),
+        # Its hook-key annotation omits the generic aliases it accepts at runtime.
+        config=Config(
+            type_hooks={cast("type[Any]", StateRef): tuple}, cast=[tuple], strict=True
+        ),
     )
     _require(
         chunk.contract == CONTRACT and bool(chunk.run_id),

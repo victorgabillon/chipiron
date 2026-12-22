@@ -511,7 +511,6 @@ def run_pipeline_growth_stage(
     if args.continual_learning is not None:
         from chipiron.environments.morpion.bootstrap.generation_publication_io import (
             publication_records,
-            require,
         )
 
         require(

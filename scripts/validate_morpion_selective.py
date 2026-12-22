@@ -261,9 +261,11 @@ def main() -> None:
         "HF_HUB_OFFLINE": "1",
         "CHIPIRON_OUTPUT_DIR": str(output / "test-output"),
         "MORPION_LEADERBOARD_PATH": str(output / "leaderboard.json"),
-        "PYTHONPATH": os.pathsep.join(
-            (str(output / "anemone-wheel"), str(SOURCE / "src"), str(SOURCE))
-        ),
+        "PYTHONPATH": os.pathsep.join((
+            str(output / "anemone-wheel"),
+            str(SOURCE / "src"),
+            str(SOURCE),
+        )),
     }
     environment.pop("CHIPIRON_TEST_INSTALLED", None)
     started = time.monotonic()
