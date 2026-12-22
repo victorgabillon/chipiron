@@ -803,7 +803,9 @@ def read_action_comparison_chunk(
     chunk = from_dict(
         ActionComparisonChunk,
         json.loads(data),
-        config=Config(cast=[tuple], strict=True),
+        # Dacite must see a tuple before decoding this heterogeneous pair;
+        # casting afterward treats both JSON elements as the first field's type.
+        config=Config(type_hooks={StateRef: tuple}, cast=[tuple], strict=True),
     )
     _require(
         chunk.contract == CONTRACT and bool(chunk.run_id),

@@ -154,7 +154,11 @@ def _capture(
         execution_identity=EXECUTION,
     )
     chunk = collector.pending_chunk()
-    return read_action_comparison_chunk(chunk.to_bytes(), expected_sha256=chunk.sha256)
+    restored = read_action_comparison_chunk(
+        chunk.to_bytes(), expected_sha256=chunk.sha256
+    )
+    assert restored == chunk
+    return restored
 
 
 @pytest.fixture(scope="module")

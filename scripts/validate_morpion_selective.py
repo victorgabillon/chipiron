@@ -135,7 +135,7 @@ def child(mode: str, output: Path) -> int:
                 "addopts=",
                 "-p",
                 "no:cacheprovider",
-                "--maxfail=1",
+                "--maxfail=0",
                 f"--basetemp={output / 'pytest-tmp'}",
                 f"--junitxml={output / 'junit.xml'}",
                 "tests/environments/test_morpion_selective_config.py",
