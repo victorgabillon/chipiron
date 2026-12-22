@@ -27,6 +27,10 @@ from chipiron.environments.morpion.bootstrap.config import (
     MorpionBootstrapSearchConfig,
     bootstrap_config_from_args,
 )
+from chipiron.environments.morpion.bootstrap.control import (
+    MorpionBootstrapControl,
+    save_bootstrap_control,
+)
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     capsule_path,
     committed_evaluator,
@@ -130,7 +134,7 @@ def test_fresh_scientific_factory_commits_native_genesis_and_growth(
         runtime_checkpoint_format="sharded",
         tree_branch_limit=100000,
         max_growth_steps_per_cycle=1,
-        save_after_seconds=0,
+        save_after_seconds=0.0,
         reevaluation_blend_alpha=1.0,
         dataset_target_source="effective",
         use_backed_up_value=None,
@@ -179,14 +183,26 @@ def test_unsaved_growth_and_failed_publication_never_leak_or_duplicate(
     args, paths, _ = setup_activation(tmp_path / "work", rollout=_recipe())
     original = _chunk_bytes(paths)
     before = load_bootstrap_run_state(paths.run_state_path)
-    after_unsaved, steps = _run(
-        replace(args, save_after_seconds=1e15, save_after_tree_growth_factor=1e6),
-        paths,
-        max_cycles=2,
+    config_bytes = paths.bootstrap_config_path.read_bytes()
+    # Save cadence is a live control; relaunch args bind the sealed configuration.
+    save_bootstrap_control(
+        MorpionBootstrapControl(
+            save_after_seconds=1e15, save_after_tree_growth_factor=1e6
+        ),
+        paths.control_path,
     )
+    try:
+        after_unsaved, steps = _run(args, paths, max_cycles=2)
+    finally:
+        save_bootstrap_control(MorpionBootstrapControl(), paths.control_path)
     assert steps == 1
     assert after_unsaved.generation == before.generation
     assert after_unsaved.cycle_index == before.cycle_index + 2
+    assert paths.bootstrap_config_path.read_bytes() == config_bytes
+    assert (
+        after_unsaved.metadata["bootstrap_config_hash"]
+        == before.metadata["bootstrap_config_hash"]
+    )
     assert _chunk_bytes(paths) == original
     authority = paths.run_state_path.read_bytes()
     failed: list[bytes] = []
