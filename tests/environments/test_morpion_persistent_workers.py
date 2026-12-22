@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,6 +18,9 @@ from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootst
 from chipiron.environments.morpion.bootstrap.config import (
     bootstrap_config_from_args,
     save_bootstrap_config,
+)
+from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+    GrowthOwnershipBlockingIOError,
 )
 from chipiron.environments.morpion.bootstrap.launcher import (
     MorpionBootstrapLauncherArgs,
@@ -526,9 +529,11 @@ def test_orderly_signal_status_preserves_actual_exit(
     assert record.get("completed_jobs", 0) == 0
 
 
-@pytest.mark.parametrize("contention", [True, False])
+@pytest.mark.parametrize(
+    "failure", [None, BlockingIOError, GrowthOwnershipBlockingIOError]
+)
 def test_growth_lease_contention_polls_but_computation_errors_stop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contention: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: type[OSError] | None
 ) -> None:
     """Retry only an actual unavailable lease; never hide arbitrary BlockingIOError."""
     import fcntl
@@ -538,6 +543,7 @@ def test_growth_lease_contention_polls_but_computation_errors_stop(
         MorpionBootstrapPaths,
     )
     from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        GrowthAdmissionContendedError,
         growth_receipt_ownership,
     )
 
@@ -561,10 +567,15 @@ def test_growth_lease_contention_polls_but_computation_errors_stop(
 
     def job(_args: MorpionBootstrapLauncherArgs, *, _job_id: int | None = None) -> int:
         calls.append(_job_id)
-        if not contention:
+        if failure is not None:
             message = "unrelated computation failed"
-            raise BlockingIOError(message)
-        with growth_receipt_ownership(paths):
+            # A typed lease failure after admission is also a real failure.
+            raise failure(message)
+        with ExitStack() as admission:
+            try:
+                admission.enter_context(growth_receipt_ownership(paths))
+            except GrowthOwnershipBlockingIOError as exc:
+                raise GrowthAdmissionContendedError(*exc.args) from exc
             assert _job_id == 2
         return 0
 
@@ -572,7 +583,7 @@ def test_growth_lease_contention_polls_but_computation_errors_stop(
     monkeypatch.setattr(launcher, "_run_launcher_cli", job)
     monkeypatch.setattr(worker, "_cleanup", lambda: fcntl.flock(lease, fcntl.LOCK_UN))
     try:
-        if contention:
+        if failure is None:
             assert (
                 worker.run_persistent_worker(
                     _launcher(tmp_path, pipeline_stage="growth")

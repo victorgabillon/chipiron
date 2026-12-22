@@ -139,6 +139,7 @@ from chipiron.environments.morpion.bootstrap.dataset_publication import (
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     PUBLICATION_KEY,
+    GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
     GrowthSourceChangedError,
     growth_tree_ownership,
@@ -545,11 +546,9 @@ def run_pipeline_growth_stage(
         if _ready_resolution_memory_refused(args, state):
             return state
         if args.continual_learning.automatic_activation:
-            from chipiron.environments.morpion.bootstrap.model_activation import (
-                activate_selected_round_automatically,
-            )
-
-            activate_selected_round_automatically(paths)
+            deferred = _activate_growth_boundary(paths)
+            if deferred is not None:
+                return deferred
             state = load_bootstrap_run_state(paths.run_state_path)
             published = publication_records(state.metadata)[-1]
             if (
@@ -565,8 +564,14 @@ def run_pipeline_growth_stage(
     # Updated legacy callers also take this lease and cannot race a receipt owner.
     # Old binaries must be quiesced before adoption; they do not know this lock.
     resolve_ready = False
-    with growth_tree_ownership(paths), ExitStack() as publication_ownership:
-        publication_ownership.enter_context(growth_receipt_ownership(paths))
+    with ExitStack() as tree_ownership, ExitStack() as publication_ownership:
+        try:
+            tree_ownership.enter_context(growth_tree_ownership(paths))
+            publication_ownership.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError:
+            if args.continual_learning is None:
+                raise
+            return _defer_growth_admission(paths, "ownership_contended")
         if args.learning_schedule is not None:
             from chipiron.environments.morpion.bootstrap.learning_schedule import (
                 ReadyBoundedGrowthWindow,
@@ -631,12 +636,37 @@ def run_pipeline_growth_stage(
     # Acceptance may have won the lease after the unowned activation preflight.
     # Release it before the existing resolver acquires ownership; never grow on
     # this boundary or recursively acquire the tree lease.
+    deferred = _activate_growth_boundary(paths)
+    if deferred is not None:
+        return deferred
+    return load_bootstrap_run_state(paths.run_state_path)
+
+
+def _defer_growth_admission(
+    paths: MorpionBootstrapPaths, reason: str
+) -> MorpionBootstrapRunState:
+    """Return current authority to the existing poll without spending a Growth cycle."""
+    state = load_bootstrap_run_state(paths.run_state_path)
+    observe_wait(paths.work_dir, "growth", reason, state.generation)
+    LOGGER.info(
+        "[pipeline] growth_wait reason=%s generation=%s", reason, state.generation
+    )
+    return state
+
+
+def _activate_growth_boundary(
+    paths: MorpionBootstrapPaths,
+) -> MorpionBootstrapRunState | None:
+    """Only a failed initial lease acquisition is a harmless activation deferral."""
     from chipiron.environments.morpion.bootstrap.model_activation import (
         activate_selected_round_automatically,
     )
 
-    activate_selected_round_automatically(paths)
-    return load_bootstrap_run_state(paths.run_state_path)
+    try:
+        activate_selected_round_automatically(paths)
+    except GrowthAdmissionContendedError:
+        return _defer_growth_admission(paths, "activation_contended")
+    return None
 
 
 def _ready_resolution_memory_refused(

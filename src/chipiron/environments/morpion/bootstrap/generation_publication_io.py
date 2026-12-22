@@ -141,6 +141,10 @@ class GrowthOwnershipBlockingIOError(BlockingIOError):
     """The stable Growth lease was unavailable before entering its owned body."""
 
 
+class GrowthAdmissionContendedError(GrowthOwnershipBlockingIOError):
+    """Initial Growth/activation ownership was unavailable; no owned work began."""
+
+
 @contextmanager
 def growth_tree_ownership(paths: MorpionBootstrapPaths) -> Iterator[None]:
     """Own the live tree, before shared publication ownership; never wait for it.

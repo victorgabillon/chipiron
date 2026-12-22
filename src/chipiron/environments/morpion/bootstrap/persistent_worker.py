@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from .bootstrap_paths import MorpionBootstrapPaths
 from .execution_profile import launcher_execution
 from .generation_publication_io import (
-    GrowthOwnershipBlockingIOError,
+    GrowthAdmissionContendedError,
     file_digest,
     require,
 )
@@ -239,7 +239,7 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         configured = replace(configured, reader_cache_dir=reader.next())
                         try:
                             _run_launcher_cli(configured, _job_id=job_id)
-                        except GrowthOwnershipBlockingIOError:
+                        except GrowthAdmissionContendedError:
                             if launcher.pipeline_stage != "growth":
                                 raise
                             # Nonblocking admission contention owns no lease. Discard
