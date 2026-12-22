@@ -188,6 +188,13 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
             ("Frontier · points", snapshot.frontier.get("current_best_total_points")),
         ],
     )
+    if snapshot.event.get("generation") != snapshot.generation and snapshot.event:
+        st.caption(
+            "Current saved generation: "
+            f"{snapshot.generation}. Latest completed cycle summary: generation "
+            f"{snapshot.event.get('generation', 'unknown')}. "
+            "History charts retain their recorded cycle boundaries."
+        )
     st.caption(snapshot.status_detail)
     worker_strip(st, snapshot)
     from chipiron.environments.morpion.bootstrap.dashboard.pipeline_view import (

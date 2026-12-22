@@ -4,6 +4,7 @@
 import logging
 import shutil
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -312,27 +313,52 @@ def saved_tree_statistics_identity(work_dir: str | Path) -> tuple[tuple[str, int
 
 
 def load_saved_tree_statistics(work_dir: str | Path) -> MorpionBootstrapTreeStatistics:
-    """Explicit full export inspection, reusing the existing scientific summaries."""
+    """Explicit inspection through the authenticated reader, with bounded memory."""
     run_view = _load_current_tree_run_view(work_dir)
     resolved = _resolve_latest_tree_snapshot_reference(run_view)
     error_message = None
+    tree_status: MorpionBootstrapTreeStatus | None = None
+    classification: MorpionTreeNodeClassificationSummary | None = None
     try:
-        snapshot = _load_resolved_training_tree_snapshot(resolved)
-        if resolved.snapshot_path is not None and snapshot is None:
-            error_message = f"Saved tree snapshot unavailable, unsupported or corrupt: {resolved.snapshot_path}"
+        with ExitStack() as resources:
+            snapshot: object | None
+            if resolved.snapshot_path is not None and _source_kind(
+                resolved.snapshot_path
+            ) in (CLOSED_KIND, KIND):
+                cache = resources.enter_context(
+                    TemporaryDirectory(prefix="morpion-tree-statistics-")
+                )
+                view = resources.enter_context(
+                    ShardedTrainingGenerationView(
+                        resolved.snapshot_path,
+                        cache_dir=cache,
+                        allow_scientific_v2=True,
+                        allow_closed_snapshot=True,
+                    )
+                )
+                snapshot = IndexedDatasetSource(view)
+            else:
+                snapshot = _load_resolved_training_tree_snapshot(resolved)
+            if resolved.snapshot_path is not None and snapshot is None:
+                error_message = f"Saved tree snapshot unavailable, unsupported or corrupt: {resolved.snapshot_path}"
+            tree_status = (
+                _snapshot_tree_status(snapshot)
+                if snapshot is not None
+                else _latest_tree_status(run_view, load_snapshot_if_missing=False)
+            )
+            classification = summarize_tree_node_classification(snapshot)
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        snapshot = None
         error_message = f"Saved tree statistics unavailable: {exc}"
+        tree_status = None
+        classification = None
     return MorpionBootstrapTreeStatistics(
         snapshot_path=resolved.snapshot_path,
         status_message=resolved.status_message,
-        tree_status=_latest_tree_status(
-            run_view, latest_snapshot=snapshot, load_snapshot_if_missing=False
+        tree_status=tree_status,
+        depth_distribution=_tree_depth_distribution_rows_from_counts(
+            {} if tree_status is None else tree_status.depth_node_counts
         ),
-        depth_distribution=latest_tree_depth_distribution(
-            run_view, latest_snapshot=snapshot, load_snapshot_if_missing=False
-        ),
-        classification=summarize_tree_node_classification(snapshot),
+        classification=classification,
         linoo=load_latest_linoo_selection_table_for_dashboard(work_dir),
         error_message=error_message,
     )
@@ -1147,8 +1173,25 @@ def _latest_known_event(
     return run_view.latest_status.latest_event
 
 
+def _newer_saved_state(
+    run_view: MorpionBootstrapRunView,
+) -> MorpionBootstrapRunState | None:
+    """Select saved publications newer than the last completed cycle summary."""
+    state = run_view.run_state
+    event = _latest_known_event(run_view)
+    return (
+        state
+        if state is not None
+        and event is not None
+        and state.generation > event.generation
+        else None
+    )
+
+
 def _latest_cycle_index(run_view: MorpionBootstrapRunView) -> int | None:
     """Return the latest known cycle index for one run view."""
+    if (state := _newer_saved_state(run_view)) is not None:
+        return state.cycle_index
     latest_event = _latest_known_event(run_view)
     if latest_event is not None:
         return latest_event.cycle_index
@@ -1161,6 +1204,8 @@ def _latest_cycle_index(run_view: MorpionBootstrapRunView) -> int | None:
 
 def _latest_generation(run_view: MorpionBootstrapRunView) -> int | None:
     """Return the latest known generation for one run view."""
+    if (state := _newer_saved_state(run_view)) is not None:
+        return state.generation
     latest_event = _latest_known_event(run_view)
     if latest_event is not None:
         return latest_event.generation
@@ -1173,6 +1218,8 @@ def _latest_generation(run_view: MorpionBootstrapRunView) -> int | None:
 
 def _latest_tree_num_nodes(run_view: MorpionBootstrapRunView) -> int | None:
     """Return the latest known tree size for one run view."""
+    if (state := _newer_saved_state(run_view)) is not None:
+        return state.tree_size_at_last_save
     latest_event = _latest_known_event(run_view)
     if latest_event is not None:
         return latest_event.tree.num_nodes
@@ -1201,24 +1248,29 @@ def _latest_tree_status(
         resolved_snapshot = _resolve_latest_tree_snapshot_reference(run_view)
         snapshot = _load_resolved_training_tree_snapshot(resolved_snapshot)
     if snapshot is not None:
-        depth_counts: dict[int, int] = {}
-        snapshot_nodes = tuple(getattr(snapshot, "nodes", ()))
-        for node in snapshot_nodes:
-            depth = getattr(node, "depth", None)
-            if not isinstance(depth, int):
-                continue
-            depth_counts[depth] = depth_counts.get(depth, 0) + 1
-        return MorpionBootstrapTreeStatus(
-            num_nodes=len(snapshot_nodes),
-            min_depth_present=None if not depth_counts else min(depth_counts),
-            max_depth_present=None if not depth_counts else max(depth_counts),
-            depth_node_counts=depth_counts,
-        )
+        return _snapshot_tree_status(snapshot)
     if run_view.run_state is not None:
         return MorpionBootstrapTreeStatus(
             num_nodes=run_view.run_state.tree_size_at_last_save
         )
     return None
+
+
+def _snapshot_tree_status(snapshot: object) -> MorpionBootstrapTreeStatus:
+    """Summarize one repeatable node stream without retaining every node."""
+    depth_counts: dict[int, int] = {}
+    count = 0
+    for node in getattr(snapshot, "nodes", ()):
+        count += 1
+        depth = getattr(node, "depth", None)
+        if isinstance(depth, int):
+            depth_counts[depth] = depth_counts.get(depth, 0) + 1
+    return MorpionBootstrapTreeStatus(
+        num_nodes=count,
+        min_depth_present=None if not depth_counts else min(depth_counts),
+        max_depth_present=None if not depth_counts else max(depth_counts),
+        depth_node_counts=depth_counts,
+    )
 
 
 def latest_tree_depth_distribution(
@@ -1295,6 +1347,8 @@ def _resolve_latest_tree_snapshot_reference(
     persisted_path = None
     if latest_event is not None:
         persisted_path = latest_event.artifacts.tree_snapshot_path
+    if (state := _newer_saved_state(run_view)) is not None:
+        persisted_path = state.latest_tree_snapshot_path
     if persisted_path is None and run_view.run_state is not None:
         persisted_path = run_view.run_state.latest_tree_snapshot_path
     paths = MorpionBootstrapPaths.from_work_dir(run_view.work_dir)

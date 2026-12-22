@@ -112,3 +112,45 @@ def test_record_refuses_changed_shard(
     shard.write_bytes(shard.read_bytes() + b"\n")
     with pytest.raises(ValueError):
         history.build_current_certified_record_board_view(tmp_path)
+
+
+@pytest.mark.parametrize("layout", ["v2", "closed", "closed-zstd"])
+def test_requested_statistics_use_authenticated_scientific_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
+    """Current scientific exports provide bounded, read-only whole-tree summaries."""
+    path = source(tmp_path / "science", layout)
+    select_source(monkeypatch, path, tmp_path)
+    before = {p: p.read_bytes() for p in path.parent.rglob("*") if p.is_file()}
+    statistics = history.load_saved_tree_statistics(tmp_path)
+    assert statistics.error_message is None
+    assert statistics.snapshot_path == path
+    assert statistics.tree_status is not None
+    assert statistics.tree_status.num_nodes == 4
+    assert statistics.tree_status.depth_node_counts == {0: 1, 1: 2, 2: 1}
+    assert statistics.classification is not None
+    assert statistics.classification.total_nodes == 4
+    assert statistics.classification.exact_nodes == 2
+    assert statistics.classification.terminal_nodes == 1
+    assert statistics.classification.non_exact_non_terminal_nodes == 2
+    assert statistics.classification.unknown_classification_nodes == 0
+    assert statistics.depth_distribution[-1].cumulative_nodes == 4
+    assert before == {p: p.read_bytes() for p in path.parent.rglob("*") if p.is_file()}
+    assert not list(tmp_path.glob("morpion-tree-statistics-*"))
+
+
+def test_statistics_refuse_changed_shard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Damage is explicit; never display old cycle counters as authenticated stats."""
+    path = source(tmp_path / "science", "closed")
+    select_source(monkeypatch, path, tmp_path)
+    manifest = json.loads(path.read_text())
+    shard = path.parent / manifest["update_shard"]["path"]
+    shard.write_bytes(shard.read_bytes() + b"\n")
+    statistics = history.load_saved_tree_statistics(tmp_path)
+    assert statistics.error_message
+    assert statistics.tree_status is None
+    assert statistics.classification is None
+    assert statistics.depth_distribution == ()
+    assert not list(tmp_path.glob("morpion-tree-statistics-*"))
