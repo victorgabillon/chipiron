@@ -2318,11 +2318,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 len(metadata_refs) == 1,
                 "Selective checkpoint requires one RNG metadata shard.",
             )
-            metadata = load_checkpoint_json_payload(
+            metadata, _read_stats = load_checkpoint_json_payload(
                 tree_snapshot_path / metadata_refs[0].path
             )
             require(
-                metadata.get("rng_state") is not None,
+                isinstance(metadata, dict) and metadata.get("rng_state") is not None,
                 "Selective checkpoint requires saved search RNG state.",
             )
         node_count = manifest.total_node_count
