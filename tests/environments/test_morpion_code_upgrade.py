@@ -283,7 +283,12 @@ def test_installed_060_to_070_preserves_search_origins_and_all_adam(
         ],
         repository,
     )
-    assert read_object(before_signature) == read_object(after_signature)
+    before_state = read_object(before_signature)
+    # Anemone 0.6 has no allocation RNG; 0.7 serializes its absence as null.
+    # Add only that known default to the old signature, then compare everything.
+    assert "allocation_rng_state" not in before_state["search"][1]
+    before_state["search"][1]["allocation_rng_state"] = None
+    assert before_state == read_object(after_signature)
     assert hashes(parent) == before
     origin = read_object(child / "genesis/fork/origin.json")
     assert len(origin["candidate_seeds"]) == 2
