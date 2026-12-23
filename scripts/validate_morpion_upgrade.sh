@@ -43,17 +43,30 @@ sha256sum "$out"/dist/*.whl >"$out/wheel.sha256"
 export PYTHONPATH="$out/source"
 cd "$out/source"
 static_site=$("$static_env/bin/python" -I -B -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
-"$static_env/bin/ruff" format --check .
-"$static_env/bin/ruff" check .
-"$static_env/bin/mypy" --strict --python-executable "$candidate_python" src
-/usr/bin/node "$static_site/pyright/dist/index.js" --pythonpath "$candidate_python" src
-"$candidate_python" -I -B -c 'import sys; sys.path.insert(0,sys.argv.pop(1)); from pylint import run_pylint; run_pylint()' "$static_site" src
+# Collect independent static failures together before admitting scientific tests.
+static_status=0
+static_check() {
+  local name="$1" code=0
+  shift
+  "$@" >"$out/$name.log" 2>&1 || code=$?
+  printf '%s\n' "$code" >"$out/$name.exit"
+  printf '%s exit code: %s\n' "$name" "$code"
+  if (( code != 0 )); then static_status=1; fi
+}
+static_check format "$static_env/bin/ruff" format --check .
+static_check ruff "$static_env/bin/ruff" check .
+static_check mypy "$static_env/bin/mypy" --strict --python-executable "$candidate_python" src
+static_check pyright /usr/bin/node "$static_site/pyright/dist/index.js" --pythonpath "$candidate_python" src
+static_check pylint "$candidate_python" -I -B -c 'import sys; sys.path.insert(0,sys.argv.pop(1)); from pylint import run_pylint; run_pylint()' "$static_site" src
+if (( static_status != 0 )); then exit 1; fi
 "$candidate_python" -B -m pytest -o addopts= -ra \
   --basetemp "$out/pytest-tmp" --junitxml "$out/junit.xml" \
   tests/environments/test_morpion_code_upgrade.py \
   tests/environments/test_morpion_managed_sessions.py \
   tests/environments/test_morpion_prediction_origin_writes.py \
   tests/environments/test_morpion_tracked_ema.py \
+  tests/environments/test_morpion_growth_admission_contention.py \
+  tests/environments/test_morpion_growth_publication_overlap.py::test_worker_publishes_while_growth_is_inside_real_search \
   tests/environments/test_morpion_fork.py::test_complete_independent_fork \
   tests/environments/test_morpion_fork.py::test_live_size_tolerates_owned_directory_rename \
   tests/environments/test_morpion_fork.py::test_live_size_keeps_nontransient_failures

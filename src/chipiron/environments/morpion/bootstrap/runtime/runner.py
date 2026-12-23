@@ -623,7 +623,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         origins = self._prediction_origins
         if origins is not None:
             origins.bind_model(
-                model, runtime.tree_manager.node_evaluator.master_state_value_evaluator
+                model,
+                self._require_runtime().tree_manager.node_evaluator.master_state_value_evaluator,
             )
             origins.attach(runtime)
 

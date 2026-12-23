@@ -39,8 +39,8 @@ from .generation_publication_io import (
 )
 from .learning_policy import policy_from_metadata, validate_continual_context
 from .learning_schedule import schedule_from_metadata, window
-from .lifecycle import _existing_lock, _references, _source_identity
-from .lifecycle_metadata import MAX_FILES, Metadata
+from .lifecycle import _existing_lock, _references
+from .lifecycle_metadata import MAX_FILES, Metadata, source_identity
 from .lifecycle_metadata import entries as _entries
 from .lifecycle_metadata import regular_files as inventory
 from .managed_sessions import KEY as MANAGED
@@ -273,7 +273,7 @@ def _capture(
         )
         upgrade = transition(head, reader)
     else:
-        _source_identity(head["scientific_identity"]["producer"]["identity"], reader)
+        source_identity(head["scientific_identity"]["producer"]["identity"], reader)
     summary = inspect(paths, config, state, reader)
     require(
         summary is not None

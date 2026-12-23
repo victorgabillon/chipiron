@@ -439,7 +439,7 @@ def _same_scope(identity: dict[str, Any], *, closed: bool = False) -> bool:
         all(identity[k] == current[k] for k in ("host", "pid_namespace")),
         "Managed renewal requires the same host/PID namespace.",
     )
-    same_boot = identity["boot"] == current["boot"]
+    same_boot = bool(identity["boot"] == current["boot"])
     require(same_boot or closed, "An unclosed managed launch cannot cross a reboot.")
     return same_boot
 

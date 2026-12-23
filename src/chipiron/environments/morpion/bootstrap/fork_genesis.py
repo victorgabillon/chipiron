@@ -64,8 +64,9 @@ def initialize_fork_genesis(
     )
     from .scientific_stream import ENCODING
 
+    paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     origin = (
-        read_object(args.work_dir / "genesis/fork/origin.json")
+        read_object(paths.work_dir / "genesis/fork/origin.json")
         if KEY in config.metadata
         else {}
     )
@@ -86,7 +87,7 @@ def initialize_fork_genesis(
         reference = config.metadata[KEY]
         require(isinstance(reference, dict), "Malformed upgrade origin reference.")
         assert isinstance(reference, dict)
-        source, head, _ = imported_source(args.work_dir, reference)
+        source, head, _ = imported_source(paths.work_dir, reference)
         source_state = load_bootstrap_run_state(source / "run_state.json")
         model_only = (
             activation_policy(MorpionBootstrapPaths.from_work_dir(source), source_state)
@@ -112,7 +113,6 @@ def initialize_fork_genesis(
         "EMA fork requires an origin-preserving fork protocol.",
     )
     require_args_profile(args, stage="initialize")
-    paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     require(
         not paths.run_state_path.exists(),
         "Fork genesis requires fresh private authority.",
