@@ -43,6 +43,9 @@ class GrowthPredictionOrigins:
     saved: tuple[str, int] | None = None
     valid: bool = True
     allowed_evaluator: object | None = None
+    imported_origins: frozenset[str] = frozenset()
+    imported_source: dict[str, Any] | None = None
+    source_values: dict[str, Any] = field(default_factory=dict)
 
     def require_blend_config(self, alpha: float) -> None:
         """EMA is fixed at genesis; old tracked runs are not silently migrated."""

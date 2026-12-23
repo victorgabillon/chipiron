@@ -76,3 +76,49 @@ even after child progress or parent removal. Directory existence alone is insuff
 CPU `strict_math` with Torch1/1 is the numerical acceptance fixture. AMD installation
 identity checks do not establish AMD numerical replay. Broader validation and independent
 review remain required before integration.
+
+## Explicit compatible code upgrade
+
+`fork --upgrade-code` prepares a continuation on a compatible newer installed
+Chipiron/Anemone build. It uses the same bounded copy, source ownership, private
+helper, atomic publication and expected-plan mechanism described above:
+
+```sh
+chipiron-bootstrap fork --from runs/parent --to runs/continued \
+  --upgrade-code --max-elapsed-seconds 36000 --max-tree-nodes 500000 --dry-run
+# Review the plan, then repeat without --dry-run, adding --expect-plan DIGEST.
+```
+
+The supported decoder transition is Anemone 0.6.0 or 0.7.0 to 0.7.0, with exact
+state codec/value serialization API identities. Python, Torch, numerical profile,
+atomheart, Coral, Valanga and Parsley identities must still match. Unknown formats
+or decoder changes need a separately implemented migration. Ordinary resume/fork
+still require exact source identities; this option is not a force flag.
+
+The existing tree, native search/rollout RNG, values, certificates, incumbent and
+each candidate's own accepted weights/Adam are retained. The scientific recipe,
+including model architectures and EMA coefficient, is inherited. New defaults do
+not silently reinterpret an already trained model. The explicit new time/node
+allowances belong to the child; the parent's consumed budget is never rewritten.
+
+Prediction-tracked/model-only and EMA runs retain their complete current origin
+map and original write events. The copied source head, preceding sealed
+descriptors, model pins and accepted patch evidence authenticate these assignments.
+Local creation coordinates restart at one, while imported prediction events keep
+their original generations, producer/config identities and observation counts.
+No reevaluation or training runs during the transition. Future births/patches are
+attributed to the new producer. A changed imported node value or origin refuses.
+Imports are bound to `genesis/fork/origin.json` and may have up to eight ancestry
+levels. Their evidence remains a permanent retention root.
+
+A positively finalized stop can be used after reboot on the same host/PID
+namespace. A crash without verified shutdown remains blocked. With this explicit
+upgrade, unaccepted work need not be settled: pending jobs, deadlines, temporary
+weights and caches stay in the unchanged parent and are regenerated locally from
+committed state. They are never presented as accepted training. Selective-action
+corpus import is not yet supported; such a source refuses instead of losing data.
+
+The cross-release acceptance test uses `MORPION_UPGRADE_BASELINE_PYTHON` to create
+a small real 0.6 parent with trained candidates and EMA, then checks exact tree/RNG,
+origin and bundle continuity, subsequent training, a second upgrade and corruption
+refusal. It must run against the installed candidate before a long continuation.

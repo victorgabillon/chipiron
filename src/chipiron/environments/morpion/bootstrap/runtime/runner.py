@@ -603,6 +603,15 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             "Fork restore requires exact private fresh-genesis inputs.",
         )
         self._reset_growth_state_eviction_runtime()
+        if self._args.prediction_origin_tracking:
+            from chipiron.environments.morpion.bootstrap.prediction_origin_publication import (
+                prepare_imported_origins,
+            )
+
+            self._prediction_origins = prepare_imported_origins(root, checkpoint)
+            self._prediction_origins.require_blend_config(
+                effective.reevaluation_blend_alpha
+            )
         runtime = self._load_runtime_from_checkpoint(
             checkpoint, search_args=self._args.search_args, model_bundle_path=model
         )
@@ -611,6 +620,22 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         apply_runtime_config_to_runtime(runtime, effective)
         self._install_state_rematerialization_phase_hooks(runtime)
         self._current_evaluator_bundle_path = model
+        origins = self._prediction_origins
+        if origins is not None:
+            origins.bind_model(
+                model, runtime.tree_manager.node_evaluator.master_state_value_evaluator
+            )
+            origins.attach(runtime)
+
+            require(
+                all(
+                    value is not None
+                    and cast("Any", value).score == origins.source_values[node]
+                    for node, value in origins.expected_values.items()
+                    if node in origins.current
+                ),
+                "Fork restore changed an imported direct prediction.",
+            )
 
     def set_unique_node_budget(self, maximum: int) -> None:
         """Bind a configured cap without changing Anemone's all-children executor."""

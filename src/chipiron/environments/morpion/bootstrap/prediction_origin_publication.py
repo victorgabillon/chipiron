@@ -126,6 +126,10 @@ def _compact(tracker: GrowthPredictionOrigins, checkpoint: str) -> PredictionLin
     default = None
     births = {}
     for index, origin in enumerate(origins):
+        if origin.evidence_sha256 in tracker.imported_origins:
+            # Imported writes keep their original generation/provenance. Their
+            # local node assignments are explicit, not new genesis/birth events.
+            continue
         if origin.kind == "genesis":
             require(default is None, "Conflicting genesis evidence.")
             default = (1, index)
@@ -359,6 +363,11 @@ def seal_prediction_origins(
             "creation": tracker.creation,
             "estimates": sorted(estimates),
             "events": events,
+            **(
+                {"imported_source": tracker.imported_source}
+                if tracker.imported_origins.intersection(events)
+                else {}
+            ),
             "patches": patches,
             # Even a proof-only/zero-applied patch keeps its actual disposition.
             "accepted_patch": accepted_patch,
@@ -455,6 +464,8 @@ def read_prediction_evidence(
     work_dir: Path,
     record: dict[str, Any],
     descriptor: dict[str, Any],
+    *,
+    import_depth: int = 0,
 ) -> GrowthPredictionOrigins | None:
     """Validate the focused extension after the existing inventory/seal checks."""
     ref = descriptor.get("prediction_lineage")
@@ -489,6 +500,7 @@ def read_prediction_evidence(
         set(evidence)
         == {"contract", "creation", "estimates", "events", "patches", "accepted_patch"}
         | ({"ema_alpha"} if "ema_alpha" in evidence else set())
+        | ({"imported_source"} if "imported_source" in evidence else set())
         and evidence["contract"] == LINEAGE_CONTRACT,
         "Malformed prediction evidence.",
     )
@@ -551,9 +563,26 @@ def read_prediction_evidence(
         for pin in source_descriptor["model_pins"]:
             model_pins.setdefault(pin["sha256"], inside(source_root, pin["path"]))
     qualified = set()
+    imported = None
+    if "imported_source" in evidence:
+        imported = read_imported_origins(
+            work_dir, evidence["imported_source"], depth=import_depth
+        )
+        tracker.imported_source = evidence["imported_source"]
+        tracker.imported_origins = frozenset(
+            origin.evidence_sha256 for origin in imported.current.values()
+        )
     for sha, event in tracker.evidence.items():
         origin = _origin(event)
         require(origin.evidence_sha256 == sha, "Fabricated prediction event digest.")
+        if sha in tracker.imported_origins:
+            assert imported is not None
+            require(
+                event == imported.evidence[sha],
+                "Imported prediction event was rewritten.",
+            )
+            qualified.add(origin)
+            continue
         if tracker.ema_alpha is not None:
             inference = event.get("inference_sha256")
             require(
@@ -722,7 +751,7 @@ def read_prediction_evidence(
     if RETIRED_PAYLOAD_KEY not in record:
         creation, actual_estimates = _snapshot_inventory(
             inside(work_dir, record["tree_snapshot_path"]),
-            direct_values=direct_values if tracker.ema_alpha is not None else None,
+            direct_values=direct_values,
         )
         require(
             creation == tracker.creation and actual_estimates == estimates,
@@ -735,6 +764,18 @@ def read_prediction_evidence(
         qualified_origins=frozenset(qualified),
     )
     tracker.current = resolve(lineage, tracker.creation, estimates)
+    tracker.source_values = direct_values
+    if imported is not None:
+        for node, origin in tracker.current.items():
+            if origin.evidence_sha256 in tracker.imported_origins:
+                require(
+                    imported.current.get(node) == origin
+                    and (
+                        RETIRED_PAYLOAD_KEY in record
+                        or direct_values.get(node) == imported.source_values.get(node)
+                    ),
+                    "Imported node origin/value differs from its committed predecessor.",
+                )
     if RETIRED_PAYLOAD_KEY not in record and tracker.ema_alpha is not None:
         _validate_current_blends(tracker, direct_values)
     for node, origin in tracker.current.items():
@@ -785,3 +826,51 @@ def restore_prediction_origins(checkpoint: Path) -> GrowthPredictionOrigins | No
 
     descriptor = validate_capsule(work_dir, records[-1])
     return read_prediction_evidence(work_dir, records[-1], descriptor)
+
+
+def read_imported_origins(
+    work_dir: Path, reference: dict[str, Any], *, depth: int = 0
+) -> GrowthPredictionOrigins:
+    """Qualify a bounded ancestor through the same immutable origin reader."""
+    from .fork_upgrade import imported_source
+
+    source, head, descriptor = imported_source(work_dir, reference, depth=depth)
+    tracker = read_prediction_evidence(source, head, descriptor, import_depth=depth + 1)
+    require(tracker is not None, "Missing committed prediction-origin proof.")
+    assert tracker is not None
+    return tracker
+
+
+def prepare_imported_origins(root: Path, checkpoint: Path) -> GrowthPredictionOrigins:
+    """Rebase local creation coordinates while retaining each original write event."""
+    from .fork_origin import KEY
+    from .fork_upgrade import transition
+    from .lifecycle_metadata import Metadata
+
+    config = read_object(root / "bootstrap_config.json")
+    reference = config["metadata"][KEY]
+    tracker = read_imported_origins(root, reference)
+    origin = read_object(root / reference["path"])
+    source_state = read_object(root / "genesis/fork/evidence/run_state.json")
+    from .generation_publication_io import publication_records
+
+    head = publication_records(source_state["metadata"])[-1]
+    require(
+        transition(head, Metadata()) == origin["upgrade"],
+        "Installed upgrade target differs from the reviewed transition.",
+    )
+    require(
+        artifact_digest(checkpoint) == head["scientific_identity"]["checkpoint_sha256"],
+        "Imported tree differs from the prediction-origin checkpoint.",
+    )
+    require(
+        origin["upgrade"]["scientific_recipe"] == "inherit_exactly",
+        "Prediction import cannot change the scientific recipe.",
+    )
+    tracker.generation = 1
+    tracker.creation = {node: 1 for node in tracker.creation}
+    tracker.imported_origins = frozenset(
+        o.evidence_sha256 for o in tracker.current.values()
+    )
+    tracker.imported_source = reference
+    return tracker

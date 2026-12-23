@@ -7,12 +7,9 @@ existing Growth owner, then delegates to the unmodified native monitor owner.
 
 import argparse
 import fcntl
-import hashlib
-import importlib
 import json
 import math
 import os
-import platform
 import sys
 import time
 from contextlib import ExitStack, contextmanager
@@ -31,6 +28,7 @@ from .learning_policy import policy_from_metadata, validate_continual_context
 from .learning_schedule import schedule_from_metadata
 from .lifecycle_metadata import Metadata
 from .lifecycle_metadata import entries as _entries
+from .lifecycle_metadata import source_identity as _source_identity
 from .run_state import _run_state_from_dict
 
 if TYPE_CHECKING:
@@ -67,38 +65,6 @@ def _existing_lock(path: Path) -> Iterator[None]:
             yield
         finally:
             fcntl.flock(stream, fcntl.LOCK_UN)
-
-
-def _source_identity(producer: dict[str, Any], metadata: Metadata) -> None:
-    """Use the native Python fingerprint format with explicit preview bounds."""
-    import torch
-
-    require(
-        producer.get("python_version") == platform.python_version()
-        and producer.get("torch_version") == str(torch.__version__),
-        "Python/Torch runtime differs from the prepared workspace.",
-    )
-    for name in ("chipiron", "anemone", "coral", "atomheart", "valanga", "parsley"):
-        module = importlib.import_module(name)
-        require(module.__file__ is not None, "Missing installed source origin.")
-        assert module.__file__ is not None
-        root = Path(module.__file__).parent
-        digest = hashlib.sha256()
-        count = 0
-        for _directory, _, names in os.walk(root):
-            for filename in names:
-                if filename.endswith(".py"):
-                    count += 1
-                    require(count <= 4096, "Preview source membership bound exceeded.")
-        # Membership was bounded before sorting; identical to package_fingerprint.
-        for path in sorted(root.rglob("*.py")):
-            digest.update(str(path.relative_to(root)).encode())
-            digest.update(b"\0")
-            digest.update(metadata.data(path))
-        key = "revision" if name == "chipiron" else name + "_source_sha256"
-        require(
-            producer.get(key) == digest.hexdigest(), f"Installed {name} source differs."
-        )
 
 
 def _recipe(
@@ -310,7 +276,7 @@ def _usage(
 
 
 def _references(
-    root: Path, state: Any, metadata: Metadata
+    root: Path, state: Any, metadata: Metadata, *, require_dataset_rows: bool = True
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     records = publication_records(state.metadata)
     require(0 < len(records) <= 1024, "Unsupported or oversized publication history.")
@@ -344,7 +310,8 @@ def _references(
             if kind == "accepted_dataset":
                 manifest = proposal["manifest"]
                 require(
-                    inside(root, manifest["rows_path"]).is_file(),
+                    not require_dataset_rows
+                    or inside(root, manifest["rows_path"]).is_file(),
                     "Accepted Dataset rows are missing.",
                 )
                 datasets.append({
