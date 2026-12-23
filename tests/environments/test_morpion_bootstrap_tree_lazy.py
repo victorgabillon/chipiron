@@ -318,15 +318,25 @@ def test_change_during_load_discards_statistics(
     tree._render_statistics(st, paths)
 
 
+@pytest.mark.parametrize("parser_backend", ["default", "python"])
+@pytest.mark.parametrize("payload", ["invalid JSON", '{"format_kind":'])
 def test_missing_and_corrupt_statistics_remain_explicit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    parser_backend: str,
+    payload: str,
 ) -> None:
     """No invented summary is returned for a corrupt export."""
+    from chipiron.environments.morpion.bootstrap import sharded_training_reader
+
+    if parser_backend == "python":
+        monkeypatch.setattr(sharded_training_reader.ijson, "backend", "python")
     missing = history_view.load_saved_tree_statistics(tmp_path)
     assert missing.snapshot_path is None and missing.classification is None
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     paths.tree_snapshot_dir.mkdir(parents=True)
-    (paths.tree_snapshot_dir / "generation_000001.json").write_text("invalid JSON")
+    export = paths.tree_snapshot_dir / "generation_000001.json"
+    export.write_text(payload)
     st = Controls()
     st.click = "Load saved whole-tree statistics"
     tree._render_statistics(st, paths)
@@ -340,6 +350,7 @@ def test_missing_and_corrupt_statistics_remain_explicit(
         st.session_state[f"morpion_bootstrap_tree_statistics::{paths.work_dir}"]
         is saved
     )
+    assert export.read_text() == payload
 
 
 def test_stale_run_state_reference_is_visible(tmp_path: Path) -> None:
@@ -411,13 +422,14 @@ def test_native_tree_inspection_action_preserves_navigation(
     )
 
 
+@pytest.mark.parametrize(("payload", "legacy_loads"), [("{}", 1), ("unsupported", 0)])
 def test_unavailable_export_preserves_linoo_without_reload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: str, legacy_loads: int
 ) -> None:
     """Unavailable classification must not hide independent saved selection evidence."""
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     paths.tree_snapshot_dir.mkdir(parents=True)
-    (paths.tree_snapshot_dir / "generation_000001.json").write_text("unsupported")
+    (paths.tree_snapshot_dir / "generation_000001.json").write_text(payload)
     calls: list[object] = []
     linoo = object()
     monkeypatch.setattr(
@@ -431,9 +443,9 @@ def test_unavailable_export_preserves_linoo_without_reload(
         lambda work: linoo,
     )
     data = history_view.load_saved_tree_statistics(tmp_path)
-    assert len(calls) == 1
+    assert len(calls) == legacy_loads
     assert data.linoo is linoo and data.classification is None
-    assert data.error_message and "unsupported" in data.error_message
+    assert data.error_message and "unavailable" in data.error_message
 
 
 @pytest.mark.parametrize("mode", ["fragment", "full", "legacy", "unexpected"])

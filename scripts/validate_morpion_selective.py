@@ -150,6 +150,9 @@ def child(mode: str, output: Path) -> int:
                 "tests/environments/test_morpion_scientific_dependencies.py",
                 "tests/environments/test_morpion_reachable_evidence.py",
                 "tests/maintenance/test_scientific_ci.py",
+                "tests/environments/test_morpion_bootstrap_tree_lazy.py",
+                "tests/environments/test_morpion_bootstrap_history_view.py",
+                "tests/maintenance/test_ci_test_metrics.py",
             ])
         )
     sys.argv = [str(SOURCE / "scripts/morpion_selective_diagnostic.py"), str(output)]
@@ -176,6 +179,9 @@ def test_summary(output: Path) -> tuple[bool, dict[str, object]]:
         "test_morpion_scientific_dependencies",
         "test_morpion_reachable_evidence",
         "test_scientific_ci",
+        "test_morpion_bootstrap_tree_lazy",
+        "test_morpion_bootstrap_history_view",
+        "test_ci_test_metrics",
     )
     collected = {case.get("classname", "") for case in suites.iter("testcase")}
     complete = (
