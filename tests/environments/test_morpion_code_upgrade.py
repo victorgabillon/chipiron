@@ -166,7 +166,14 @@ def test_upgrade_decoder_contract_is_explicit(
 
 def test_imported_birth_is_not_relabelled_as_local_genesis() -> None:
     """Retain the original generation-63 event in explicit local assignments."""
-    origin = PredictionOrigin("growth_birth", *(c * 64 for c in "abcdef"))
+    origin = PredictionOrigin(
+        kind="growth_birth",
+        evaluator_sha256="a" * 64,
+        producer_sha256="b" * 64,
+        config_sha256="c" * 64,
+        numeric_recipe_sha256="d" * 64,
+        evidence_sha256="e" * 64,
+    )
     tracker = GrowthPredictionOrigins(
         generation=1,
         creation={"7": 1},

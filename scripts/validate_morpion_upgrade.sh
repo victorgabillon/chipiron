@@ -11,8 +11,15 @@ baseline_python=$(realpath -s -- "$3")
 build_python=$(realpath -s -- "$4")
 static_env=$(realpath -s -- "$5")
 repo=$(git -C "$(dirname -- "$0")/.." rev-parse --show-toplevel)
-test ! -e "$out"
-test -z "$(git -C "$repo" status --porcelain)"
+if [[ -e "$out" ]]; then
+  printf 'Output already exists: %s. Preserve it and choose a fresh directory.\n' "$out" >&2
+  exit 2
+fi
+if [[ -n "$(git -C "$repo" status --porcelain)" ]]; then
+  printf 'Checkout has uncommitted changes: %s. Preserve them; validation requires a clean commit.\n' "$repo" >&2
+  git -C "$repo" status --short >&2
+  exit 2
+fi
 # 8 GiB for this gate, 32 GiB for the existing FULL, and a 20 GiB free floor.
 "$dependency_python" -I -B -c 'import shutil,sys; assert shutil.disk_usage(sys.argv[1]).free >= 60*1024**3, "Need 60 GiB free (including concurrent FULL reservation)"' "$(dirname -- "$out")"
 mkdir -- "$out"

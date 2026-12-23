@@ -75,6 +75,7 @@ def initialize(root: Path, *, nodes: int = 5000, tracked: bool = False) -> None:
         continual_learning=policy,
         reevaluation_blend_alpha=0.1 if tracked else 1.0,
         dataset_target_source="effective" if tracked else None,
+        use_backed_up_value=None if tracked else True,
         search=MorpionBootstrapSearchConfig(
             rollout=MorpionBootstrapRolloutConfig(
                 enabled=True, max_extra_steps=2, random_seed=19
