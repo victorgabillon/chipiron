@@ -16,6 +16,9 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.feature_sc
     MorpionFeatureSubset,
     morpion_feature_subset_from_name,
 )
+from chipiron.environments.morpion.players.evaluators.neural_networks.training_defaults import (
+    DEFAULT_MORPION_TRAINING_BATCH_SIZE,
+)
 
 from .evaluator_config import MorpionEvaluatorsConfig, MorpionEvaluatorSpec
 
@@ -79,7 +82,7 @@ def canonical_morpion_evaluator_specs() -> dict[str, MorpionEvaluatorSpec]:
             model_type=spec.model_type,
             hidden_sizes=spec.hidden_sizes,
             num_epochs=DEFAULT_MORPION_BOOTSTRAP_EPOCHS,
-            batch_size=64,
+            batch_size=DEFAULT_MORPION_TRAINING_BATCH_SIZE,
             learning_rate=1e-3,
             feature_subset_name=spec.feature_subset.name,
             feature_names=spec.feature_subset.feature_names,
@@ -105,7 +108,7 @@ def entity_token_transformer_small_morpion_evaluator_spec() -> MorpionEvaluatorS
         model_type=MORPION_ENTITY_TOKEN_MODEL_KIND,
         hidden_sizes=None,
         num_epochs=DEFAULT_MORPION_BOOTSTRAP_EPOCHS,
-        batch_size=8,
+        batch_size=DEFAULT_MORPION_TRAINING_BATCH_SIZE,
         learning_rate=1e-3,
         entity_max_tokens=1536,
         entity_input_feature_dim=MORPION_ENTITY_TOKEN_FEATURE_DIM,
@@ -128,7 +131,7 @@ def entity_token_relational_transformer_small_morpion_evaluator_spec() -> (
         model_type=MORPION_RELATION_BIASED_ENTITY_TOKEN_MODEL_KIND,
         hidden_sizes=None,
         num_epochs=DEFAULT_MORPION_BOOTSTRAP_EPOCHS,
-        batch_size=8,
+        batch_size=DEFAULT_MORPION_TRAINING_BATCH_SIZE,
         learning_rate=1e-3,
         entity_max_tokens=1536,
         entity_input_feature_dim=MORPION_ENTITY_TOKEN_FEATURE_DIM,

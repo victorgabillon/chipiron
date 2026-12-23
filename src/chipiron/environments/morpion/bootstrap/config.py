@@ -1042,6 +1042,38 @@ def preserve_legacy_generated_epochs(
     return replace(requested, evaluators=MorpionEvaluatorsConfig(evaluators=evaluators))
 
 
+def preserve_generated_batch_sizes(
+    args: MorpionBootstrapArgs,
+    requested: MorpionBootstrapConfig,
+    saved: MorpionBootstrapConfig | None = None,
+) -> MorpionBootstrapConfig:
+    """Keep regenerated batches from migrating an existing training recipe.
+
+    Call only for an existing workspace. An explicit catalog or single-model
+    override retains its intent. Pre-config-file presets use their historical
+    64/8 recipe; the old single-model entrypoint always defaulted to 64.
+    """
+    if args.evaluators_config is not None or (
+        args.evaluator_family_preset is None and args.batch_size is not None
+    ):
+        return requested
+    previous = {} if saved is None else saved.evaluators.evaluators
+    evaluators = {}
+    for name, spec in requested.evaluators.evaluators.items():
+        if name in previous:
+            spec = replace(spec, batch_size=previous[name].batch_size)
+        elif saved is None:
+            historical_batch = (
+                8
+                if args.evaluator_family_preset is not None
+                and spec.model_type not in {"linear", "mlp"}
+                else 64
+            )
+            spec = replace(spec, batch_size=historical_batch)
+        evaluators[name] = spec
+    return replace(requested, evaluators=MorpionEvaluatorsConfig(evaluators=evaluators))
+
+
 def diff_bootstrap_configs(
     previous: MorpionBootstrapConfig,
     current: MorpionBootstrapConfig,

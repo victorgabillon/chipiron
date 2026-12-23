@@ -26,6 +26,17 @@
 Monitor an existing Morpion Solitaire workspace, inspect its records and models,
 and deliberately launch its prepared experiment.
 
+Fresh Morpion training defaults to minibatches of **8** for every evaluator,
+including linear models, MLPs and Transformers. The canonical bootstrap presets
+use one epoch: with 4,096 training positions, each candidate makes 512 optimizer
+updates. Standalone trainers and sanity-check entrypoints share the same batch
+default. Explicit batch sizes and saved scientific recipes retain their values;
+this default does not migrate an existing run. Saved batches remain authoritative
+when a preset or omitted single-model batch is regenerated, including direct-loop
+restarts. Pre-config-file runs retain the historical 64/8 preset recipe (64 for
+an omitted single-model batch). `MorpionBootstrapArgs.batch_size=None` represents
+omission; fresh resolution uses 8. Inference-only batching is separate.
+
 ## Continual runtime boundary
 
 `runtime_capabilities.py` defines structural contracts for checkpoint creation,
