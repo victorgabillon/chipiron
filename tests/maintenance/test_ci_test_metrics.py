@@ -226,6 +226,11 @@ def test_reviewed_pedantic_marker_filters_individual_cases_before_sharding(
             "test_probe.py",
         ],
         cwd=tmp_path,
+        env={
+            key: value
+            for key, value in os.environ.items()
+            if key != "CI_TEST_METRICS_OUTPUT"
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -268,3 +273,43 @@ def test_new_over_minute_case_is_reported_without_aborting_execution(
     assert report["over_minute_cases"] == (
         {"test_new": seconds} if seconds > 60 else {}
     )
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_unreviewed_pedantic_marker_refuses_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    """A hand-applied marker cannot silently remove an ordinary regression."""
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n@pytest.mark.pedantic\n"
+        "def test_unreviewed(): raise AssertionError('must not execute')\n"
+    )
+    parent_output = tmp_path / "parent-metrics.json"
+    parent_output.write_text("parent evidence")
+    monkeypatch.setenv("CI_TEST_METRICS_OUTPUT", str(parent_output))
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key != "CI_TEST_METRICS_OUTPUT"
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[2] / "scripts/ci_test_metrics.py"),
+            "--ci-profile=" + profile,
+            "test_probe.py",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert "Unreviewed pedantic case: test_probe.py::test_unreviewed" in (
+        result.stdout + result.stderr
+    )
+    assert "must not execute" not in result.stdout + result.stderr
+    assert parent_output.read_text() == "parent evidence"

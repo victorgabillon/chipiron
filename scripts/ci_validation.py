@@ -148,6 +148,29 @@ def check_execution(metrics: dict[str, Any], *, workers_expected: int = 2) -> No
         )
 
 
+def pedantic_reference_ids(reference: dict[str, Any]) -> set[str]:
+    """Check the complete reference against the exact manifest for local and CI use."""
+    require(
+        reference["collect_only"] is True
+        and reference["exit_code"] == 0
+        and not reference["reports"]
+        and reference.get("shard") is None,
+        "Invalid independent unsharded reference",
+    )
+    require(reference["profile"] == "pedantic", "Reference must collect all cases")
+    full = reference["selected_ids"]
+    require(
+        bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
+    )
+    reviewed = set(pedantic_plan()["seconds_by_nodeid"])
+    require(reviewed <= set(full), "Pedantic manifest contains unresolved cases")
+    require(
+        Counter(reference["pedantic_ids"]) == Counter(reviewed),
+        "Reference pedantic IDs differ from the reviewed manifest",
+    )
+    return reviewed
+
+
 def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     """Validate all scientific receipts and exact FULL partition equivalence."""
     require(q["schema"] == 1 and q["source"] == source, "Wrong qualification source")
@@ -161,21 +184,9 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     contract = read_json(Path(".github/ci-source-contracts.json"))
     packages = contract["packages"] | contract.get("candidate_package_overrides", {})
     reference = q["reference"]
-    require(
-        reference["collect_only"] is True
-        and reference["exit_code"] == 0
-        and not reference["reports"]
-        and reference.get("shard") is None,
-        "Invalid independent unsharded reference",
-    )
-    require(reference["profile"] == "pedantic", "Reference must collect all cases")
+    marked = pedantic_reference_ids(reference)
     full = reference["selected_ids"]
     excluded = reference["deselected_ids"]
-    marked = set(reference["pedantic_ids"])
-    require(
-        set(full).intersection(pedantic_plan()["seconds_by_nodeid"]) <= marked,
-        "Reference omitted a classified pedantic case",
-    )
     if profile == "normal":
         excluded = [*excluded, *(nodeid for nodeid in full if nodeid in marked)]
         full = [nodeid for nodeid in full if nodeid not in marked]

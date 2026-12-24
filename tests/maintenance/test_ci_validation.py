@@ -114,8 +114,9 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
 
 
 @pytest.fixture
-def evidence() -> dict[str, Any]:
+def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Build a fully bound PR/main pair with distinct SHAs and an equal tree."""
+    monkeypatch.setattr(gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {}})
     source = {
         "candidate": "a" * 40,
         "tree": "b" * 40,
@@ -460,8 +461,10 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
             "@pytest.mark.pedantic\ndef test_pedantic(): pass\n"
         )
     (tmp_path / "conftest.py").write_text(
-        "import json\nfrom pathlib import Path\n"
+        "import json\nfrom pathlib import Path\nimport ci_test_metrics\n"
         "def pytest_configure(config):\n"
+        " ci_test_metrics.pedantic_plan = lambda: {'seconds_by_nodeid': {\n"
+        "  p.name + '::test_pedantic': 61 for p in Path('.').glob('test_partition_*.py')}}\n"
         " if not hasattr(config, 'workerinput'):\n"
         "  Path('parsed.json').write_text(json.dumps({\n"
         "   'args': list(config.invocation_params.args),\n"
@@ -520,6 +523,11 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         result = subprocess.run(
             command,
             cwd=tmp_path,
+            env={
+                key: value
+                for key, value in os.environ.items()
+                if key != "CI_TEST_METRICS_OUTPUT"
+            },
             capture_output=True,
             text=True,
             check=False,
@@ -1218,7 +1226,7 @@ def test_qualification_checks_profile_without_claiming_normal_is_full(
     "fault", ["mixed_profile", "unclassified_reference", "slow_in_normal"]
 )
 def test_profile_gate_refuses_missing_or_contradictory_selection(
-    evidence: dict[str, Any], fault: str
+    evidence: dict[str, Any], monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
     """Neither a profile mismatch nor an incorrectly filtered case can pass."""
     q = evidence["q"]
@@ -1233,12 +1241,40 @@ def test_profile_gate_refuses_missing_or_contradictory_selection(
         q["lanes"]["integration"]["candidate"]["profile"] = "pedantic"
         message = "Mixed validation profiles"
     elif fault == "unclassified_reference":
-        slow = next(iter(gate.pedantic_plan()["seconds_by_nodeid"]))
-        q["reference"]["selected_ids"] = [*q["reference"]["selected_ids"], slow]
-        message = "omitted a classified"
+        slow = q["reference"]["selected_ids"][0]
+        monkeypatch.setattr(
+            gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {slow: 61}}
+        )
+        message = "differ from the reviewed manifest"
     else:
-        slow = next(iter(gate.pedantic_plan()["seconds_by_nodeid"]))
-        q["lanes"]["integration"]["metrics"]["selected_ids"] = [slow]
+        metrics = q["lanes"]["integration"]["metrics"]
+        metrics["pedantic_ids"] = metrics["selected_ids"].copy()
         message = "Pedantic case executed"
     with pytest.raises(ValueError, match=message):
         gate.check_qualification(q, q["source"])
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "extra", "duplicate", "stale"])
+def test_complete_reference_requires_exact_reviewed_manifest(
+    evidence: dict[str, Any], monkeypatch: pytest.MonkeyPatch, fault: str | None
+) -> None:
+    """Local and hosted qualification cannot omit or invent reviewed identities."""
+    reference = evidence["q"]["reference"]
+    slow, ordinary = reference["selected_ids"][:2]
+    monkeypatch.setattr(
+        gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {slow: 61}}
+    )
+    reference["pedantic_ids"] = [slow]
+    if fault == "missing":
+        reference["pedantic_ids"] = []
+    elif fault == "extra":
+        reference["pedantic_ids"].append(ordinary)
+    elif fault == "duplicate":
+        reference["pedantic_ids"].append(slow)
+    elif fault == "stale":
+        reference["selected_ids"].remove(slow)
+    if fault is None:
+        assert gate.pedantic_reference_ids(reference) == {slow}
+    else:
+        with pytest.raises(ValueError, match="manifest"):
+            gate.pedantic_reference_ids(reference)

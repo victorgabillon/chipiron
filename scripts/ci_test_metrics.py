@@ -59,8 +59,12 @@ def pedantic_plan() -> dict[str, Any]:
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Apply the reviewed marker before pytest evaluates marker expressions."""
+    reviewed = pedantic_plan()["seconds_by_nodeid"]
     for item in items:
-        if item.nodeid in pedantic_plan()["seconds_by_nodeid"]:
+        if item.get_closest_marker("pedantic") and item.nodeid not in reviewed:
+            message = f"Unreviewed pedantic case: {item.nodeid}"
+            raise pytest.UsageError(message)
+        if item.nodeid in reviewed:
             item.add_marker("pedantic")
 
 

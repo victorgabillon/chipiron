@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Focused orchestration checks only; installed scientific FULL remains required.
+# Focused orchestration checks only; required hosted CI remains separate.
 set -euo pipefail
 : "${CI_PYTHON:?Set CI_PYTHON to an existing Python 3.14.10 environment}"
 : "${CI_REPORT_ROOT:?Set CI_REPORT_ROOT outside source and historical experiments}"
@@ -76,7 +76,7 @@ run_check pytest "$CI_PYTHON" -m pytest --no-cov -n 2 --dist=loadfile \
   --basetemp="$report_dir/pytest-tmp" -o "cache_dir=$report_dir/pytest-cache" \
   --junitxml="$report_dir/pytest.xml"
 # The excluded existing test launches application-level subprocesses; it stays
-# in required installed-package FULL, which this dependency-only check cannot replace.
+# in required installed-package NORMAL/FULL, which this focused check cannot replace.
 git rev-parse HEAD > "$report_dir/commit-after.txt"
 git rev-parse 'HEAD^{tree}' > "$report_dir/tree-after.txt"
 cmp "$report_dir/commit.txt" "$report_dir/commit-after.txt"

@@ -4,7 +4,11 @@ Use Python 3.14 and the published foundational releases pinned in `pyproject.tom
 Validate installed wheel origins and exact package bytes; a version string alone
 does not establish a scientific implementation identity.
 
-New scientific work requires `algorhino-anemone==0.4.1`. Its official wheel has
+The current dependency pins in `pyproject.toml` govern new builds, including
+`algorhino-anemone==0.7.0`. Preserve historical scientific environments and their
+recorded identities; updating a dependency pin does not authorize checkpoint migration.
+
+Historical Anemone 0.4.1 release evidence: its official wheel has
 SHA-256 `2d8b3e984a2ba3a5f663ee5ce91f9dc9c240d5cb86011b169c63405311482185`;
 the sdist has SHA-256
 `9ecedfcaa8313e7d8f98e6778bdd2560a5aa89ba985e939d2898d187a9f34f3a`.
@@ -56,6 +60,39 @@ confidence-v2 policies and four gates, canonical references, DAG model scoring,
 both committed checkpoint loaders, selector/search/rollout RNG continuation,
 Growth commit/retry, Dataset and Training acceptance, exact patch deduplication,
 and real deaths on both sides of current acceptance boundaries.
+
+## Routine installed qualification
+
+NORMAL is the routine installed qualification: the complete standard selection
+minus the exact reviewed pedantic manifest, plus explicitly selected expensive
+cases relevant to the change. Keep all static, packaging, installed-source,
+dependency, provenance, smoke and preservation checks. Keep ordinary integration
+and recovery acceptance, line/branch/subprocess coverage and its existing source
+and union verification. Do not silently lower coverage requirements. Report the
+actual NORMAL coverage; it is not complete FULL coverage.
+
+The Make targets above execute only the test stage. Local qualification must use
+the same metrics plugin and reviewed manifest as GitHub, with an independent
+complete reference collection and `scripts/ci_validation.py::pedantic_reference_ids`.
+Run targeted pedantic node IDs through that plugin with `--ci-profile=pedantic`;
+record their separate evidence as **NORMAL + targeted**, with
+`full_qualification=false`. New unclassified tests remain in NORMAL, even when
+their first observed duration exceeds one minute.
+
+Do not repeat ordinary tests in a second local integration invocation when a
+completed receipt proves equivalent source, installed dependencies, runtime
+configuration, exact node IDs and passing complete phases. Record the credited
+IDs and receipt identity. Execute any distinct acceptance cases, including
+dependency compatibility and any explicitly required different-runtime or
+uninstrumented check. Skipped or incomplete evidence cannot provide credit.
+This local deduplication does not remove independent hosted CI lanes.
+
+Reserve exhaustive FULL for releases and justified integration boundaries, such
+as changed shared recovery/publication protocols or unresolved cross-component
+scientific risk. State the reason before scheduling it. Selection-only CI changes
+need focused maintenance validation and required CI, not an additional local
+scientific FULL. Reuse valid completed stages and continue failed qualifications
+without restarting passed stages. Never change a qualification already running.
 
 ## Affected-component validation is additional to PR
 
@@ -155,7 +192,7 @@ private sources. Scheduling order must not affect assertions.
 Run resource/timing experiments one at a time, using serial pytest where a single
 test's resources are the subject of measurement. The FULL suite's allocation
 regressions use process-local `tracemalloc`, not cross-process RSS thresholds.
-FAST and PR deliberately omit coverage instrumentation; FULL retains the existing
+FAST and PR deliberately omit coverage instrumentation; NORMAL and FULL retain the existing
 line, branch and subprocess coverage configuration. Partial runs must never be
 presented as complete coverage. `/usr/bin/time -v` reports CPU and maximum process
 RSS; that maximum is not the simultaneous sum of every pytest process.
@@ -243,7 +280,11 @@ for comparable timing reviews; shared fixture setup is charged where pytest
 reports it. Tests not yet measured may exceed the budget on their first run.
 
 The independent reference always collects the complete unsharded selection without
-executing it. Normal shards must execute exactly that reference minus its pedantic
-cases; pedantic shards must execute the complete reference. Artifacts record the
+executing it. Every reviewed manifest ID must resolve in that reference, and its
+marked IDs must equal the manifest exactly, without duplicates. Unreviewed manual
+pedantic markers are rejected during collection, including focused runs; focused
+runs need not collect unrelated manifest entries. Normal shards must execute
+exactly the complete reference minus the reviewed IDs; pedantic shards must execute
+the complete reference. Artifacts record the
 profile and `full_qualification`; normal coverage does not claim complete FULL
 qualification. Direct unprofiled FULL/tox and release validation remain complete.
