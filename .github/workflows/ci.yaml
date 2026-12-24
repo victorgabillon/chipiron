@@ -8,15 +8,21 @@ on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
+    inputs:
+      pedantic:
+        description: Include the expensive cases and perform complete FULL qualification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'normal' }}
   cancel-in-progress: true
 
 env:
+  CHIPIRON_CI_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'normal' }}
   PYTHONPATH: ""
   CHIPIRON_TEST_INSTALLED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
@@ -141,7 +147,7 @@ jobs:
         if: matrix.lane == 'full-0'
         timeout-minutes: 60
         run: |
-          python -m tox -e py314 -- --collect-only -n 0 --no-cov --basetemp=${{ runner.temp }}/chipiron-full-reference
+          python -m tox -e py314 -- --ci-profile=pedantic --collect-only -n 0 --no-cov --basetemp=${{ runner.temp }}/chipiron-full-reference
           cp .ci-reports/tests.json .ci-reports/full-reference-tests.json
       - name: Test installed package
         if: startsWith(matrix.lane, 'full-')
@@ -158,7 +164,7 @@ jobs:
         if: matrix.lane == 'fast'
         timeout-minutes: 45
         run: |
-          make test-fast PYTHON=.tox/py314/bin/python TEST_ARGS=--junitxml=.ci-reports/fast.xml
+          make test-fast PYTHON=.tox/py314/bin/python TEST_PROFILE="$CHIPIRON_CI_PROFILE" TEST_ARGS=--junitxml=.ci-reports/fast.xml
           cp .ci-reports/tests.json .ci-reports/fast-tests.json
       - name: Dashboard installed-package regression
         if: matrix.lane == 'dashboard'
@@ -283,7 +289,7 @@ jobs:
         with:
           pattern: ci-validation-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-inputs
-      - name: Require exact FULL selection and complete installed scientific evidence
+      - name: Require exact profile selection and complete installed scientific evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.ci_validation assemble .ci-inputs
@@ -305,6 +311,7 @@ jobs:
           if-no-files-found: error
 
   test:
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'test' }}
     if: ${{ always() }}
     needs: [scope, quality, pytest, static, full-evidence]
     runs-on: ubuntu-24.04
@@ -318,6 +325,7 @@ jobs:
           PYTEST_RESULT: ${{ needs.pytest.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           EVIDENCE_RESULT: ${{ needs.full-evidence.result }}
+          VALIDATION_PROFILE: ${{ env.CHIPIRON_CI_PROFILE }}
         run: |
           test "$SCOPE_RESULT" = success
           test "$QUALITY_RESULT" = success
@@ -326,7 +334,7 @@ jobs:
               test "$PYTEST_RESULT" = success
               test "$STATIC_RESULT" = success
               test "$EVIDENCE_RESULT" = success
-              echo "Complete installed-package validation and FULL selection/coverage verified." >> "$GITHUB_STEP_SUMMARY"
+              echo "Validation profile: $VALIDATION_PROFILE. Installed-package selection and coverage verified for this profile. Normal excludes pedantic cases; only pedantic provides complete FULL qualification." >> "$GITHUB_STEP_SUMMARY"
               ;;
             docs|reuse)
               test "$PYTEST_RESULT" = skipped
