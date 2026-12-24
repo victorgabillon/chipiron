@@ -849,24 +849,33 @@ def prepare_imported_origins(root: Path, checkpoint: Path) -> GrowthPredictionOr
 
     config = read_object(root / "bootstrap_config.json")
     reference = config["metadata"][KEY]
-    tracker = read_imported_origins(root, reference)
     origin = read_object(root / reference["path"])
     source_state = read_object(root / "genesis/fork/evidence/run_state.json")
     from .generation_publication_io import publication_records
 
     head = publication_records(source_state["metadata"])[-1]
-    require(
-        transition(head, Metadata()) == origin["upgrade"],
-        "Installed upgrade target differs from the reviewed transition.",
-    )
-    require(
-        artifact_digest(checkpoint) == head["scientific_identity"]["checkpoint_sha256"],
-        "Imported tree differs from the prediction-origin checkpoint.",
-    )
-    require(
-        origin["upgrade"]["scientific_recipe"] == "inherit_exactly",
-        "Prediction import cannot change the scientific recipe.",
-    )
+    from .recipe_transition import CONTRACT as RECIPE_CONTRACT
+
+    if origin["upgrade"]["contract"] == RECIPE_CONTRACT:
+        from .recipe_transition import verify_installed_transition, verify_transition
+
+        verify_installed_transition(root, origin, head)
+        verify_transition(root, origin, head, checkpoint=checkpoint)
+    else:
+        require(
+            transition(head, Metadata()) == origin["upgrade"],
+            "Installed upgrade target differs from the reviewed transition.",
+        )
+        require(
+            artifact_digest(checkpoint)
+            == head["scientific_identity"]["checkpoint_sha256"],
+            "Imported tree differs from the prediction-origin checkpoint.",
+        )
+        require(
+            origin["upgrade"]["scientific_recipe"] == "inherit_exactly",
+            "Prediction import cannot change the scientific recipe.",
+        )
+    tracker = read_imported_origins(root, reference)
     tracker.generation = 1
     tracker.creation = {node: 1 for node in tracker.creation}
     tracker.imported_origins = frozenset(

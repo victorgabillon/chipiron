@@ -48,7 +48,12 @@ def main() -> None:
                 run_pipeline_training_stage(args, generation=state.generation)
                 == accepted
             )
-            if number == 0 and mode in {"parent", "upgrade"}:
+            if number == 0 and mode in {
+                "parent",
+                "upgrade",
+                "transition",
+                "transition-ack",
+            }:
                 paths = MorpionBootstrapPaths.from_work_dir(root)
                 activate_model(
                     paths,
@@ -56,11 +61,54 @@ def main() -> None:
                         paths, training_generation=state.generation
                     ),
                 )
-        if mode == "upgrade":
+        if mode in {"upgrade", "transition", "transition-ack"}:
             from tests.environments.test_morpion_rolling_reevaluation import propose
 
             assert propose(args, limit=8).patch_written
-            grow(args)
+            if mode == "transition-ack":
+                # Interrupt the admitted commit, before its next Dataset/Training
+                # boundary. Another Growth call at that boundary would only wait.
+                assert propose(args, limit=1).patch_written
+                from unittest.mock import patch
+
+                from chipiron.environments.morpion.bootstrap import reevaluation_queue
+                from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
+                    receipt_ledger,
+                )
+                from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
+                    load_reevaluation_patch,
+                )
+                from chipiron.environments.morpion.bootstrap.run_state import (
+                    load_bootstrap_run_state,
+                )
+
+                with patch.object(
+                    reevaluation_queue,
+                    "acknowledge",
+                    side_effect=OSError("injected acknowledgement interruption"),
+                ) as acknowledgement:
+                    try:
+                        grow(args)
+                    except OSError as error:
+                        assert str(error) == "injected acknowledgement interruption"
+                    else:
+                        message = "Expected committed-but-unacknowledged queue"
+                        raise AssertionError(message)
+                    acknowledgement.assert_called_once()
+                pending = load_reevaluation_patch(
+                    paths.pipeline_reevaluation_patch_path
+                )
+                state = load_bootstrap_run_state(paths.run_state_path)
+                receipt = receipt_ledger(state)[pending.patch_id]
+                assert receipt.committed_generation == state.generation
+                assert receipt.rows_applied > 0
+                assert propose(args).reason == "queue_acknowledgement_pending"
+            else:
+                grow(args)
+            if mode == "transition":
+                # Leave actual unaccepted work on the closed parent.
+                assert propose(args, limit=1).patch_written
+                assert propose(args, limit=1).patch_written
 
 
 if __name__ == "__main__":

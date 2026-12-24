@@ -198,6 +198,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Explicit compatible code transition preserving tree, candidate weights/Adam and prediction origins",
     )
+    fork.add_argument(
+        "--training-batch-size",
+        type=int,
+        help="Explicit batch size for every saved evaluator in the descendant",
+    )
+    fork.add_argument(
+        "--selective-rollouts",
+        action="store_true",
+        help="Enable uniform two-action collection with up to 128 continuation decisions",
+    )
+    fork.add_argument(
+        "--allocation-seed-material",
+        type=int,
+        help="Explicit seed material bound to the parent cut and collection recipe",
+    )
     return parser
 
 
@@ -208,8 +223,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "fork":
             from .fork import execute_fork, plan_fork
+            from .recipe_transition import RecipeChanges
 
             try:
+                recipe = RecipeChanges(
+                    training_batch_size=args.training_batch_size,
+                    selective_rollouts=args.selective_rollouts,
+                    allocation_seed_material=args.allocation_seed_material,
+                )
                 if args.dry_run:
                     result = plan_fork(
                         args.parent,
@@ -217,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
                         args.max_elapsed_seconds,
                         args.max_tree_nodes,
                         upgrade_code=args.upgrade_code,
+                        recipe=recipe,
                     )
                 else:
                     from .bootstrap_args import MorpionBootstrapArgs
@@ -244,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
                             args.max_tree_nodes,
                             expected=args.expect_plan,
                             upgrade_code=args.upgrade_code,
+                            recipe=recipe,
                         )
                     else:
                         with bootstrap_execution(configured, process_start=True):
@@ -254,6 +277,7 @@ def main(argv: list[str] | None = None) -> int:
                                 args.max_tree_nodes,
                                 expected=args.expect_plan,
                                 upgrade_code=args.upgrade_code,
+                                recipe=recipe,
                             )
             except (ValueError, KeyError, TypeError) as exc:
                 print(str(exc), file=sys.stderr)
