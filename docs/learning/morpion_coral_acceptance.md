@@ -1,17 +1,19 @@
 # Coral acceptance in the combined actor qualification
 
 C's Growth publication and prediction-origin membership corrections integrate
-first, retaining Coral 0.2.0. A then adopts the exact verified merged main commit
-and prepares one installed FULL on the combined actor source with public Coral
-0.2.1. No actor-only FULL is required. C's active qualification prefix and the
-historical scientific environments are preserved.
+first, retaining Coral 0.2.0, followed by C's reconciliation of PR #170's validation
+policy. A then adopts the exact verified merged main commit containing both and
+prepares one installed **NORMAL + five targeted cases** qualification on the combined
+actor source with public Coral 0.2.1, recording `full_qualification=false`.
+This owner-approved scope supersedes the earlier actor FULL requirement. C's active
+qualification prefix and the historical scientific environments are preserved.
 
 ## Explicit acceptance matrix
 
 | Boundary | Evidence and required outcome |
 | --- | --- |
 | Exact installed producer/source, Coral 0.2.0 | Reuse C's applicable verified recovery and installed positive upgrade receipts. Do not claim they newly ran under P3. |
-| Exact installed producer/source, Coral 0.2.1 | New native cold-recovery fixture plus existing installed continuation/checkpoint parity tests; independent actor weights, Adam, RNG and sampler recovery also remain in FULL. |
+| Exact installed producer/source, Coral 0.2.1 | New native cold-recovery fixture plus existing installed continuation/checkpoint parity tests; independent actor weights, Adam, RNG and sampler recovery remain required. |
 | Source bytes change from 0.2.0 to 0.2.1 or reverse | Native source admission rejects the mismatch. Unit fixtures use synthetic source variants in both directions; they do not represent two installed environments. |
 | Same version, different Coral source fingerprint | Resume, fork and code-upgrade preview refuse; the recipe-transition source admission also refuses. Original parent bytes and producer metadata stay unchanged. |
 | Retained installed Anemone 0.6 / Coral 0.2.0 to P3 / Coral 0.2.1 | Explicit Coral source refusal in both CLI preview and execution, with unchanged parent inventory, no child and no preparation stage. |
@@ -70,12 +72,14 @@ must require the rejection outcome for its known baseline and account for it as
 a passed negative acceptance, separately from reused historical positive evidence.
 No scientific run, migration or training result is implied by either fixture.
 
-The owner-run installed FULL must include the renamed integration node and all
-ten new standard cases, use independent collection and preserve the original
-static, coverage, integration and recovery gates. It must bind the final commit,
+The owner-run installed NORMAL + targeted qualification must include the renamed
+integration node and all ten new standard cases, use independent collection and
+preserve the original static, branch/subprocess coverage, integration and recovery
+gates. Use the shared profile/manifest selection and exact five add-backs in
+[actor qualification](morpion_actor_qualification.md). It must bind the final commit,
 tree, installed wheel and all package-member hashes. Reuse the seven completed
 actor focused/readiness receipts; unchanged synthetic learning is not repeated
-as a separate gate. Required regular tests still execute in the final suite.
+as a separate gate. Required regular tests still execute once in NORMAL.
 
 These are prepared checks until their completed external receipt is reviewed.
 No additional environment or legacy producer installation is required to exercise
