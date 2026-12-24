@@ -24,7 +24,6 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
 from chipiron.environments.morpion.learning.actor_checkpoint import (
     ActorCheckpointRef,
     ActorCursor,
-    ActorTrainingPlan,
     actor_execution_identity,
     load_actor_checkpoint,
     save_actor_checkpoint,
@@ -44,6 +43,9 @@ from chipiron.environments.morpion.learning.actor_objective import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from chipiron.environments.morpion.learning.actor_checkpoint import (
+        ActorTrainingPlan,
+    )
     from chipiron.environments.morpion.learning.actor_data import ActorDataset
     from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
         MorpionRegressorArgs,
