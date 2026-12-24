@@ -43,6 +43,10 @@ def parent(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
     """Use native managed genesis; no Growth, training or supervisor is launched."""
     root = tmp_path / "parent"
     initialize(root)
+    # Fork preview probes an existing monitor lock without creating it.
+    monitor = root / "resource_monitor"
+    monitor.mkdir()
+    (monitor / "owner.lock").touch(exist_ok=False)
     script = tmp_path / "inert.sh"
     script.write_text("#!/bin/bash\nexit 0\n")
     head = publication_records(

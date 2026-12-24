@@ -300,6 +300,18 @@ def test_policy_native_canonical_inventory_preserves_exact_keys(
 
 
 @pytest.fixture
+def cli_threads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int]]:
+    """Observe CLI startup requests without reconfiguring the pytest process."""
+    calls: list[tuple[int, int]] = []
+
+    def configure(*, intra_op: int, inter_op: int) -> None:
+        calls.append((intra_op, inter_op))
+
+    monkeypatch.setattr(actor_cli, "configure_torch_process_threads", configure)
+    return calls
+
+
+@pytest.fixture
 def corpus(tmp_path: Path) -> tuple[Path, list[str]]:
     """Write a temporary synthetic state cut, never a retained scientific artifact."""
     source = tmp_path / "source"
@@ -367,6 +379,7 @@ def test_cli_dispatches_fixed_recipe_and_invocation_bounds(
     tmp_path: Path,
     corpus: tuple[Path, list[str]],
     dataset: ActorDataset,
+    cli_threads: list[tuple[int, int]],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     resume: bool,
@@ -383,6 +396,7 @@ def test_cli_dispatches_fixed_recipe_and_invocation_bounds(
         model: Any,
         **kwargs: Any,
     ) -> ActorTrainingResult:
+        assert cli_threads == [(1, 1)]
         calls.append(kwargs)
         assert root == output and admitted is dataset
         assert plan == ActorTrainingPlan(7, 2, 0.002, "unit")
@@ -423,6 +437,7 @@ def test_cli_signal_cancellation_and_handler_restoration(
     tmp_path: Path,
     corpus: tuple[Path, list[str]],
     dataset: ActorDataset,
+    cli_threads: list[tuple[int, int]],
     monkeypatch: pytest.MonkeyPatch,
     fail: bool,
 ) -> None:
@@ -431,6 +446,7 @@ def test_cli_signal_cancellation_and_handler_restoration(
     monkeypatch.setattr(actor_cli, "load_actor_dataset", lambda *_a, **_k: dataset)
 
     def train(root: Path, *_args: Any, **kwargs: Any) -> ActorTrainingResult:
+        assert cli_threads == [(1, 1)]
         handler = signal.getsignal(signal.SIGTERM)
         assert callable(handler)
         handler(signal.SIGTERM, None)
