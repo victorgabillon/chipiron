@@ -81,7 +81,7 @@ def config(root: Path) -> Any:
 
 
 def cut() -> dict[str, Any]:
-    """A bounded immutable source-cut identity for recipe algebra tests."""
+    """Return a bounded immutable source-cut identity for recipe algebra tests."""
     return {
         "run_state_sha256": "a" * 64,
         "config_sha256": "b" * 64,

@@ -89,9 +89,8 @@ def main() -> None:
                         except OSError as error:
                             assert str(error) == "injected acknowledgement interruption"
                         else:
-                            raise AssertionError(
-                                "Expected committed-but-unacknowledged queue"
-                            )
+                            message = "Expected committed-but-unacknowledged queue"
+                            raise AssertionError(message)
 
 
 if __name__ == "__main__":
