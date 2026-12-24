@@ -64,8 +64,12 @@ class ActorTrainingPlan:
 
     def __post_init__(self) -> None:
         """Reject ambiguous schedules and unsupported objectives before persistence."""
+        # Seeds must exclude bool and integer subclasses.
+        # pylint: disable-next=unidiomatic-typecheck
         require(type(self.seed) is int and 0 <= self.seed < 2**32, "Invalid actor seed")
         require(
+            # Batch sizes must exclude bool and integer subclasses.
+            # pylint: disable-next=unidiomatic-typecheck
             type(self.batch_size) is int and self.batch_size > 0,
             "Invalid actor batch size",
         )
@@ -102,6 +106,8 @@ class ActorCursor:
     def validate(self, count: int, plan: ActorTrainingPlan) -> None:
         """Require a real batch boundary and account for every completed batch."""
         require(
+            # Persisted counters require exact integers, excluding bool/subclasses.
+            # pylint: disable-next=unidiomatic-typecheck
             all(type(n) is int and n >= 0 for n in asdict(self).values()),
             "Invalid actor cursor",
         )
@@ -172,6 +178,8 @@ def actor_execution_identity() -> dict[str, Any]:
 def _optimizer_names(
     actor: MorpionTransformerActor, optimizer: torch.optim.Adam
 ) -> list[str]:
+    # Subclasses may change the optimizer semantics required by recovery.
+    # pylint: disable-next=unidiomatic-typecheck
     require(type(optimizer) is torch.optim.Adam, "Actor optimizer must be Adam")
     scalar = {id(p) for p in actor.encoder.value_head.parameters()}
     require(
@@ -209,6 +217,8 @@ def _validate_adam_state(
         "Foreign actor Adam parameter ID",
     )
     for index, values in state["state"].items():
+        # Parameter IDs must exclude bool and integer subclasses.
+        # pylint: disable-next=unidiomatic-typecheck
         require(type(index) is int, "Invalid actor Adam parameter ID")
         require(
             set(values) == {"step", "exp_avg", "exp_avg_sq"},
@@ -283,6 +293,8 @@ def _rng_payload(
     )
     # Validate on private generators before touching process RNG state.
     random.Random().setstate(python_state)
+    # NumPy dynamically exports RandomState; validate on a private legacy RNG.
+    # pylint: disable-next=no-member
     np.random.RandomState().set_state(numpy_state)
     torch.Generator(device="cpu").set_state(torch_state)
     return python_state, numpy_state, torch_state
@@ -400,6 +412,8 @@ def load_actor_checkpoint(
             metadata.get(key) == _json_value(expected),
             f"Actor checkpoint {key} mismatch",
         )
+    # The persisted mode must be an actual boolean, not another truthy value.
+    # pylint: disable-next=unidiomatic-typecheck
     require(type(metadata["training"]) is bool, "Invalid actor model mode")
     loss = metadata["validation_loss"]
     require(

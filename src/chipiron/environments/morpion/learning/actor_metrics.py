@@ -214,6 +214,8 @@ def evaluate_actor(
 ) -> dict[str, Any]:
     """Evaluate complete legal sets in bounded batches, restoring the caller's mode."""
     require(
+        # Evaluation batch sizes must exclude bool and integer subclasses.
+        # pylint: disable-next=unidiomatic-typecheck
         type(batch_size) is int and batch_size > 0,
         "Invalid actor evaluation batch size",
     )

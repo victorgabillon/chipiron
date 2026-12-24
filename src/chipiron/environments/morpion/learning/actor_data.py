@@ -58,11 +58,15 @@ class ActorDataSelection:
             0 <= self.validation_fraction <= 1, "Invalid actor validation fraction"
         )
         _require(
+            # Seed identities must exclude bool and integer subclasses.
+            # pylint: disable-next=unidiomatic-typecheck
             all(type(seed) is int for seed in (self.split_seed, self.sample_seed)),
             "Actor split and sampling seeds must be integers",
         )
         _require(
             all(
+                # Sample limits must exclude bool and integer subclasses.
+                # pylint: disable-next=unidiomatic-typecheck
                 limit is None or (type(limit) is int and limit >= 0)
                 for limit in (self.train_limit, self.validation_limit)
             ),
