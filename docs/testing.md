@@ -30,12 +30,76 @@ make test-pedantic             # complete FULL selection, with coverage
 ```
 
 Set `PYTHON=/path/to/venv/bin/python` when needed. These commands use the existing
-test-identity reporter and two local pytest processes with `--dist=loadfile`.
+test-identity reporter and `--dist=loadfile`. `CHIPIRON_TEST_WORKERS` configures the
+explicit local process count in both Make and Tox; its compatibility default stays
+two until a bounded comparison establishes a faster safe setting. Hosted GitHub
+counts and sharding remain unchanged.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
 They do not start production pipeline workers. `TEST_COMMON` can override pytest
 concurrency; use `TEST_COMMON='-n 0 --strict-markers'` for serial experiments.
 `TEST_ARGS` passes ordinary pytest arguments, including explicit files and node IDs.
+
+## Local validation parallelism
+
+Use the fastest safe worker count supported by retained timings for the actual
+machine and workload. Share CPU, memory and disk resources with scientific work;
+inspect affinity and ancestor cgroup limits rather than using logical CPU count
+alone. Tiny focused tests may be faster serially. Run independent read-only checks
+concurrently on stable source, within the shared quick-check budget.
+
+For example, after a comparison approves six workers:
+
+```bash
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
+  make test-normal PYTHON=/path/to/existing/env/bin/python \
+  CHIPIRON_TEST_WORKERS=6 TEST_ARGS='--ci-torch-threads=1'
+```
+
+Scope numerical thread settings to the test command; never change a scientific
+runtime's settings. `--ci-torch-threads=1` uses the existing native Torch helper
+to cap intra/inter-op pools before test model work. It is opt-in and does not change
+hosted or scientific defaults. Tests that explicitly exercise other thread settings
+retain their own scope. Test subprocesses still require their existing explicit
+runtime controls. Tox's count override is `CHIPIRON_TEST_WORKERS=6 python -m tox
+-e py314`; its setup/build/install stages remain owner-run and require the existing
+offline environment policy. A worker override alone is not a resource plan or a
+qualification. Use the established installed driver to retain all thread, source,
+dependency, packaging and coverage checks; do not rebuild merely to tune workers.
+
+The existing metrics plugin records an `execution_plan` containing the resolved
+explicit worker count and scheduler, optional test Torch cap, and each phase's
+worker ID. It refuses auto/negative worker counts and incomplete worker evidence.
+Local qualification drivers must declare their count once in their approved run
+manifest, pass it to pytest `-n`, and verify with the **same declared value**:
+
+```python
+from scripts.ci_validation import check_local_execution
+
+check_local_execution(metrics, independent_reference,
+                      workers_expected=plan['workers'], distribution='loadfile')
+```
+
+The reference collects the identical exact selection/profile with the same thread
+plan. The verifier retains independent collection, complete phases, per-worker
+agreement, explicit counts and phase worker identities. Never derive the expected
+count from observed worker collections. Existing legacy receipts remain reviewable;
+the new local check requires the explicit plan in new evidence. Existing installed
+identity, expected-skip, JUnit and raw line/branch/subprocess coverage acceptance
+remain required by the qualification driver.
+
+Before changing defaults, compare identical covered NORMAL node IDs at 2/4/6/8
+workers using `loadfile`, unchanged dependencies and scoped numerical threads.
+Require enough independent files for eight workers. Capture wall/CPU time,
+process-tree peak memory, I/O pressure, outcomes, actual distribution and raw
+coverage. A fixed sample is not NORMAL qualification; its speedup cannot establish
+an end-to-end 2x improvement. Preserve all tests and classification during this
+comparison. Treat timeouts and unexplained coverage loss as inconclusive.
+
+Investigate per-case `--dist=load` separately for independent native D/EMA targets;
+do not apply it to the whole suite without fixture/isolation evidence. Keep real
+restoration, recovery, authentication and exactly-once assertions. Never modify
+an active qualification or sealed source to adopt a faster configuration.
 
 ## Selection contract
 

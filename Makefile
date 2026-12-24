@@ -75,7 +75,8 @@ DATA_DESTINATION?=${ROOT_DIR}/$(EXTERNAL_DATA_DIR)
 PYTHON?=python
 TEST_ARGS?=
 TEST_PROFILE?=normal
-TEST_COMMON=-n 2 --dist=loadfile --strict-markers
+CHIPIRON_TEST_WORKERS?=2
+TEST_COMMON=-n $(CHIPIRON_TEST_WORKERS) --dist=loadfile --strict-markers
 .PHONY: test-fast test-pr test-normal test-full test-pedantic
 test-fast:
 	$(PYTHON) scripts/ci_test_metrics.py $(TEST_COMMON) --ci-profile=$(TEST_PROFILE) --no-cov -m 'fast and not integration and not external_data' $(TEST_ARGS)

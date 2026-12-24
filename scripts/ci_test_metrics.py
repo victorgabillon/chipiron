@@ -183,6 +183,8 @@ class TestMetrics:
         self.worker_collections: dict[str, dict[str, Any]] = {}
         self.collect_only = False
         self.shard: dict[str, Any] | None = None
+        self.execution_plan: dict[str, Any] = {}
+        self.torch_threads: int | None = None
 
     def execution_errors(self) -> list[str]:
         """Fail closed on missing or duplicate executions, including setup skips."""
@@ -262,6 +264,7 @@ class TestMetrics:
             "phase": report.when,
             "duration": report.duration,
             "outcome": report.outcome,
+            "worker_id": getattr(report, "worker_id", "master"),
         })
 
     def pytest_sessionfinish(self, session: pytest.Session) -> None:
@@ -273,6 +276,7 @@ class TestMetrics:
                 "shard": self.shard,
                 "profile": self.profile,
                 "pedantic_ids": self.pedantic_ids,
+                "torch_threads": self.torch_threads,
             }
 
     @pytest.hookimpl(optionalhook=True)
@@ -304,6 +308,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
     parser.addoption("--ci-shard-index", type=int, default=None)
     parser.addoption("--ci-shard-count", type=int, default=None)
+    parser.addoption("--ci-torch-threads", type=int, default=None)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -320,6 +325,24 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "pedantic: expensive optional cases")
     RECORDER.profile = config.getoption("ci_profile")
     RECORDER.collect_only = config.option.collectonly
+    threads = config.getoption("ci_torch_threads")
+    if threads is not None:
+        if threads < 1:
+            message = "Torch test thread count must be positive"
+            raise pytest.UsageError(message)
+        from chipiron.learning.torch_runtime import configure_torch_process_threads
+
+        configure_torch_process_threads(intra_op=threads, inter_op=threads)
+        RECORDER.torch_threads = threads
+    if not RECORDER.is_worker:
+        workers = getattr(config.option, "numprocesses", None) or 0
+        if type(workers) is not int or workers < 0:
+            message = "Use an explicit nonnegative pytest worker count"
+            raise pytest.UsageError(message)
+        RECORDER.execution_plan = {
+            "workers": workers,
+            "distribution": getattr(config.option, "dist", "no"),
+        }
     config.pluginmanager.register(RECORDER, "ci-test-metrics-recorder")
 
 
@@ -347,6 +370,12 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
 def write_report(recorder: TestMetrics, code: int, started: float, output: Path) -> int:
     """Retain selections and phases, rejecting incomplete successful executions."""
     execution_errors = [] if recorder.collect_only else recorder.execution_errors()
+    if (
+        not recorder.collect_only
+        and recorder.execution_plan
+        and len(recorder.worker_collections) != recorder.execution_plan["workers"]
+    ):
+        execution_errors.append("Unexpected xdist worker count")
     if execution_errors and code == pytest.ExitCode.OK:
         code = pytest.ExitCode.TESTS_FAILED
     for error in execution_errors:
@@ -368,6 +397,8 @@ def write_report(recorder: TestMetrics, code: int, started: float, output: Path)
                 "selected_ids": recorder.selected,
                 "deselected_ids": recorder.deselected,
                 "reports": recorder.reports,
+                "execution_plan": recorder.execution_plan,
+                "torch_threads": recorder.torch_threads,
                 "worker_collections": recorder.worker_collections,
                 "shard": recorder.shard,
                 "collect_only": recorder.collect_only,

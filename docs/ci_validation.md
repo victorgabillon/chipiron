@@ -42,8 +42,11 @@ required normal `test` check separate. Default manual and scheduled runs stay no
 
 ## Four validation shards and early feedback
 
-The original base `tox -e py314` exclusions, coverage, two xdist workers,
-`--dist=loadfile`, timeouts and thread limits remain unchanged. The metrics plugin
+Hosted `tox -e py314` retains the original exclusions, coverage, two xdist workers,
+`--dist=loadfile`, timeouts and thread limits. Local invocations can explicitly set
+`CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
+The hosted aggregate still requires exactly two workers per distributed lane and
+zero for dashboard; a local override cannot weaken that check. The metrics plugin
 partitions the **already filtered** collection using reviewed median phase durations
 in `.github/ci-test-durations.json`. Costs place units longest-first across eight
 virtual worker slots (two per runner); lexical and slot ties are deterministic.
