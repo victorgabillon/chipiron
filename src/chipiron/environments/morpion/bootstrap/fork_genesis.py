@@ -193,7 +193,7 @@ def initialize_fork_genesis(
                 run_id=origin["action_run_id"],
                 source_identity={
                     **producer,
-                    "parent_descriptor_sha256": None,
+                    "source": "fork_genesis",
                     "ancestor_descriptor_sha256": origin["parent"]["head"][
                         "descriptor_sha256"
                     ],

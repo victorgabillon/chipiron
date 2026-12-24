@@ -65,6 +65,7 @@ def snapshot(raw: str, output: str) -> None:
         MODEL_ONLY_POLICY,
         activation_policy,
     )
+    from chipiron.environments.morpion.bootstrap.reevaluation_queue import directory
     from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
         transaction_state,
     )
@@ -83,7 +84,11 @@ def snapshot(raw: str, output: str) -> None:
         }
     _, model = committed_evaluator(root, state)
     result["incumbent"] = artifact_digest(model)
-    result["queued_chunks"] = len(queued(paths).chunks)
+    # Validate the queue, then count retained packets separately: a committed
+    # mailbox awaiting acknowledgement deliberately exposes no eligible chunks.
+    pending = queued(paths)
+    result["queue_reason"] = pending.reason
+    result["queued_chunks"] = len(tuple(directory(paths).glob("*.json")))
     Path(output).write_text(json.dumps(result, sort_keys=True))
 
 
@@ -170,6 +175,9 @@ def test_installed_nine_candidate_descendant(
     fresh("snapshot", child, after_path)
     original, copied = read_object(before_path), read_object(after_path)
     assert original.pop("queued_chunks") > 0 and copied.pop("queued_chunks") == 0
+    reason = original.pop("queue_reason")
+    assert (reason == "queue_acknowledgement_pending") == (mode == "transition-ack")
+    assert copied.pop("queue_reason") != "queue_acknowledgement_pending"
     if selective:
         assert original["search"][1]["allocation_rng_state"] is None
         original["search"][1]["allocation_rng_state"] = copied["search"][1][
@@ -213,7 +221,12 @@ def test_installed_nine_candidate_descendant(
     )
     if selective:
         assert chunks[0].run_id == origin["action_run_id"]
-        assert dict(chunks[0].source_identity)["parent_descriptor_sha256"] is None
+        identity = dict(chunks[0].source_identity)
+        assert "parent_descriptor_sha256" not in identity
+        assert (
+            identity["ancestor_descriptor_sha256"]
+            == plan["parent"]["head"]["descriptor_sha256"]
+        )
     assert len(publication_records(state.metadata)) == 1
     # Normal Training must consume each imported Adam history and then replace
     # fork-seed provenance with local accepted parents on the second update.
