@@ -25,7 +25,7 @@ from chipiron.environments.morpion.learning.actor_checkpoint import (
     load_actor_checkpoint,
 )
 from chipiron.environments.morpion.learning.actor_metrics import (
-    ActorEvaluationInterrupted,
+    ActorEvaluationInterruptedError,
     actor_metrics,
     evaluate_actor,
     prepare_actor_examples,
@@ -267,7 +267,7 @@ def test_evaluation_is_rng_neutral_and_restores_mode_on_cancel(
     two = evaluate_actor(actor, dataset.validation, batch_size=2)
     assert one["loss"] == pytest.approx(two["loss"], rel=1e-6)
     assert actor.training and rng_state(cuda=False) == before
-    with pytest.raises(ActorEvaluationInterrupted):
+    with pytest.raises(ActorEvaluationInterruptedError):
         evaluate_actor(
             actor, dataset.validation, batch_size=1, stop_requested=lambda: True
         )

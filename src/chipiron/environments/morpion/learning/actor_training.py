@@ -29,7 +29,7 @@ from chipiron.environments.morpion.learning.actor_checkpoint import (
     save_actor_checkpoint,
 )
 from chipiron.environments.morpion.learning.actor_metrics import (
-    ActorEvaluationInterrupted,
+    ActorEvaluationInterruptedError,
     evaluate_actor,
     prepare_actor_examples,
     uniform_actor_baseline,
@@ -335,7 +335,7 @@ def train_actor_offline(
                         weighting=plan.weighting,
                         stop_requested=stopped,
                     )
-                except ActorEvaluationInterrupted:
+                except ActorEvaluationInterruptedError:
                     break
                 cursor = replace(cursor, epoch=cursor.epoch + 1, next_index=0)
                 head = _accept(

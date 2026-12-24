@@ -34,7 +34,7 @@ when supplied by an identified scorer; the initial trainer records them unavaila
 
 `evaluate_actor` evaluates in bounded CPU batches under inference mode and restores
 the caller's model mode even on failure. Validation disables dropout. It does not
-reset process RNGs. An interrupted validation raises `ActorEvaluationInterrupted`
+reset process RNGs. An interrupted validation raises `ActorEvaluationInterruptedError`
 and supplies no partial report for selection.
 
 `actor_training.train_actor_offline(output, dataset, plan, model_args, epochs=...,

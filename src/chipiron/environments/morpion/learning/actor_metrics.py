@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from chipiron.environments.morpion.types import MorpionAction
 
 
-class ActorEvaluationInterrupted(RuntimeError):
+class ActorEvaluationInterruptedError(RuntimeError):
     """An incomplete validation must never select or certify a checkpoint."""
 
 
@@ -197,7 +197,7 @@ def uniform_actor_baseline(
     *,
     weighting: GapWeighting = "gap",
 ) -> dict[str, Any]:
-    """Expected uniform ranking, including fair ties; never fabricate return labels."""
+    """Report expected uniform ranking with fair ties and achieved return labels."""
     return actor_metrics(
         ((e, torch.zeros(len(e.legal_actions))) for e in examples), weighting=weighting
     )
@@ -231,7 +231,7 @@ def evaluate_actor(
             tuple(range(len(examples))), batch_size=batch_size
         ):
             if stop_requested is not None and stop_requested():
-                raise ActorEvaluationInterrupted
+                raise ActorEvaluationInterruptedError
             selected = [examples[i] for i in indices]
             batch, _, _ = prepare_actor_examples(
                 selected, max_tokens=actor.args.entity_max_tokens
