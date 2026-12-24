@@ -40,8 +40,10 @@ and supplies no partial report for selection.
 `actor_training.train_actor_offline(output, dataset, plan, model_args, epochs=...,
 max_batches=..., max_seconds=..., checkpoint_batches=32, resume=False)` is an explicit
 CPU training API. The caller activates `strict_math`, owns its process RNGs and
-provides a separate output directory. New runs require a new directory. No CLI,
-bootstrap registration or automatic launch is added by this increment.
+provides a separate output directory. New runs require a new directory. The CLI
+is documented in `morpion_actor_interfaces.md`; there is no bootstrap registration
+or automatic launch. Fresh initialization and future evaluator tensor copying are
+described in `morpion_actor_initialization.md`.
 
 The actor owns fresh independent parameters and Adam; the unused scalar value head
 remains frozen and excluded. An epoch shuffle is computed once per epoch. Tie

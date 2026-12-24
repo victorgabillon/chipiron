@@ -26,9 +26,23 @@ identify any exact opt-in skips separately from executed cases. Do not silently
 count skipped tests as passed or broaden skip allowances. Historical comparisons
 must never be included in optimization.
 
-Before final complete-source qualification, integrate C's agreed merged PR #174
-source so `iter_action_history` belongs to the candidate itself. Preserve all actor
-runtime bytes through that integration. Use the existing installed-source,
+Main `3a98b9cb7b182e0cfb7ac76e25a5035029f3da4b`, including C's merged PR #174,
+was locally merged as `004498e523989a16804857dc4ede8d6522d9dccf`, tree
+`bcb03e4ea98bf5e41c65543f24fc9662c6151637`. All actor runtime bytes were preserved;
+`iter_action_history` now belongs to the candidate itself. The additional
+initialization fixtures require their own small owner-run receipt: two deliberately
+incorrect rankings must reverse through learning, and evaluator tensor copying
+must preserve independent actor ownership. The original successful readiness
+gate is not repeated. See [initialization](morpion_actor_initialization.md).
+
+Before launching FULL, agree the integration sequence with C for the Growth
+publication and prediction-origin performance corrections. Keep the corrections
+independently reviewable and qualify the exact combined final source once selected.
+Do not interrupt or duplicate C's existing qualification. The shared audit handoff
+records the request; an unacknowledged request is not agreement. Reuse applicable
+receipts, retaining strict dependency/producer identities across the Coral boundary.
+
+Use the existing installed-source,
 dependency-identity, build, static, independent-collection, standard-suite,
 integration and recovery checks. Reuse local dependencies without modifying frozen
 donors; any separate installed qualification prefix requires the owner's approval.

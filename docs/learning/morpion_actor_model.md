@@ -37,7 +37,8 @@ the unused scalar `value_head` is frozen and excluded from optimization.
 `actor_probabilities(logits, mask, temperature=...)` is optional and separate
 from training loss. Temperature must be finite and positive. Terminal rows
 produce all-zero/empty distributions. Padding is never selected or normalized.
-No inference policy identity or live rollout integration is introduced here.
+The separately documented `ActorPolicy` supplies inference identities; no live
+rollout integration is registered.
 
 ## Achieved-return objective and optimizer
 
@@ -64,7 +65,8 @@ The focused fixtures use synthetic preferences only. They cover complete legal
 mapping under all D4 symmetries, shared-dot actions, padding/permutation, public
 entity alignment, nonzero relation biases, gradients, extreme returns/logits,
 optimizer ownership, ties after populated Adam moments and independent serialized
-weight/Adam restoration. A strict tensor/Adam round-trip is not yet a complete
-actor checkpoint protocol: durable bundles, sampler/RNG recovery, best-validation
-selection, metrics, policy provenance and the offline command remain subsequent
-implementation work. No scientific training or policy activation is performed.
+weight/Adam restoration. Durable bundles, sampler/RNG recovery, best-validation
+selection, metrics, policy provenance and the offline command are described in
+the companion checkpoint, training and interface documents. See also
+[initialization and experimental boundaries](morpion_actor_initialization.md).
+No scientific training or policy activation is performed.
