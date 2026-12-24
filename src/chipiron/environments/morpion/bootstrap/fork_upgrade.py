@@ -80,7 +80,9 @@ def transition(head: dict[str, Any], reader: Metadata) -> dict[str, Any]:
     }
 
 
-def evidence_files(root: Path, state: Any) -> set[str]:
+def evidence_files(
+    root: Path, state: Any, *, include_actions: bool = False
+) -> set[str]:
     """Retain the head and the model/descriptor closure proving its mixed origins."""
     records = publication_records(state.metadata)
     selected = {"run_state.json", "bootstrap_config.json"}
@@ -88,6 +90,12 @@ def evidence_files(root: Path, state: Any) -> set[str]:
         selected.add(record["descriptor_path"])
         descriptor = read_committed_descriptor(root, record)
         capsule = capsule_path(root, record["id"], record["publication_version"])
+        if include_actions:
+            from .action_comparisons import CHUNK_PATH
+            from .action_comparisons import KEY as ACTIONS
+
+            if ACTIONS in descriptor:
+                selected.add(str((capsule / CHUNK_PATH).relative_to(root)))
         for pin in descriptor["model_pins"]:
             selected.update(
                 str(path.relative_to(root))
@@ -127,8 +135,10 @@ def imported_source(
     )
     require(file_digest(origin_path) == reference["sha256"], "Import origin changed.")
     origin = read_object(origin_path)
+    from .recipe_transition import CONTRACT as RECIPE_CONTRACT
+
     require(
-        origin.get("upgrade", {}).get("contract") == CONTRACT,
+        origin.get("upgrade", {}).get("contract") in {CONTRACT, RECIPE_CONTRACT},
         "Prediction import requires an explicit compatible-code transition.",
     )
     source = work_dir / "genesis/fork/evidence"
@@ -149,4 +159,8 @@ def imported_source(
     )
     compatible_producer(head["scientific_identity"]["producer"])
     descriptor = validate_capsule(source, head)
+    if origin["upgrade"]["contract"] == RECIPE_CONTRACT:
+        from .recipe_transition import verify_transition
+
+        verify_transition(work_dir, origin, head)
     return source, head, descriptor

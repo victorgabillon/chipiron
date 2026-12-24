@@ -96,10 +96,21 @@ def initialize_fork_genesis(
         tracked = "prediction_lineage" in head
         transaction = transaction_state(source_state)
         rolling = transaction is not None and transaction["schema_version"] == 3
-        require(
-            transition(head, Metadata()) == origin["upgrade"],
-            "Installed upgrade target differs from the reviewed transition.",
-        )
+        from .recipe_transition import CONTRACT as RECIPE_CONTRACT
+
+        if origin["upgrade"]["contract"] == RECIPE_CONTRACT:
+            from .recipe_transition import (
+                verify_installed_transition,
+                verify_transition,
+            )
+
+            verify_installed_transition(paths.work_dir, origin, head)
+            verify_transition(paths.work_dir, origin, head, checkpoint=checkpoint)
+        else:
+            require(
+                transition(head, Metadata()) == origin["upgrade"],
+                "Installed upgrade target differs from the reviewed transition.",
+            )
         require(
             tracked or not (model_only or args.reevaluation_blend_alpha < 1),
             "Model-only/EMA upgrade lacks authenticated prediction origins.",
@@ -172,6 +183,23 @@ def initialize_fork_genesis(
             model_sha256=artifact_digest(model),
         )
         runner.validate_model_refresh_certificates()
+        action_policy = runner.action_comparison_policy()
+        if action_policy is not None:
+            require(
+                "action_run_id" in origin,
+                "Selective fork requires an explicit collection transition.",
+            )
+            runner.configure_action_comparisons(
+                run_id=origin["action_run_id"],
+                source_identity={
+                    **producer,
+                    "source": "fork_genesis",
+                    "ancestor_descriptor_sha256": origin["parent"]["head"][
+                        "descriptor_sha256"
+                    ],
+                },
+                generation=1,
+            )
         output = genesis / "checkpoint"
         runner.save_checkpoint(output)
         snapshot = runner.export_closed_scientific_snapshot(
@@ -212,6 +240,8 @@ def initialize_fork_genesis(
             prediction_origin_runner=runner if tracked else None,
             rolling_reevaluation=rolling,
             model_only_activation=model_only,
+            action_comparison_data=runner.action_comparison_chunk(),
+            action_comparison_policy=action_policy,
         )
     finally:
         runner.discard_uncommitted_runtime()
