@@ -85,7 +85,7 @@ def cpu_scope(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.mark.fast
 def test_fresh_identities_and_explicit_policy() -> None:
-    """Fresh uncapped identities differ; explicit historical policies stay fixed."""
+    """Fresh batch8 identities differ; historical recipes and policies stay fixed."""
     policy = MorpionContinualLearningPolicy()
     old = asdict(policy)
     del old["transformer_cpu_threads"]
@@ -106,7 +106,23 @@ def test_fresh_identities_and_explicit_policy() -> None:
             evaluator_family_preset=CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET,
         )
         config = bootstrap_config_from_args(args)
-        assert bootstrap_config_sha256(config) == expected
+        assert {spec.batch_size for spec in config.evaluators.evaluators.values()} == {
+            8
+        }
+        historical = replace(
+            config,
+            evaluators=replace(
+                config.evaluators,
+                evaluators={
+                    name: replace(
+                        spec, batch_size=8 if name == "transformer_v1" else 64
+                    )
+                    for name, spec in config.evaluators.evaluators.items()
+                },
+            ),
+        )
+        assert bootstrap_config_sha256(historical) == expected
+        assert bootstrap_config_sha256(config) != expected
         assert {spec.num_epochs for spec in config.evaluators.evaluators.values()} == {
             1
         }

@@ -64,12 +64,11 @@ def test_canonical_config_survives_bootstrap_training_path(
             == expected_count
         )
         assert training.num_epochs == 1 and training.learning_rate == 0.001
+        assert training.batch_size == 8
         if name == "transformer_v1":
             assert args == morpion_evaluator_v1_model_args()
-            assert training.batch_size == 8
         else:
             assert specs[name] == canonical_morpion_evaluator_specs()[name]
-            assert training.batch_size == 64
             assert not args.target_transform_enabled
 
 
