@@ -3,9 +3,8 @@
 import copy
 import json
 from dataclasses import asdict, replace
-from pathlib import Path
 from random import Random
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from anemone.checkpoints import checkpoint_payload_to_jsonable
@@ -45,6 +44,9 @@ from chipiron.environments.morpion.bootstrap.runtime.runner import (
 )
 from tests.environments.test_morpion_committed_evaluator_restore import fingerprint
 from tests.environments.test_morpion_selective_config import _next_rng_choices, _payload
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.fast
 
