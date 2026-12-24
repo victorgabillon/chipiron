@@ -35,12 +35,15 @@ incorrect rankings must reverse through learning, and evaluator tensor copying
 must preserve independent actor ownership. The original successful readiness
 gate is not repeated. See [initialization](morpion_actor_initialization.md).
 
-Before launching FULL, agree the integration sequence with C for the Growth
-publication and prediction-origin performance corrections. Keep the corrections
-independently reviewable and qualify the exact combined final source once selected.
-Do not interrupt or duplicate C's existing qualification. The shared audit handoff
-records the request; an unacknowledged request is not agreement. Reuse applicable
-receipts, retaining strict dependency/producer identities across the Coral boundary.
+C has agreed to integrate the Growth publication and prediction-origin corrections
+first with Coral 0.2.0. Adopt its actual verified merged main, retain independently
+reviewable actor commits, then qualify the exact combined final source once.
+Do not interrupt or duplicate C's existing qualification. The Coral matching,
+refusal and historical-identity checks are specified in
+[Coral acceptance](morpion_coral_acceptance.md). Reuse applicable receipts while
+retaining strict dependency/producer identities. The remaining production work for
+live rollout execution is documented in
+[live actor integration](morpion_actor_live_rollouts.md).
 
 Use the existing installed-source,
 dependency-identity, build, static, independent-collection, standard-suite,

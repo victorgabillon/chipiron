@@ -92,9 +92,10 @@ already 100% before training. Passing status requires its owner-run receipt.
 Coral numerical/checkpoint compatibility does not grant scientific continuation
 compatibility. `bootstrap.lifecycle_metadata.source_identity` verifies exact
 package source fingerprints by default. `fork_upgrade.compatible_producer`
-allows only the declared Anemone version difference; every other recorded
-package, including Coral, must match. `fork_upgrade.transition` permits source
-changes only for Chipiron and Anemone. `recipe_transition.transition` delegates
+allows only the declared Anemone version difference among the recorded package
+versions. Coral's version is not recorded there; its source fingerprint is bound
+in the producer identity. `fork_upgrade.transition` permits source changes only
+for Chipiron and Anemone, so different Coral bytes fail. `recipe_transition.transition` delegates
 to that same check even when `upgrade_code=True`. A Coral 0.2.0 scientific
 continuation therefore cannot silently resume or use this upgrade route under
 0.2.1. Historical producer and decoder contracts remain unchanged.
