@@ -87,19 +87,23 @@ def collision(
 
         def waiting(seconds: float) -> None:
             # Growth still exclusively owns its tree and the prepared result.
-            with pytest.raises(locks.GrowthOwnershipBlockingIOError):
-                with locks.growth_tree_ownership(paths):
-                    pytest.fail("Waiting Growth released exclusive tree ownership")
+            with (
+                pytest.raises(locks.GrowthOwnershipBlockingIOError),
+                locks.growth_tree_ownership(paths),
+            ):
+                pytest.fail("Waiting Growth released exclusive tree ownership")
             for identifier, version in pins:
-                with pytest.raises(BlockingIOError):
-                    with locks.capsule_lease(
+                with (
+                    pytest.raises(BlockingIOError),
+                    locks.capsule_lease(
                         paths.work_dir,
                         identifier,
                         exclusive=True,
                         nonblocking=True,
                         version=version,
-                    ):
-                        pytest.fail("Waiting Growth lost its source or result pin")
+                    ),
+                ):
+                    pytest.fail("Waiting Growth lost its source or result pin")
             if interrupt is not None:
                 os.kill(os.getpid(), interrupt)
             if release_on_wait:
@@ -211,9 +215,11 @@ def test_native_shutdown_or_deadline_interrupts_prepared_wait(
     monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "60")
     args, paths, source = setup_atomic(tmp_path)
     publish_proposal(paths)
-    with collision(paths, monkeypatch, interrupt=number):
-        with pytest.raises(SystemExit) as stopped:
-            run_closed_publication(args, ClosedPublicationRunner())
+    with (
+        collision(paths, monkeypatch, interrupt=number),
+        pytest.raises(SystemExit) as stopped,
+    ):
+        run_closed_publication(args, ClosedPublicationRunner())
     assert stopped.value.code == 128 + number
     assert load_bootstrap_run_state(paths.run_state_path) == source
     assert paths.pipeline_reevaluation_patch_path.exists()
@@ -232,9 +238,11 @@ def test_initial_admission_remains_nonblocking(
         pytest.fail("Initial Growth admission waited")
 
     monkeypatch.setattr(locks.time, "sleep", unexpected_sleep)
-    with locks.growth_receipt_ownership(paths):
-        with pytest.raises(locks.GrowthOwnershipBlockingIOError):
-            run_closed_publication(args, ClosedPublicationRunner())
+    with (
+        locks.growth_receipt_ownership(paths),
+        pytest.raises(locks.GrowthOwnershipBlockingIOError),
+    ):
+        run_closed_publication(args, ClosedPublicationRunner())
     assert load_bootstrap_run_state(paths.run_state_path) == source
 
 
@@ -250,13 +258,16 @@ def test_uncertain_commit_is_not_retried(
 
     def uncertain(session: Any, update: Any) -> Any:
         accepted.append(commit(session, update))
-        raise OSError("uncertain commit outcome")
+        message = "uncertain commit outcome"
+        raise OSError(message)
 
     with monkeypatch.context() as patch:
         patch.setattr(GrowthPatchReceiptSession, "commit_growth", uncertain)
-        with collision(paths, patch):
-            with pytest.raises(OSError, match="uncertain commit outcome"):
-                run_closed_publication(args, ClosedPublicationRunner())
+        with (
+            collision(paths, patch),
+            pytest.raises(OSError, match="uncertain commit outcome"),
+        ):
+            run_closed_publication(args, ClosedPublicationRunner())
     assert len(accepted) == 1
     result = load_bootstrap_run_state(paths.run_state_path)
     assert result == accepted[0] and result.generation == source.generation + 1
@@ -273,11 +284,9 @@ def test_original_publication_deadline_is_not_renewed(
     monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "60")
     _, paths, source = setup_atomic(tmp_path)
     original_deadline = time.monotonic() - 0.01
-    with pytest.raises(
-        locks.GrowthOwnershipBlockingIOError, match="deadline exhausted"
+    with (
+        pytest.raises(locks.GrowthOwnershipBlockingIOError, match="deadline exhausted"),
+        locks.growth_receipt_ownership(paths, wait=True, wait_until=original_deadline),
     ):
-        with locks.growth_receipt_ownership(
-            paths, wait=True, wait_until=original_deadline
-        ):
-            pytest.fail("Expired original allowance was renewed")
+        pytest.fail("Expired original allowance was renewed")
     assert load_bootstrap_run_state(paths.run_state_path) == source
