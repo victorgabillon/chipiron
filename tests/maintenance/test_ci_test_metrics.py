@@ -78,7 +78,7 @@ def test_execution_guard_refuses_incomplete_or_duplicate_evidence(
 @pytest.mark.fast
 @pytest.mark.parametrize("collect_only", [False, True])
 def test_reporter_preserves_real_execution_and_collection(
-    tmp_path: Path, collect_only: bool
+    tmp_path: Path, collect_only: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Real passes/skips and intentional collection-only runs retain distinct evidence."""
     (tmp_path / "test_probe.py").write_text(
@@ -89,10 +89,20 @@ def test_reporter_preserves_real_execution_and_collection(
     args = [sys.executable, str(script), "-q", "test_probe.py"]
     if collect_only:
         args.append("--collect-only")
+    parent_output = tmp_path / "parent-metrics.json"
+    parent_output.write_text("parent evidence")
+    monkeypatch.setenv("CI_TEST_METRICS_OUTPUT", str(parent_output))
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key != "CI_TEST_METRICS_OUTPUT"
+    }
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     result = subprocess.run(
-        args, cwd=tmp_path, capture_output=True, text=True, check=False
+        args, cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert parent_output.read_text() == "parent evidence"
     report = json.loads((tmp_path / ".ci-reports/tests.json").read_text())
     assert len(report["selected_ids"]) == 2
     assert report["collect_only"] is collect_only
@@ -116,7 +126,8 @@ def test_module_plugin_preserves_phases_and_exit_status(
     env = {
         **os.environ,
         "PYTHONPATH": str(root),
-        "PYTEST_PLUGINS": "scripts.ci_test_metrics",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_PLUGINS": "scripts.ci_test_metrics,xdist.plugin",
         "CI_TEST_METRICS_OUTPUT": str(output),
     }
     result = subprocess.run(

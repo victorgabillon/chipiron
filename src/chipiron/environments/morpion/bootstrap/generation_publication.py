@@ -295,6 +295,7 @@ class DurableGenerationPublication:
         self.prediction_origins: GrowthPredictionOrigins | None = None
         self.prediction_pending: PendingPatch | None = None
         self.prediction_receipt: CheckpointPatchReceipt | None = None
+        self.action_comparisons: dict[str, Any] | None = None
 
     def start(self, generation: int) -> None:
         """Reserve a unique private attempt; incomplete attempts are never discovery."""
@@ -313,6 +314,7 @@ class DurableGenerationPublication:
         self.model_pins = []
         self.sharded_path = None
         self.closed_validation.clear()
+        self.action_comparisons = None
         atomic_json(
             self.staging / ATTEMPT_MARKER,
             {
@@ -744,6 +746,16 @@ class DurableGenerationPublication:
                 or self.prediction_origins is not None,
                 "Tracked publication cannot drop prediction evidence.",
             )
+            previous_actions = parent_descriptor.get("action_comparisons")
+            require(
+                previous_actions is None
+                or (
+                    self.action_comparisons is not None
+                    and self.action_comparisons["run_id"] == previous_actions["run_id"]
+                    and self.action_comparisons["policy"] == previous_actions["policy"]
+                ),
+                "Publication cannot drop or silently change selective action evidence.",
+            )
         parent_id = None if not history else history[-1]["id"]
         files = [p for p in sorted(self.staging.rglob("*")) if p.is_file()]
         require(
@@ -784,6 +796,8 @@ class DurableGenerationPublication:
             descriptor["activation_policy"] = dict(self.genesis_activation_policy)
         if prediction_reference is not None:
             descriptor["prediction_lineage"] = prediction_reference
+        if self.action_comparisons is not None:
+            descriptor["action_comparisons"] = self.action_comparisons
         if continuous_source is not None:
             descriptor["continuous_source"] = continuous_source
         if state.metadata.get("experiment_termination") is not None:
@@ -853,6 +867,8 @@ class DurableGenerationPublication:
             )
         if prediction_reference is not None:
             record["prediction_lineage"] = prediction_reference
+        if self.action_comparisons is not None:
+            record["action_comparisons"] = self.action_comparisons
         if self.activation is not None:
             record["activation_request_sha256"] = self.activation["request_sha256"]
         if continuous_source is not None:
@@ -971,6 +987,7 @@ class DurableGenerationPublication:
             self.paths.pipeline_active_model_path,
             self.paths.pipeline_reevaluation_patch_path,
             self.paths.pipeline_reevaluation_cursor_path,
+            self.paths.pipeline_dir / "reevaluation_queue_v1",
         })
         if "fork_origin_v1" in state.metadata:
             from .fork_origin import seeds

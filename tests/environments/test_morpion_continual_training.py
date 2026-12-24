@@ -67,11 +67,13 @@ def rows_file(root: Path, *, reverse: bool = False, extra: int = 0) -> Path:
 @pytest.mark.fast
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("kind", ["linear", "mlp"])
+@pytest.mark.parametrize("batch", [None, 4])
 def test_three_rounds_load_real_parent_before_first_optimizer_step(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     streaming: bool,
     kind: str,
+    batch: int | None,
 ) -> None:
     """Would fail if a trainer built fresh weights and proceeded directly to updates."""
     rows = rows_file(tmp_path)
@@ -98,11 +100,12 @@ def test_three_rounds_load_real_parent_before_first_optimizer_step(
             model_kind=kind,
             hidden_sizes=(4,) if kind == "mlp" else None,
             num_epochs=1,
-            batch_size=4,
             device="cpu",
             stable_validation_split=True,
             continuation=continuation,
         )
+        if batch is not None:
+            args = replace(args, batch_size=batch)
         first = True
 
         def checked_step(

@@ -31,6 +31,9 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.model impo
     MorpionRegressorArgs,
     build_morpion_regressor,
 )
+from chipiron.environments.morpion.players.evaluators.neural_networks.training_defaults import (
+    DEFAULT_MORPION_TRAINING_BATCH_SIZE,
+)
 from chipiron.environments.morpion.symmetry import transform_morpion_state
 from chipiron.learning.optimization import backward_and_step, forward_tensors
 from chipiron.learning.supervised import TensorSupervisedBatch, regression_quality_stats
@@ -59,7 +62,7 @@ class EntityValueTrainingConfig:
     seed: int = 0
     d4_augmentation: bool = False
     num_epochs: int = 20
-    batch_size: int = 8
+    batch_size: int = DEFAULT_MORPION_TRAINING_BATCH_SIZE
     learning_rate: float = 0.001
     weight_decay: float = 0.01
     warmup_fraction: float = 0.05

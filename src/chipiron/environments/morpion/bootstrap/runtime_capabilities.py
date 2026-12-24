@@ -27,6 +27,25 @@ if TYPE_CHECKING:
 
 
 @runtime_checkable
+class ActionComparisonRuntime(Protocol):
+    """Expose private action evidence to the existing Growth publication owner."""
+
+    def action_comparison_policy(self) -> dict[str, Any] | None:
+        """Return the immutable selective policy, or legacy disabled mode."""
+        ...
+
+    def configure_action_comparisons(
+        self, *, run_id: str, source_identity: Mapping[str, str], generation: int
+    ) -> None:
+        """Bind a private native Growth attempt to one accepted source."""
+        ...
+
+    def action_comparison_chunk(self) -> bytes | None:
+        """Return this attempt's evidence bytes, never cumulative history."""
+        ...
+
+
+@runtime_checkable
 class SearchStateRuntime(Protocol):
     """Restore and inspect the private search state used during activation."""
 

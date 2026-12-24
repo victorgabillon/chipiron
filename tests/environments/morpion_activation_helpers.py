@@ -9,6 +9,8 @@ from chipiron.environments.morpion.bootstrap import (
     save_pipeline_active_model,
 )
 from chipiron.environments.morpion.bootstrap.config import (
+    MorpionBootstrapRolloutConfig,
+    MorpionBootstrapSearchConfig,
     bootstrap_config_from_args,
     bootstrap_config_sha256,
     bootstrap_config_to_dict,
@@ -30,6 +32,7 @@ from chipiron.environments.morpion.bootstrap.run_state import (
 from chipiron.environments.morpion.bootstrap.runtime.runner import (
     AnemoneMorpionSearchRunner,
     AnemoneMorpionSearchRunnerArgs,
+    default_search_args,
 )
 from chipiron.environments.morpion.bootstrap.scientific_publication_initialization import (
     initialize_scientific_v2_publication,
@@ -57,6 +60,8 @@ def setup_activation(
     rolling_reevaluation: bool = False,
     model_only_activation: bool = False,
     blend_alpha: float = 1.0,
+    queued_reevaluation: bool = False,
+    rollout: MorpionBootstrapRolloutConfig | None = None,
 ) -> Any:
     """No historical inputs or fake checkpoints; train a tiny accepted candidate."""
     if model_only_activation or blend_alpha != 1:
@@ -75,6 +80,10 @@ def setup_activation(
         dataset_target_source=target_source,
         skip_evaluator_diagnostics=True,
         training_device="cpu",
+        queued_reevaluation=queued_reevaluation,
+        search=MorpionBootstrapSearchConfig(
+            rollout=rollout or MorpionBootstrapRolloutConfig()
+        ),
         training_row_chunk_size=16,
         max_rows=8,
         validation_fraction=0.5,
@@ -125,6 +134,7 @@ def setup_activation(
     )
     runner = AnemoneMorpionSearchRunner(
         AnemoneMorpionSearchRunnerArgs(
+            search_args=default_search_args(rollout=args.search.rollout),
             random_seed=4,
             prediction_origin_tracking=prediction_origin_tracking,
             runtime_checkpoint_format=layout,
@@ -141,18 +151,25 @@ def setup_activation(
             branch_limit, args.reevaluation_blend_alpha
         ),
     )
-    while runner.current_tree_size() < count:
-        runner.grow(1)
-    checkpoint = root / (
-        "source-checkpoint" if layout == "sharded" else "source.json.zst"
-    )
-    runner.save_checkpoint(checkpoint)
     producer = {
         "revision": "atomic-activation-synthetic",
         "objective": "maximum_total_moves",
         "evaluator": artifact_digest(bundle),
         "config_sha256": bootstrap_config_sha256(config),
     }
+    action_policy = runner.action_comparison_policy()
+    if action_policy is not None:
+        runner.configure_action_comparisons(
+            run_id="selective-activation-fixture",
+            source_identity={**producer, "initial_search_seed": "4"},
+            generation=1,
+        )
+    while runner.current_tree_size() < count:
+        runner.grow(1)
+    checkpoint = root / (
+        "source-checkpoint" if layout == "sharded" else "source.json.zst"
+    )
+    runner.save_checkpoint(checkpoint)
     science = runner.export_closed_scientific_snapshot(
         root / "source-science", generation=1, producer=producer, encoding=encoding
     )
@@ -171,6 +188,7 @@ def setup_activation(
             },
         },
     )
+    action_data = runner.action_comparison_chunk()
     if not prediction_origin_tracking:
         runner.discard_uncommitted_runtime()
     state = initialize_scientific_v2_publication(
@@ -186,6 +204,8 @@ def setup_activation(
         prediction_origin_runner=runner if prediction_origin_tracking else None,
         rolling_reevaluation=rolling_reevaluation,
         model_only_activation=model_only_activation,
+        action_comparison_data=action_data,
+        action_comparison_policy=action_policy,
     )
     runner.discard_uncommitted_runtime()
     run_dataset(args)

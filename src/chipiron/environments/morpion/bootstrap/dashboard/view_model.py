@@ -248,13 +248,13 @@ class BootstrapDashboardSnapshot:
     @property
     def generation(self) -> object:
         """Report search generation independently of active model generation."""
-        return self.event.get("generation", self.run_state.get("generation"))
+        return self.run_state.get("generation", self.event.get("generation"))
 
     @property
     def tree_nodes(self) -> object:
-        """Use the current search event or persisted run-state count."""
-        return mapping(self.event.get("tree")).get(
-            "num_nodes", self.run_state.get("tree_size_at_last_save")
+        """Use saved authority; cycle summaries can lag activation publications."""
+        return self.run_state.get(
+            "tree_size_at_last_save", mapping(self.event.get("tree")).get("num_nodes")
         )
 
     @property
@@ -427,6 +427,10 @@ def load_dashboard_snapshot(
         for key in ["timestamp_utc", "updated_at_utc"]
         if isinstance(v := obj.get(key), str) and timestamp(v)
     ]
+    saved_at = number(state.get("last_save_unix_s"))
+    if saved_at is not None:
+        with suppress(OverflowError, OSError, ValueError):
+            times.append(datetime.fromtimestamp(saved_at, UTC).isoformat())
     updated = (
         max(times, key=lambda value: cast("datetime", timestamp(value)))
         if times

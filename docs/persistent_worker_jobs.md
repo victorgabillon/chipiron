@@ -1,8 +1,10 @@
 # Persistent Python worker jobs
 
 `MORPION_PERSISTENT_WORKERS=1` opts the existing monitored, headless scientific
-four-worker launcher into persistent Python processes. Absence or `0` retains
-fresh Python invocations. This is an operational setting, excluded from scientific
+four-worker launcher into persistent Python processes. `MORPION_PERSISTENT_REEVALUATION`
+defaults to `auto`: a recorded reevaluation queue enables persistence for that
+worker alone. Explicit `0` keeps its cold path when the global setting is also `0`.
+These are operational settings, excluded from scientific
 configuration identity. Initial support requires explicit CPU or `cuda:0`,
 `strict_math` with one intra/inter-op thread and serial continual candidates.
 
@@ -11,9 +13,12 @@ still performs at most one cycle per job and retains its cold restore and receip
 runtime discard. Every job re-resolves configuration, run state and permitted
 source through existing admission. J2 reservations/gates, candidate seeds and
 own accepted parents, publication, activation/refresh and source pins are unchanged.
-No tree, reader, model or optimizer is retained by the dispatcher between jobs.
-Existing same-source Reevaluation disk cache scope remains; Dataset scope rotates
-per job. Split LRUs are cleared, garbage collected and initialized GPU allocator
+No mutable tree or training optimizer is retained by the dispatcher between jobs.
+The queued Reevaluation worker retains one authenticated immutable reader/source
+pin and its existing one-entry evaluator cache. Each chunk rechecks source bytes,
+index replacement/modification, model authority, cursor and epoch. Source rotation,
+job failure and shutdown close the reader before retiring its private cache.
+Dataset scope rotates per job. Split LRUs are cleared, garbage collected and initialized GPU allocator
 slack released at job boundaries. No GPU context is initialized just for cleanup.
 
 The existing process execution-profile owner configures Torch once. Incompatible
@@ -50,9 +55,58 @@ cleanup and poll interval; lifetime RSS peaks remain lifetime measurements.
 controls for supervised bounded probes; the cluster supplies each stage's existing
 poll delay and the monitor bounds total lifetime. This is not a new scheduler.
 
-Reader evidence/index optimization (I6.2), live mutable tree reuse (I6.3), J3
+Live mutable tree reuse (I6.3), J3
 latest-source scheduling, parallel candidates and new experiment recipes are
 outside this change. Exact equivalence and performance claims must state the
 validated device/job sequence and distinguish startup from restore, reader,
 preparation, training and activation costs. Raw validation evidence stays outside
 Git; final qualification and review remain with integration.
+
+## Queued reevaluation throughput
+
+New queue configurations use 2,048 rows per chunk. Existing recorded chunk sizes
+remain authoritative; the supervisor reads the stored setting. Successful
+publication immediately dispatches another bounded job after cleanup. Queue-full,
+contention and missing-input outcomes retain idle polls. Capacity remains 16,384
+rows / 16 MiB, so Growth applies a bounded group through its existing checkpoint
+receipt path. Growth is still the only tree writer; producer inference runs
+outside its publication lock.
+
+Producer publication borrows its already authenticated reader instead of opening
+and validating a second complete index while holding Growth's lock. The Growth
+consumer still independently authenticates the combined finite prefix. Source
+hashing, receipt checks, EMA duplicate protection and once-per-node/model semantics
+are unchanged. Measurements now include `publication_lock_wait_s` and
+`publication_lock_held_s`, alongside reader, inference and publication timings.
+
+`scripts/measure_queued_reevaluation.py` prepares an offline owner-run cost probe.
+It uses the existing native test fixture (real tiny linear network, not the live
+Transformer) and compares Growth alone, cold 256-row producers, and retained
+2,048-row producers. Two reverse-order repetitions retain six fresh small runtime
+directories under one evidence directory, with a 900-second overall ceiling and
+4 GiB free-disk admission. No environment or source checkout is created. It saves
+source diffs, dependency versions, initial-tree equivalence, process/resource
+snapshots, logs, exit codes, produced and committed rows, Growth cycle costs and
+lock timings. It is an overhead probe on the current source, not a qualification
+against the previous revision or proof of full Transformer refresh coverage.
+
+The `fresh_model_refresh_v2` probe activates its trained candidate through the
+native model-only activation path before timing **every** mode, including Growth
+alone. It verifies different inference identities from the initial seed model and
+matching initial trees/candidates across modes. It refuses to qualify application
+cost if committed updates are mostly duplicates or do not cover a full chunk of
+the initial estimated positions. The earlier unversioned probe reused the seed
+evaluator: its producer timings are informative, but only one row changed, so its
+Growth timings do not establish the cost of applying fresh predictions. Keep that
+evidence as a limitation rather than relabeling it as a fresh-refresh pass.
+
+Review refresh throughput **and** the Growth wall-time ratio against the
+no-producer control. Background load, resulting search-tree differences and
+thermal effects limit inference from this small probe. A full-refresh claim still
+requires measuring a complete finite sweep against the interval between accepted
+models on the actual Transformer workload. Activation is neither delayed nor
+changed by this optimization; intermediate evaluator versions may still be missed.
+
+Do not install these edits into an active frozen scientific runtime. Its normal
+resume identity checks remain in force. Any continuation on a different source
+requires a closed endpoint and an explicitly validated source-transition gate.

@@ -233,7 +233,7 @@ def test_persistent_growth_stops_at_activation_then_grows(
         assert (
             observed.record["heartbeat_monotonic_s"]
             - observed.record["job_started_monotonic_s"]
-            < args.continual_learning.worker_max_seconds
+            < args.continual_learning.job_budget_seconds
         )
         first = load_bootstrap_run_state(tmp_path / "job-1-state.json")
         assert load_bootstrap_run_state(paths.run_state_path) == first

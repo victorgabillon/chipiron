@@ -265,14 +265,17 @@ def _source_kind(path: Path) -> object:
     """Recognize an explicit kind without ever building a creation-index map."""
     kind: object = MORPION_SHARDED_TRAINING_EXPORT_FORMAT_KIND
     scientific_fields = False
-    with _closing_events(_parser_events(path)) as events:
-        for prefix, event, value in events:
-            if prefix == "format_kind" and event not in ("map_key", "end_map"):
-                kind = value
-                if kind in (SCIENTIFIC_KIND, CLOSED_KIND):
-                    return kind
-            if prefix in ("scientific_contract", "creation_index"):
-                scientific_fields = True
+    try:
+        with _closing_events(_parser_events(path)) as events:
+            for prefix, event, value in events:
+                if prefix == "format_kind" and event not in ("map_key", "end_map"):
+                    kind = value
+                    if kind in (SCIENTIFIC_KIND, CLOSED_KIND):
+                        return kind
+                if prefix in ("scientific_contract", "creation_index"):
+                    scientific_fields = True
+    except ijson.JSONError as exc:
+        raise ValueError(f"Malformed or incomplete JSON source {path}: {exc}") from exc
     if scientific_fields:
         raise ValueError("Missing or ambiguous explicit scientific format kind")
     return kind
@@ -659,6 +662,10 @@ class ShardedTrainingGenerationView:
             f"{self.index_path.as_uri()}?mode=ro", uri=True
         )
         _configure_connection(self._connection)
+        self._authenticated_index_stamp = self._index_stamp()
+        self._authenticated_data_version = self._connection.execute(
+            "PRAGMA data_version"
+        ).fetchone()
         self._count = int(
             self._connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]
         )
@@ -1413,6 +1420,32 @@ class ShardedTrainingGenerationView:
                 if self.format_version == 1
                 else "Training export changed during scientific consumption"
             )
+            raise ValueError(message)
+
+    def _index_stamp(self) -> tuple[int, int, int, int, int]:
+        """Identify the already fully authenticated index, including replacements."""
+        stat = self.index_path.stat()
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+        )
+
+    def validate_reuse(self) -> None:
+        """Keep source hashing; reject any change to a lifetime-authenticated index.
+
+        The initial open still checks the full SQLite integrity/content digest.
+        A retained connection never accepts a modified or replaced cache as trusted.
+        """
+        self.validate_source_identity()
+        if (
+            self._index_stamp() != self._authenticated_index_stamp
+            or self._connection.execute("PRAGMA data_version").fetchone()
+            != self._authenticated_data_version
+        ):
+            message = "Authenticated reader index changed during reuse"
             raise ValueError(message)
 
     @contextmanager

@@ -39,11 +39,13 @@ from .generation_publication_io import (
 )
 from .learning_policy import policy_from_metadata, validate_continual_context
 from .learning_schedule import schedule_from_metadata, window
-from .lifecycle import _existing_lock, _references, _source_identity
-from .lifecycle_metadata import Metadata
+from .lifecycle import _existing_lock, _references
+from .lifecycle_metadata import MAX_FILES, Metadata, source_identity
 from .lifecycle_metadata import entries as _entries
+from .lifecycle_metadata import regular_files as inventory
 from .managed_sessions import KEY as MANAGED
 from .managed_sessions import _local_identity, inspect
+from .recipe_transition import RecipeChanges
 from .run_state import _run_state_from_dict, load_bootstrap_run_state
 from .worker_result_io import workspace_epoch
 
@@ -51,29 +53,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
-MAX_FILES = 16384
+NO_RECIPE = RecipeChanges()
+
 NODE_STOPS = {
     "maximum_unique_nodes",
     "next_complete_expansion_exceeds_unique_node_budget",
 }
-
-
-def inventory(root: Path) -> list[Path]:
-    """Bound traversal before hashing/copy; reject links and special files."""
-    files: list[Path] = []
-    pending = [root]
-    entries = 0
-    while pending:
-        path = pending.pop()
-        require(not path.is_symlink(), "Symlinked fork closure.")
-        entries += 1
-        require(entries <= MAX_FILES, "Fork file-count ceiling exceeded.")
-        if path.is_dir():
-            pending.extend(_entries(path, MAX_FILES - entries))
-        else:
-            require(path.is_file(), "Nonregular fork input.")
-            files.append(path)
-    return sorted(files)
 
 
 def _live_size(root: Path) -> int:
@@ -208,10 +193,17 @@ def _settled(paths: MorpionBootstrapPaths, state: Any, reader: Metadata) -> None
 
 
 def _capture(
-    root: Path, target: Path, seconds: int, nodes: int
+    root: Path,
+    target: Path,
+    seconds: int,
+    nodes: int,
+    *,
+    upgrade_code: bool = False,
+    recipe: RecipeChanges = NO_RECIPE,
 ) -> tuple[dict[str, Any], Any, Any]:
     """Caller holds existing source owners; adopt one complete metadata cut."""
     reader = Metadata()
+    preserving = upgrade_code or recipe.requested
     paths = MorpionBootstrapPaths.from_work_dir(root)
     config = bootstrap_config_from_dict(reader.read(paths.bootstrap_config_path))
     state = _run_state_from_dict(reader.read(paths.run_state_path))
@@ -252,7 +244,11 @@ def _capture(
     from .model_activation import POLICY, activation_policy
 
     require(
-        activation_policy(paths, state) == POLICY and "prediction_lineage" not in head,
+        preserving
+        or (
+            activation_policy(paths, state) == POLICY
+            and "prediction_lineage" not in head
+        ),
         "Fork of prediction-tracked/model-only runs is not supported; preserve the parent provenance.",
     )
     require(
@@ -277,7 +273,17 @@ def _capture(
         len(descriptor["files"]) <= 4096 and descriptor.get("evaluator_contract") == 1,
         "Unsupported fork head inventory/evaluator.",
     )
-    _source_identity(head["scientific_identity"]["producer"]["identity"], reader)
+    upgrade = None
+    if upgrade_code and not recipe.requested:
+        from .fork_upgrade import transition as code_transition
+
+        require(
+            config.search.rollout.allocation_count is None,
+            "Selective-action corpus import needs its own continuation contract.",
+        )
+        upgrade = code_transition(head, reader)
+    elif not recipe.requested:
+        source_identity(head["scientific_identity"]["producer"]["identity"], reader)
     summary = inspect(paths, config, state, reader)
     require(
         summary is not None
@@ -289,6 +295,17 @@ def _capture(
     assert summary is not None
     endpoint = summary["last_endpoint"]
     assert isinstance(endpoint, dict)
+    if preserving:
+        from .managed_sessions import _clean_shutdown
+
+        native_close = reader.read(
+            root / "resource_monitor" / f"session_{endpoint['session']}.json"
+        )
+        require(
+            _clean_shutdown(native_close)
+            and native_close.get("admission_closed") is True,
+            "Code upgrade requires confirmed native shutdown and closed admission.",
+        )
     require(
         endpoint["reason"]
         in {
@@ -326,8 +343,19 @@ def _capture(
         nodes > state.tree_size_at_last_save,
         "New absolute node budget must exceed the retained tree.",
     )
-    _settled(paths, state, reader)
-    parents, datasets = _references(root, state, reader)
+    if not preserving:
+        _settled(paths, state, reader)
+    else:
+        # A code transition imports only the committed tree/accepted candidates.
+        # Pending claims, clocks, prepared caches and debts remain in the parent;
+        # none is relabelled as accepted or resumed in the new authority.
+        require(
+            not paths.launcher_pid_path.exists(),
+            "Launcher registration requires recovery before code upgrade.",
+        )
+    parents, datasets = _references(
+        root, state, reader, require_dataset_rows=not preserving
+    )
     from .fork_origin import seeds
 
     imported = seeds(paths, state, verify=False)
@@ -384,6 +412,10 @@ def _capture(
                 str(p.relative_to(root))
                 for p in inventory(inside(root, parent["model"]["path"]))
             )
+    if preserving:
+        from .fork_upgrade import evidence_files
+
+        evidence.update(evidence_files(root, state, include_actions=recipe.requested))
     selected.update(evidence)
     require(len(selected) <= MAX_FILES, "Fork selected closure exceeds file ceiling.")
     sizes = {name: inside(root, name).stat().st_size for name in sorted(selected)}
@@ -418,12 +450,19 @@ def _capture(
         "dataset_origins": datasets,
         "endpoint": endpoint,
     }
+    if recipe.requested:
+        from .recipe_transition import transition as recipe_transition
+
+        upgrade = recipe_transition(
+            head, reader, config, cut, recipe, upgrade_code=upgrade_code
+        )
     request = {
         "parent": cut,
         "target": str(target),
         "seconds": seconds,
         "nodes": nodes,
         "source_inventory_sha256": inventory_sha,
+        **({"upgrade": upgrade} if upgrade is not None else {}),
     }
     plan = {
         "action": "fork",
@@ -439,7 +478,9 @@ def _capture(
         "reserved_output_bytes": output_ceiling,
         "dataset_policy": "regenerate_local",
         "preparation_limits": {
-            "seconds": policy.worker_max_seconds,
+            "seconds": min(policy.job_budget_seconds, 1800)
+            if preserving
+            else policy.job_budget_seconds,
             "rss_mb": policy.max_group_rss_mb,
             "workspace_mb": policy.max_workspace_mb,
             "scratch_mb": policy.max_scratch_mb,
@@ -483,7 +524,13 @@ def _arguments(
 
 @contextmanager
 def source_cut(
-    parent: Path, target: Path, seconds: int, nodes: int
+    parent: Path,
+    target: Path,
+    seconds: int,
+    nodes: int,
+    *,
+    upgrade_code: bool = False,
+    recipe: RecipeChanges = NO_RECIPE,
 ) -> Iterator[tuple[dict[str, Any], Any, Any]]:
     """No source write or repair; keep owners and existing lifetime pins throughout."""
     root, destination = _arguments(parent, target, seconds, nodes)
@@ -493,7 +540,9 @@ def source_cut(
         growth_receipt_ownership(paths, create=False),
         ExitStack() as pins,
     ):
-        plan, config, state = _capture(root, destination, seconds, nodes)
+        plan, config, state = _capture(
+            root, destination, seconds, nodes, upgrade_code=upgrade_code, recipe=recipe
+        )
         for record in sorted(
             publication_records(state.metadata), key=lambda r: r["id"]
         ):
@@ -509,10 +558,24 @@ def source_cut(
         yield plan, config, state
 
 
-def plan_fork(parent: Path, target: Path, seconds: int, nodes: int) -> dict[str, Any]:
+def plan_fork(
+    parent: Path,
+    target: Path,
+    seconds: int,
+    nodes: int,
+    *,
+    upgrade_code: bool = False,
+    recipe: RecipeChanges = NO_RECIPE,
+) -> dict[str, Any]:
     """Return bounded read-only preview; this is no copy/launch reservation."""
     require(not target.exists(), "Fork destination already exists.")
-    with source_cut(parent, target, seconds, nodes) as (plan, _, _):
+    with source_cut(
+        parent, target, seconds, nodes, upgrade_code=upgrade_code, recipe=recipe
+    ) as (
+        plan,
+        _,
+        _,
+    ):
         return plan
 
 
@@ -836,7 +899,23 @@ def _validate_stage(
         and "accepted_training" not in records[0],
         "Foreign acceptances cannot enter fork genesis.",
     )
-    validate_capsule(stage, records[0])
+    descriptor = validate_capsule(stage, records[0])
+    if "upgrade" in plan and "prediction_lineage" in descriptor:
+        from .prediction_origin_publication import read_prediction_evidence
+
+        read_prediction_evidence(stage, records[0], descriptor)
+    from .recipe_transition import CONTRACT as RECIPE_CONTRACT
+
+    if plan.get("upgrade", {}).get("contract") == RECIPE_CONTRACT:
+        from .action_comparison_publication import iter_action_history
+        from .recipe_transition import verify_transition
+
+        source_state = load_bootstrap_run_state(
+            stage / "genesis/fork/evidence/run_state.json"
+        )
+        verify_transition(stage, origin, publication_records(source_state.metadata)[-1])
+        for _chunk in iter_action_history(stage, state):
+            pass
     require(
         file_digest(stage / origin_ref["path"]) == origin_ref["sha256"],
         "Staged origin changed.",
@@ -872,7 +951,14 @@ def _validate_stage(
 
 
 def _existing(
-    parent: Path, target: Path, seconds: int, nodes: int, expected: str | None
+    parent: Path,
+    target: Path,
+    seconds: int,
+    nodes: int,
+    expected: str | None,
+    *,
+    upgrade_code: bool,
+    recipe: RecipeChanges,
 ) -> dict[str, Any]:
     require(
         expected is not None,
@@ -891,6 +977,24 @@ def _existing(
         and origin["budget"] == {"seconds": seconds, "nodes": nodes},
         "Conflicting existing fork target.",
     )
+    assert origin is not None
+    from dataclasses import asdict
+
+    from .recipe_transition import CONTRACT as RECIPE_CONTRACT
+
+    upgrade = origin.get("upgrade", {})
+    require(
+        (
+            upgrade.get("contract") == RECIPE_CONTRACT
+            and upgrade["scientific_recipe"]["changes"] == asdict(recipe)
+            and upgrade["upgrade_code"] == upgrade_code
+        )
+        if recipe.requested
+        else (
+            upgrade.get("contract") != RECIPE_CONTRACT and bool(upgrade) == upgrade_code
+        ),
+        "Existing fork has different code/recipe transition options.",
+    )
     marker = Metadata().read(target / "fork-preparation.json")
     require(
         marker.get("status") == "validated" and marker.get("plan_sha256") == expected,
@@ -908,20 +1012,41 @@ def _existing(
 
 
 def _execute_fork(
-    parent: Path, target: Path, seconds: int, nodes: int, *, expected: str | None = None
+    parent: Path,
+    target: Path,
+    seconds: int,
+    nodes: int,
+    *,
+    expected: str | None = None,
+    upgrade_code: bool = False,
+    recipe: RecipeChanges = NO_RECIPE,
 ) -> dict[str, Any]:
     """Prepare one new independent normal run; never launch scientific workers."""
     target = target.expanduser().absolute()
     require(not target.is_symlink(), "Symlinked fork target.")
     if target.exists():
-        return _existing(parent, target.resolve(), seconds, nodes, expected)
+        return _existing(
+            parent,
+            target.resolve(),
+            seconds,
+            nodes,
+            expected,
+            upgrade_code=upgrade_code,
+            recipe=recipe,
+        )
     import chipiron
 
     require(
         Path(chipiron.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()),
         "Fork execution requires the verified installed candidate.",
     )
-    with source_cut(parent, target, seconds, nodes) as (plan, config, state):
+    with source_cut(
+        parent, target, seconds, nodes, upgrade_code=upgrade_code, recipe=recipe
+    ) as (
+        plan,
+        config,
+        state,
+    ):
         require(
             expected is None or expected == plan["plan_sha256"],
             "Fork plan changed; inspect the new cut.",
@@ -1044,6 +1169,16 @@ def _execute_fork(
                 from .managed_sessions import capability
 
                 capability_data = capability(target)
+                patched_config = config
+                checkpoint_transition = None
+                if recipe.requested:
+                    from .recipe_transition import apply_recipe, prepare_checkpoint
+
+                    patched_config, _ = apply_recipe(config, recipe, plan["parent"])
+                    checkpoint_transition = prepare_checkpoint(
+                        stage, checkpoint, config, patched_config, plan["upgrade"]
+                    )
+                    budget.check()
                 origin = {
                     "schema_version": 1,
                     "work_dir": str(target),
@@ -1061,6 +1196,23 @@ def _execute_fork(
                     },
                     "dataset_policy": "regenerate_local",
                     "budget": {"seconds": seconds, "nodes": nodes},
+                    **({"upgrade": plan["upgrade"]} if "upgrade" in plan else {}),
+                    **(
+                        {"checkpoint_transition": checkpoint_transition}
+                        if checkpoint_transition is not None
+                        else {}
+                    ),
+                    **(
+                        {
+                            "action_run_id": object_digest({
+                                "domain": "fork_action_run_v1",
+                                "plan": plan["plan_sha256"],
+                            })
+                        }
+                        if recipe.requested
+                        and patched_config.search.rollout.allocation_count is not None
+                        else {}
+                    ),
                 }
                 require(
                     len(json.dumps(origin).encode()) <= 4 * 2**20,
@@ -1076,7 +1228,7 @@ def _execute_fork(
                     max_tree_nodes=nodes,
                 )
                 new_config = replace(
-                    config,
+                    patched_config,
                     metadata={
                         **config.metadata,
                         "continual_learning": new_policy.to_metadata(),
@@ -1171,7 +1323,14 @@ def _execute_fork(
 
 
 def execute_fork(
-    parent: Path, target: Path, seconds: int, nodes: int, *, expected: str | None = None
+    parent: Path,
+    target: Path,
+    seconds: int,
+    nodes: int,
+    *,
+    expected: str | None = None,
+    upgrade_code: bool = False,
+    recipe: RecipeChanges = NO_RECIPE,
 ) -> dict[str, Any]:
     """Run one foreground preparation with normal cancellation and owned cleanup."""
     require(
@@ -1195,4 +1354,12 @@ def execute_fork(
         for number in (signal.SIGTERM, signal.SIGHUP):
             previous = signal.signal(number, stop)
             handlers.callback(signal.signal, number, previous)
-        return _execute_fork(parent, target, seconds, nodes, expected=expected)
+        return _execute_fork(
+            parent,
+            target,
+            seconds,
+            nodes,
+            expected=expected,
+            upgrade_code=upgrade_code,
+            recipe=recipe,
+        )

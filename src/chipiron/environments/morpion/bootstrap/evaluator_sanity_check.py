@@ -26,6 +26,9 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.training i
     MorpionTrainingArgs,
     train_morpion_regressor,
 )
+from chipiron.environments.morpion.players.evaluators.neural_networks.training_defaults import (
+    DEFAULT_MORPION_TRAINING_BATCH_SIZE,
+)
 
 from .bootstrap_paths import MorpionBootstrapPaths
 from .evaluator_diagnostics import (
@@ -155,7 +158,7 @@ class MorpionEvaluatorSanityArgs:
     dataset_mode: MorpionSanityDatasetMode = "terminal_path"
     max_rows: int | None = None
     num_epochs: int = 5
-    batch_size: int = 64
+    batch_size: int = DEFAULT_MORPION_TRAINING_BATCH_SIZE
     learning_rate: float = 1e-3
     evaluator_name: str | None = None
     evaluator_family_preset: str = CANONICAL_MORPION_EVALUATOR_FAMILY_PRESET
@@ -499,7 +502,9 @@ def _parse_args(argv: list[str] | None) -> MorpionEvaluatorSanityArgs:
     )
     parser.add_argument("--max-rows", type=int)
     parser.add_argument("--num-epochs", type=int, default=5)
-    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument(
+        "--batch-size", type=int, default=DEFAULT_MORPION_TRAINING_BATCH_SIZE
+    )
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--evaluator-name")
     parser.add_argument(

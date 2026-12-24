@@ -150,7 +150,7 @@ def invoke(
         assert child.returncode == 0, log.read_text()
 
 
-@pytest.mark.parametrize("mode", ["default", "full", "ema"])
+@pytest.mark.parametrize("mode", ["default", "full", "ema", "queued"])
 def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) -> None:
     """The actual start command, installed worker paths and new cold processes agree."""
     import chipiron
@@ -203,8 +203,10 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
         "--shutdown-grace-seconds",
         "5",
     ]
-    if mode == "ema":
+    if mode in {"ema", "queued"}:
         recipe += ["--reevaluation-blend-alpha", "0.1"]
+    if mode == "queued":
+        recipe += ["--queued-reevaluation"]
     if mode == "full":
         policy_path = tmp_path / "full-policy.json"
         policy_path.write_text(
@@ -242,16 +244,38 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     assert learning.max_workspace_mb == 8192
     assert learning.min_free_disk_mb == 20480
     assert learning.max_scratch_mb == 4096
-    assert config.runtime.reevaluation_blend_alpha == (0.1 if mode == "ema" else 1.0)
+    assert config.runtime.reevaluation_blend_alpha == (
+        0.1 if mode in {"ema", "queued"} else 1.0
+    )
     assert config.search.rollout.enabled
     assert config.search.rollout.max_extra_steps == 200
     state = load_bootstrap_run_state(paths.run_state_path)
+    if mode == "queued":
+        from chipiron.environments.morpion.bootstrap import reevaluation_queue
+        from chipiron.environments.morpion.bootstrap.managed_sessions import validate
+
+        assert (
+            reevaluation_queue.policy(state) == config.metadata[reevaluation_queue.KEY]
+        )
+        damaged = replace(
+            state,
+            metadata={
+                **state.metadata,
+                reevaluation_queue.KEY: {
+                    **reevaluation_queue.DEFAULT_POLICY,
+                    "capacity_rows": 32768,
+                },
+            },
+        )
+        with pytest.raises(ValueError, match="sealed configuration"):
+            validate(paths, config, damaged)
     expected = Policy(activation="owned_cold_full") if mode == "full" else Policy()
     assert schedule_from_metadata(config.metadata) == expected
     # Recognition of BOTH persisted hashes must work independently of Policy().
     frame = load_frame(paths, state)
     assert frame.context.policy_sha256 == expected.digest()
     resumed = _scientific_args(MorpionBootstrapArgs(root), config)
+    assert resumed.queued_reevaluation == (mode == "queued")
     assert resumed.learning_schedule == expected
     assert activation_policy(paths, state) == (
         POLICY if mode == "full" else MODEL_ONLY_POLICY

@@ -38,6 +38,8 @@ from .control import (
 from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
+    GrowthAdmissionContendedError,
+    GrowthOwnershipBlockingIOError,
     capsule_path,
     committed_evaluator,
     growth_receipt_ownership,
@@ -526,8 +528,22 @@ def activate_model(
             supports_runtime_capability(runtime[0], ModelActivationRuntime),
             "Activation requires a complete model activation runtime.",
         )
-    with growth_tree_ownership(paths), ExitStack() as ownership:
-        ownership.enter_context(growth_receipt_ownership(paths))
+    from . import reevaluation_queue as queue
+
+    # Fence production before taking Growth ownership; never wait for the
+    # producer while holding a lock that its publication needs.
+    with (
+        queue.producer_ownership(paths, enabled=queue.policy(captured) is not None),
+        ExitStack() as tree_ownership,
+        ExitStack() as ownership,
+    ):
+        try:
+            tree_ownership.enter_context(growth_tree_ownership(paths))
+            ownership.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError as exc:
+            # Release every acquired fence before retrying this exact request.
+            # Later failures during owned activation or cleanup are not admission.
+            raise GrowthAdmissionContendedError(*exc.args) from exc
         state = load_bootstrap_run_state(paths.run_state_path)
         records = publication_records(state.metadata)
         matching = [r for r in records if r.get("activation_request_sha256") == digest]
@@ -633,7 +649,7 @@ def activate_model(
                 ):
                     state = _latest_activation_state(paths, state, request)
                     result = session.apply(state, effective)
-                if result.patch_applied:
+                while result.patch_applied:
                     with timing.phase("drain.save"):
                         state = _save(
                             session,
@@ -643,6 +659,12 @@ def activate_model(
                             "drain.save",
                             request=request,
                         )
+                    if queue.policy(state) is not None:
+                        # Production is fenced for this entire activation. It is
+                        # safe to acknowledge the old singleton before draining
+                        # any queued continuation; no new old-model work appears.
+                        with growth_receipt_ownership(paths, wait=True):
+                            session.acknowledge_pending(state)
                     publication.prepare(state)
                     timing.set_source(
                         state.generation, state.metadata[PUBLICATION_KEY]["head_id"]
@@ -666,6 +688,11 @@ def activate_model(
                     if request["policy"] != MODEL_ONLY_POLICY:
                         with timing.phase("post_drain.preflight"):
                             runner.validate_model_refresh_certificates()
+                    if queue.policy(state) is None:
+                        break
+                    with growth_receipt_ownership(paths, wait=True):
+                        state = _latest_activation_state(paths, state, request)
+                        result = session.apply(state, effective)
                 model = request["candidate"]
                 with timing.phase("candidate.freeze"):
                     model_path = publication.freeze_model(model)

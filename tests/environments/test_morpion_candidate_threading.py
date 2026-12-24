@@ -85,7 +85,7 @@ def cpu_scope(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.mark.fast
 def test_fresh_identities_and_explicit_policy() -> None:
-    """Fresh family identities reflect one epoch while the policy shape stays fixed."""
+    """Fresh batch8 identities differ; historical recipes and policies stay fixed."""
     policy = MorpionContinualLearningPolicy()
     old = asdict(policy)
     del old["transformer_cpu_threads"]
@@ -93,7 +93,11 @@ def test_fresh_identities_and_explicit_policy() -> None:
     assert policy.to_metadata() == old
     for configured, expected in (
         (None, "5970c32bb04d3cd7676db4775e28082b530a56bf9c49185f5ecdcd88498a85dd"),
-        (policy, "016b0751c408f5ff8335250595b3d7d3989ecfd348c76ee181b7efe741ebc357"),
+        (policy, "1fc6593d204c9075e4b3665d9530009b226e383a45b80c6d8190c8e89b6e2e19"),
+        (
+            replace(policy, worker_max_seconds=7200),
+            "016b0751c408f5ff8335250595b3d7d3989ecfd348c76ee181b7efe741ebc357",
+        ),
     ):
         args = MorpionBootstrapArgs(
             work_dir="/tmp/fixed-i3-identity",
@@ -102,7 +106,23 @@ def test_fresh_identities_and_explicit_policy() -> None:
             evaluator_family_preset=CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET,
         )
         config = bootstrap_config_from_args(args)
-        assert bootstrap_config_sha256(config) == expected
+        assert {spec.batch_size for spec in config.evaluators.evaluators.values()} == {
+            8
+        }
+        historical = replace(
+            config,
+            evaluators=replace(
+                config.evaluators,
+                evaluators={
+                    name: replace(
+                        spec, batch_size=8 if name == "transformer_v1" else 64
+                    )
+                    for name, spec in config.evaluators.evaluators.items()
+                },
+            ),
+        )
+        assert bootstrap_config_sha256(historical) == expected
+        assert bootstrap_config_sha256(config) != expected
         assert {spec.num_epochs for spec in config.evaluators.evaluators.values()} == {
             1
         }

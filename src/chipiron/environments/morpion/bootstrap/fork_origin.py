@@ -28,7 +28,7 @@ def validate(
     )
     if ref is None:
         return None
-    from .lifecycle_metadata import Metadata
+    from .lifecycle_metadata import MAX_FILES, Metadata
 
     require(
         isinstance(ref, dict)
@@ -82,7 +82,7 @@ def validate(
     if verify:
         evidence = origin.get("origin_evidence", {})
         require(
-            isinstance(evidence, dict) and len(evidence) <= 4096,
+            isinstance(evidence, dict) and len(evidence) <= MAX_FILES,
             "Fork evidence bound exceeded.",
         )
         for name, digest in evidence.items():

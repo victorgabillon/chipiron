@@ -87,7 +87,11 @@ def test_live_size_tolerates_owned_directory_rename(
     assert fork._live_size(tmp_path) == len(b"retained bytes")
     assert fork.inventory(tmp_path) == [tmp_path / "published/generation.json"]
     # A stale name remains an error at the immutable publication boundary.
-    monkeypatch.setattr(fork, "_entries", lambda _path, _maximum=2048: [pending])
+    from chipiron.environments.morpion.bootstrap import lifecycle_metadata
+
+    monkeypatch.setattr(
+        lifecycle_metadata, "entries", lambda _path, _maximum=2048: [pending]
+    )
     with pytest.raises(ValueError, match="Nonregular fork input"):
         fork.inventory(tmp_path)
 

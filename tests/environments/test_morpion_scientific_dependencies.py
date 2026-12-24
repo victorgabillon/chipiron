@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 def test_released_producer_records_exact_identity(tmp_path: Path, layout: str) -> None:
     """Both layouts record the installed release and restore with both readers."""
     identity = _producer(PRODUCER)
-    assert identity["packages"]["algorhino-anemone"] == "0.6.0"
+    assert identity["packages"]["algorhino-anemone"] == "0.7.0"
     assert identity["packages"]["atomheart"] == "0.3.2"
     assert identity["packages"]["valanga"] == "0.3.0"
     assert identity["identity"] == PRODUCER
@@ -69,8 +69,11 @@ def test_released_producer_records_exact_identity(tmp_path: Path, layout: str) -
         ("algorhino-anemone", "0.5.0"),
         ("algorhino-anemone", "0.5.0rc1"),
         ("algorhino-anemone", "0.5.0+unqualified"),
+        ("algorhino-anemone", "0.6.0"),
         ("algorhino-anemone", "0.6.0rc1"),
         ("algorhino-anemone", "0.6.0+unqualified"),
+        ("algorhino-anemone", "0.7.0rc1"),
+        ("algorhino-anemone", "0.7.0+unqualified"),
         ("atomheart", "0.3.0"),
         ("atomheart", "0.3.1"),
         ("atomheart", "0.3.3"),

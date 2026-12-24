@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .derived.provenance import inside
 from .generation_publication_io import (
@@ -41,6 +41,8 @@ def initialize_scientific_v2_publication(
     prediction_origin_runner: PredictionOriginRuntime | None = None,
     rolling_reevaluation: bool = False,
     model_only_activation: bool = False,
+    action_comparison_data: bytes | None = None,
+    action_comparison_policy: Mapping[str, Any] | None = None,
 ) -> MorpionBootstrapRunState:
     """Explicit genesis in a new workspace from a caller's quiescent v2/checkpoint pair.
 
@@ -69,12 +71,37 @@ def initialize_scientific_v2_publication(
     )
     if policy_from_metadata(state.metadata) is not None:
         validate_torch_execution_profile(state.metadata)
+    import hashlib
+
+    from .action_comparison_publication import stage_action_chunk
+    from .action_comparisons import read_action_comparison_chunk
     from .checkpoint_patch_receipts import (
         RECEIPTS_METADATA_KEY,
         GrowthPatchReceiptSession,
     )
     from .generation_publication import DurableGenerationPublication
     from .run_state import save_bootstrap_run_state
+
+    validated_actions = None
+    if action_comparison_data is not None:
+        require(
+            closed_scientific_snapshot and action_comparison_policy is not None,
+            "Selective genesis requires closed publication and an explicit policy.",
+        )
+        validated_actions = read_action_comparison_chunk(
+            action_comparison_data,
+            expected_sha256=hashlib.sha256(action_comparison_data).hexdigest(),
+        )
+    require(
+        (
+            load_bootstrap_config(
+                paths.bootstrap_config_path
+            ).search.rollout.allocation_count
+            is not None
+        )
+        == (action_comparison_data is not None),
+        "Selective genesis requires its actual native action evidence; adoption is refused.",
+    )
 
     with growth_receipt_ownership(paths):
         require(
@@ -171,6 +198,18 @@ def initialize_scientific_v2_publication(
             metadata[TRANSACTION_KEY] = initial_transaction(
                 growth_scoring=growth_scoring, rolling=rolling_reevaluation
             )
+        from .reevaluation_queue import KEY as QUEUE_KEY
+        from .reevaluation_queue import configured_policy
+
+        queue_policy = configured_policy(
+            load_bootstrap_config(paths.bootstrap_config_path).metadata
+        )
+        if queue_policy is not None:
+            require(
+                closed_scientific_snapshot and rolling_reevaluation,
+                "Queued reevaluation requires fresh closed rolling genesis.",
+            )
+            metadata[QUEUE_KEY] = queue_policy
         metadata[RECEIPTS_METADATA_KEY] = {
             "schema_version": 2 if atomic_reevaluation else 1,
             "generation": 1,
@@ -211,6 +250,18 @@ def initialize_scientific_v2_publication(
         )
         publication.start(1)
         assert publication.staging is not None
+        if action_comparison_data is not None:
+            assert (
+                action_comparison_policy is not None and validated_actions is not None
+            )
+            publication.action_comparisons = stage_action_chunk(
+                publication.staging,
+                action_comparison_data,
+                generation=1,
+                policy=action_comparison_policy,
+                parent_descriptor_sha256=None,
+                validated_chunk=validated_actions,
+            )
         copied = publication.staging / "checkpoint" / checkpoint.name
         copy_artifact(checkpoint, copied)
         require(
@@ -320,7 +371,10 @@ def initialize_scientific_experiment(
     model_only_activation = resolve_model_only_activation(args, model_only_activation)
     ema = args.reevaluation_blend_alpha < 1.0
     prediction_origin_tracking = (
-        prediction_origin_tracking or model_only_activation or ema
+        prediction_origin_tracking
+        or model_only_activation
+        or ema
+        or args.queued_reevaluation
     )
     require(
         args.reevaluation_blend_alpha > 0,
@@ -460,8 +514,22 @@ def initialize_scientific_experiment(
                 search_args=default_search_args(rollout=config.search.rollout),
             )
         )
+        action_data = None
+        action_policy = runner.action_comparison_policy()
         try:
             runner.load_or_create(None, bundle, effective)
+            if action_policy is not None:
+                import uuid
+
+                runner.configure_action_comparisons(
+                    run_id=uuid.uuid4().hex,
+                    source_identity={
+                        **producer,
+                        "initial_search_seed": "4",
+                        "source": "fresh_genesis",
+                    },
+                    generation=1,
+                )
             # The requested node count is a target, never permission for unlimited search.
             for _ in range(args.max_growth_steps_per_cycle):
                 if runner.current_tree_size() >= initial_nodes:
@@ -477,6 +545,7 @@ def initialize_scientific_experiment(
                 producer=producer,
                 encoding=ENCODING,
             )
+            action_data = runner.action_comparison_chunk()
             state = replace(
                 initialize_bootstrap_run_state(),
                 generation=1,
@@ -525,8 +594,12 @@ def initialize_scientific_experiment(
             durable_training=True,
             model_activation=True,
             prediction_origin_runner=runner if prediction_origin_tracking else None,
-            rolling_reevaluation=model_only_activation or ema,
+            rolling_reevaluation=model_only_activation
+            or ema
+            or args.queued_reevaluation,
             model_only_activation=model_only_activation,
+            action_comparison_data=action_data,
+            action_comparison_policy=action_policy,
         )
     finally:
         runner.discard_uncommitted_runtime()

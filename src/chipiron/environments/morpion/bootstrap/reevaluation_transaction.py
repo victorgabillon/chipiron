@@ -7,6 +7,7 @@ fences Reevaluation proposals, not the independent Dataset/Training writers.
 import hashlib
 import json
 import uuid
+from contextlib import ExitStack
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,7 @@ from .pipeline_artifacts import (
 
 if TYPE_CHECKING:
     from .run_state import MorpionBootstrapRunState
+    from .sharded_training_reader import ShardedTrainingGenerationView
 
 TRANSACTION_KEY = "atomic_reevaluation"
 PROTOCOL = "morpion_reevaluation_proposal"
@@ -168,6 +170,7 @@ def validate_proposal(
     *,
     duplicate_cursor_digest: str | None = None,
     work_dir: Path | None = None,
+    reader: ShardedTrainingGenerationView | None = None,
 ) -> dict[str, Any]:
     """Validate identity before dedup; only NEW proposals compare the current cursor.
 
@@ -261,7 +264,7 @@ def validate_proposal(
     )
     rolling = data["schema_version"] == 3
     if rolling:
-        _validate_rolling_prefix(state, patch, previous, next_cursor, work_dir)
+        _validate_rolling_prefix(state, patch, previous, next_cursor, work_dir, reader)
     same_model = previous is not None and (
         previous.evaluator_generation,
         previous.evaluator_name,
@@ -303,6 +306,7 @@ def _validate_rolling_prefix(
     previous: MorpionReevaluationCursor | None,
     next_cursor: MorpionReevaluationCursor,
     work_dir: Path | None,
+    reader: ShardedTrainingGenerationView | None = None,
 ) -> None:
     """Authenticate the exact finite inventory prefix before native application.
 
@@ -348,11 +352,23 @@ def _validate_rolling_prefix(
         if frozen is not None and previous is not None
         else None
     )
-    with ShardedTrainingGenerationView(
-        inside(work_dir, record["tree_snapshot_path"]),
-        allow_scientific_v2=True,
-        allow_closed_snapshot=True,
-    ) as view:
+    source_path = inside(work_dir, record["tree_snapshot_path"])
+    with ExitStack() as resources:
+        view = reader
+        if view is None:
+            view = resources.enter_context(
+                ShardedTrainingGenerationView(
+                    source_path,
+                    allow_scientific_v2=True,
+                    allow_closed_snapshot=True,
+                )
+            )
+        else:
+            require(
+                view.manifest_path == source_path.resolve(),
+                "Proposal reader belongs to another scientific source.",
+            )
+            view.validate_reuse()
         ids, continuation, finished = view.select_finite_node_window(start, limit)
         view.validate_source_identity()
     require(

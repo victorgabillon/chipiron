@@ -46,6 +46,7 @@ def run_sample(
     resource_sample: dict[str, float] | None = None,
     additional_worker: str | None = None,
     interrupt_signal: signal.Signals = signal.SIGINT,
+    recovery: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Drive the actual monitor loop; sampling/cleanup advance controlled clocks."""
     clock = [1000.0]
@@ -253,6 +254,7 @@ def run_sample(
                 monitor,
                 process_module,
                 resources,
+                recovery=recovery,
             )
         except ValueError as exc:
             # Explicit unexpected-stop/grace failure is stronger than the old
