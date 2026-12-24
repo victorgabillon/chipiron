@@ -22,7 +22,6 @@ from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     RECEIPTS_METADATA_KEY,
     CheckpointPatchReceiptError,
     GrowthPatchReceiptSession,
-    growth_receipt_ownership,
 )
 from chipiron.environments.morpion.bootstrap.config import (
     MorpionBootstrapConfig,
@@ -142,6 +141,7 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
     GrowthSourceChangedError,
+    growth_receipt_ownership,
     growth_tree_ownership,
     validate_manifest_publication,
 )
@@ -838,7 +838,12 @@ def _run_pipeline_growth_stage_owned(
             )
             receipt_session.prepare_growth(update)
             try:
-                publication_ownership.enter_context(growth_receipt_ownership(paths))
+                # Retain this prepared attempt during the existing bounded wait.
+                # Native deadline/shutdown signals still interrupt ownership;
+                # commit_growth revalidates the latest source and activation gate.
+                publication_ownership.enter_context(
+                    growth_receipt_ownership(paths, wait=True)
+                )
             except GrowthOwnershipBlockingIOError:
                 # No authority was taken; the stock worker poll may retry. Never
                 # extend a budget or turn temporary publication contention fatal.

@@ -25,6 +25,47 @@ if TYPE_CHECKING:
 SHARD_COUNT = 4
 PARTITION = "historical-median-lpt-two-workers-v1"
 PLAN_PATH = Path(__file__).resolve().parents[1] / ".github/ci-test-durations.json"
+PEDANTIC_PATH = Path(__file__).resolve().parents[1] / ".github/ci-pedantic-tests.json"
+
+
+def validation_profile() -> str:
+    """Keep direct FULL/release calls complete; hosted CI opts into normal."""
+    profile = os.environ.get("CHIPIRON_CI_PROFILE", "pedantic")
+    if profile not in {"normal", "pedantic"}:
+        message = f"Unknown CI profile: {profile}"
+        raise ValueError(message)
+    return profile
+
+
+@lru_cache(maxsize=1)
+def pedantic_plan() -> dict[str, Any]:
+    """Read reviewed individual case costs independently of shard placement."""
+    plan = json.loads(PEDANTIC_PATH.read_text(encoding="utf-8"))
+    costs = plan["seconds_by_nodeid"]
+    if (
+        plan["schema"] != 1
+        or plan["threshold_seconds"] != 60
+        or not costs
+        or any(
+            "::" not in nodeid or not math.isfinite(cost) or cost <= 60
+            for nodeid, cost in costs.items()
+        )
+    ):
+        message = "Invalid pedantic duration classification"
+        raise ValueError(message)
+    return plan
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Apply the reviewed marker before pytest evaluates marker expressions."""
+    reviewed = pedantic_plan()["seconds_by_nodeid"]
+    for item in items:
+        if item.get_closest_marker("pedantic") and item.nodeid not in reviewed:
+            message = f"Unreviewed pedantic case: {item.nodeid}"
+            raise pytest.UsageError(message)
+        if item.nodeid in reviewed:
+            item.add_marker("pedantic")
 
 
 def shard_for(nodeid: str, count: int) -> int:
@@ -134,6 +175,8 @@ class TestMetrics:
     def __init__(self, *, is_worker: bool = False) -> None:
         """Create an invocation-local recorder."""
         self.is_worker = is_worker
+        self.profile = "pedantic"
+        self.pedantic_ids: list[str] = []
         self.selected: list[str] = []
         self.deselected: list[str] = []
         self.reports: list[dict[str, object]] = []
@@ -174,6 +217,13 @@ class TestMetrics:
     ) -> Generator[None]:
         """Partition only after the unchanged normal collection/filtering hooks."""
         yield
+        self.pedantic_ids = [
+            item.nodeid for item in items if item.get_closest_marker("pedantic")
+        ]
+        if self.profile == "normal":
+            excluded = [item for item in items if item.nodeid in self.pedantic_ids]
+            items[:] = [item for item in items if item.nodeid not in self.pedantic_ids]
+            config.hook.pytest_deselected(items=excluded)
         index = config.getoption("ci_shard_index")
         count = config.getoption("ci_shard_count")
         if index is None:
@@ -221,6 +271,8 @@ class TestMetrics:
                 "selected": self.selected,
                 "deselected": self.deselected,
                 "shard": self.shard,
+                "profile": self.profile,
+                "pedantic_ids": self.pedantic_ids,
             }
 
     @pytest.hookimpl(optionalhook=True)
@@ -237,6 +289,8 @@ class TestMetrics:
         self.selected = collection["selected"]
         self.deselected = collection["deselected"]
         self.shard = collection["shard"]
+        self.profile = collection["profile"]
+        self.pedantic_ids = collection["pedantic_ids"]
 
 
 RECORDER: TestMetrics | None = None
@@ -245,6 +299,9 @@ STARTED = time.monotonic()
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     """Enable explicit sharding; the default invocation remains unpartitioned."""
+    parser.addoption(
+        "--ci-profile", choices=("normal", "pedantic"), default=validation_profile()
+    )
     parser.addoption("--ci-shard-index", type=int, default=None)
     parser.addoption("--ci-shard-count", type=int, default=None)
 
@@ -260,6 +317,8 @@ def pytest_configure(config: pytest.Config) -> None:
         message = "Specify both shard options with 0 <= index < count"
         raise pytest.UsageError(message)
     RECORDER = TestMetrics(is_worker=hasattr(config, "workerinput"))
+    config.addinivalue_line("markers", "pedantic: expensive optional cases")
+    RECORDER.profile = config.getoption("ci_profile")
     RECORDER.collect_only = config.option.collectonly
     config.pluginmanager.register(RECORDER, "ci-test-metrics-recorder")
 
@@ -292,10 +351,20 @@ def write_report(recorder: TestMetrics, code: int, started: float, output: Path)
         code = pytest.ExitCode.TESTS_FAILED
     for error in execution_errors:
         print(f"CI execution identity failure: {error}", file=sys.stderr)
+    phase_costs: Counter[str] = Counter()
+    for report in recorder.reports:
+        phase_costs[str(report["nodeid"])] += float(report["duration"])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
         json.dumps(
             {
+                "profile": recorder.profile,
+                "pedantic_ids": recorder.pedantic_ids,
+                "over_minute_cases": {
+                    nodeid: round(seconds, 6)
+                    for nodeid, seconds in phase_costs.items()
+                    if seconds > 60
+                },
                 "selected_ids": recorder.selected,
                 "deselected_ids": recorder.deselected,
                 "reports": recorder.reports,
