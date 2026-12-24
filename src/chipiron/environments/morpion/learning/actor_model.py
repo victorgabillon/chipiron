@@ -22,7 +22,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.model impo
     build_morpion_regressor,
     morpion_evaluator_v1_model_args,
 )
-from chipiron.environments.morpion.types import MorpionDynamics
+from chipiron.environments.morpion.types import MorpionAction, MorpionDynamics
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
         MorpionRegressorArgs,
     )
-    from chipiron.environments.morpion.types import MorpionAction, MorpionState
+    from chipiron.environments.morpion.types import MorpionState
 
 REPRESENTATION = "morpion_actor_relational_v1"
 ACTION_ORDER = "sorted_full_action_tuple_v1"

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import torch
-from torch.nn import functional as F
+from torch.nn import functional
 
 from chipiron.learning.optimization import backward_and_step
 
@@ -68,7 +68,7 @@ def actor_pairwise_loss(
         "Actor return gap or logit margin exceeds float64 range",
     )
     weights = delta.abs() if weighting == "gap" else (delta != 0).to(torch.float64)
-    losses = weights * F.softplus(-delta.sign() * margin)
+    losses = weights * functional.softplus(-delta.sign() * margin)
     _require(bool(torch.isfinite(losses).all()), "Actor weighted loss is nonfinite")
     if reduction == "none":
         return losses
