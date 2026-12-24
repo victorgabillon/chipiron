@@ -102,7 +102,10 @@ def _run_manifest(
         },
         "selection": "minimum_completed_validation_loss_strict_improvement_v1",
     }
-    return json.loads(json.dumps(value, sort_keys=True, allow_nan=False))
+    normalized: dict[str, Any] = json.loads(
+        json.dumps(value, sort_keys=True, allow_nan=False)
+    )
+    return normalized
 
 
 def _accept(

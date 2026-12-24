@@ -208,7 +208,7 @@ class MorpionTransformerActor(nn.Module):
         moves = entities.gather(
             -2, safe.unsqueeze(-1).expand(*safe.shape, entities.shape[-1])
         )
-        logits = self.move_head(moves).squeeze(-1)
+        logits: Tensor = self.move_head(moves).squeeze(-1)
         _require(bool(torch.isfinite(logits[valid]).all()), "Nonfinite actor logits")
         return logits.masked_fill(~valid, -torch.inf)
 
