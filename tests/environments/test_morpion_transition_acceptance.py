@@ -245,6 +245,10 @@ def test_installed_nine_candidate_descendant(
             if selective
             else ["--selective-rollouts", "--allocation-seed-material", "41"]
         )
+        if selective:
+            # Snapshot queue inspection records ownership timing. Complete it
+            # before the byte baseline so every parent file stays protected.
+            fresh("snapshot", child, before_path)
         second = cli(child, grandchild, following)
         child_before = hashes(child)
         cli(child, grandchild, following, expected=second["plan_sha256"])
@@ -255,7 +259,6 @@ def test_installed_nine_candidate_descendant(
         if selective:
             assert prior_chunks[-1].observations
             assert history[-1].run_id != prior_chunks[-1].run_id
-            fresh("snapshot", child, before_path)
             fresh("snapshot", grandchild, after_path)
             assert read_object(before_path) == read_object(after_path)
         assert hashes(child) == child_before and hashes(source) == before
