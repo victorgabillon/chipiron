@@ -152,6 +152,16 @@ def _compact(tracker: GrowthPredictionOrigins, checkpoint: str) -> PredictionLin
     )
 
 
+def _validate_written_membership(
+    tracker: GrowthPredictionOrigins,
+    written_ids: Mapping[str, set[str]],
+    message: str,
+) -> None:
+    """Check each current assignment against its own event's operation-local index."""
+    for node, origin in tracker.current.items():
+        require(node in written_ids[origin.evidence_sha256], message)
+
+
 def seal_prediction_origins(
     tracker: GrowthPredictionOrigins,
     publication: DurableGenerationPublication,
@@ -278,11 +288,14 @@ def seal_prediction_origins(
         actual_creation == tracker.creation and actual_estimates == estimates,
         "Observed origins differ from the sealed scientific inventory.",
     )
-    for node, origin in tracker.current.items():
-        require(
-            node in tracker.evidence[origin.evidence_sha256]["written"],
-            "Current origin differs from actual observed write IDs.",
-        )
+    _validate_written_membership(
+        tracker,
+        {
+            sha: set(tracker.evidence[sha]["written"])
+            for sha in {origin.evidence_sha256 for origin in tracker.current.values()}
+        },
+        "Current origin differs from actual observed write IDs.",
+    )
     lineage = _compact(tracker, digest)
     lineage.validate(
         checkpoint_sha256=digest,
@@ -572,6 +585,7 @@ def read_prediction_evidence(
         tracker.imported_origins = frozenset(
             origin.evidence_sha256 for origin in imported.current.values()
         )
+    written_ids: dict[str, set[str]] = {}
     for sha, event in tracker.evidence.items():
         origin = _origin(event)
         require(origin.evidence_sha256 == sha, "Fabricated prediction event digest.")
@@ -581,6 +595,9 @@ def read_prediction_evidence(
                 event == imported.evidence[sha],
                 "Imported prediction event was rewritten.",
             )
+            # The ancestor reader authenticated this list; this branch skips the
+            # local event checks below but still needs event-specific membership.
+            written_ids[sha] = set(event["written"])
             qualified.add(origin)
             continue
         if tracker.ema_alpha is not None:
@@ -642,9 +659,10 @@ def read_prediction_evidence(
             "Prediction event producer differs from its committed write boundary.",
         )
         written = event["written"]
+        require(isinstance(written, list), "Invalid observed write IDs.")
+        written_ids[sha] = set(written)
         require(
-            isinstance(written, list)
-            and len(written) == len(set(written))
+            len(written) == len(written_ids[sha])
             and all(
                 isinstance(node, str) and node in tracker.creation for node in written
             ),
@@ -674,7 +692,7 @@ def read_prediction_evidence(
                     "EMA predecessor checkpoint differs.",
                 )
             require(
-                set(written) == set(disposition.applied),
+                written_ids[sha] == set(disposition.applied),
                 "Proposed IDs differ from actual applied IDs.",
             )
         else:
@@ -778,11 +796,11 @@ def read_prediction_evidence(
                 )
     if RETIRED_PAYLOAD_KEY not in record and tracker.ema_alpha is not None:
         _validate_current_blends(tracker, direct_values)
-    for node, origin in tracker.current.items():
-        require(
-            node in tracker.evidence[origin.evidence_sha256]["written"],
-            "Node origin was fabricated from a proposed or unrelated write.",
-        )
+    _validate_written_membership(
+        tracker,
+        written_ids,
+        "Node origin was fabricated from a proposed or unrelated write.",
+    )
     return tracker
 
 

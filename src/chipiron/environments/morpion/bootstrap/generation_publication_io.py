@@ -178,7 +178,8 @@ def growth_receipt_ownership(
     """Keep the stable kernel lock; optionally wait a bounded time for publication.
 
     Learning workers can wait at admission/commit without repeating computation.
-    Growth remains nonblocking. Waiting neither owns nor changes authority.
+    Growth admission remains nonblocking; prepared Growth may wait at publication.
+    Waiting neither owns nor changes authority, nor renews a supervised job clock.
     An admitted publisher may supply its authenticated original job deadline;
     this consumes that allowance rather than starting another admission timeout.
     """
