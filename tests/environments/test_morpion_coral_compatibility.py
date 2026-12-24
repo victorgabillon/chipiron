@@ -116,7 +116,7 @@ def test_coral_source_pairs_require_exact_fingerprints(
         )
         assert actual["coral_source_sha256"] == recorded["coral_source_sha256"]
     else:
-        with pytest.raises(ValueError, match="^Installed coral source differs\\.$"):
+        with pytest.raises(ValueError, match=r"^Installed coral source differs\.$"):
             lifecycle_metadata.source_identity(recorded, lifecycle_metadata.Metadata())
     assert recorded == before and inventory(root) == original
 
@@ -146,7 +146,7 @@ def test_same_version_different_coral_source_refuses_without_mutation(
         ),
     )
     child = tmp_path / "child"
-    with pytest.raises(ValueError, match="^Installed coral source differs\\.$"):
+    with pytest.raises(ValueError, match=r"^Installed coral source differs\.$"):
         if operation == "resume":
             lifecycle.plan_start(root, "resume", cluster_script=script)
         elif operation in {"fork", "code"}:
