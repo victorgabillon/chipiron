@@ -242,7 +242,8 @@ def train_actor_offline(
         all(
             # Training bounds must exclude bool and integer subclasses.
             # pylint: disable-next=unidiomatic-typecheck
-            type(n) is int and n > 0 for n in (epochs, max_batches, checkpoint_batches)
+            type(n) is int and n > 0
+            for n in (epochs, max_batches, checkpoint_batches)
         ),
         "Invalid actor training bounds",
     )
