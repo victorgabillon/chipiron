@@ -44,14 +44,22 @@ class RecipeChanges:
 
     def __post_init__(self) -> None:
         """Reject implicit RNG creation and malformed numeric options."""
+        # Exact built-in types are part of the persisted recipe contract:
+        # bool is an int subclass, and numeric subclasses are not recipe inputs.
         require(
             self.training_batch_size is None
-            or (type(self.training_batch_size) is int and self.training_batch_size > 0),
+            or (
+                type(self.training_batch_size) is int  # pylint: disable=unidiomatic-typecheck
+                and self.training_batch_size > 0
+            ),
             "Training batch size must be a positive integer.",
         )
-        require(type(self.selective_rollouts) is bool, "Invalid collection option.")
         require(
-            (type(self.allocation_seed_material) is int)
+            type(self.selective_rollouts) is bool,  # pylint: disable=unidiomatic-typecheck
+            "Invalid collection option.",
+        )
+        require(
+            (type(self.allocation_seed_material) is int)  # pylint: disable=unidiomatic-typecheck
             if self.selective_rollouts
             else self.allocation_seed_material is None,
             "Selective transition requires explicit integer allocation seed material only.",
@@ -131,10 +139,18 @@ def transition(
     upgrade_code: bool,
 ) -> dict[str, Any]:
     """Use the existing explicit code compatibility boundary, including Coral."""
-    from .fork_upgrade import transition as code_transition
+    # Upgrade authentication also reads recipe proofs. Resolve that service only
+    # when invoked, after both modules have finished initialization.
+    from .fork_upgrade import (  # pylint: disable=cyclic-import
+        transition as code_transition,
+    )
 
     require(changes.requested, "Empty scientific transition.")
-    require(type(upgrade_code) is bool, "Invalid explicit code transition option.")
+    # An explicit opt-in must be a boolean, never a truthy substitute.
+    require(
+        type(upgrade_code) is bool,  # pylint: disable=unidiomatic-typecheck
+        "Invalid explicit code transition option.",
+    )
     code = code_transition(head, reader)
     if not upgrade_code:
         source_identity(head["scientific_identity"]["producer"]["identity"], reader)
@@ -193,7 +209,12 @@ def _recipe_identity(config: MorpionBootstrapConfig) -> str:
 
 
 def _policy(config: MorpionBootstrapConfig) -> dict[str, Any] | None:
-    from .runtime.runner import AnemoneMorpionSearchRunnerArgs, default_search_args
+    # Reuse the runner's authoritative defaults lazily: its prediction-origin
+    # reader calls this recipe verifier after module initialization.
+    from .runtime.runner import (  # pylint: disable=cyclic-import
+        AnemoneMorpionSearchRunnerArgs,
+        default_search_args,
+    )
     from .runtime.selective_rollouts import selective_policy
 
     return selective_policy(
