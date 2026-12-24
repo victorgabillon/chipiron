@@ -43,7 +43,11 @@ from chipiron.environments.morpion.symmetry import transform_morpion_state
 from chipiron.environments.morpion.types import MorpionDynamics, MorpionState
 from tests.environments.test_morpion_actor_checkpoint import (
     actor as actor,
+)
+from tests.environments.test_morpion_actor_checkpoint import (
     dataset as dataset,
+)
+from tests.environments.test_morpion_actor_checkpoint import (
     preserve_rng as preserve_rng,
 )
 from tests.environments.test_morpion_actor_data import _chunk, _state
@@ -170,7 +174,7 @@ def test_policy_rejects_identity_drift(
     elif change == "architecture":
         policy._actor.args = replace(actor.args, entity_max_tokens=100)
     elif change == "execution":
-        monkeypatch.setattr(actor_policy, "actor_execution_identity", lambda: {})
+        monkeypatch.setattr(actor_policy, "actor_execution_identity", dict)
     else:
         policy._config = ActorInferenceConfig(0.5)
     with pytest.raises(ValueError, match="changed"):
@@ -391,7 +395,8 @@ def test_cli_dispatches_fixed_recipe_and_invocation_bounds(
         return ActorTrainingResult(root, ref, None, ActorCursor(), resume, 0)
 
     monkeypatch.setattr(actor_cli, "train_actor_offline", train)
-    args = _train_args(corpus[1], output) + [
+    args = [
+        *_train_args(corpus[1], output),
         "--seed",
         "7",
         "--batch-size",
