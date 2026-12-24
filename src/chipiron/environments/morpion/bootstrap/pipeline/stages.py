@@ -22,7 +22,6 @@ from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     RECEIPTS_METADATA_KEY,
     CheckpointPatchReceiptError,
     GrowthPatchReceiptSession,
-    growth_receipt_ownership,
 )
 from chipiron.environments.morpion.bootstrap.config import (
     MorpionBootstrapConfig,
@@ -142,6 +141,7 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
     GrowthSourceChangedError,
+    growth_receipt_ownership,
     growth_tree_ownership,
     validate_manifest_publication,
 )
