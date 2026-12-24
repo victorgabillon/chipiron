@@ -48,7 +48,12 @@ def main() -> None:
                 run_pipeline_training_stage(args, generation=state.generation)
                 == accepted
             )
-            if number == 0 and mode in {"parent", "upgrade"}:
+            if number == 0 and mode in {
+                "parent",
+                "upgrade",
+                "transition",
+                "transition-ack",
+            }:
                 paths = MorpionBootstrapPaths.from_work_dir(root)
                 activate_model(
                     paths,
@@ -56,11 +61,37 @@ def main() -> None:
                         paths, training_generation=state.generation
                     ),
                 )
-        if mode == "upgrade":
+        if mode in {"upgrade", "transition", "transition-ack"}:
             from tests.environments.test_morpion_rolling_reevaluation import propose
 
             assert propose(args, limit=8).patch_written
             grow(args)
+            if mode != "upgrade":
+                # Leave actual unaccepted work on the closed parent. In the ack
+                # variant its values are committed already, but queue cleanup
+                # has been interrupted: the child must never apply them twice.
+                assert propose(args, limit=1).patch_written
+                assert propose(args, limit=1).patch_written
+                if mode == "transition-ack":
+                    from unittest.mock import patch
+
+                    from chipiron.environments.morpion.bootstrap import (
+                        reevaluation_queue,
+                    )
+
+                    with patch.object(
+                        reevaluation_queue,
+                        "acknowledge",
+                        side_effect=OSError("injected acknowledgement interruption"),
+                    ):
+                        try:
+                            grow(args)
+                        except OSError as error:
+                            assert str(error) == "injected acknowledgement interruption"
+                        else:
+                            raise AssertionError(
+                                "Expected committed-but-unacknowledged queue"
+                            )
 
 
 if __name__ == "__main__":

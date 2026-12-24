@@ -173,3 +173,63 @@ def iter_committed_action_chunks(
             observation_ids.add(observation.observation_id)
         previous_digest = record["descriptor_sha256"]
         yield chunk
+
+
+def iter_action_history(work_dir: Path, state: Any) -> Iterator[ActionComparisonChunk]:
+    """Compose sealed ancestors and local commits without relabelling observations.
+
+    An ancestor is visited once by its immutable head identity. Observation IDs,
+    not canonical parent/actions, detect duplicates: a new policy or measurement
+    under a distinct native event remains legitimate evidence.
+    """
+    from .derived.provenance import inside
+    from .fork_origin import KEY as ORIGIN
+    from .fork_upgrade import MAX_IMPORT_DEPTH, imported_source
+    from .generation_publication_io import file_digest, read_object
+    from .recipe_transition import CONTRACT as RECIPE_CONTRACT
+    from .run_state import load_bootstrap_run_state
+
+    visited: set[tuple[str, str]] = set()
+    observations: set[str] = set()
+
+    def visit(root: Path, current: Any, depth: int) -> Iterator[ActionComparisonChunk]:
+        require(depth < MAX_IMPORT_DEPTH, "Action import ancestry bound exceeded.")
+        records = publication_records(current.metadata)
+        head = records[-1]
+        identity = (head["id"], head["descriptor_sha256"])
+        if identity in visited:
+            return
+        visited.add(identity)
+        reference = current.metadata.get(ORIGIN)
+        if reference is not None:
+            require(
+                isinstance(reference, dict)
+                and set(reference) == {"path", "sha256"}
+                and reference["path"] == "genesis/fork/origin.json",
+                "Invalid action history import reference.",
+            )
+            path = inside(root, reference["path"])
+            require(
+                file_digest(path) == reference["sha256"]
+                and read_object(root / "bootstrap_config.json")["metadata"].get(ORIGIN)
+                == reference,
+                "Action history origin changed.",
+            )
+            origin = read_object(path)
+            if origin.get("upgrade", {}).get("contract") == RECIPE_CONTRACT:
+                source, _, _ = imported_source(root, reference, depth=depth)
+                yield from visit(
+                    source,
+                    load_bootstrap_run_state(source / "run_state.json"),
+                    depth + 1,
+                )
+        for chunk in iter_committed_action_chunks(root, current):
+            for observation in chunk.observations:
+                require(
+                    observation.observation_id not in observations,
+                    "Duplicate action observation across fork ancestry.",
+                )
+                observations.add(observation.observation_id)
+            yield chunk
+
+    yield from visit(work_dir, state, 0)
