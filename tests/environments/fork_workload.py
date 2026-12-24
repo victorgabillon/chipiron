@@ -48,7 +48,7 @@ def main() -> None:
                 run_pipeline_training_stage(args, generation=state.generation)
                 == accepted
             )
-            if number == 0 and mode == "parent":
+            if number == 0 and mode in {"parent", "upgrade"}:
                 paths = MorpionBootstrapPaths.from_work_dir(root)
                 activate_model(
                     paths,
@@ -56,6 +56,11 @@ def main() -> None:
                         paths, training_generation=state.generation
                     ),
                 )
+        if mode == "upgrade":
+            from tests.environments.test_morpion_rolling_reevaluation import propose
+
+            assert propose(args, limit=8).patch_written
+            grow(args)
 
 
 if __name__ == "__main__":

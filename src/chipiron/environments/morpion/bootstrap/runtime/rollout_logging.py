@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from anemone.rollouts import RolloutAllocationConfig
 from anemone.tree_manager import (
     OpeningExpansionConfig,
     OpeningExpansionKind,
@@ -71,6 +72,14 @@ def _opening_expansion_config_from_rollout(
             ),
             random_seed=rollout.random_seed,
             stop_on_existing_node=rollout.stop_on_existing_node,
+            allocation=(
+                None
+                if rollout.allocation_count is None
+                else RolloutAllocationConfig(
+                    count=rollout.allocation_count,
+                    random_seed=rollout.allocation_random_seed,
+                )
+            ),
         ),
     )
 
@@ -94,14 +103,17 @@ def _log_search_rollout_config(search_args: SearchArgs) -> None:
     """Emit the effective rollout expansion config for operator logs."""
     opening_expansion = search_args.opening_expansion
     rollout = getattr(opening_expansion, "rollout", None)
+    allocation = getattr(rollout, "allocation", None)
     enabled = getattr(opening_expansion, "kind", None) == OpeningExpansionKind.ROLLOUT
     LOGGER.info(
-        "[search] rollout enabled=%s max_extra_steps=%s action_selector=%s random_seed=%s stop_on_existing_node=%s",
+        "[search] rollout enabled=%s max_extra_steps=%s action_selector=%s random_seed=%s stop_on_existing_node=%s allocation_count=%s allocation_random_seed=%s",
         enabled,
         _metric_value(getattr(rollout, "max_extra_steps", None)),
         _metric_value(getattr(rollout, "action_selector_kind", None)),
         _metric_value(getattr(rollout, "random_seed", None)),
         _metric_value(getattr(rollout, "stop_on_existing_node", None)),
+        _metric_value(getattr(allocation, "count", None)),
+        _metric_value(getattr(allocation, "random_seed", None)),
     )
 
 

@@ -98,8 +98,13 @@ usage samples alone cannot supply free credit. An exact validated close can fini
 an interrupted accounting commit without repeating scientific work. All native
 receipts and scientific terminal evidence remain intact.
 
-This first managed slice supports the same local host, boot and PID namespace with
-fresh coordinator processes (the normal CLI uses exec). Cross-boot/remote recovery,
+Finalized, positively confirmed native shutdowns can be inspected after a reboot
+on the same local host/PID namespace. Historical monotonic intervals stay in their
+original boot; old PIDs are never compared with unrelated current processes.
+Unclosed launches, uncertain shutdowns and remote recovery still refuse. Pending
+continuous jobs keep their original clock restrictions; a code-upgrade copy can
+regenerate them from committed state without editing the parent.
+The normal CLI uses fresh coordinator processes via exec. Remote recovery,
 per-invocation --session-seconds, cap extensions, resets, forks, imports and migration
 remain unsupported. Native restore/admission still verifies scientific dependencies;
 renewal itself does not regenerate data, train, activate or refresh a tree. The

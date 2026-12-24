@@ -31,7 +31,7 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         st,
         snapshot,
         "Certified record",
-        "An exact or terminal result, with its persisted provenance.",
+        "The best terminal position in the saved tree, with numbered moves.",
     )
     paths = MorpionBootstrapPaths.from_work_dir(snapshot.work_dir)
     board = None
@@ -86,12 +86,18 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     metric_row(
         st,
         [
-            ("Certified · points", snapshot.record.get("current_best_total_points")),
+            (
+                "Latest reported · points",
+                snapshot.record.get("current_best_total_points"),
+            ),
             (
                 "Frontier estimate · points",
                 snapshot.frontier.get("current_best_total_points"),
             ),
         ],
+    )
+    st.caption(
+        "The picture comes from the saved tree. Reported scores come from pipeline summaries and may lag behind it."
     )
     trend(
         st,

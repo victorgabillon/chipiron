@@ -540,6 +540,10 @@ while true; do
     break
   fi
   if [[ "\$status" -ne 0 ]]; then
+    if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
+      echo "[$worker_name] ERROR worker exited status=\$status; ending group for supervised shutdown"
+      exit "\$status"
+    fi
     echo "[$worker_name] ERROR worker exited status=\$status; restarting in $sleep_seconds s"
     sleep $sleep_seconds
     continue
@@ -715,6 +719,18 @@ if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
       persistent_failure=1
       break
     fi
+    for pid in "${CLUSTER_PIDS[@]}"; do
+      if ! kill -0 "$pid" 2>/dev/null; then
+        if wait "$pid"; then
+          : # Growth may finish its recorded budget while readers are still live.
+        else
+          echo "[CLUSTER] worker group failed; stopping all owned groups before restart" >&2
+          CLUSTER_WORKER_FAILED=1
+          break
+        fi
+      fi
+    done
+    if [[ "$CLUSTER_WORKER_FAILED" == "1" ]]; then break; fi
     if [[ "$alive" == "0" ]]; then break; fi
     if (( SECONDS >= next_status )); then
       echo "[CLUSTER] remaining_seconds=$((CLUSTER_DEADLINE - SECONDS)); worker logs in $LOG_DIR"
@@ -722,7 +738,7 @@ if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
     fi
     sleep 1
   done
-  if (( SECONDS >= CLUSTER_DEADLINE )) && [[ "$persistent_failure" == "0" ]]; then
+  if (( SECONDS >= CLUSTER_DEADLINE )) && [[ "$persistent_failure" == "0" && "$CLUSTER_WORKER_FAILED" == "0" ]]; then
     # Do not authenticate a worker that exited before the shutdown request.
     for pid in "${PERSISTENT_PIDS[@]}"; do
       if ! kill -0 "$pid" 2>/dev/null; then persistent_failure=1; fi

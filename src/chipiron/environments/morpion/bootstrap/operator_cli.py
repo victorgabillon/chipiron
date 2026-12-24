@@ -193,6 +193,11 @@ def build_parser() -> argparse.ArgumentParser:
     fork.add_argument("--max-tree-nodes", type=int, required=True)
     fork.add_argument("--expect-plan")
     fork.add_argument("--dry-run", action="store_true")
+    fork.add_argument(
+        "--upgrade-code",
+        action="store_true",
+        help="Explicit compatible code transition preserving tree, candidate weights/Adam and prediction origins",
+    )
     return parser
 
 
@@ -211,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
                         args.target,
                         args.max_elapsed_seconds,
                         args.max_tree_nodes,
+                        upgrade_code=args.upgrade_code,
                     )
                 else:
                     from .bootstrap_args import MorpionBootstrapArgs
@@ -237,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
                             args.max_elapsed_seconds,
                             args.max_tree_nodes,
                             expected=args.expect_plan,
+                            upgrade_code=args.upgrade_code,
                         )
                     else:
                         with bootstrap_execution(configured, process_start=True):
@@ -246,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                                 args.max_elapsed_seconds,
                                 args.max_tree_nodes,
                                 expected=args.expect_plan,
+                                upgrade_code=args.upgrade_code,
                             )
             except (ValueError, KeyError, TypeError) as exc:
                 print(str(exc), file=sys.stderr)

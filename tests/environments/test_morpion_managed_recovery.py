@@ -334,7 +334,7 @@ def test_metadata_and_identity_bounds_refuse_before_authorization(
     elif damage == "scope":
         identity = managed._local_identity()
         identity["boot"] = "unknown"
-        with pytest.raises(ValueError, match="host/boot"):
+        with pytest.raises(ValueError, match="Invalid managed boot identity"):
             managed._same_scope(identity)
         return
     else:

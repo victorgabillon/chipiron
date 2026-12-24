@@ -17,6 +17,12 @@ def test_training_package_exports_public_api() -> None:
     assert MorpionStreamingTrainingArgs is not None
     assert callable(train_morpion_regressor)
     assert callable(train_morpion_regressor_streaming)
+    defaults = MorpionTrainingArgs(dataset_file="rows.jsonl", output_dir="model")
+    assert defaults.batch_size == 8
+    explicit = MorpionTrainingArgs(
+        dataset_file="rows.jsonl", output_dir="model", batch_size=64
+    )
+    assert explicit.batch_size == 64
 
 
 def test_old_train_module_is_thin_reexport() -> None:

@@ -9,6 +9,7 @@ from .generation_publication_io import (
     artifact_digest,
     copy_artifact,
     object_digest,
+    read_object,
     require,
 )
 
@@ -63,17 +64,55 @@ def initialize_fork_genesis(
     )
     from .scientific_stream import ENCODING
 
+    paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
+    origin = (
+        read_object(paths.work_dir / "genesis/fork/origin.json")
+        if KEY in config.metadata
+        else {}
+    )
+    upgraded = "upgrade" in origin
+    model_only = (
+        isinstance(args.learning_schedule, Policy)
+        and args.learning_schedule.activation == "owned_cold_model_only_v1"
+    )
+    tracked = model_only or args.reevaluation_blend_alpha < 1
+    rolling = tracked
+    if upgraded:
+        from .fork_upgrade import imported_source, transition
+        from .lifecycle_metadata import Metadata
+        from .model_activation import MODEL_ONLY_POLICY, activation_policy
+        from .reevaluation_transaction import transaction_state
+        from .run_state import load_bootstrap_run_state
+
+        reference = config.metadata[KEY]
+        require(isinstance(reference, dict), "Malformed upgrade origin reference.")
+        assert isinstance(reference, dict)
+        source, head, _ = imported_source(paths.work_dir, reference)
+        source_state = load_bootstrap_run_state(source / "run_state.json")
+        model_only = (
+            activation_policy(MorpionBootstrapPaths.from_work_dir(source), source_state)
+            == MODEL_ONLY_POLICY
+        )
+        tracked = "prediction_lineage" in head
+        transaction = transaction_state(source_state)
+        rolling = transaction is not None and transaction["schema_version"] == 3
+        require(
+            transition(head, Metadata()) == origin["upgrade"],
+            "Installed upgrade target differs from the reviewed transition.",
+        )
+        require(
+            tracked or not (model_only or args.reevaluation_blend_alpha < 1),
+            "Model-only/EMA upgrade lacks authenticated prediction origins.",
+        )
     require(
-        not isinstance(args.learning_schedule, Policy)
-        or args.learning_schedule.activation == "owned_cold_full",
+        upgraded or not model_only,
         "Model-only fork requires an origin-preserving fork protocol.",
     )
     require(
-        args.reevaluation_blend_alpha == 1.0,
+        upgraded or args.reevaluation_blend_alpha == 1.0,
         "EMA fork requires an origin-preserving fork protocol.",
     )
     require_args_profile(args, stage="initialize")
-    paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     require(
         not paths.run_state_path.exists(),
         "Fork genesis requires fresh private authority.",
@@ -121,6 +160,7 @@ def initialize_fork_genesis(
         AnemoneMorpionSearchRunnerArgs(
             runtime_checkpoint_format="sharded",
             search_args=default_search_args(rollout=config.search.rollout),
+            prediction_origin_tracking=tracked,
         )
     )
     try:
@@ -159,16 +199,19 @@ def initialize_fork_genesis(
             active_evaluator_name=incumbent_name,
             metadata=metadata,
         )
+        return initialize_scientific_v2_publication(
+            paths,
+            state,
+            producer=producer,
+            closed_scientific_snapshot=True,
+            atomic_reevaluation=True,
+            fenced_dataset=True,
+            durable_training=True,
+            growth_scoring=True,
+            model_activation=True,
+            prediction_origin_runner=runner if tracked else None,
+            rolling_reevaluation=rolling,
+            model_only_activation=model_only,
+        )
     finally:
         runner.discard_uncommitted_runtime()
-    return initialize_scientific_v2_publication(
-        paths,
-        state,
-        producer=producer,
-        closed_scientific_snapshot=True,
-        atomic_reevaluation=True,
-        fenced_dataset=True,
-        durable_training=True,
-        growth_scoring=True,
-        model_activation=True,
-    )

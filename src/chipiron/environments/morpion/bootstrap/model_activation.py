@@ -38,6 +38,8 @@ from .control import (
 from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
+    GrowthAdmissionContendedError,
+    GrowthOwnershipBlockingIOError,
     capsule_path,
     committed_evaluator,
     growth_receipt_ownership,
@@ -532,10 +534,16 @@ def activate_model(
     # producer while holding a lock that its publication needs.
     with (
         queue.producer_ownership(paths, enabled=queue.policy(captured) is not None),
-        growth_tree_ownership(paths),
+        ExitStack() as tree_ownership,
         ExitStack() as ownership,
     ):
-        ownership.enter_context(growth_receipt_ownership(paths))
+        try:
+            tree_ownership.enter_context(growth_tree_ownership(paths))
+            ownership.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError as exc:
+            # Release every acquired fence before retrying this exact request.
+            # Later failures during owned activation or cleanup are not admission.
+            raise GrowthAdmissionContendedError(*exc.args) from exc
         state = load_bootstrap_run_state(paths.run_state_path)
         records = publication_records(state.metadata)
         matching = [r for r in records if r.get("activation_request_sha256") == digest]

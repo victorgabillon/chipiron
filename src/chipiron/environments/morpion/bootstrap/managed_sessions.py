@@ -425,11 +425,37 @@ def _local_identity() -> dict[str, Any]:
     }
 
 
-def _same_scope(identity: dict[str, Any]) -> None:
+def _same_scope(identity: dict[str, Any], *, closed: bool = False) -> bool:
     current = _local_identity()
     require(
-        all(identity[k] == current[k] for k in ("host", "boot", "pid_namespace")),
-        "Managed renewal supports the same host/boot/PID namespace only.",
+        isinstance(identity.get("boot"), str)
+        and re.fullmatch(
+            r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", identity["boot"]
+        )
+        is not None,
+        "Invalid managed boot identity.",
+    )
+    require(
+        all(identity[k] == current[k] for k in ("host", "pid_namespace")),
+        "Managed renewal requires the same host/PID namespace.",
+    )
+    same_boot = bool(identity["boot"] == current["boot"])
+    require(same_boot or closed, "An unclosed managed launch cannot cross a reboot.")
+    return same_boot
+
+
+def _clean_shutdown(receipt: dict[str, Any]) -> bool:
+    """Only a durable, positive native close can outlive its boot's process IDs."""
+    decision = receipt.get("decision", {})
+    return (
+        receipt.get("shutdown_confirmed") is True
+        and receipt.get("forced_group_cleanup") is False
+        and receipt.get("shutdown_grace_expired") is False
+        and isinstance(receipt.get("supervisor_exit_code"), int)
+        and not isinstance(receipt.get("supervisor_exit_code"), bool)
+        and receipt["supervisor_exit_code"] in {0, 143}
+        and decision.get("worker_failures") == []
+        and decision.get("control_failure") is None
     )
 
 
@@ -437,10 +463,10 @@ def _quiescent(
     launch: dict[str, Any], receipt: dict[str, Any], *, closing: bool = False
 ) -> None:
     identity = launch["owner"]
-    _same_scope(identity)
+    same_boot = _same_scope(identity, closed=not closing and _clean_shutdown(receipt))
     current = _local_identity()
     path = Path(f"/proc/{identity['pid']}/stat")
-    if path.exists() and not (closing and identity == current):
+    if same_boot and path.exists() and not (closing and identity == current):
         fields = path.read_text(encoding="utf-8").rsplit(") ", 1)[1].split()
         require(
             fields[19] != identity["start_ticks"],
@@ -454,6 +480,10 @@ def _quiescent(
             isinstance(group, int) and not isinstance(group, bool) and group > 1,
             "Invalid owned group identity.",
         )
+    if not same_boot:
+        # A PID/group number from a closed former boot cannot identify a current
+        # process. Never kill or reject an unrelated process that reused it.
+        return
     for proc in Path("/proc").iterdir():
         if proc.name.isdecimal():
             try:
@@ -497,10 +527,14 @@ def _native(
         "Managed decisive/cleanup clocks conflict.",
     )
     launch = _read(paths, close["launch"], reader)
-    _same_scope(launch["owner"])
+    same_boot = _same_scope(
+        launch["owner"],
+        closed=close.get("validated") is True and _clean_shutdown(receipt),
+    )
     decisive = _number(decision["monotonic_s"])
     require(
-        _number(launch["started_monotonic_s"]) <= decisive <= time.monotonic(),
+        _number(launch["started_monotonic_s"]) <= decisive
+        and (not same_boot or decisive <= time.monotonic()),
         "Invalid future/backward native decision clock.",
     )
     require(

@@ -32,6 +32,7 @@ from .continuous_contract import (
 from .continuous_dataset import boundary
 from .generation_publication_io import (
     PUBLICATION_KEY,
+    GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
     artifact_digest,
     committed_evaluator,
@@ -501,7 +502,13 @@ def activate_at_boundary(paths: MorpionBootstrapPaths) -> None:
         activate_model,
     )
 
-    with growth_receipt_ownership(paths):
+    with ExitStack() as admission:
+        try:
+            admission.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError as exc:
+            # Only initial acquisition may yield to the normal Growth poll.
+            # Reading, resolving or persisting a reservation must still fail closed.
+            raise GrowthAdmissionContendedError(*exc.args) from exc
         state = load_bootstrap_run_state(paths.run_state_path)
         record = reservation(paths, state)
         if record is None:

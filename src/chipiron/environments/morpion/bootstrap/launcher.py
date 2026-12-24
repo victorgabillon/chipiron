@@ -26,9 +26,11 @@ from .config import (
     MorpionBootstrapSearchConfig,
     bootstrap_config_from_args,
     load_bootstrap_config,
+    preserve_generated_batch_sizes,
     preserve_legacy_generated_epochs,
     preserve_saved_generated_epochs,
     save_bootstrap_config,
+    validate_bootstrap_config_change,
     validate_explicit_epoch_requests,
     validate_stage_bootstrap_config_compatibility,
 )
@@ -93,6 +95,8 @@ _ROLLOUT_CONFIG_CLI_PREFIXES = (
     "--rollout-max-extra-steps",
     "--rollout-action-selector-kind",
     "--rollout-random-seed",
+    "--rollout-allocation-count",
+    "--rollout-allocation-random-seed",
 )
 
 
@@ -747,6 +751,11 @@ def _collect_launcher_startup_status(
 
     if config_exists:
         bootstrap_config = load_bootstrap_config(paths.bootstrap_config_path)
+        if launcher_args.rollout_config_explicit:
+            validate_bootstrap_config_change(
+                bootstrap_config,
+                replace(bootstrap_config, search=requested_bootstrap_args.search),
+            )
         if launcher_args.scientific:
             validate_explicit_epoch_requests(
                 launcher_args.bootstrap_args, bootstrap_config
@@ -790,6 +799,9 @@ def _collect_launcher_startup_status(
             requested_config = preserve_saved_generated_epochs(
                 requested_config, bootstrap_config
             )
+        requested_config = preserve_generated_batch_sizes(
+            requested_bootstrap_args, requested_config, bootstrap_config
+        )
         bootstrap_config = _adopt_growth_rollout_config_if_requested(
             persisted_config=bootstrap_config,
             requested_config=requested_config,
@@ -814,10 +826,12 @@ def _collect_launcher_startup_status(
         )
     else:
         bootstrap_config = bootstrap_config_from_args(requested_bootstrap_args)
-        if requested_bootstrap_args.uses_generated_epoch_defaults and (
-            run_state_exists or history_exists or latest_status_exists
-        ):
-            bootstrap_config = preserve_legacy_generated_epochs(bootstrap_config)
+        if run_state_exists or history_exists or latest_status_exists:
+            if requested_bootstrap_args.uses_generated_epoch_defaults:
+                bootstrap_config = preserve_legacy_generated_epochs(bootstrap_config)
+            bootstrap_config = preserve_generated_batch_sizes(
+                requested_bootstrap_args, bootstrap_config
+            )
             resolved_bootstrap_args = replace(
                 resolved_bootstrap_args,
                 evaluators_config=bootstrap_config.evaluators,
@@ -939,6 +953,7 @@ def _adopt_growth_rollout_config_if_requested(
         return persisted_config
 
     adopted_config = replace(persisted_config, search=requested_config.search)
+    validate_bootstrap_config_change(persisted_config, adopted_config)
     LOGGER.info(
         "[config] adopting growth rollout config changes: %s",
         "; ".join(
@@ -966,6 +981,8 @@ def _rollout_config_change_fragments(
         ("action_selector_kind", "search.rollout.action_selector_kind"),
         ("random_seed", "search.rollout.random_seed"),
         ("stop_on_existing_node", "search.rollout.stop_on_existing_node"),
+        ("allocation_count", "search.rollout.allocation_count"),
+        ("allocation_random_seed", "search.rollout.allocation_random_seed"),
     )
     return tuple(
         f"{config_field}: {getattr(previous_rollout, attr)!r} -> {getattr(current_rollout, attr)!r}"
@@ -1212,7 +1229,9 @@ def _render_launcher_startup_summary(
             f"max_extra_steps={startup_status.bootstrap_config.search.rollout.max_extra_steps} "
             f"action_selector_kind={startup_status.bootstrap_config.search.rollout.action_selector_kind} "
             f"random_seed={startup_status.bootstrap_config.search.rollout.random_seed} "
-            f"stop_on_existing_node={startup_status.bootstrap_config.search.rollout.stop_on_existing_node}"
+            f"stop_on_existing_node={startup_status.bootstrap_config.search.rollout.stop_on_existing_node} "
+            f"allocation_count={startup_status.bootstrap_config.search.rollout.allocation_count} "
+            f"allocation_random_seed={startup_status.bootstrap_config.search.rollout.allocation_random_seed}"
         ),
         (
             "dashboard: "
@@ -1834,6 +1853,18 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--rollout-random-seed", type=int, default=0)
     parser.add_argument(
+        "--rollout-allocation-count",
+        type=int,
+        default=None,
+        help="Opt into uniform selective rollouts with this many distinct actions per parent (recipe: 2).",
+    )
+    parser.add_argument(
+        "--rollout-allocation-random-seed",
+        type=int,
+        default=None,
+        help="Required selective-allocation seed, distinct from search and continuation seeds.",
+    )
+    parser.add_argument(
         "--rollout-stop-on-existing-node",
         action="store_true",
         default=False,
@@ -2117,6 +2148,8 @@ def launcher_args_from_cli(
                 action_selector_kind=parsed.rollout_action_selector_kind,
                 random_seed=parsed.rollout_random_seed,
                 stop_on_existing_node=parsed.rollout_stop_on_existing_node,
+                allocation_count=parsed.rollout_allocation_count,
+                allocation_random_seed=parsed.rollout_allocation_random_seed,
             )
         ),
     )

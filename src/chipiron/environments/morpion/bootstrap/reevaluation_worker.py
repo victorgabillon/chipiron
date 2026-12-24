@@ -931,7 +931,35 @@ def _run_morpion_reevaluation_worker_once(
     )
 
     if authority is not None and queue.policy(authority) is not None:
-        with growth_receipt_ownership(paths, wait=True):
+        with ExitStack() as planning_stack:
+            try:
+                # No inference has begun: yield immediately to Growth and let
+                # the persistent worker's ordinary idle poll reread authority.
+                planning_stack.enter_context(growth_receipt_ownership(paths))
+            except GrowthOwnershipBlockingIOError:
+                _maybe_log_reevaluation_idle(
+                    paths=paths,
+                    status="BLOCKED",
+                    reason="ownership_contended",
+                    active_model=active_model,
+                    latest_generation=authority.generation,
+                    action="waiting_for_growth_before_queue_planning",
+                    now_unix_s=now_unix_s,
+                )
+                return MorpionReevaluationWorkerResult(
+                    patch_written=False,
+                    reason="ownership_contended",
+                    patch_id=None,
+                    num_rows=0,
+                    evaluator_generation=active_model.generation,
+                    evaluator_name=active_model.evaluator_name,
+                    start_cursor=None,
+                    end_cursor=None,
+                    completed_full_pass_count=None,
+                    model_bundle_path=active_model.model_bundle_path,
+                )
+            # Only acquisition is deferred. Planning and lease-release failures
+            # must escape; treating them as contention could hide damaged state.
             current_authority = load_bootstrap_run_state(paths.run_state_path)
             queue_plan = queue.plan(paths, current_authority)
         settings = queue.policy(current_authority)

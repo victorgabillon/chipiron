@@ -265,14 +265,17 @@ def _source_kind(path: Path) -> object:
     """Recognize an explicit kind without ever building a creation-index map."""
     kind: object = MORPION_SHARDED_TRAINING_EXPORT_FORMAT_KIND
     scientific_fields = False
-    with _closing_events(_parser_events(path)) as events:
-        for prefix, event, value in events:
-            if prefix == "format_kind" and event not in ("map_key", "end_map"):
-                kind = value
-                if kind in (SCIENTIFIC_KIND, CLOSED_KIND):
-                    return kind
-            if prefix in ("scientific_contract", "creation_index"):
-                scientific_fields = True
+    try:
+        with _closing_events(_parser_events(path)) as events:
+            for prefix, event, value in events:
+                if prefix == "format_kind" and event not in ("map_key", "end_map"):
+                    kind = value
+                    if kind in (SCIENTIFIC_KIND, CLOSED_KIND):
+                        return kind
+                if prefix in ("scientific_contract", "creation_index"):
+                    scientific_fields = True
+    except ijson.JSONError as exc:
+        raise ValueError(f"Malformed or incomplete JSON source {path}: {exc}") from exc
     if scientific_fields:
         raise ValueError("Missing or ambiguous explicit scientific format kind")
     return kind

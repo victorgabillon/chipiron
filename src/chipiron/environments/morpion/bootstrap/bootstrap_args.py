@@ -11,6 +11,9 @@ from chipiron.environments.morpion.learning.target_policy import (
     TargetSource,
     validate_target_policy,
 )
+from chipiron.environments.morpion.players.evaluators.neural_networks.training_defaults import (
+    DEFAULT_MORPION_TRAINING_BATCH_SIZE,
+)
 
 from .bootstrap_errors import (
     ConflictingMorpionEvaluatorConfigurationError,
@@ -253,7 +256,8 @@ class MorpionBootstrapArgs:
     tree_branch_limit: int = DEFAULT_MORPION_TREE_BRANCH_LIMIT
     reevaluation_blend_alpha: float = 1.0
     queued_reevaluation: bool = False
-    batch_size: int = 64
+    # None preserves omission when a saved or historical recipe is restored.
+    batch_size: int | None = None
     # None means omitted; explicit one must remain distinguishable on resume.
     num_epochs: int | None = None
     learning_rate: float = 1e-3
@@ -520,7 +524,11 @@ class MorpionBootstrapArgs:
                 if self.num_epochs is None
                 else self.num_epochs
             ),
-            batch_size=self.batch_size,
+            batch_size=(
+                DEFAULT_MORPION_TRAINING_BATCH_SIZE
+                if self.batch_size is None
+                else self.batch_size
+            ),
             learning_rate=self.learning_rate,
         )
         return MorpionEvaluatorsConfig(evaluators={"default": default_spec})
