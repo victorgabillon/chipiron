@@ -95,8 +95,8 @@ def safe_nn_param_save(
     nn_param_folder_name: MyPath,
     file_name: str | None = None,
     training_copy: bool = False,
-) -> None:
-    """Save portable CPU-normalized neural-network parameters."""
+) -> str:
+    """Save portable CPU-normalized weights and return the primary archive path."""
     folder_path = nn_param_folder_name
     folder_path_training_copies = get_folder_training_copies_path_from(folder_path)
 
@@ -128,6 +128,7 @@ def safe_nn_param_save(
         with open(path_to_param_file + "_save", "wb") as file_nnw:
             torch.save(state_dict, file_nnw)
         sys.exit(-1)
+    return str(path_to_param_file)
 
 
 def safe_nn_trainer_save(

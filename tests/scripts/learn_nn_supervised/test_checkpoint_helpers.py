@@ -23,7 +23,8 @@ def test_safe_nn_param_save_writes_cpu_state_dict(tmp_path: Path) -> None:
     if torch.cuda.is_available():
         model = model.to("cuda")
 
-    checkpoint_helpers.safe_nn_param_save(model, tmp_path)
+    written = checkpoint_helpers.safe_nn_param_save(model, tmp_path)
+    assert written == str(tmp_path / "param.pt")
 
     state_dict = torch.load(
         tmp_path / "param.pt", map_location="cpu", weights_only=True
