@@ -6,7 +6,6 @@ import hashlib
 import importlib.util
 import io
 import shutil
-import subprocess
 import tarfile
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -17,6 +16,7 @@ import pytest
 
 from tests.maintenance.test_ci_validation import evidence as evidence
 from tests.maintenance.test_ci_validation import gate
+from tests.maintenance.test_scientific_ci import git as fixture_git
 from tests.maintenance.test_scientific_ci import identity as identity
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -242,6 +242,9 @@ def test_wheel_and_sdist_match_the_complete_git_payload(
 ) -> None:
     """A rehashed but unrelated payload, extra member or wrong metadata still fails."""
     _, root, site, _ = identity
+    # Match hosted runners even when the developer has a global Git identity.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "absent-git-config"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     metadata = (
         '[project]\nname="chipiron"\nversion="0.3.0"\nrequires-python=">=3.14"\n'
         'dependencies=["PyYAML>=6"]\n[project.optional-dependencies]\n'
@@ -254,11 +257,9 @@ def test_wheel_and_sdist_match_the_complete_git_payload(
     script = root / ".github/scripts/scientific_ci.py"
     script.parent.mkdir()
     shutil.copyfile(ROOT / ".github/scripts/scientific_ci.py", script)
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
-    subprocess.run(["git", "commit", "-qm", "Release fixture"], cwd=root, check=True)
-    ref = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=root, text=True
-    ).strip()
+    fixture_git(root, "add", ".")
+    fixture_git(root, "commit", "-qm", "Release fixture")
+    ref = fixture_git(root, "rev-parse", "HEAD")
     payload = {
         p.relative_to(site).as_posix(): p.read_bytes()
         for p in (site / "chipiron").rglob("*")
