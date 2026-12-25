@@ -187,12 +187,16 @@ is added by these quick tests.
 
 The installed CI selection builds and installs the wheel with the dashboard extra.
 `test_replay_component_resource_is_packaged` loads its HTML with
-`importlib.resources`, constructs the actual component and requires Streamlit
-1.67.0 under `CHIPIRON_TEST_INSTALLED=1`. Local source checks with a compatible
+`importlib.resources`, constructs the actual component and requires the exact
+Streamlit dashboard pin declared in `pyproject.toml` under
+`CHIPIRON_TEST_INSTALLED=1`. CPU constraints must match that declaration.
+The installed distribution version and actual imported module version must agree.
+Local source checks with a compatible
 older donor do not satisfy that pinned installed gate. For a separate owner-built
 wheel, `scripts/verify_morpion_replay_wheel.py --wheel WHEEL --output NEW_DIRECTORY`
 checks the archive member, extracts it into a fresh external directory, asserts
-wheel import provenance, and constructs the component under exactly 1.67.0. It
+wheel import provenance, verifies its dashboard requirement against the source
+declaration, and constructs the component under that exact Streamlit version. It
 installs nothing and fails before creating output if that dependency is missing.
 Measurement retries can use `--seconds REMAINING` to preserve the original shared
 time allowance; completed and failed attempt directories remain evidence.
