@@ -196,3 +196,12 @@ wheel import provenance, and constructs the component under exactly 1.67.0. It
 installs nothing and fails before creating output if that dependency is missing.
 Measurement retries can use `--seconds REMAINING` to preserve the original shared
 time allowance; completed and failed attempt directories remain evidence.
+
+The Record router requests `load_dashboard_snapshot(..., record_only=True)`.
+It retains the existing bounded authority/history/Dataset reads and the same
+record/frontier precedence, while skipping Training, active-model bundle,
+activation, runtime-worker and managed-time inspection. Its header says **saved**;
+Overview remains the source of lifecycle and worker status. The history chart is
+loaded only after selecting **Show record history**, so initial replay opening
+does not import or render Plotly on that route. Explicit source verification
+rechecks the same lightweight authority before retaining session verification.

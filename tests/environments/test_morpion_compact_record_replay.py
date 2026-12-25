@@ -220,6 +220,10 @@ def test_compact_page_does_not_import_or_read_tree(
     monkeypatch.setattr(
         history_view, "build_current_certified_record_board_view", forbidden
     )
+    from chipiron.environments.morpion.bootstrap.dashboard.pages import record
+
+    trends = []
+    monkeypatch.setattr(record, "trend", lambda *args, **kwargs: trends.append(True))
     (tmp_path / "leaderboard.jsonl").write_text(
         json.dumps(entry(tmp_path, terminal_payload))
     )
@@ -246,6 +250,9 @@ def test_compact_page_does_not_import_or_read_tree(
         json.loads(app.get("component_instance")[0].proto.json_args)["identity"]
         == args["identity"]
     )
+    assert not app.checkbox(key="record_show_history").value and not trends
+    app.checkbox(key="record_show_history").check().run()
+    assert not app.exception and trends == [True]
 
 
 def test_fresh_compact_imports_are_lightweight(tmp_path: Path) -> None:
@@ -265,6 +272,9 @@ def test_fresh_compact_imports_are_lightweight(tmp_path: Path) -> None:
                 "assert prepare_replay('[0, []]').total_points == 36\n"
                 "assert not any(k == 'torch' or k.startswith('anemone') for k in sys.modules)\n"
                 "from chipiron.environments.morpion.bootstrap.dashboard.pages import record\n"
+                "from pathlib import Path\n"
+                "from chipiron.environments.morpion.bootstrap.dashboard.view_model import load_dashboard_snapshot\n"
+                "assert load_dashboard_snapshot(Path.cwd(), record_only=True).status == 'saved'\n"
                 "assert not any(k == 'torch' or k.startswith('anemone') for k in sys.modules)\n"
             ),
         ],

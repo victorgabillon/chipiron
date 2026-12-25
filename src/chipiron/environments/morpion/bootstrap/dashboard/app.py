@@ -74,7 +74,9 @@ def run_dashboard_app(work_dir: Path, runtime_root: Path | None = None) -> None:
     renderer = import_module(f"{__package__}.pages.{page.lower()}").render
 
     def render_page() -> None:
-        snapshot = load_dashboard_snapshot(work_dir, runtime_root)
+        snapshot = load_dashboard_snapshot(
+            work_dir, runtime_root, record_only=page == "Record"
+        )
         renderer(st, snapshot)
 
     st.fragment(render_page, run_every=refresh_seconds(page, choice))()

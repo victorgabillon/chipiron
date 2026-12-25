@@ -122,7 +122,7 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
                 "Authenticating the saved source and selecting its record…"
             ):
                 board = build_current_certified_record_board_view(snapshot.work_dir)
-                fresh = load_dashboard_snapshot(snapshot.work_dir)
+                fresh = load_dashboard_snapshot(snapshot.work_dir, record_only=True)
                 current_identity = source_identity(
                     fresh.work_dir, fresh.run_state, fresh.event
                 )
@@ -241,13 +241,14 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     st.caption(
         "Reported scores come from pipeline summaries. A saved replay and the current snapshot winner may differ."
     )
-    trend(
-        st,
-        title="Certified record history",
-        rows=history_rows(snapshot, "record", "current_best_total_points"),
-        color=PALETTE["amber"],
-        key="record-history",
-    )
+    if st.checkbox("Show record history", key="record_show_history"):
+        trend(
+            st,
+            title="Certified record history",
+            rows=history_rows(snapshot, "record", "current_best_total_points"),
+            color=PALETTE["amber"],
+            key="record-history",
+        )
     with st.expander("Advanced record details"):
         st.write("Certified record metadata")
         st.json(snapshot.record)

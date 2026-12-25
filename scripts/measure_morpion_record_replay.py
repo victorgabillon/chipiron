@@ -33,7 +33,7 @@ def backend(work_dir: Path, *, verify: bool) -> dict[str, Any]:
     )
 
     imported = time.perf_counter()
-    snapshot = load_dashboard_snapshot(work_dir)
+    snapshot = load_dashboard_snapshot(work_dir, record_only=True)
     observed = time.perf_counter()
     saved = load_leaderboard_replay(work_dir, snapshot.generation)
     loaded = time.perf_counter()
@@ -42,6 +42,7 @@ def backend(work_dir: Path, *, verify: bool) -> dict[str, Any]:
     result: dict[str, Any] = {
         "backend_import_seconds": imported - started,
         "dashboard_metadata_seconds": observed - imported,
+        "metadata_scope": "record_only",
         "compact_cold_seconds": loaded - observed,
         "compact_cached_seconds": reopened - loaded,
         "compact_tree_reads": 0,
