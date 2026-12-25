@@ -554,6 +554,7 @@ def test_cli_admission_time_counts_toward_invocation_limit(
     tmp_path: Path,
     corpus: tuple[Path, list[str]],
     dataset: ActorDataset,
+    cli_threads: list[tuple[int, int]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not reset the deadline after reading and authenticating the corpus."""
@@ -564,6 +565,7 @@ def test_cli_admission_time_counts_toward_invocation_limit(
         actor_cli, "train_actor_offline", lambda *_a, **_k: pytest.fail("Training")
     )
     assert actor_cli.main(_train_args(corpus[1], tmp_path / "actor")) == 2
+    assert cli_threads == [(1, 1)]
     assert not (tmp_path / "actor").exists()
 
 
@@ -578,10 +580,12 @@ def test_cli_empty_partition_is_not_repaired(
     tmp_path: Path,
     corpus: tuple[Path, list[str]],
     dataset: ActorDataset,
+    cli_threads: list[tuple[int, int]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep canonical-parent readiness authoritative through the real trainer boundary."""
     empty = replace(dataset, validation=())
     monkeypatch.setattr(actor_cli, "load_actor_dataset", lambda *_a, **_k: empty)
     assert actor_cli.main(_train_args(corpus[1], tmp_path / "actor")) == 2
+    assert cli_threads == [(1, 1)]
     assert not (tmp_path / "actor").exists()
