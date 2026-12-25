@@ -118,6 +118,12 @@ python -m pip install "chipiron[dashboard]==0.3.0"
 chipiron-bootstrap --help
 ```
 
+The 0.3.0 publication remains gated on a reviewed Torch dependency contract:
+2.16.0 fails existing Coral loading/TorchScript contracts, while the historical
+2.14.1 baseline is affected by a [PyTorch security advisory](https://github.com/pytorch/pytorch/security/advisories/GHSA-v32g-mr63-3j83)
+fixed in 2.15.0. A version bound alone does not qualify the replacement. Keep
+historical runtimes unchanged and do not load untrusted checkpoints into them.
+
 Core installation includes Torch and Qt even for headless use. Choose a compatible
 Torch backend before installation; generic package resolution can download large
 GPU runtimes. Reuse an existing compatible installation or reviewed local wheels

@@ -58,6 +58,21 @@ public release requires an explicit corrective-release or yanking decision.
 
 ## Installation and platform limits
 
+Before 0.3.0 publication, resolve the public Torch requirement explicitly. Coral
+qualification with 2.16.0 failed existing TorchScript and legacy checkpoint
+contracts. Pinning the historical 2.14.1 runtime is insufficient for a new public
+release: [GHSA-v32g-mr63-3j83](https://github.com/pytorch/pytorch/security/advisories/GHSA-v32g-mr63-3j83)
+identifies a checkpoint-loading vulnerability fixed in 2.15.0. The official
+[PyTorch documentation](https://docs.pytorch.org/tutorials/intermediate/torch_compile_tutorial.html)
+also confirms the TorchScript API removal in 2.16.
+
+A corrected pre-2.16 dependency contract needs actual model, modern/legacy safe
+checkpoint, training and recovery acceptance before adoption. Do not infer this
+from an upper bound or replace `weights_only=True` with an unsafe fallback. Keep
+the existing qualified CPU environments intact. Dependency reconciliation and
+qualification are separate from scientific migration; no bridge or migration is
+authorized by release preparation.
+
 Use the [installation guide](../README.md#public-package) and exact package
 requirements. CPU Linux CPython 3.14 is the qualified scientific configuration;
 other operating systems, architectures and Torch backends are separate acceptance

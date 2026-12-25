@@ -61,7 +61,9 @@ ecosystem to update.
 
 The bot does not reconcile every duplicated constraint: review the current CPU
 constraints, source contracts, tool/hook pins and independent installed-package
-verifiers with each candidate. Historical constraints and frozen environments are
+verifiers with each candidate. It can rewrite matching Tox dependency declarations
+while leaving Tox minimum versions, workflow installation pins or hooks unchanged;
+inspect the actual whole diff. Historical constraints and frozen environments are
 immutable scientific evidence. The current CPU constraint file is explicitly
 excluded from bot edits and must be reconciled in reviewed dependency changes.
 Docker dependency updates remain a separately
