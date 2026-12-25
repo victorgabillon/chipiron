@@ -1,14 +1,17 @@
 """Record pictures use authenticated current snapshots, not frontier predictions."""
 
 import json
+from dataclasses import replace
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from anemone.node_evaluation.common import canonical_value
 from valanga import Outcome
 from valanga.over_event import OverEvent
 
+from chipiron.environments.morpion.bootstrap import record_status
 from chipiron.environments.morpion.bootstrap.closed_scientific_snapshot import (
     save_closed_scientific_snapshot,
 )
@@ -25,6 +28,13 @@ from tests.environments.test_morpion_sharded_training_v2 import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from chipiron.environments.morpion.bootstrap.sharded_training_reader import (
+        ShardedTrainingGenerationView,
+    )
+    from chipiron.environments.morpion.learning.tree_to_dataset import (
+        TrainingTreeSource,
+    )
 
 
 def source(root: Path, layout: str, *, terminal: bool = True) -> Path:
@@ -155,3 +165,115 @@ def test_statistics_refuse_changed_shard(
     assert statistics.classification is None
     assert statistics.depth_distribution == ()
     assert not list(tmp_path.glob("morpion-tree-statistics-*"))
+
+
+def test_record_reuses_index_but_still_rejects_changed_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repeated reads reuse indexing; tampered shard bytes never inherit trust."""
+    path = source(tmp_path / "science", "closed-zstd")
+    select_source(monkeypatch, path, tmp_path)
+    original = history.ShardedTrainingGenerationView
+    observations: list[tuple[bool, Path]] = []
+
+    def reader(*args: Any, **kwargs: Any) -> ShardedTrainingGenerationView:
+        view = original(*args, **kwargs)
+        observations.append((view.index_reused, view.index_path))
+        return view
+
+    monkeypatch.setattr(history, "ShardedTrainingGenerationView", reader)
+    first = history.build_current_certified_record_board_view(tmp_path)
+    second = history.build_current_certified_record_board_view(tmp_path)
+    assert first == second and first is not None
+    assert observations == [(False, observations[0][1]), (True, observations[0][1])]
+    manifest = json.loads(path.read_text())
+    shard = path.parent / manifest["update_shard"]["path"]
+    shard.write_bytes(shard.read_bytes() + b"\n")
+    with pytest.raises(ValueError):
+        history.build_current_certified_record_board_view(tmp_path)
+
+
+def test_record_selection_decodes_only_winner_with_identical_ranking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compact lengths preserve score, first-tie and variant rules without replay."""
+    from atomheart.games.morpion import MorpionDynamics, Variant, initial_state
+    from atomheart.games.morpion.checkpoints import MorpionStateCheckpointCodec
+
+    from tests.environments.morpion_training_snapshot_helpers import (
+        make_training_node_snapshot,
+    )
+
+    dynamics, codec = MorpionDynamics(), MorpionStateCheckpointCodec()
+    state = initial_state()
+    nodes = []
+    for moves in range(1, 13):
+        state = dynamics.step(state, dynamics.all_legal_actions(state)[0]).next_state
+        nodes.append(
+            make_training_node_snapshot(
+                node_id=str(moves),
+                parent_ids=(),
+                child_ids=(),
+                depth=1000 - moves,  # Never rank by depth or backed-up score.
+                state_ref_payload=codec.dump_state_ref(state),
+                direct_value_scalar=float(1000 - moves),
+                backed_up_value_scalar=float(1000 - moves),
+                is_terminal=True,
+                is_exact=True,
+                over_event_label=None,
+                visit_count=1,
+                metadata={},
+            )
+        )
+    # Equal moves retain the first node; higher ineligible records cannot win.
+    later = dynamics.step(state, dynamics.all_legal_actions(state)[0]).next_state
+    bigger = codec.dump_state_ref(later)
+    alternate = initial_state(Variant("5D"))
+    for _ in range(13):
+        alternate = dynamics.step(
+            alternate, dynamics.all_legal_actions(alternate)[0]
+        ).next_state
+    nodes.extend([
+        replace(nodes[-1], node_id="equal"),
+        replace(
+            nodes[-1],
+            node_id="other-variant",
+            state_ref_payload=codec.dump_state_ref(alternate),
+        ),
+        replace(
+            nodes[-1], node_id="forced", is_terminal=False, state_ref_payload=bigger
+        ),
+        replace(
+            nodes[-1], node_id="not-exact", is_exact=False, state_ref_payload=bigger
+        ),
+    ])
+    snapshot = cast("TrainingTreeSource", SimpleNamespace(nodes=tuple(nodes)))
+    expected = record_status.select_best_certified_record_candidate_from_training_tree_snapshot(
+        snapshot
+    )
+    loaded: list[tuple[str, ...]] = []
+
+    def load_nodes(ids: tuple[str, ...]) -> tuple[Any, ...]:
+        loaded.append(ids)
+        return tuple(
+            node for identifier in ids for node in nodes if node.node_id == identifier
+        )
+
+    view = cast(
+        "ShardedTrainingGenerationView",
+        SimpleNamespace(
+            iter_nodes_in_export_order=lambda: iter(nodes), load_nodes=load_nodes
+        ),
+    )
+    decoded: list[object] = []
+    original = record_status.decode_morpion_state_ref_payload
+
+    def decode(payload: object) -> Any:
+        decoded.append(payload)
+        return original(payload)
+
+    monkeypatch.setattr(record_status, "decode_morpion_state_ref_payload", decode)
+    actual = history._best_indexed_record_candidate(view)
+    assert actual == expected and actual is not None and actual.node_id == "12"
+    assert loaded == [("12",)]
+    assert len(decoded) == 1  # Twelve eligible 5T candidates, only one full replay.

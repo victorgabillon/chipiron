@@ -6,6 +6,7 @@ import shutil
 from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, cast
@@ -36,7 +37,9 @@ from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
     load_pipeline_training_status_file,
 )
 from chipiron.environments.morpion.bootstrap.record_status import (
+    MORPION_BOOTSTRAP_VARIANT,
     MorpionBootstrapRecordStatus,
+    MorpionCertifiedRecordCandidate,
     current_frontier_score,
     current_record_score,
     select_best_certified_record_candidate_from_training_tree_snapshot,
@@ -951,6 +954,46 @@ def _evaluator_loss_series_by_name_from_training_status(
     }
 
 
+@lru_cache(maxsize=1)
+def _record_index_cache(
+    snapshot_path: Path, modified_ns: int
+) -> TemporaryDirectory[str]:
+    """Retain at most one disposable index; never retain its reader or pin."""
+    _ = snapshot_path, modified_ns
+    return TemporaryDirectory(prefix="morpion-record-board-")
+
+
+def _best_indexed_record_candidate(
+    view: ShardedTrainingGenerationView,
+) -> MorpionCertifiedRecordCandidate | None:
+    """Rank validated compact references cheaply; decode only the winning state.
+
+    Scientific readers enforce the compact reference contract and canonicality
+    before exposing nodes. Move count is the saved sequence length, independent
+    of tree depth or evaluator scores. Keep the first equal candidate, matching
+    the existing selector's export-order tie break.
+    """
+    best_node_id = None
+    best_moves = -1
+    variants: dict[int, str] = {}
+    for node in view.iter_nodes_in_export_order():
+        if not node.is_terminal or not node.is_exact or node.state_ref_payload is None:
+            continue
+        variant, moves = cast("tuple[int, Sequence[object]]", node.state_ref_payload)
+        if variant not in variants:
+            variants[variant] = decode_morpion_state_ref_payload((
+                variant,
+                (),
+            )).variant.value
+        if variants[variant] == MORPION_BOOTSTRAP_VARIANT and len(moves) > best_moves:
+            best_node_id, best_moves = node.node_id, len(moves)
+    if best_node_id is None:
+        return None
+    return select_best_certified_record_candidate_from_training_tree_snapshot(
+        IndexedDatasetSource(view, node_ids=(best_node_id,))
+    )
+
+
 def build_current_certified_record_board_view(
     work_dir: str | Path,
 ) -> MorpionBootstrapCertifiedRecordBoardView | None:
@@ -962,22 +1005,16 @@ def build_current_certified_record_board_view(
         return None
 
     if _source_kind(snapshot_path) in (CLOSED_KIND, KIND):
-        # Reuse the authenticated, bounded reader. Keep only the best witness;
-        # dispose of its index so browsing successive records cannot fill disk.
-        with (
-            TemporaryDirectory(prefix="morpion-record-board-") as cache,
-            ShardedTrainingGenerationView(
-                snapshot_path,
-                cache_dir=cache,
-                allow_scientific_v2=True,
-                allow_closed_snapshot=True,
-            ) as view,
-        ):
-            candidate = (
-                select_best_certified_record_candidate_from_training_tree_snapshot(
-                    IndexedDatasetSource(view)
-                )
-            )
+        # A local strong reference keeps an evicted cache alive until this reader
+        # closes. Every open still authenticates source bytes and index integrity.
+        cache = _record_index_cache(snapshot_path, snapshot_path.stat().st_mtime_ns)
+        with ShardedTrainingGenerationView(
+            snapshot_path,
+            cache_dir=cache.name,
+            allow_scientific_v2=True,
+            allow_closed_snapshot=True,
+        ) as view:
+            candidate = _best_indexed_record_candidate(view)
     else:
         snapshot = _load_resolved_training_tree_snapshot(resolved_snapshot)
         if snapshot is None:
