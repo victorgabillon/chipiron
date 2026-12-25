@@ -15,8 +15,8 @@ classifiers = [
 ]
 requires-python = ">=3.14"
 dependencies = [
-  "PyYAML>=6.0.3",
-  "PySide6==6.12.0",
+  "PyYAML>=6.0.5",
+  "PySide6==6.12.1",
   "matplotlib>=3.11.2",
   "plotly>=7.1.0",
   "sortedcollections>=2.1.0",
@@ -33,7 +33,7 @@ dependencies = [
   # parsley-coco -> parsley, algorhino-coral -> coral,
   # algorhino-anemone -> anemone.
   "parsley-coco==0.3.0",
-  "gdown>=6.4.2",
+  "gdown>=7.0.1",
   "orjson>=3.13.0",
   "ijson>=3.6.0,<4",
   "zstandard>=0.25.0",
@@ -363,6 +363,7 @@ base_python = ["python3.14"]
 # Tooling drift guard
 # ----------------
 [tool.tox.env.tooling]
+deps = ["packaging==26.3"]
 description = "verify pinned local, CI, and pre-commit toolchain versions agree"
 package = "skip"
 commands = [["python", "scripts/check_toolchain_versions.py"]]
@@ -371,7 +372,7 @@ commands = [["python", "scripts/check_toolchain_versions.py"]]
 # Tests (realistic)
 # ----------------
 [tool.tox.env.py314]
-deps = ["build==1.6.1", "pytest-xdist==3.8.0"]
+deps = ["build==1.6.1", "pytest-xdist==3.9.0"]
 description = "Build + install package, run tests"
 pass_env = ["CHIPIRON_CI_PROFILE"]
 extras = ["test", "dashboard"]

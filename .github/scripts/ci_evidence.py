@@ -24,6 +24,7 @@ def main() -> None:
             ".github/scripts",
             "Makefile",
             "pyproject.toml",
+            "requirements-ci.txt",
             ".github/ci-source-contracts.json",
             ".github/ci-cpu-constraints.txt",
             ".github/ci-test-durations.json",

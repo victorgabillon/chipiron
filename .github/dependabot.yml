@@ -2,9 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/"
-    versioning-strategy: increase
-    exclude-paths:
-      - ".github/ci-cpu-constraints.txt"
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: "monthly"
     groups:

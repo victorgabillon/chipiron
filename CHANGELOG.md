@@ -8,6 +8,11 @@ update from 0.2.4, rather than a transparent replacement for historical runtimes
 
 ### Requirements and upgrade considerations
 
+- The refreshed CPU validation baseline includes chess 2.0, Qt 6.12.1, MLflow
+  3.19, PyArrow 26.0.1 and current test/coverage tools. Compatible public floors
+  are retained except necessary security fixes and existing exact pins; see
+  [dependency maintenance](docs/releasing.md#dependency-baseline-and-maintenance).
+
 - Python 3.14 or newer is required, replacing the Python 3.13 minimum in 0.2.4.
   The qualified platform is CPython 3.14 on Linux with CPU Torch. Wheel tags do
   not establish equivalent numerical recovery on other platforms or backends.

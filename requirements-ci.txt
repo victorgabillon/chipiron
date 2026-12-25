@@ -1,0 +1,6 @@
+# CI dependency graph for Dependabot; public requirements remain in pyproject.toml.
+# Run from the repository root. CPU backend selection is explicit.
+--extra-index-url https://download.pytorch.org/whl/cpu
+-c .github/ci-cpu-constraints.txt
+-r docs/requirements.txt
+-e .[test,lint,typecheck,dev,dashboard]
