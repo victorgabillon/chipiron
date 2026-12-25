@@ -31,9 +31,9 @@ make test-pedantic             # complete FULL selection, with coverage
 
 Set `PYTHON=/path/to/venv/bin/python` when needed. These commands use the existing
 test-identity reporter and `--dist=loadfile`. `CHIPIRON_TEST_WORKERS` configures the
-explicit local process count in both Make and Tox; its compatibility default stays
-two until a bounded comparison establishes a faster safe setting. Hosted GitHub
-counts and sharding remain unchanged.
+explicit local process count in both Make and Tox. Its portable compatibility
+default remains two; select the measured local recommendation explicitly. Hosted
+GitHub counts and sharding remain unchanged.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
 They do not start production pipeline workers. `TEST_COMMON` can override pytest
@@ -48,12 +48,20 @@ inspect affinity and ancestor cgroup limits rather than using logical CPU count
 alone. Tiny focused tests may be faster serially. Run independent read-only checks
 concurrently on stable source, within the shared quick-check budget.
 
-For example, after a comparison approves six workers:
+On the measured 12-physical-core / 24-logical-CPU machine, use eight workers with
+`loadfile` when the resource window permits. An identical covered 117-case sample
+measured 179.269 seconds at two workers and 93.547 seconds at eight (1.916×), with
+about 5.435 GiB sampled process-tree RSS at eight. The subsequent installed actor
+NORMAL completed 5,705 passes and four declared skips in 26m51s using all eight
+workers; its complete NORMAL + five targets + Coral acceptance attempt took 41m45s.
+These are distinct measurements, not a matched full-suite before/after speedup.
+
+Use the existing compatible environment:
 
 ```bash
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
   make test-normal PYTHON=/path/to/existing/env/bin/python \
-  CHIPIRON_TEST_WORKERS=6 TEST_ARGS='--ci-torch-threads=1'
+  CHIPIRON_TEST_WORKERS=8 TEST_ARGS='--ci-torch-threads=1'
 ```
 
 Scope numerical thread settings to the test command; never change a scientific
@@ -61,7 +69,7 @@ runtime's settings. `--ci-torch-threads=1` uses the existing native Torch helper
 to cap intra/inter-op pools before test model work. It is opt-in and does not change
 hosted or scientific defaults. Tests that explicitly exercise other thread settings
 retain their own scope. Test subprocesses still require their existing explicit
-runtime controls. Tox's count override is `CHIPIRON_TEST_WORKERS=6 python -m tox
+runtime controls. Tox's count override is `CHIPIRON_TEST_WORKERS=8 python -m tox
 -e py314`; its setup/build/install stages remain owner-run and require the existing
 offline environment policy. A worker override alone is not a resource plan or a
 qualification. Use the established installed driver to retain all thread, source,
@@ -88,7 +96,8 @@ the new local check requires the explicit plan in new evidence. Existing install
 identity, expected-skip, JUnit and raw line/branch/subprocess coverage acceptance
 remain required by the qualification driver.
 
-Before changing defaults, compare identical covered NORMAL node IDs at 2/4/6/8
+Do not repeat a completed comparison solely for integration. On another machine
+or materially different workload, compare identical covered NORMAL node IDs at 2/4/6/8
 workers using `loadfile`, unchanged dependencies and scoped numerical threads.
 Require enough independent files for eight workers. Capture wall/CPU time,
 process-tree peak memory, I/O pressure, outcomes, actual distribution and raw
