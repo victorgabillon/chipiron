@@ -7,6 +7,29 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_dependabot_separates_security_and_scientific_maintenance() -> None:
+    """Routine grouping covers manifests without delaying security or hiding science."""
+    config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())
+    updates = {(u["package-ecosystem"], u["directory"]): u for u in config["updates"]}
+    assert set(updates) == {("pip", "/"), ("github-actions", "/")}
+    for update in updates.values():
+        assert update["schedule"]["interval"] == "monthly"
+        assert not {"ignore", "cooldown"} & update.keys()
+        groups = update["groups"]
+        assert all(g["applies-to"] == "version-updates" for g in groups.values())
+        routine = [g for g in groups.values() if g["applies-to"] == "version-updates"]
+        assert routine[-1]["patterns"] == ["*"]
+    assert updates["pip", "/"]["versioning-strategy"] == "increase"
+    assert updates["pip", "/"]["exclude-paths"] == [".github/ci-cpu-constraints.txt"]
+    scientific = updates["pip", "/"]["groups"]["scientific-runtime"]["patterns"]
+    assert {"algorhino-coral", "algorhino-anemone", "torch*"} <= set(scientific)
+    actions = updates["github-actions", "/"]["groups"]["artifact-actions"]
+    assert set(actions["patterns"]) == {
+        "actions/upload-artifact",
+        "actions/download-artifact",
+    }
+
+
 def test_pr_validation_has_no_publication_credentials_or_push() -> None:
     """PR and main-branch validation cannot authenticate or publish images."""
     text = (ROOT / ".github/workflows/ci.yaml").read_text()
