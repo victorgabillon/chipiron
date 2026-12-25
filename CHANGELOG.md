@@ -1,0 +1,106 @@
+# Changelog
+
+## 0.3.0 — Unreleased
+
+Chipiron 0.3.0 develops the Morpion scientific search and learning pipeline while
+retaining its chess, checkers and integer-reduction adapters. It is a substantial
+update from 0.2.4, rather than a transparent replacement for historical runtimes.
+
+### Requirements and upgrade considerations
+
+- Python 3.14 or newer is required, replacing the Python 3.13 minimum in 0.2.4.
+  The qualified platform is CPython 3.14 on Linux with CPU Torch. Wheel tags do
+  not establish equivalent numerical recovery on other platforms or backends.
+- Published foundational dependencies are pinned to Anemone 0.7.0, Coral 0.2.1,
+  Atomheart 0.3.2, Valanga 0.3.0 and Parsley 0.3.0. NumPy and pandas use the
+  coordinated versions in the package metadata and CPU constraints.
+- The optional `dashboard` extra installs the reviewed Streamlit version.
+  Core dependencies still include Qt and Torch; installation is not a minimal
+  headless dependency set. Review platform prerequisites and the Torch backend.
+- Preserve existing experiment environments. Ordinary resume authenticates the
+  saved recipe, producer and dependency identities. Installing 0.3.0 does not
+  migrate an experiment, update its batch size or activate a learned policy.
+  In particular, Coral 0.2.0 scientific runtimes cannot silently resume under
+  0.2.1. No Coral compatibility bridge is supplied.
+
+### Added
+
+- Managed Morpion operation through the installed `chipiron-bootstrap` command,
+  including explicit workspace selection, status, bounded start/resume,
+  positively verified time renewal, recovery and independent descendant planning.
+- Scientific continual learning with separately owned Growth, Dataset, Training
+  and Reevaluation stages, bounded asynchronous coordination, immutable stage
+  artifacts and authenticated commit authority.
+- Candidate-specific training continuation: each evaluator retains its own
+  accepted learned weights and Adam history independently of the incumbent.
+  Prepared datasets, indexed readers and cached supervised inputs reduce repeated
+  preparation while preserving source and population identities.
+- Explicit A/D supervision, representative canonical sampling, confidence-aware
+  policies, interval targets, and tracked EMA prediction accumulation. Native
+  exact values, authenticated prediction origins and queued reevaluation remain
+  distinct from learned estimates and derived search evidence.
+- Queued reevaluation with finite recorded source inventories, durable accepted
+  cursors and atomic patch/checkpoint receipts. Model switches do not silently
+  reinterpret a recorded traversal as prediction freshness.
+- Explicit composable fork options for training batch size and ordinary-to-selective
+  rollout collection. Selective allocation receives its own deterministic RNG
+  provenance while existing search and continuation RNG states are preserved.
+- Opt-in selective rollout allocation and durable action-comparison evidence.
+  Comparison admission retains terminal outcomes, native stopping reasons,
+  observation identities and allocation/continuation policy provenance.
+- An independent offline contextual Transformer actor: authenticated comparison
+  data, pairwise achieved-return learning, independent Adam state, durable
+  checkpoint recovery and frozen policy scoring. Synthetic ranking reversal and
+  independent evaluator-to-actor tensor copying are tested. Live actor rollout
+  sampling, actor refresh and an authenticated evaluator warm-start CLI are not
+  implemented or scientifically activated.
+- Bounded operator dashboard views and fast saved Record replay with browser-local
+  navigation. Both custom HTML frontends and the typing marker are packaged.
+- Shared Torch device, execution-profile and training utilities, plus durable
+  integer-reduction training/recovery fixtures.
+
+### Changed
+
+- Fresh Morpion training uses batch size eight across the supported evaluators.
+  Explicit and persisted recipes remain authoritative; learning-rate and
+  epochs-per-dataset transition options are not introduced.
+- Fresh automatic continual preparation uses the supported continuous policy
+  and model-only activation path. Legacy APIs and existing saved policies keep
+  their own explicit contracts; defaults never authorize a scientific launch.
+- Local test parallelism is configurable with verified worker counts. Eight
+  workers with `loadfile` is the measured recommendation for the qualified
+  12-core/24-thread workstation, subject to resource availability. Hosted CI
+  counts and scheduling remain separately declared.
+- NORMAL excludes the reviewed pedantic manifest; FULL includes it. Independent
+  collection, installed-source identities, raw coverage and execution completeness
+  remain enforced. Targeted expensive cases are recorded separately from NORMAL.
+- Contributor and operator entrypoints now identify current source ownership,
+  explicit transitions and historical evidence. Three repository-local Codex
+  methods support concise handoffs, source-based design and focused diagnosis.
+
+### Fixed
+
+- Growth retains an already prepared result during a bounded, interruptible final
+  publication wait. Initial admission remains nonblocking; stale sources,
+  cancellation and exhausted deadlines still refuse acceptance.
+- Prediction-origin membership uses event-local indexes in sealing and reading,
+  preserving ordered serialized evidence and every authentication check.
+- Publication/activation fencing, pending-patch handling, retained reader
+  lifetimes, worker shutdown, checkpoint recovery and continuous dispatch have
+  received focused concurrency and process-death regression coverage.
+- Shared supervised-training mechanics retain chess optimizer/scheduler ownership
+  and candidate-specific Morpion optimizer continuation.
+- Package resources, strict static analysis and release/dependency provenance are
+  checked against installed artifacts instead of implicit sibling source overrides.
+
+### Scientific interpretation
+
+Implemented, qualified, merged, published and scientifically activated are
+different states. The offline actor and selective collection code do not establish
+improved playing strength. Synthetic correctness fixtures are not experiments on
+historical scientific comparisons. Historical checkpoints, unsuccessful results,
+weights, optimizer state and software identities remain retained evidence.
+
+The final release comparison will be
+[v0.2.4…v0.3.0](https://github.com/victorgabillon/chipiron/compare/v0.2.4...v0.3.0)
+after an explicitly approved tag exists.

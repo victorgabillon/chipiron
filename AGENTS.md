@@ -9,6 +9,8 @@ environment constraints.
   [the testing guide](docs/testing.md) for selection and evidence. Start
   with the smallest check that can detect the failure. State exactly what
   ran, what passed and what remains unverified.
+- Use the [Morpion glossary](GLOSSARY.md) for run counters, value evidence,
+  comparison labels and policy terminology.
 - For Morpion, use the [runtime map](docs/architecture/morpion_bootstrap_runtime_map.md)
   to locate the active caller, state owner, reader and recovery tests.
   Verify dated claims against the implementation at the relevant revision.

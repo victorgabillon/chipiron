@@ -1,10 +1,10 @@
 # Offline Morpion actor corpus
 
 `chipiron.environments.morpion.learning.actor_data.load_actor_dataset(work_dir,
-state, selection=...)` consumes the authenticated `iter_action_history` interface
-introduced by PR #174. That reader must be integrated before using this adapter.
-The actor branch does not copy or replace C's reader. There is no local-only
-`iter_committed_action_chunks` fallback and no separate ancestry implementation.
+state, selection=...)` consumes the authenticated
+[`iter_action_history` reader](../../src/chipiron/environments/morpion/bootstrap/action_comparison_publication.py)
+introduced by PR #174. This is the single ancestry reader for the adapter.
+See the [Morpion glossary](../../GLOSSARY.md) for event and pair terminology.
 
 The reader composes sealed ancestor evidence and local committed increments.
 Imported observation IDs and run/source/policy provenance are preserved. Distinct
@@ -39,7 +39,8 @@ IDs. Recorded allocation, continuation, model-artifact and inference-policy
 identities remain in the native observations and are covered by chunk hashes.
 Absent historical provenance is never invented.
 
-This is the data-consumer increment of P3, not a trained actor or a live rollout
-policy. The scoring head, objective, optimizer, actor checkpoints and inference
-interface follow after focused consumer validation. No collection activation,
-scientific training or installed dependency change is included.
+The offline scoring head, objective, optimizer, checkpoints and frozen inference
+interface are implemented; see [training](morpion_actor_training.md). Their
+implementation does not establish a trained scientific policy.
+[Live rollout integration](morpion_actor_live_rollouts.md) remains future work;
+loading this corpus neither activates collection nor trains or activates an actor.

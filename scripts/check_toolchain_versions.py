@@ -215,13 +215,18 @@ def check_pre_commit(pins: dict[str, str], errors: list[str]) -> None:
 
 
 def check_workflows(pins: dict[str, str], errors: list[str]) -> None:
-    """Check GitHub workflows install the pyproject tool pins."""
+    """Require CI tool pins and reject drift in any release tool installations."""
     for workflow_path in (".github/workflows/ci.yaml", ".github/workflows/release.yml"):
         workflow = read_text(workflow_path)
         for package_name in ("tox", "build"):
             package_pin = f"{package_name}=={pins.get(package_name)}"
-            if package_pin not in workflow:
+            installed = re.findall(rf"(?<![\w-]){package_name}==[^\s'\"]+", workflow)
+            # Release transfers qualified bytes and needs neither builder nor
+            # Tox. Any pin it does declare must still match the project tools.
+            if workflow_path.endswith("ci.yaml") and package_pin not in installed:
                 errors.append(f"{workflow_path} must install {package_pin}.")
+            if any(pin != package_pin for pin in installed):
+                errors.append(f"{workflow_path} has a conflicting {package_name} pin.")
 
 
 def check_dependabot(pins: dict[str, str], errors: list[str]) -> None:
