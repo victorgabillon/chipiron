@@ -182,3 +182,17 @@ allowance. `source.json`, backend/server/browser logs, `startup-{1,2}.json`,
 missing stages/timeouts are inconclusive, not passing measurements. Required
 repository integration/CI classification remains C's gate; no automatic FULL run
 is added by these quick tests.
+
+### Packaged replay acceptance
+
+The installed CI selection builds and installs the wheel with the dashboard extra.
+`test_replay_component_resource_is_packaged` loads its HTML with
+`importlib.resources`, constructs the actual component and requires Streamlit
+1.67.0 under `CHIPIRON_TEST_INSTALLED=1`. Local source checks with a compatible
+older donor do not satisfy that pinned installed gate. For a separate owner-built
+wheel, `scripts/verify_morpion_replay_wheel.py --wheel WHEEL --output NEW_DIRECTORY`
+checks the archive member, extracts it into a fresh external directory, asserts
+wheel import provenance, and constructs the component under exactly 1.67.0. It
+installs nothing and fails before creating output if that dependency is missing.
+Measurement retries can use `--seconds REMAINING` to preserve the original shared
+time allowance; completed and failed attempt directories remain evidence.

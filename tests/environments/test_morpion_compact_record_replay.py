@@ -323,6 +323,7 @@ const check = (move, total = 3) => {
 };
 try {
   render(args); check(3);
+  assert(e('first').textContent === 'Beginning' && e('last').textContent === 'End', 'clear endpoint buttons');
   e('previous').click(); check(2);
   e('previous').click(); check(1);
   e('first').click(); check(0);
@@ -413,3 +414,29 @@ def test_verification_is_invalidated_by_changed_authority(
     assert "bootstrap_verified_replay" not in app.session_state
     with pytest.raises(ValueError, match="changed during verification"):
         replay.require_unchanged_source("old", "new")
+
+
+def test_replay_component_resource_is_packaged() -> None:
+    """Installed CI must load the HTML resource from its wheel with the pinned UI."""
+    import importlib.metadata
+    import importlib.resources
+    import os
+
+    from streamlit.testing.v1 import AppTest
+
+    resource = importlib.resources.files(
+        "chipiron.environments.morpion.bootstrap.dashboard"
+    ).joinpath("record_replay_frontend/index.html")
+    html = resource.read_text()
+    assert 'id="first"' in html and ">Beginning</button>" in html
+    assert 'id="last"' in html and ">End</button>" in html
+    assert "<script src=" not in html and "streamlit:setComponentValue" not in html
+    if os.environ.get("CHIPIRON_TEST_INSTALLED") == "1":
+        assert importlib.metadata.version("streamlit") == "1.67.0"
+    app = AppTest.from_string(
+        "from chipiron.environments.morpion.bootstrap.dashboard.record_replay import prepare_replay, render_prepared_replay\n"
+        "render_prepared_replay(prepare_replay('[0, []]'), 'resource-test')\n"
+    ).run()
+    assert not app.exception
+    args = json.loads(app.get("component_instance")[0].proto.json_args)
+    assert args["total"] == 0 and args["svg"].count('data-move="0"') == 36

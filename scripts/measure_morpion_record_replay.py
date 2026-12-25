@@ -210,8 +210,18 @@ def main() -> None:
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--verify-source", action="store_true")
+    parser.add_argument(
+        "--seconds",
+        type=int,
+        default=600,
+        help="Remaining authorized measurement seconds (1-600)",
+    )
     parser.add_argument("--backend-child", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not 1 <= args.seconds <= 600:
+        parser.error(
+            "--seconds must be between 1 and 600; retries share the original allowance"
+        )
     if args.backend_child:
         print(json.dumps(backend(args.work_dir, verify=args.verify_source), indent=2))
         return
@@ -233,7 +243,7 @@ def main() -> None:
     )
     os.environ["XDG_CACHE_HOME"] = str(output / "cache")
     os.environ["TMPDIR"] = str(output)
-    deadline = time.monotonic() + 600
+    deadline = time.monotonic() + args.seconds
 
     def git(*values: str) -> str:
         return subprocess.check_output(
@@ -246,7 +256,7 @@ def main() -> None:
         "status": git("status", "--porcelain"),
         "python": sys.executable,
         "work_dir": str(args.work_dir.resolve()),
-        "cap_seconds": 600,
+        "cap_seconds": args.seconds,
         "retention_bytes": 4 * 1024**3,
         "dependencies": {
             name: importlib.metadata.version(name)
