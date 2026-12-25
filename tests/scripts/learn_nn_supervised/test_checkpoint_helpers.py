@@ -25,7 +25,9 @@ def test_safe_nn_param_save_writes_cpu_state_dict(tmp_path: Path) -> None:
 
     checkpoint_helpers.safe_nn_param_save(model, tmp_path)
 
-    state_dict = torch.load(tmp_path / "param.pt", map_location="cpu")
+    state_dict = torch.load(
+        tmp_path / "param.pt", map_location="cpu", weights_only=True
+    )
 
     assert state_dict
     assert all(tensor.device.type == "cpu" for tensor in state_dict.values())
@@ -44,10 +46,12 @@ def test_safe_nn_trainer_save_accepts_optimizer_scheduler_holder(
 
     checkpoint_helpers.safe_nn_trainer_save(holder, tmp_path)
 
-    assert (tmp_path / "optimizer.pi").exists()
-    assert (tmp_path / "scheduler.pi").exists()
-    assert (tmp_path / "optimizer.pi_save").exists()
-    assert (tmp_path / "scheduler.pi_save").exists()
+    state = torch.load(tmp_path / "trainer.pt", map_location="cpu", weights_only=True)
+    assert set(state) == {"format", "parameters", "optimizer", "scheduler"}
+    assert isinstance(state["optimizer"], dict)
+    assert isinstance(state["scheduler"], dict)
+    assert all(isinstance(p, torch.Tensor) for p in state["parameters"])
+    assert not list(tmp_path.glob("*.pi*"))
 
 
 @dataclass(frozen=True, slots=True)

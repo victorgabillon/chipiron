@@ -39,9 +39,12 @@ Device resolution and synchronization use the shared
 ## Continuation contracts
 
 **Chess optimizer/scheduler restoration** constructs SGD against the supplied live
-model and StepLR against that optimizer, then restores supported legacy state.
-This preserves momentum, LR and scheduler progress for a compatible single
-ordered parameter group. Given the same batches and explicit scheduler events,
+model and StepLR against that optimizer, then restores native `trainer.pt`
+state dictionaries with `weights_only=True`. This preserves momentum, LR and
+scheduler progress for a compatible single ordered parameter group. The archive
+binds the optimizer history to the exact ordered model parameters; the caller
+loads model weights first. Historical object pickles require their original
+runtime and are never loaded by the current trainer. Given the same batches and explicit scheduler events,
 the deterministic CPU update sequence continues. Batch position, RNG,
 rolling-loss history and scheduler-decision history are not all persisted, so
 this is not a whole-script replay guarantee. See the

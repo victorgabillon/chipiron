@@ -80,10 +80,11 @@ the pinned 200k recipe and any long-run or cross-device equivalence claim.
   The unindexed `auto` request is not a persisted hardware identity. Keep an
   explicit device and the same environment for reproducible work; changing
   hardware under an unchanged request is not validated by the saved identity.
-- Chess C1 reattaches restored SGD momentum and StepLR to the live model. Legacy
-  optimizer/scheduler pickle loading has no portable `map_location` contract and
-  does not save the full script RNG/batch/decision history. GPU-to-CPU or
-  CUDA-to-ROCm migration and whole-script replay are not promised.
+- Chess reattaches SGD momentum and StepLR state dictionaries from `trainer.pt`
+  to the live model using restricted CPU loading. Historical object pickles
+  require their original runtime. The archive does not save the full script
+  RNG/batch/decision history. GPU-to-CPU or CUDA-to-ROCm migration and whole-script
+  replay are not promised.
 - CPU model state/bundle loading and optimizer state restoration do not establish
   cross-backend numerical or RNG equivalence. The G0 same-device smoke has no
   stochastic-dropout resume qualification. CPU dropout tests remain the evidence
