@@ -4,7 +4,8 @@
 
 Normal development dependencies are declared in `pyproject.toml`; there are no
 moving Git-branch Python dependencies there. Coral, Anemone, Atomheart and Valanga
-currently have exact PyPI versions. Parsley (`parsley-coco`) has a lower bound.
+have exact PyPI versions, as does Parsley (`parsley-coco`). The initial September
+audit used a Parsley lower bound; that is historical, not the current requirement.
 The Python imports are `coral`, `anemone`, `atomheart`, `valanga`, and `parsley`.
 Quality-tool versions are pinned and checked by `scripts/check_toolchain_versions.py`.
 Docker additionally fixes its Torch version; record the actual environment used

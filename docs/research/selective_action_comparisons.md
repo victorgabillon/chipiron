@@ -5,14 +5,18 @@ independent accumulating corpus, with one immutable increment per committed
 Growth publication. The evaluator's resampling, D supervision, EMA values and
 terminal-parent quota do not define its labels or sampling.
 
-The dependency baseline is Anemone commit
+The public Anemone 0.7.0 wheel has SHA-256
+`3f2ace63955ba68e4765d04a21a1a16342ff9d19d9e2151a13482e913150fc67`.
+Version equality alone does not establish producer compatibility.
+
+The historical qualification baseline is Anemone commit
 `089da034d818a0866c2f2fc7926154c7046b8083`, tree
 `249f70ffc7b2017aa615ce510706413dcd6a50fd`, qualified wheel SHA256
 `2193925eaee4108c4d745fcef77929463f4f9fb2e0e75a101aec666810530060`.
 The qualified local wheel's `0.6.0` version alone is insufficient identification.
 Release packaging verified that all 305 runtime files in the local `0.7.0` wheel
-are identical to that qualified baseline. The production dependency, scientific
-publication admission and current validation now require `0.7.0`, wheel SHA256
+are identical to that qualified baseline. That locally built `0.7.0` wheel has
+SHA-256
 `4165f12aaacaecaeb0b7d02614d3a74b16a82cc69c633d447d29456f3d7e4ed3`.
 Focused validation unpacks that wheel into its own output directory without
 changing any installed environment. Older scientific producer identities remain
@@ -20,10 +24,14 @@ rejected; this release does not migrate historical artifacts.
 
 ## Admitted configuration and recovery
 
-Selective collection is explicit and requires a fresh scientific run using the
-closed durable sharded publication protocol with checkpoint-bound receipts.
-Legacy defaults and serialized configuration hashes remain unchanged. An existing
-run cannot silently enable, disable or alter selective settings. The initial
+Selective collection is explicit at fresh scientific genesis or through a
+supported [recipe transition](../../src/chipiron/environments/morpion/bootstrap/recipe_transition.py)
+from an eligible quiescent parent into a new descendant. The
+[fork contract](morpion_quiescent_fork.md) applies: enabling collection initializes
+the new allocation stream while preserving search and continuation streams.
+Ordinary resume cannot silently change these settings or saved recipe hashes.
+Collection uses the closed durable sharded publication protocol with
+checkpoint-bound receipts. The initial
 recipe is ordinary no-priority Linoo, ALL_CHILDREN, uniform allocation count 2,
 one continuation per selected action, `max_extra_steps=128`,
 `stop_on_existing_node=False` and random-legal-prefer-openable continuation.
@@ -35,7 +43,8 @@ controls through the existing launcher. A checkpoint-bound policy envelope
 records the actual search selector recipe and both rollout policy identities.
 Saved search, continuation and allocation RNG states control recovery; a cold
 constructor's unused default seed cannot reset or invalidate a saved stream.
-Missing states, altered policy envelopes and legacy/selective migration fail.
+Ordinary recovery rejects missing states, changed policy envelopes and implicit
+changes between ordinary and selective modes.
 
 The raw runner supports both JSON and streaming sharded checkpoints. JSON has an
 adjacent `.selective.json` policy envelope that must travel with the checkpoint;
@@ -195,11 +204,12 @@ No experiment or test result is implied by these prepared metrics.
 
 ## Validation ownership
 
-Prepared focused evidence tests are in
+Focused evidence tests are in
 `tests/environments/test_morpion_action_comparisons.py`. They cover native report
 types driven by real Morpion legal transitions, full action identity, orientation
 changes, terminal initial children, raw interrupted events, replay/authentication
 failures, rollback/idempotence, duplicate publication, ties and canonical split
 membership. Runner/publication integration tests separately exercise actual native
-Growth, staging failure/retry, checkpoint recovery and retention. Victor runs the
-bounded external handoff; Codex does not execute these tests or experiments.
+Growth, staging failure/retry, checkpoint recovery and retention. Follow the [testing guide](../testing.md) for
+validation scope. Historical qualification receipts retain their original source,
+inputs and outcomes; this contract is not new execution evidence.

@@ -19,7 +19,8 @@ retained as historical
 [ancestry and audit evidence](docs/maintenance/canonicalization.md). For Morpion execution and ownership, start with the
 [bootstrap source map](docs/architecture/morpion_bootstrap_runtime_map.md).
 Its opening links point to the source for later changes to publication,
-reevaluation and continuation.
+reevaluation and continuation. The [Morpion glossary](GLOSSARY.md) explains
+run counters, training and comparison evidence, and Record verification.
 
 Store new experiments, models, datasets and run logs outside this checkout, using
 configuration-driven paths. See [artifact policy](docs/maintenance/artifacts.md),

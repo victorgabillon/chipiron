@@ -9,6 +9,21 @@ experiment, start with the recorded producer and saved recipe.
 - **Dependencies.** Check [project pins](../../pyproject.toml) and the
   [scientific producer check](../../src/chipiron/environments/morpion/bootstrap/sharded_training_v2.py).
   The release numbers in the November snapshot describe that revision.
+- **Fresh automatic defaults.** [`Policy.activation`](../../src/chipiron/environments/morpion/bootstrap/continuous_contract.py)
+  defaults to `owned_cold_model_only_v1`.
+  [`prepare_continual_experiment`](../../src/chipiron/environments/morpion/bootstrap/continual_operator.py)
+  and the scientific `prepare-continuous` launcher supply `Policy()` when automatic
+  activation has no explicit schedule or conflicting mode choice. Full activation
+  remains an explicit supported policy; ordinary resume keeps its stored recipe.
+  See the [operator guide](../../src/chipiron/environments/morpion/bootstrap/README.md)
+  and [default-resolution tests](../../tests/environments/test_morpion_progressive_default.py).
+- **Actor and evaluator.** Offline actor training, recovery and frozen scoring
+  are implemented. [Live rollout binding](../learning/morpion_actor_live_rollouts.md)
+  remains future work. [Evaluator encoder copying](../learning/morpion_actor_initialization.md)
+  has an independent tensor-copy regression, but no authenticated warm-start mode
+  in the actor trainer or CLI. These are separate from evaluator activation.
+- **Terminology.** Use the [glossary](../../GLOSSARY.md) for values, counters,
+  comparison eligibility and scientific provenance.
 - **Growth publication.** Trace admission and final publication separately in
   [the stage](../../src/chipiron/environments/morpion/bootstrap/pipeline/stages.py).
   Prepared Growth may wait within the configured budget. It still has to revalidate
@@ -27,6 +42,11 @@ See [validation scope](../testing.md) and the
 [pre-change checklist](#required-pre-change-review-discipline) before extending a contract.
 
 ## November 2026 snapshot
+
+The remainder is a retained source-pinned review, including its then-current
+"default-off" and full-activation wording and B4 research questions. Those are
+historical claims, not current fresh-run defaults. Use the current entrypoints
+above and the recorded recipe for an existing run.
 
 > **Source-reviewed snapshot:** 2026-11-17, local C6 integration on shared
 > `308e04f524369733c2acdbc38876b86ac1013be5` (reviewed main `4c882db5`, C2–C5).
