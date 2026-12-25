@@ -23,6 +23,37 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.fast
 
 
+@pytest.mark.parametrize(
+    ("ci", "publication", "valid"),
+    [
+        ("tox==4.71.1 build==1.6.1", "python -m scripts.ci_release publish", True),
+        ("tox==4.71.1 build==1.6.1", "tox==4.71.1 build==1.6.1", True),
+        ("tox==4.71.1 build==1.6.1", "tox==4.67.2", False),
+        ("tox==4.71.1 build==1.6.1", "build==1.5.0", False),
+        ("tox==4.67.2 build==1.6.1", "", False),
+        ("tox==4.71.1", "", False),
+    ],
+)
+def test_toolchain_requires_builders_only_in_qualification(
+    monkeypatch: pytest.MonkeyPatch, ci: str, publication: str, valid: bool
+) -> None:
+    """Artifact-only release needs no builders; existing pins still cannot drift."""
+    spec = importlib.util.spec_from_file_location(
+        "release_toolchain_fixture", ROOT / "scripts/check_toolchain_versions.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(
+        module,
+        "read_text",
+        lambda path: ci if path.endswith("ci.yaml") else publication,
+    )
+    errors: list[str] = []
+    module.check_workflows({"tox": "4.71.1", "build": "1.6.1"}, errors)
+    assert (not errors) == valid
+
+
 @pytest.fixture
 def release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     """Use the real release implementation with the existing isolated CI verifier."""
