@@ -58,20 +58,28 @@ public release requires an explicit corrective-release or yanking decision.
 
 ## Installation and platform limits
 
-Before 0.3.0 publication, resolve the public Torch requirement explicitly. Coral
-qualification with 2.16.0 failed existing TorchScript and legacy checkpoint
-contracts. Pinning the historical 2.14.1 runtime is insufficient for a new public
-release: [GHSA-v32g-mr63-3j83](https://github.com/pytorch/pytorch/security/advisories/GHSA-v32g-mr63-3j83)
-identifies a checkpoint-loading vulnerability fixed in 2.15.0. The official
-[PyTorch documentation](https://docs.pytorch.org/tutorials/intermediate/torch_compile_tutorial.html)
-also confirms the TorchScript API removal in 2.16.
+The new dependency contract is Coral 0.3.0 and Anemone 0.8.0 with native
+PyTorch >=2.16.0. Chipiron pins both library versions exactly; the scientific CPU
+qualification selects Torch 2.16.0+cpu and verifies actual package/source identities.
+Eager modules and restricted modern state dictionaries replace TorchScript and
+legacy trainer-object pickles. Existing artifacts keep their original frozen
+readers. No unrestricted loading fallback or automatic migration is supplied.
 
-A corrected pre-2.16 dependency contract needs actual model, modern/legacy safe
-checkpoint, training and recovery acceptance before adoption. Do not infer this
-from an upper bound or replace `weights_only=True` with an unsafe fallback. Keep
-the existing qualified CPU environments intact. Dependency reconciliation and
-qualification are separate from scientific migration; no bridge or migration is
-authorized by release preparation.
+Prepublication consumer acceptance may use the exact qualified candidate library
+wheels. Their trusted release workflows rebuild distributions: retain separate
+candidate, publishing-run and public hashes, verify complete runtime/source and
+dependency equivalence, and account for approved metadata-only differences.
+Public wheel/sdist bytes must equal their exact publishing-run artifacts. The
+final Chipiron qualification adopts the verified public distributions; never
+silently relabel candidate archive hashes as public identities. Chipiron's own
+publisher still transfers its exact qualified distributions without rebuilding.
+
+Finish dependency and documentation integration before the final exhaustive
+release qualification. Required docs CI must build the reconciled source with
+pinned documentation tools. Read the Docs service reactivation and public-site
+verification are separate owner actions; successful local HTML is not published
+documentation. Preserve scientific producer, source, numerical and recovery
+checks. A library release does not authorize scientific continuation migration.
 
 Use the [installation guide](../README.md#public-package) and exact package
 requirements. CPU Linux CPython 3.14 is the qualified scientific configuration;

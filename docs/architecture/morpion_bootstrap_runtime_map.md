@@ -41,6 +41,24 @@ experiment, start with the recorded producer and saved recipe.
 See [validation scope](../testing.md) and the
 [pre-change checklist](#required-pre-change-review-discipline) before extending a contract.
 
+## Current scientific ownership
+
+| Owner | Committed responsibility | Boundary |
+| --- | --- | --- |
+| Growth | Live native search, checkpoint and immutable generation publication | `run_state.json` plus its sealed publication identify accepted state; workers do not mutate a second authoritative tree. |
+| Dataset | Authenticate a published source, select declared supervision and publish accepted rows | A prepared file is not an accepted Dataset; target selection and train/validation membership are explicit. |
+| Training | Continue each candidate's own weights and Adam lineage and publish accepted results | Acceptance does not by itself promote or activate a model. |
+| Promotion and activation | Compare on the same validation population, retain the incumbent on equal loss, then switch the committed evaluator under Growth ownership | Model-only activation does not refresh every direct prediction; historical full-refresh recipes remain distinct. |
+| Reevaluation | Compute bounded proposals outside Growth, queue eligible chunks and apply through the checkpoint-bound receipt | Accepted cursor, receipt and checkpoint commit together. Traversal completion is not newest-model coverage. |
+| Offline actor | Read authenticated comparison ancestry, train independent action scores and recover through its own `HEAD.json` | No live rollout registration or evaluator warm-start CLI is supplied by the offline trainer. |
+| Dashboard | Read saved artifacts and render browser-local Record navigation | A legal saved preview does not certify current snapshot membership or its tie winner. |
+
+Start at the [operator](../../src/chipiron/environments/morpion/bootstrap/README.md),
+[ordinary lifecycle](../morpion_run_lifecycle.md),
+[actor training contract](../learning/morpion_actor_training.md) and
+[Record guide](../learning/morpion_dashboard.md). The source links above identify
+actual owners; the historical review below supplies context, not new defaults.
+
 ## November 2026 snapshot
 
 The remainder is a retained source-pinned review, including its then-current

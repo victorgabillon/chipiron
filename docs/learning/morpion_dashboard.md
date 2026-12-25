@@ -1,4 +1,4 @@
-# K1 current-pipeline dashboard
+# Morpion dashboard and Record replay
 
 The existing five pages remain Overview, Record, Tree, Evaluator and Operations.
 Overview and artifact-pipeline Operations are read-only. Legacy single-process

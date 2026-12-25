@@ -5,7 +5,7 @@ Validate installed wheel origins and exact package bytes; a version string alone
 does not establish a scientific implementation identity.
 
 The current dependency pins in `pyproject.toml` govern new builds, including
-`algorhino-anemone==0.7.0`. Preserve historical scientific environments and their
+`algorhino-anemone==0.8.0`. Preserve historical scientific environments and their
 recorded identities; updating a dependency pin does not authorize checkpoint migration.
 
 Historical Anemone 0.4.1 release evidence: its official wheel has
