@@ -324,10 +324,7 @@ def _read_flat_tensor_cache_payload(
 
 def _torch_load_cpu(path: Path) -> object:
     """Load one torch payload onto CPU without requiring CUDA."""
-    try:
-        return torch.load(path, map_location="cpu", weights_only=True)
-    except TypeError:
-        return torch.load(path, map_location="cpu")
+    return torch.load(path, map_location="cpu", weights_only=True)
 
 
 def _materialize_flat_tensors(
