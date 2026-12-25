@@ -419,7 +419,7 @@ commands = [
     "python",
     "scripts/ci_test_metrics.py",
     "-n",
-    "2",
+    "{env:CHIPIRON_TEST_WORKERS:2}",
     "--dist=loadfile",
     "--durations=100",
     "--durations-min=0",

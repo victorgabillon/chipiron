@@ -75,6 +75,60 @@ def full_ids() -> list[str]:
     )
 
 
+@pytest.mark.parametrize("workers", [2, 4, 6, 8])
+def test_local_workers_keep_explicit_plan_and_reference(workers: int) -> None:
+    """Different local counts must preserve every phase and collection check."""
+    data = execution(["test_one.py::test_ok", "test_two.py::test_ok"])
+    sample = data["worker_collections"]["gw0"]
+    data["worker_collections"] = {
+        f"gw{i}": copy.deepcopy(sample) for i in range(workers)
+    }
+    data["execution_plan"] = {"workers": workers, "distribution": "loadfile"}
+    for r in data["reports"]:
+        r["worker_id"] = "gw0"
+    reference = copy.deepcopy(data)
+    reference.update(collect_only=True, reports=[], worker_collections={})
+    reference["execution_plan"] = {"workers": 0, "distribution": "no"}
+    gate.check_local_execution(data, reference, workers_expected=workers)
+    with pytest.raises(ValueError, match="approved run plan"):
+        gate.check_local_execution(data, reference, workers_expected=workers + 1)
+    changed = copy.deepcopy(data)
+    changed["worker_collections"].pop("gw0")
+    with pytest.raises(ValueError, match="worker count"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    for key in ("selected_ids", "deselected_ids", "pedantic_ids", "profile"):
+        changed = copy.deepcopy(reference)
+        if key == "profile":
+            changed[key] = "normal" if data[key] != "normal" else "pedantic"
+        else:
+            changed[key] = ["unexpected"]
+        with pytest.raises(ValueError, match="Local reference differs"):
+            gate.check_local_execution(data, changed, workers_expected=workers)
+    changed = copy.deepcopy(data)
+    changed["reports"][0]["worker_id"] = "unknown"
+    with pytest.raises(ValueError, match="undeclared worker"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    changed = copy.deepcopy(data)
+    changed["reports"][0]["worker_id"] = "gw1"
+    with pytest.raises(ValueError, match="moved between workers"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    changed = copy.deepcopy(data)
+    changed["reports"].pop()
+    with pytest.raises(ValueError, match="Incomplete/duplicate"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    with pytest.raises(ValueError, match="execution plan differs"):
+        gate.check_local_execution(
+            data, reference, workers_expected=workers, distribution="load"
+        )
+
+
+@pytest.mark.parametrize("workers", [True, -1, 2.0, "2"])
+def test_expected_worker_count_requires_explicit_integer(workers: Any) -> None:
+    """Coercion must not turn malformed run-plan values into valid evidence."""
+    with pytest.raises(ValueError, match="explicit nonnegative integer"):
+        gate.check_execution({}, workers_expected=workers)
+
+
 def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

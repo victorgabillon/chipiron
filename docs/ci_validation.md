@@ -42,8 +42,11 @@ required normal `test` check separate. Default manual and scheduled runs stay no
 
 ## Four validation shards and early feedback
 
-The original base `tox -e py314` exclusions, coverage, two xdist workers,
-`--dist=loadfile`, timeouts and thread limits remain unchanged. The metrics plugin
+Hosted `tox -e py314` retains the original exclusions, coverage, two xdist workers,
+`--dist=loadfile`, timeouts and thread limits. Local invocations can explicitly set
+`CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
+The hosted aggregate still requires exactly two workers per distributed lane and
+zero for dashboard; a local override cannot weaken that check. The metrics plugin
 partitions the **already filtered** collection using reviewed median phase durations
 in `.github/ci-test-durations.json`. Costs place units longest-first across eight
 virtual worker slots (two per runner); lexical and slot ties are deterministic.
@@ -69,7 +72,7 @@ The aggregate installs the tested wheel at the original environment path and
 combines the four databases. It checks identical source and statement/branch
 universes, exclusions, and the exact union of executed lines and branches. Coverage is complete only for its declared profile; normal coverage is not FULL. Every runtime lane preserves its original
 before/after installed scientific verification, origin check and `pip check`.
-Every FULL shard also retains strict distribution checks.
+Every runtime shard also retains strict distribution checks.
 
 FAST and integration retain their base selections and uncovered execution, with
 pedantic cases excluded in normal runs.
@@ -94,14 +97,17 @@ remain. Jobs keep collecting full failure evidence (`fail-fast: false`).
 
 Only modifications to existing regular UTF-8 prose files `docs/testing.md` and
 `docs/ci_validation.md` qualify. Additions, deletions, renames, symlinks, unknown
-paths, empty comparisons and unreadable inputs require FULL. Dependency,
-workflow, source-qualification, test, script and application changes require FULL.
+paths, empty comparisons and unreadable inputs require runtime validation.
+Dependency, workflow, source-qualification, test, script and application changes
+also require runtime validation. The router calls this mode `full`; the separate
+profile still selects NORMAL by default or FULL/pedantic when explicitly requested.
 The comparison uses the event's base commit and actual checked-out merge candidate.
 Quality still runs. The required `test` check reports scoped validation and says
 explicitly that runtime tests did not execute.
 
 This initial allowlist is intentionally small. A docs-only PR does **not** produce
-a complete scientific qualification: its main push therefore falls back to FULL.
+a complete scientific qualification: its main push therefore falls back to runtime
+validation of the selected profile, normally NORMAL.
 Broader documentation-descendant reuse is deferred rather than treating scoped
 validation as scientific evidence.
 
