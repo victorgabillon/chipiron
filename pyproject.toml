@@ -20,8 +20,8 @@ dependencies = [
   "matplotlib>=3.11.2",
   "plotly>=7.1.0",
   "sortedcollections>=2.1.0",
-  "pandas==3.1.0",
-  "numpy==2.5.4",
+  "pandas==3.1.2",
+  "numpy==2.5.5",
   "numba>=0.68.1",
   "graphviz>=0.21",
   "dacite>=1.9.2",
@@ -352,7 +352,7 @@ reportMissingModuleSource = false
 #################### TOX ####################
 
 [tool.tox]
-min_version = "4.67.16"
+min_version = "4.71.1"
 env_list = ["tooling", "py314", "ruff", "static"]
 isolated_build = true
 

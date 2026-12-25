@@ -50,6 +50,26 @@ state refuses without initialization. Existing experiment wrappers retain their
 own entrypoints. An old-build workspace cannot resume merely because a new release
 is installed.
 
+
+### Five-year architectural direction
+
+Preserve scientific knowledge and reproducibility over the long term, rather than
+freezing today's software design. Retain experiments, negative results, provenance,
+source identities, trained weights and optimizer histories, and the environments
+and recovery evidence needed to interpret or reproduce them. Independently
+recoverable archives can preserve historical code without keeping obsolete
+branches, checkouts, interfaces or parallel implementations active indefinitely.
+
+Ordinary resume keeps its strict authenticated source, recipe and runtime checks;
+unsupported changes refuse rather than reinterpret old state. Do not build
+speculative backward compatibility. A migration or compatibility bridge needs a
+concrete scientific benefit, explicit scope, validation and separate authorization.
+Prefer a fresh experiment when carrying retained state forward would not justify
+that cost. A read-only preview or separately qualified artifact reuse does not
+establish resumability or automatically transfer optimizer/search state. Retiring
+an obsolete design never authorizes deleting scientific evidence or rewriting its
+historical identities.
+
 A read-only preview reports the committed head/incumbent, each candidate's accepted
 weights and Adam parent (including losers), accepted Dataset references, native
 consumed/remaining budget and last decisive endpoint. A null parent declares a
