@@ -3,11 +3,13 @@
 import json
 import sys
 from dataclasses import asdict
+from importlib.metadata import version
 from pathlib import Path
 
 
 def main() -> None:
     """Use common native APIs; never synthesize producer/version stamps."""
+    import coral
     import torch
 
     torch.set_num_threads(1)
@@ -19,6 +21,7 @@ def main() -> None:
         MorpionBootstrapPaths,
     )
     from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
+    from chipiron.environments.morpion.bootstrap.derived.cli import package_fingerprint
     from chipiron.environments.morpion.bootstrap.execution_profile import (
         bootstrap_execution,
     )
@@ -44,6 +47,10 @@ def main() -> None:
         origins = tracked(MorpionBootstrapPaths.from_work_dir(root))
         assert any(o.kind == "ema_patch_v1" for o in origins.current_origins.values())
         result = {
+            "coral_runtime": {
+                "version": version("algorhino-coral"),
+                "source_sha256": package_fingerprint(Path(coral.__file__).parent),
+            },
             "search": semantic(root),
             "origins": {
                 node: asdict(origin) for node, origin in origins.current_origins.items()

@@ -192,32 +192,42 @@ def test_imported_birth_is_not_relabelled_as_local_genesis() -> None:
     )
 
 
-def _command(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def _command(
+    command: list[str], cwd: Path, *, expected: int = 0
+) -> subprocess.CompletedProcess[str]:
     """Execute a bounded fixture process with only the test helpers on PYTHONPATH."""
     env = {**os.environ, "PYTHONPATH": str(cwd), "PYTHONDONTWRITEBYTECODE": "1"}
     result = subprocess.run(
         command, cwd=cwd, env=env, capture_output=True, text=True, timeout=600
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == expected, result.stdout + result.stderr
     return result
 
 
 @pytest.mark.integration
-def test_installed_060_to_070_preserves_search_origins_and_all_adam(
+def test_installed_060_to_070_enforces_dependency_boundary(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
-    """A real old producer, immutable copy, native continuation and ancestor independence."""
+    """Keep supported recovery intact; explicitly refuse the unsupported Coral pair."""
+    from importlib.metadata import version
+
+    import coral
+
     from chipiron.environments.morpion.bootstrap import training_publication as training
     from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
         MorpionBootstrapPaths,
     )
+    from chipiron.environments.morpion.bootstrap.derived.cli import package_fingerprint
     from chipiron.environments.morpion.bootstrap.generation_publication_io import (
         artifact_digest,
         publication_records,
+        validate_capsule,
     )
     from chipiron.environments.morpion.bootstrap.run_state import (
         load_bootstrap_run_state,
     )
+    from chipiron.environments.morpion.bootstrap.sharded_training_v2 import _producer
     from tests.environments.test_morpion_fork import hashes, script
     from tests.environments.test_morpion_fork_contracts import invoke
 
@@ -245,12 +255,11 @@ def test_installed_060_to_070_preserves_search_origins_and_all_adam(
         repository,
     )
     state = load_bootstrap_run_state(parent / "run_state.json")
-    assert (
-        publication_records(state.metadata)[-1]["scientific_identity"]["producer"][
-            "packages"
-        ]["algorhino-anemone"]
-        == "0.6.0"
-    )
+    head = publication_records(state.metadata)[-1]
+    recorded = validate_capsule(parent, head)["scientific_identity"]["producer"]
+    current = _producer(recorded["identity"])
+    assert recorded["packages"]["algorhino-anemone"] == "0.6.0"
+    assert current["packages"]["algorhino-anemone"] == "0.7.0"
     before = hashes(parent)
     command = [
         sys.executable,
@@ -268,6 +277,54 @@ def test_installed_060_to_070_preserves_search_origins_and_all_adam(
         "10000",
         "--upgrade-code",
     ]
+    # The native producer binds Coral source bytes, not its distribution version.
+    # The unchanged baseline interpreter reports version + fingerprint separately.
+    source_coral = read_object(before_signature)["coral_runtime"]
+    target_coral = {
+        "version": version("algorhino-coral"),
+        "source_sha256": package_fingerprint(Path(coral.__file__).parent),
+    }
+    assert source_coral["source_sha256"] == recorded["identity"]["coral_source_sha256"]
+    boundary = {
+        "source_producer": recorded,
+        "target_packages": current["packages"],
+        "source_coral_runtime": source_coral,
+        "target_coral_runtime": target_coral,
+    }
+    if source_coral != target_coral:
+        assert (source_coral["version"], target_coral["version"]) == ("0.2.0", "0.2.1")
+        # Refuse this precise dependency difference, not another broken contract.
+        assert {k: v for k, v in recorded.items() if k != "packages"} == {
+            k: v for k, v in current.items() if k != "packages"
+        }
+        permitted = {"algorhino-anemone"}
+        assert {
+            k: v for k, v in recorded["packages"].items() if k not in permitted
+        } == {k: v for k, v in current["packages"].items() if k not in permitted}
+        assert (
+            recorded["identity"]["coral_source_sha256"] != target_coral["source_sha256"]
+        )
+        refusal = "Installed coral source differs."
+        for arguments in ([*command, "--dry-run"], command):
+            result = _command(arguments, repository, expected=2)
+            assert result.stderr.strip() == refusal
+            assert not child.exists() and hashes(parent) == before
+            assert not tuple(tmp_path.glob(".child.fork-*"))
+        outcome = "unsupported_coral_020_to_021_refused"
+        request.node.user_properties.append(("coral_acceptance", outcome))
+        (tmp_path / "coral-acceptance.json").write_text(
+            json.dumps(
+                {
+                    **boundary,
+                    "outcome": outcome,
+                    "parent_unchanged": True,
+                    "accepted_child": False,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        return
     preview = json.loads(_command([*command, "--dry-run"], repository).stdout)
     assert not child.exists() and hashes(parent) == before
     _command([*command, "--expect-plan", preview["plan_sha256"]], repository)
@@ -386,3 +443,17 @@ def test_installed_060_to_070_preserves_search_origins_and_all_adam(
     proof.write_bytes(proof.read_bytes() + b" ")
     with pytest.raises(ValueError, match="authority changed"):
         fork_upgrade.imported_source(grandchild, ref)
+    outcome = "same_coral_anemone_060_to_070_preserved"
+    request.node.user_properties.append(("coral_acceptance", outcome))
+    (tmp_path / "coral-acceptance.json").write_text(
+        json.dumps(
+            {
+                **boundary,
+                "outcome": outcome,
+                "parent_unchanged": True,
+                "accepted_child": True,
+            },
+            indent=2,
+        )
+        + "\n"
+    )

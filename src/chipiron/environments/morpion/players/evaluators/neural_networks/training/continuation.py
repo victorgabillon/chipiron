@@ -85,7 +85,7 @@ class MorpionTrainingContinuation:
         )
 
 
-def weights_digest(model: MorpionRegressor) -> str:
+def weights_digest(model: torch.nn.Module) -> str:
     """Hash actual named tensor values independently of Torch archive serialization."""
     digest = hashlib.sha256()
     for name, tensor in sorted(model.state_dict().items()):
