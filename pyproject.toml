@@ -15,28 +15,28 @@ classifiers = [
 ]
 requires-python = ">=3.14"
 dependencies = [
-  "PyYAML>=6.0.3",
-  "PySide6==6.12.0",
+  "PyYAML>=6.0.5",
+  "PySide6==6.12.1",
   "matplotlib>=3.11.2",
-  "plotly>=7.1.0",
+  "plotly>=7.2.0",
   "sortedcollections>=2.1.0",
   "pandas==3.1.2",
   "numpy==2.5.5",
   "numba>=0.68.1",
   "graphviz>=0.21",
-  "dacite>=1.9.2",
+  "dacite>=1.9.3",
   "customtkinter>=6.0.0",
-  "pyarrow>=25.0.0",
-  "gprof2dot>=2025.4.14",
-  "mlflow>=3.17.2",
+  "pyarrow>=27.0.0",
+  "gprof2dot>=2026.12.5",
+  "mlflow>=3.19.0",
   # PyPI distribution names differ from their import packages:
   # parsley-coco -> parsley, algorhino-coral -> coral,
   # algorhino-anemone -> anemone.
   "parsley-coco==0.3.0",
-  "gdown>=6.4.2",
+  "gdown>=7.0.1",
   "orjson>=3.13.0",
   "ijson>=3.6.0,<4",
-  "zstandard>=0.25.0",
+  "zstandard>=0.26.0",
   "rich>=15.0.0",
   "valanga==0.3.0",
   "atomheart==0.3.2",
@@ -44,11 +44,11 @@ dependencies = [
   "algorhino-anemone==0.7.0",
   "torch>=2.14.1",
   "torchinfo>=1.8.0",
-  "platformdirs>=4.13.7",
+  "platformdirs>=4.16.0",
   "psutil>=7.2.2",
-  "huggingface_hub>=2.3.0",
+  "huggingface_hub>=2.8.0",
   "shakmaty_python_binding>=0.1.6",
-  "chess>=1.11.2",
+  "chess>=2.0.0",
 ]
 
 
@@ -64,14 +64,14 @@ chipiron-bootstrap = "chipiron.environments.morpion.bootstrap.operator_cli:main"
 
 [project.optional-dependencies]
 dashboard = ["streamlit==1.69.0"]
-test = ["pytest>=9.2.0", "coverage>=7.17.0", "pytest-cov>=7.1.0", "pytest-xdist>=3.8.0"]
+test = ["pytest>=9.2.0", "coverage>=7.18.0", "pytest-cov>=7.1.0", "pytest-xdist>=3.9.0"]
 
 lint = ["ruff==0.17.8", "pylint==4.2.1"]
 
 typecheck = [
   "mypy==2.5.0",
   "pyright[nodejs]==1.1.414",
-  "types-PyYAML>=6.0.12.20260906",
+  "types-PyYAML>=6.0.12.20261220",
 ]
 
 dev = [
