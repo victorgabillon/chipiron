@@ -7,14 +7,15 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
-from chipiron.scripts.learn_nn_supervised.checkpoint_helpers import (
-    get_trainer_file_path_from,
-)
-
 if TYPE_CHECKING:
     from chipiron.utils import MyPath
 
 _FORMAT = "chipiron-chess-sgd-steplr-v1"
+
+
+def get_trainer_file_path_from(folder_path: MyPath) -> str:
+    """Return the authoritative native trainer-state archive path."""
+    return os.path.join(folder_path, "trainer.pt")
 
 
 def save_sgd_step_lr(

@@ -15,6 +15,10 @@ import yaml
 from torch import nn
 
 from chipiron.learning import state_dict_on_cpu
+from chipiron.scripts.learn_nn_supervised.trainer_restoration import (
+    get_trainer_file_path_from as get_trainer_file_path_from,
+)
+from chipiron.scripts.learn_nn_supervised.trainer_restoration import save_sgd_step_lr
 from chipiron.utils.dataclass import custom_asdict_factory
 from chipiron.utils.logger import chipiron_logger
 
@@ -42,11 +46,6 @@ class OptimizerSchedulerHolder(Protocol):
     def scheduler(self) -> torch.optim.lr_scheduler.LRScheduler:
         """Read the scheduler whose state is saved."""
         ...
-
-
-def get_trainer_file_path_from(folder_path: MyPath) -> str:
-    """Return the authoritative native trainer-state archive path."""
-    return os.path.join(folder_path, "trainer.pt")
 
 
 def get_folder_training_copies_path_from(folder_path: MyPath) -> str:
@@ -136,8 +135,4 @@ def safe_nn_trainer_save(
     nn_folder_path: MyPath,
 ) -> None:
     """Publish the paired native SGD/StepLR state through its existing owner."""
-    from chipiron.scripts.learn_nn_supervised.trainer_restoration import (
-        save_sgd_step_lr,
-    )
-
     save_sgd_step_lr(training_state.optimizer, training_state.scheduler, nn_folder_path)

@@ -1,15 +1,20 @@
 """Safety contracts for validation and release publication workflows."""
 
 import copy
+import importlib.util
 import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
 
-from scripts import check_toolchain_versions as toolchain
-
 ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "chipiron_toolchain_guard_fixture", ROOT / "scripts/check_toolchain_versions.py"
+)
+assert spec is not None and spec.loader is not None
+toolchain = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(toolchain)
 
 
 def test_dependabot_separates_security_and_scientific_maintenance() -> None:
