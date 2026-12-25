@@ -18,8 +18,8 @@ Release packaging verified that all 305 runtime files in the local `0.7.0` wheel
 are identical to that qualified baseline. That locally built `0.7.0` wheel has
 SHA-256
 `4165f12aaacaecaeb0b7d02614d3a74b16a82cc69c633d447d29456f3d7e4ed3`.
-Focused validation unpacks that wheel into its own output directory without
-changing any installed environment. Older scientific producer identities remain
+The historical focused qualification unpacked that locally built wheel into its
+own output directory without changing any installed environment. Older scientific producer identities remain
 rejected; this release does not migrate historical artifacts.
 
 ## Admitted configuration and recovery
