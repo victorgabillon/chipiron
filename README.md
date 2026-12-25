@@ -16,17 +16,24 @@ subdirectory.
 
 `main` is the current development line. The September canonicalization work is
 retained as historical
-[ancestry and audit evidence](docs/maintenance/canonicalization.md). For the
-**current** Morpion execution and ownership boundaries, see the
-[bootstrap source map](docs/architecture/morpion_bootstrap_runtime_map.md),
-which distinguishes legacy artifact-pipeline examples from the scientific
-continual-learning implementation.
+[ancestry and audit evidence](docs/maintenance/canonicalization.md). For Morpion execution and ownership, start with the
+[bootstrap source map](docs/architecture/morpion_bootstrap_runtime_map.md).
+Its opening links point to the source for later changes to publication,
+reevaluation and continuation.
 
 Store new experiments, models, datasets and run logs outside this checkout, using
 configuration-driven paths. See [artifact policy](docs/maintenance/artifacts.md),
 [dependency provenance](docs/maintenance/reproducibility.md), and the
-[small maintenance backlog](docs/maintenance_backlog.md). The dependency document
-also records the unpublished Coral prerequisite that currently blocks release.
+[small maintenance backlog](docs/maintenance_backlog.md). The
+[dependency reconciliation](docs/maintenance/cross_repo_reconciliation.md)
+supersedes the September Coral release blocker. Check [project requirements](pyproject.toml)
+for new builds and the recorded software identity for an existing run.
+
+Repository-local Codex methods are available by explicit invocation:
+[`$chipiron-handoff`](.agents/skills/chipiron-handoff/SKILL.md),
+[`$chipiron-diagnose`](.agents/skills/chipiron-diagnose/SKILL.md) and
+[`$chipiron-design`](.agents/skills/chipiron-design/SKILL.md).
+They reuse the existing instructions, evidence and validation policy.
 
 ## Acknowledgments
 
