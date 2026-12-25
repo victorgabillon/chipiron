@@ -71,7 +71,7 @@ jobs:
         with:
           python-version: "3.14.10"
       - name: Cache quality tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: pip-quality-v1-${{ runner.os }}-${{ runner.arch }}-py3.14-${{ hashFiles('pyproject.toml') }}
@@ -115,7 +115,7 @@ jobs:
         with:
           python-version: "3.14.10"
       - name: Cache CPU dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: pip-cpu-v1-${{ runner.os }}-${{ runner.arch }}-py3.14-${{ hashFiles('pyproject.toml', '.github/ci-cpu-constraints.txt') }}
@@ -233,7 +233,7 @@ jobs:
         with:
           python-version: "3.14.10"
       - name: Cache CPU dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: pip-cpu-v1-${{ runner.os }}-${{ runner.arch }}-py3.14-${{ hashFiles('pyproject.toml', '.github/ci-cpu-constraints.txt') }}
