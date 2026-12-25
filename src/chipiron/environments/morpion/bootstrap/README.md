@@ -1,30 +1,25 @@
 # Morpion Bootstrap Operator
 
-> **Current implementation map (2026-11-16, J5/B6-integrated main `7d128fa8`):**
-> Before changing worker, reevaluation, activation, model or publication behavior, read the
-> [source-verified Morpion bootstrap architecture map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md).
-> It distinguishes the legacy `artifact_pipeline` launcher from the current
-> **scientific continual** execution and identifies who actually owns each
-> checkpoint, model, patch, receipt and cursor.
->
-> The older four-worker examples and dated implementation notes below are
-> retained for compatibility/history. They are **not** authorization to run
-> a closed scientific experiment without its managed genesis, sealed model
-> authority and verified supervisor. Training acceptance is separate from
-> model activation in the scientific path. Fresh scientific experiments now use
-> the model-only contract below by default; existing runs keep their sealed policy.
-> Complete synchronous refresh remains an explicit choice.
->
-> J5.1/J5.2/J5.3 now provide capacity deferral, authenticated terminal-idle
-> shutdown and fixed-deadline prepared-Dataset lease waits through the existing
-> owners. See the [continuous coordination contract](../../../../../docs/morpion_continuous_coordination.md).
-> Fresh automatic continual preparation uses the existing continuous coordinator.
-> Historical and explicitly supplied scheduling policies remain unchanged. B6 Anemone 0.4.1 and its current scientific producer
-> requirement are integrated through #132; historical 0.4.0 evidence and
-> environments retain their original identities.
+## Choose the operation first
 
-Monitor an existing Morpion Solitaire workspace, inspect its records and models,
-and deliberately launch its prepared experiment.
+| Goal | Entry point | What to check |
+| --- | --- | --- |
+| Inspect a workspace | `chipiron-bootstrap status --work-dir /path/to/run` | Read the saved state. Confirm live activity separately. |
+| Resume a managed run | `chipiron-bootstrap start --mode resume --work-dir /path/to/run --dry-run` | Verify the stored recipe, installed identities and remaining budget. |
+| Start from scratch | [Managed start](../../../../../docs/morpion_run_lifecycle.md) with `--mode fresh` | Choose an absent or empty directory and an explicit supervisor. |
+| Change a supported setting in a descendant | [Fork preview](../../../../../docs/research/morpion_quiescent_fork.md) | Verify parent eligibility, provenance and the exact proposed changes. |
+| Use a prepared experiment wrapper | `chipiron-bootstrap run --work-dir /path/to/run --dry-run` | Review the workspace's own launcher and safeguards. |
+
+A preview does not reserve the workspace. Execution checks ownership again.
+Preserve existing workspaces and their stored configuration. Use the original
+launcher for sealed experiments. Legacy shell examples below apply only to
+their named execution mode.
+
+See the [runtime map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md)
+for ownership and source links. [Project pins](../../../../../pyproject.toml) govern
+new builds. Historical runs keep their recorded software identities.
+
+## Training defaults
 
 Fresh Morpion training defaults to minibatches of **8** for every evaluator,
 including linear models, MLPs and Transformers. The canonical bootstrap presets
@@ -108,11 +103,14 @@ unsupported combinations are refused, not rewritten. `--no-automatic-activation`
 retains manual promotion. An explicit historical learning window keeps its full
 activation contract.
 
-For example, with the qualified interpreter and a fresh destination:
+To preview a fresh managed run, supply an existing supervisor script and a new
+destination. Review the resolved plan and budget before considering a launch.
 
 ```bash
-chipiron-bootstrap start --work-dir /data/morpion-new -- \
-  --training-device cpu --dataset-target-source effective --learning-seed 1729
+chipiron-bootstrap start --mode fresh --work-dir /path/new-run \
+  --cluster-script /path/morpion_cluster.sh --dry-run -- \
+  --training-device cpu --dataset-target-source effective \
+  --max-tree-nodes 1000 --max-elapsed-seconds 60
 ```
 
 Resource admission and the existing supervisor still apply. The mode changes
@@ -150,12 +148,11 @@ commit. An unresolved packet conflict refuses; it is not deleted. A crash after
 drain leaves that committed old-model head valid. Exact committed retries repair
 projections only. Existing automatic drain renewal remains the recovery owner.
 
-The current fork protocol supports untracked full-refresh parents and retains
-their recorded policy/model/checkpoint provenance. It resets publication generations
-and cannot yet transport generation-bound prediction-origin proofs. Forks from
-tracked or model-only parents therefore fail before copying or creating a child;
-no prediction is relabeled as coming from the active model. Resume remains supported
-for both modes. Extending tracked forks requires a separate provenance contract.
+A plain fork refuses prediction-tracked and model-only parents. The explicit
+[code upgrade and recipe transition contracts](../../../../../docs/research/morpion_quiescent_fork.md)
+can preserve prediction origins for eligible parents. Check the [fork planner](fork.py)
+and [transition tests](../../../../../tests/environments/test_morpion_transition_acceptance.py)
+before choosing a mode. Ordinary resume retains the saved recipe.
 
 Old values and origins remain after a switch. Native Growth writes and accepted
 bounded patches establish new origins; a cursor pass alone is not freshness.
@@ -164,10 +161,9 @@ Dataset readers authenticate the complete source. Derived targets have no invent
 single-model origin. Incomplete pass sources and retained model pins survive
 recovery; checkpoint/science retirement does not remove origin evidence or models.
 
-This is a local implementation candidate, not a production rollout or performance
-claim. Focused and installed-source receipts are in the C6 delivery evidence.
-The one final authoritative FULL qualification belongs to the owner-approved CI
-gate. Historical research, dependencies and experiments are unchanged.
+For activation decisions, distinguish an accepted Training result from a
+committed model switch. The [continuous coordination contract](../../../../../docs/morpion_continuous_coordination.md)
+documents their separate owners.
 
 ## Operator commands
 
@@ -204,9 +200,9 @@ preserves signals and exit status. It never reconstructs scientific settings
 from package defaults. A missing launcher is an error. `--yes` is available for
 deliberate noninteractive launches.
 
-All commands share the same workspace resolution: explicit `--work-dir`, then
-`MORPION_WORK_DIR`, then the saved current run, then the current directory if it
-contains `bootstrap_config.json`. `use` atomically saves a versioned selection
+For commands operating on the selected run, an explicit `--work-dir` takes
+precedence. Fallbacks are `MORPION_WORK_DIR`, the saved current run and finally
+the current directory if it contains `bootstrap_config.json`. `use` atomically saves a versioned selection
 in the platformdirs user configuration directory; it does not change the run.
 
 The dashboard has five views:
@@ -297,14 +293,14 @@ mode by default.
 
 `artifact_pipeline` is the Phase 8 file-driven mode. It splits work into staged
 launcher invocations and adds autonomous dataset, training, and reevaluation
-workers. This is the recommended mode for multiprocess or large runs.
+workers. The following examples describe the legacy stage interface.
 
-For production artifact-pipeline runs, do not use `--pipeline-stage loop`; it is only a local/debug mini-orchestrator. Use the four autonomous stages: `growth`, `dataset_worker`, `training_worker`, and `reevaluation`.
+For the legacy artifact-pipeline interface, `--pipeline-stage loop` is a local/debug mini-orchestrator. Its separate worker stages are: `growth`, `dataset_worker`, `training_worker`, and `reevaluation`.
 
 All artifact-pipeline workers must share the same `--work-dir` on a filesystem
 visible to every worker.
 
-### Recommended 4-process artifact-pipeline launch
+### Legacy four-process artifact pipeline
 
 > **Legacy operational examples.** The shell loops below demonstrate the
 > original artifact-pipeline stages. The current scientific/managed launcher
@@ -313,11 +309,12 @@ visible to every worker.
 > In particular, scientific `active_model.json` is a discovery projection,
 > not an alternative to the sealed committed evaluator.
 
-First launch creates `<work_dir>/bootstrap_config.json`. After that, all workers
-must use the same bootstrap config. To change dataset/training/growth parameters,
-edit the persisted config intentionally or start a new `work_dir`.
+The first launch creates `<work_dir>/bootstrap_config.json`. All workers share
+the same saved configuration. Choose a new work directory for a different
+recipe. For managed parents, use the [supported fork options](../../../../../docs/research/morpion_quiescent_fork.md)
+when eligible. Never edit a scientific configuration in place.
 
-### Recommended startup order
+### Legacy startup order
 
 Start workers in this order:
 
@@ -420,9 +417,8 @@ fallback. Explicit evaluator specs override either default. Once
 `bootstrap_config.json` exists, its resolved evaluator epochs remain authoritative
 for later workers and resumes.
 
-`tree_branch_limit` is a growth budget and may be increased or decreased when
-resuming an existing tree. Increasing it allows a run that reached the previous
-branch limit to continue growing.
+For a managed run, follow the [lifecycle checks](../../../../../docs/morpion_run_lifecycle.md).
+A legacy launcher option does not grant extra time or authorize a recipe change.
 
 ### Healthy pipeline signs
 
@@ -462,7 +458,7 @@ Example GPU placement:
 * GPU 0: `CUDA_VISIBLE_DEVICES=0 ... --pipeline-stage training_worker`
 * GPU 1: `CUDA_VISIBLE_DEVICES=1 ... --pipeline-stage reevaluation`
 
-### What each worker does
+### What each legacy worker does
 
 * `growth`: loads/restores runtime, consumes a pending reevaluation patch if
   present, grows the tree, then exports checkpoint/tree snapshot/manifest
@@ -474,9 +470,13 @@ Example GPU placement:
 * `reevaluation`: reads `pipeline/active_model.json`, reevaluates up to N nodes,
   and writes one singleton patch if no patch is pending.
 
-### Coordination contract
+### Coordination by mode
 
-The reevaluation worker writes only one pending patch at a time:
+In the [queued mode](reevaluation_queue.py), multiple immutable chunks can await
+acceptance. Growth commits a contiguous prefix and its cursor through the
+receipt protocol. A pending queue file by itself cannot prove acceptance.
+
+In the legacy singleton mode the worker writes one pending patch at a time to
 `pipeline/reevaluation_patch.json`. If that file already exists, reevaluation
 skips instead of overwriting it. Growth consumes the pending patch before tree
 growth and deletes it only after successful application. If patch application
@@ -514,13 +514,16 @@ In the legacy artifact pipeline, Training can update
 `pipeline/active_model.json`. In the current closed **scientific** pipeline,
 accepted Training and Growth-owned model activation are distinct, and the sealed
 committed evaluator is authoritative; `active_model.json` is a repairable
-projection. Reevaluation uses the selected active model. **As currently
-implemented**, changing model identity resets its circular node cursor to the
-beginning. Continuous, model-independent cursor progress is a *proposed B4
-experiment*, not a delivered feature. See the
-[current contract map](../../../../../docs/architecture/morpion_bootstrap_runtime_map.md).
+projection. Cursor behavior depends on the saved transaction schema.
 
-### Scaling pattern
+- In rolling mode (schema 3), model changes preserve accepted traversal progress.
+  A completed pass can contain work from several evaluators.
+- On the non-rolling path, an incompatible active model resets the cursor.
+
+See the [worker selection logic](reevaluation_worker.py) and the
+[A → B → C regression test](../../../../../tests/environments/test_morpion_rolling_reevaluation.py).
+
+### Legacy scaling pattern
 
 It is safe to run multiple dataset workers and multiple training workers if
 needed; claim files prevent duplicate generation work. Usually start with one of
@@ -543,19 +546,16 @@ Runtime checkpoints and training exports serve different purposes:
 This is why runtime checkpoints remain whole-runtime while training export is
 sharded.
 
-Current real-run timings from the recent generation 138 profiling pass:
+Historical measurements from the generation 138 profiling pass follow.
 
 * checkpoint payload build: about `26.31s`
 * checkpoint write: about `3.47s`
 * total save: about `29.78s`
 * blocked evaluation-payload reuse candidates: `231332 / 231332`
 
-The remaining checkpoint build cost is acceptable for now. One future
-optimization is intentionally postponed: evaluation payload reuse across
-generations. That requires an explicit safe per-node evaluation payload version
-such as `evaluation_payload_generation`. It is not implemented yet because there
-is no safe existing dirty/version signal for the full serialized evaluation
-payload.
+That profile identified cross-generation payload reuse as a possible optimization.
+It would require a reliable change signal for the full serialized evaluation
+payload. Recheck the checkpoint implementation before using these figures.
 
 ### Manual/debug stages
 
@@ -622,14 +622,12 @@ Chipiron must run with an Anemone version that provides
 
 ---
 
-## 🔄 3. Restart from scratch
+## Starting again safely
 
-```bash
-rm -rf ~/oldata/victor/morpion_runs/big_run_01
-mkdir -p ~/oldata/victor/morpion_runs/big_run_01
-```
-
----
+Keep the previous run directory intact, including failed attempts. Use
+`start --mode fresh` in a new location for an independent run. Use the
+[managed lifecycle](../../../../../docs/morpion_run_lifecycle.md) for a compatible resume.
+A refusal calls for checking the recorded state and recovery procedure.
 
 ## Dashboard access
 
@@ -755,20 +753,20 @@ sudo sysctl -p
 
 ---
 
-## ✅ Minimal workflow
+## Inspect a managed workspace
 
 ```bash
-# start run
-python -m chipiron.environments.morpion.bootstrap.launcher --work-dir ...
-
-# open dashboard
+chipiron-bootstrap status --work-dir /path/to/run
 chipiron-bootstrap dashboard --work-dir /path/to/run
 ```
 
----
+See [the operator choices above](#choose-the-operation-first) before starting
+or resuming workers.
 
-Enjoy exploring Morpion 🚀
+## Historical implementation notes
 
+These delivery notes retain the terminology and defaults of their revisions.
+Verify them against the current source before applying them to a managed run.
 
 ### B4 provenance contract and owned writes (C2/C3)
 

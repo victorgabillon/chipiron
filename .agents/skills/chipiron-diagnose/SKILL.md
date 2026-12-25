@@ -5,10 +5,10 @@ description: "Investigate a Chipiron regression, flaky test, slow validation or 
 
 # Diagnose the observed symptom
 
-Follow applicable AGENTS.md and `docs/testing.md`: quick checks have 60 seconds
-per command and 180 seconds cumulative, including retries. Reuse pinned tools
-offline. Long validation remains owner-run. Existing task authorization applies;
-this skill grants no extra permission, scientific launch or CI monitoring.
+Use `docs/testing.md` for test selection and evidence. Follow the applicable
+`AGENTS.md` and owner instructions for time limits, retries and who runs longer
+checks. Reuse pinned tools offline. This workflow grants no new permission to
+launch scientific work, run qualifications or monitor CI.
 
 1. Start with the first failed assertion, receipt or measured interval. Record the
    expected outcome and observed difference on a specific source and runtime.
@@ -30,8 +30,9 @@ For Growth contention, start with `tests/environments/test_morpion_growth_public
 Distinguish a busy lock from a changed source. After release, verify one accepted
 commit for a compatible source and zero stale commits for a changed evaluator.
 
-For speed claims, compare the same IDs, runtime, scheduler, coverage and thread
-limits while varying one factor. Inspect actual work per worker and the slowest
-file. Report elapsed time separately from summed worker time. Treat timeouts as
-inconclusive. A subset can guide worker choice. End-to-end claims need comparable
-complete runs. Preserve the active qualification and its original inputs.
+For speed claims, name the factor under test and hold other inputs fixed.
+Record case IDs, runtime, scheduler, workers, thread limits and coverage.
+Check actual work per worker and the slowest file. Report wall time separately
+from summed worker time. Treat timeouts as inconclusive. A subset can guide
+worker choice. End-to-end claims need comparable complete runs. Preserve the
+active qualification and its original inputs.

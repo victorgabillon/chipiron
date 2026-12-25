@@ -3,7 +3,7 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![linting: pylint](https://img.shields.io/badge/linting-pylint-yellowgreen)](https://github.com/PyCQA/pylint)
 ![Tests](https://github.com/victorgabillon/chipiron/actions/workflows/ci.yaml/badge.svg)
-[![pytorch](https://img.shields.io/badge/PyTorch-2.8.0-EE4C2C.svg?style=flat&logo=pytorch)](https://pytorch.org)
+[![pytorch](https://img.shields.io/badge/-PyTorch-EE4C2C.svg?style=flat&logo=pytorch)](https://pytorch.org)
 [![Pyright](https://img.shields.io/badge/pyright-type%20checked-blue)](https://github.com/microsoft/pyright)
 
 # Chipiron
@@ -40,19 +40,18 @@ They reuse the existing instructions, evidence and validation policy.
 - Built on top of [python-chess](https://github.com/niklasf/python-chess) and its Rust version [shakmaty](https://github.com/niklasf/shakmaty)
 - Integrates code from [chessboardjs](https://github.com/oakmac/chessboardjs/) in the website
 
-
-
 ## Play Online against Chipiron
 
 Play at
 [this website](https://chipiron-759534873716.europe-west1.run.app/) !
 
-
 ---
 
 ## Related Projects
 
-Chipiron integrates and builds upon other personal repositories:
+- [Anemone](https://github.com/victorgabillon/anemone) provides tree search and rollout mechanics.
+
+- [Coral](https://github.com/victorgabillon/coral) provides neural network models.
 
 - [shakmaty_python_binding](https://github.com/victorgabillon/shakmaty_python_binding):
   Python bindings for the Rust chess library [shakmaty](https://github.com/niklasf/shakmaty).
@@ -64,11 +63,14 @@ Chipiron integrates and builds upon other personal repositories:
 - [chipiron-website](https://github.com/victorgabillon/chipiron-website):
   Source code for the website where you can play against Chipiron online.
 
-
-
 ---
 
 ## Quickstart
+
+For chess and the graphical launcher, use a dedicated Python 3.14 environment
+with the [system prerequisites](#requirements). The full setup downloads data,
+Syzygy tables and Stockfish. For source contributions, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 git clone https://github.com/victorgabillon/chipiron.git
@@ -78,44 +80,43 @@ make init
 python3 -m chipiron.scripts.main_chipiron
 ```
 
----
+For Morpion Solitaire, use the [bootstrap operator guide](src/chipiron/environments/morpion/bootstrap/README.md)
+and [managed run lifecycle](docs/morpion_run_lifecycle.md).
+With a compatible installation, inspect a run without starting workers.
+
+```bash
+chipiron-bootstrap status --work-dir /path/to/run
+```
 
 ## Requirements
 
-* Python 3.14
-* pip
-* curl
-* tkinter
-* make
-* libxcb-cursor0
-* zstd (for decompressing Lichess PGN databases)
-* cc (or else to build some rust dependencies)
+Use Python 3.14 and pip. See [pyproject.toml](pyproject.toml) for Python
+dependencies and optional extras.
 
-**Optional:**
-* Stockfish chess engine (can be installed with `make stockfish`)
-
-
+- The Make targets for downloads use Make, curl, wget and tar.
+- GUI use may require tkinter and libxcb-cursor0 on Linux.
+- Some source builds require a C compiler or Rust toolchain.
+- Use zstd to decompress Lichess PGN databases.
 
 ## Installation
 
+Reuse a compatible existing environment when available. Setup can download
+Python dependencies as well as assets; review backend and toolchain needs first.
+
 ### Using Make
 
-This will install Python dependencies, download syzygy tables, retrieve datasets, and GUI images:
+Use `make requirements` to install Chipiron and its core dependencies in
+editable mode in the active environment. The [Makefile](Makefile) also offers
+these setup targets.
 
-```bash
-make init
-```
+| Target | Additional setup |
+| --- | --- |
+| `make init` | Installs the project and requests external data, Syzygy tables and Stockfish. |
+| `make init-no-syzygy` | Runs the setup without requesting Syzygy tables. |
+| `make stockfish` | Requests the configured Stockfish binary alone. |
 
-#### Optional: Install Stockfish Chess Engine
-
-If you want to use the integrated Stockfish player for stronger AI opponents:
-
-```bash
-make stockfish
-```
-
-This downloads and installs Stockfish 16 (~40MB) to the correct location for chipiron integration.
-
+Check the configured download URLs and platform assumptions before running
+these targets. The default engine binary targets Linux x86-64 with AVX2.
 
 #### (Optional) Using Conda
 
@@ -136,7 +137,7 @@ make init
 
 ### Docker
 
-The Chipiron Docker image is  published to [Docker Hub](https://hub.docker.com/r/victorgabillon/chipiron).
+The Chipiron Docker image is published to [Docker Hub](https://hub.docker.com/r/victorgabillon/chipiron).
 
 Simply pull the image
 
@@ -149,19 +150,22 @@ Or, build the Docker image:
 docker build -t chipiron-x11 .
 ```
 
-To run the Docker container with GUI:
+After the local build, run the image with GUI support.
 ```bash
 sudo docker run --rm \
   -e DISPLAY=$DISPLAY \
   -v /tmp/.X11-unix:/tmp/.X11-unix \
   --network=host \
   -u $(id -u):$(id -g) \
-  <image_name>
+  chipiron-x11
 ```
 
 ## Usage
 
-Every script should be run via `main_chipiron.py` and run from the ROOT_FOLDER. The type of script can be specified via the argument --script_name. Yaml config file can be specified via --config_file_name.
+The examples below use the game launcher from the repository root.
+Choose a script with `--script_name` and supply its YAML file with
+`--config_file_name` when needed. Morpion bootstrap has its own installed
+`chipiron-bootstrap` entrypoint.
 
 ### Base case with a GUI to play against chipiron or watch it play
 
@@ -175,7 +179,7 @@ python3 -m chipiron.scripts.main_chipiron
 
 #### One match:
 
-This allows to play a match between two players.
+Play a match between two players.
 
 ```console
 python3 -m chipiron.scripts.main_chipiron --script_name one_match --config_file_name src/chipiron/scripts/one_match/inputs/base/exp_options.yaml
@@ -183,40 +187,26 @@ python3 -m chipiron.scripts.main_chipiron --script_name one_match --config_file_
 
 #### League
 
-This allows to run a league of selected players and compute their Elo ratings.
-
-
-
-
+Run a league of selected players and compute their Elo ratings.
 
 ```console
 python3 -m chipiron.scripts.main_chipiron --script_name league
 ```
 
+#### Train a neural network on a labelled dataset
 
-#### Lean a NN from a labelled dataset
+Train a neural network on a database of labelled boards.
 
-This learns Neural Networks from a database of labelled boards.
 ```console
 python3 -m chipiron.scripts.main_chipiron --script_name learn_nn --config_file_name src/chipiron/scripts/learn_nn_supervised/exp_options.yaml
 ```
-
-
-<!---### Script: learn nn from supervised datasets
-This learns Neural Networks from a database of labelled boards.
-```console
-python3 main_chipiron.py --script_name learn_nn --config_file_name scripts/learn_nn_supervised/exp_options.yaml
-```
--->
-
-
-
 
 ---
 
 ## Documentation
 
-Full documentation is available at [chipiron.readthedocs.io](https://chipiron.readthedocs.io/en/latest/).
+See the [hosted API reference](https://chipiron.readthedocs.io/en/latest/).
+Some source pages reference legacy modules. Check your revision for current imports.
 
 To build and view the documentation locally:
 
@@ -231,68 +221,31 @@ xdg-open _build/html/index.html
 
 ## Testing
 
-The canonical quality gate is tox. It builds and installs the wheel with published
-dependencies, verifies installed import paths and evaluator/checkpoint contracts,
-selects tests without the `integration` or `external_data` markers, and checks
-repository-wide Ruff format/lint. Pylint, mypy and Pyright report inherited debt;
-the [static-analysis ratchet](docs/maintenance/static_analysis_baseline/README.md)
-fails on new diagnostics or baseline growth. A ratchet pass does not mean zero
-static-analysis errors.
+For a prepared development environment, choose the smallest relevant test
+selection. The Make targets run the test stage only.
 
-```bash
-tox
-```
+| Target | Selection |
+| --- | --- |
+| `make test-fast` | Representative cases without coverage. |
+| `make test-pr` | Broader feedback excluding exhaustive cases, without coverage. |
+| `make test-normal` | Standard selection excluding reviewed pedantic cases, with coverage. |
+| `make test-full` or `make test-pedantic` | Standard selection including pedantic cases, with coverage. |
 
-If tox is not installed in your active Python 3.14 environment:
+These targets exclude integration and external-data markers. Installed
+qualification also checks the built distribution, dependency identity,
+static analysis, coverage and relevant integration and recovery contracts.
+Use [the testing guide](docs/testing.md) to choose targeted expensive cases
+and distinguish routine qualification from FULL.
 
-```bash
-python -m pip install -e '.[dev]'
-```
-
-Useful focused runs:
-
-```bash
-tox -e tooling
-tox -e py314
-tox -e ruff
-tox -e static
-# Separate lint and type-check entry points (also required clean):
-tox -e lint
-tox -e typecheck
-```
-
-Tool versions for Ruff, Pylint, mypy, Pyright, tox, Black, build, and
-pre-commit are pinned in `pyproject.toml`. `tox -e tooling` checks that CI and
-pre-commit stay aligned with those pins.
-
-For local IDEs, pre-commit, or manual commands outside tox, install the same
-development extras into your active Python 3.14 environment:
-
-```bash
-python -m pip install -e '.[test,lint,typecheck,dev]'
-```
-
-For iterative feedback, use the explicit validation levels:
-
-```bash
-make test-fast
-make test-pr
-make test-full
-```
-
-See [the testing guide](docs/testing.md) for scientific coverage, affected-component
-matrices and when FULL is required. Bare `make` now selects FAST; installation
-remains available through `make requirements` and `make init`. The mandatory tox
-and GitHub gates still run the complete normal selection, equivalent to
-`python -m pytest -m "not integration and not external_data"`.
-
-Ruff does not auto-fix in the default quality gates. To rewrite files
-intentionally, run explicit fix commands:
-
-```bash
-python -m ruff check --fix src/chipiron tests
-python -m ruff format src/chipiron tests
-```
+Run `tox` for the default environments in [pyproject.toml](pyproject.toml).
+`tox -e tooling` checks tool versions. `tox -e py314` builds and tests the
+installed wheel. `tox -e ruff` checks formatting and lint.
+`tox -e static` requires clean strict mypy, Pyright and Pylint results.
+The Tox test profile defaults to **pedantic**, including reviewed expensive cases.
+Set `CHIPIRON_CI_PROFILE=normal` to request NORMAL explicitly. A component selection
+remains targeted validation even when invoked with `make test-full`; it does not
+establish a complete installed FULL qualification.
+See [CI validation](docs/ci_validation.md) for the hosted profiles.
 
 ### Coverage
 
@@ -300,51 +253,24 @@ Some integration tests spawn subprocesses, including full Chipiron runs. To
 ensure coverage is collected from those processes, coverage is configured in
 `pyproject.toml` with `patch = ["subprocess"]`.
 
-The pytest defaults already enable coverage. To spell out the same command:
+Use the metrics runner through Make or tox when collecting validation evidence.
+Standalone pytest runs can help diagnose a failure. Their coverage alone cannot
+establish which profile or installed distribution was tested.
 
-```bash
-python -m pytest --cov=chipiron --cov-config=pyproject.toml --cov-report=term-missing
-```
+### Integration testing
 
-If coverage appears empty, ensure:
-
-- tests are not bypassing Python execution
-- subprocesses are standard Python processes
-
-### Integration Testing
-
-For complete end-to-end validation, use the integration test scripts that test the entire installation process in a clean environment:
-
-```bash
-# Python version (comprehensive logging and reporting)
-python scripts/integration_test.py
-
-# Shell version (lightweight and fast)
-./scripts/integration_test.sh
-
-# Test with custom repository
-python scripts/integration_test.py --repo-url https://github.com/your-fork/chipiron.git
-
-# Keep temporary files for debugging
-python scripts/integration_test.py --keep-temp --verbose
-```
-
-These scripts:
-- Create a temporary conda environment
-- Clone the repository fresh
-- Run complete makefile installation
-- Test all components (Stockfish, Syzygy tables, GUI, chess functionality)
-- Generate detailed reports
-
-See [`scripts/README.md`](scripts/README.md) for detailed documentation.
+The [CI integration job](.github/workflows/ci.yaml) checks the installed
+candidate against [a chess match](tests/integration_test/one_match/test_integration.py),
+[Morpion training](tests/environments/test_morpion_continual_training.py),
+[publication](tests/environments/test_morpion_continual_publication.py)
+and [checkpoint parity](tests/environments/test_morpion_checkpoint_parity.py).
+Use its environment and selection when investigating a failed integration test.
 
 ---
 
 ## Contributing
 
-Please open issues or pull requests on GitHub.
-
-**Development Requirements:**
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 For development and testing, use the extras declared in `pyproject.toml`:
 
@@ -352,20 +278,20 @@ For development and testing, use the extras declared in `pyproject.toml`:
 python -m pip install -e '.[test,lint,typecheck,dev]'
 ```
 
-This includes tools for:
+The development extras include tools for the following tasks.
+
 - Type checking (mypy)
 - Linting (pylint, ruff)
 - Testing (pytest, tox)
 - Documentation building (sphinx)
 - Code formatting and development tools
 
-The pre-commit hooks use the pinned Ruff from your active Python environment,
-so install the development extras before installing the hooks:
+The pre-commit hooks use the pinned Ruff from your active Python environment.
+Install the development extras before installing the hooks.
 
 ```bash
 pre-commit install
 ```
-
 
 ---
 
