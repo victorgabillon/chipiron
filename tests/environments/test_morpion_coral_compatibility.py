@@ -83,7 +83,11 @@ def test_matching_coral_recovers_native_graph_and_rng_without_relabelling(
 
 @pytest.mark.parametrize(
     "source,target",
-    [("0.2.0", "0.2.0"), ("0.2.1", "0.2.1"), ("0.2.0", "0.2.1"), ("0.2.1", "0.2.0")],
+    [
+        (source, target)
+        for source in ("0.2.0", "0.2.1", "0.3.0")
+        for target in ("0.2.0", "0.2.1", "0.3.0")
+    ],
 )
 def test_coral_source_pairs_require_exact_fingerprints(
     parent: tuple[Path, Path, dict[str, Any]],
@@ -96,7 +100,7 @@ def test_coral_source_pairs_require_exact_fingerprints(
     root, _, head = parent
     original = inventory(root)
     variants = {}
-    for version in ("0.2.0", "0.2.1"):
+    for version in ("0.2.0", "0.2.1", "0.3.0"):
         path = tmp_path / version / "__init__.py"
         path.parent.mkdir()
         path.write_text(f"# Synthetic source variant {version}.\n")
