@@ -4,7 +4,8 @@
 
 Normal development dependencies are declared in `pyproject.toml`; there are no
 moving Git-branch Python dependencies there. Coral, Anemone, Atomheart and Valanga
-currently have exact PyPI versions. Parsley (`parsley-coco`) has a lower bound.
+have exact PyPI versions, as does Parsley (`parsley-coco`). The initial September
+audit used a Parsley lower bound; that is historical, not the current requirement.
 The Python imports are `coral`, `anemone`, `atomheart`, `valanga`, and `parsley`.
 Quality-tool versions are pinned and checked by `scripts/check_toolchain_versions.py`.
 Docker additionally fixes its Torch version; record the actual environment used
@@ -37,6 +38,37 @@ not immutable research identifiers. The existing model-bundle mechanism supports
 revisioned URIs and explicit weights. Record an immutable model revision plus
 bundle-file hashes in the experiment manifest; keep the convenient example
 references unchanged during maintenance. New weights/data remain outside Git.
+
+## Dependency maintenance
+
+Dependabot checks root Python requirements, `docs/requirements.txt` and GitHub
+Actions monthly for routine updates. Scientific runtime and numerical updates are
+separate review groups; quality tools, other Python dependencies, documentation
+and actions are grouped to avoid redundant PR validation. Artifact upload/download
+actions stay paired. No group is approved for automatic merge.
+
+Security proposals remain independent and ungrouped. Monthly scheduling governs
+routine version checks, not alert-driven security remediation. Repository
+administrators must enable the dependency graph, alerts and security updates;
+the YAML does not activate those settings. Review urgent advisories promptly even
+when they affect a scientific dependency. Grouping never substitutes for source,
+compatibility, installed-package and recovery acceptance.
+
+Root pip discovery includes one-level child requirement files, including docs;
+a second overlapping docs job would duplicate proposals. Chipiron uses local
+pre-commit hooks, so it has no external hook revision for a separate pre-commit
+ecosystem to update.
+
+The bot does not reconcile every duplicated constraint: review the current CPU
+constraints, source contracts, tool/hook pins and independent installed-package
+verifiers with each candidate. It can rewrite matching Tox dependency declarations
+while leaving Tox minimum versions, workflow installation pins or hooks unchanged;
+inspect the actual whole diff. Historical constraints and frozen environments are
+immutable scientific evidence. The current CPU constraint file is explicitly
+excluded from bot edits and must be reconciled in reviewed dependency changes.
+Docker dependency updates remain a separately
+reviewed task while Docker publication is deferred. Do not update historical
+identities merely to make a modern installation pass.
 
 ## September integration dependency gate (initial audit)
 

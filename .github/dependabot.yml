@@ -2,14 +2,31 @@ version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/"
+    versioning-strategy: increase
+    exclude-paths:
+      - ".github/ci-cpu-constraints.txt"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
+      scientific-runtime:
+        applies-to: version-updates
+        patterns:
+          - "algorhino-anemone"
+          - "algorhino-coral"
+          - "atomheart"
+          - "valanga"
+          - "parsley-coco"
+          - "torch*"
+          - "numba"
+          - "llvmlite"
+          - "shakmaty*"
       numerical-stack:
+        applies-to: version-updates
         patterns:
           - "numpy"
           - "pandas"
       quality-toolchain:
+        applies-to: version-updates
         patterns:
           - "ruff"
           - "pylint"
@@ -19,13 +36,23 @@ updates:
           - "black"
           - "build"
           - "pre-commit"
+      documentation:
+        applies-to: version-updates
+        patterns: ["sphinx*", "myst-parser", "numpydoc"]
+      routine-python:
+        applies-to: version-updates
+        patterns: ["*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
       artifact-actions:
+        applies-to: version-updates
         patterns:
           - "actions/upload-artifact"
           - "actions/download-artifact"
+      routine-actions:
+        applies-to: version-updates
+        patterns: ["*"]

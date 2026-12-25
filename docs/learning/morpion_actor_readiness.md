@@ -46,5 +46,7 @@ logs, JUnit, source snapshots, execution identities, checkpoints, reports and ha
 are retained even on failure. Do not retry into an existing output directory.
 
 These gates do not authorize scientific training, policy activation, a new search
-or changes to existing experiments or installed dependencies. The final integrated
-branch must include PR #174's reader before complete-source FULL qualification.
+or changes to existing experiments or installed dependencies. The historical
+reader-integration prerequisite is satisfied by the current `iter_action_history`
+implementation; these gates still authenticate their exact source and inputs.
+Their existence is not evidence that a particular run passed.

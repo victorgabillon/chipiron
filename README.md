@@ -19,7 +19,8 @@ retained as historical
 [ancestry and audit evidence](docs/maintenance/canonicalization.md). For Morpion execution and ownership, start with the
 [bootstrap source map](docs/architecture/morpion_bootstrap_runtime_map.md).
 Its opening links point to the source for later changes to publication,
-reevaluation and continuation.
+reevaluation and continuation. The [Morpion glossary](GLOSSARY.md) explains
+run counters, training and comparison evidence, and Record verification.
 
 Store new experiments, models, datasets and run logs outside this checkout, using
 configuration-driven paths. See [artifact policy](docs/maintenance/artifacts.md),
@@ -103,6 +104,49 @@ dependencies and optional extras.
 Reuse a compatible existing environment when available. Setup can download
 Python dependencies as well as assets; review backend and toolchain needs first.
 
+### Public package
+
+The upcoming 0.3.0 release requires Python 3.14 or newer. Until it is published,
+PyPI's 0.2.4 package does not contain the functionality described on `main`.
+See the [changelog](CHANGELOG.md) and [release procedure](docs/releasing.md).
+After publication, install into a dedicated compatible environment:
+
+```bash
+python -m pip install "chipiron==0.3.0"
+# Optional operator dashboard:
+python -m pip install "chipiron[dashboard]==0.3.0"
+chipiron-bootstrap --help
+```
+
+The 0.3.0 publication remains gated on a reviewed Torch dependency contract:
+2.16.0 fails existing Coral loading/TorchScript contracts, while the historical
+2.14.1 baseline is affected by a [PyTorch security advisory](https://github.com/pytorch/pytorch/security/advisories/GHSA-v32g-mr63-3j83)
+fixed in 2.15.0. A version bound alone does not qualify the replacement. Keep
+historical runtimes unchanged and do not load untrusted checkpoints into them.
+
+Core installation includes Torch and Qt even for headless use. Choose a compatible
+Torch backend before installation; generic package resolution can download large
+GPU runtimes. Reuse an existing compatible installation or reviewed local wheels
+where possible. The dashboard extra adds Streamlit; it does not start a search.
+
+Qualification targets CPython 3.14 on Linux with CPU Torch. The pure-Python wheel
+does not imply equivalent platform support for its native dependencies. In
+particular, the reviewed Rust chess-binding wheel targets Linux x86-64; other
+platforms may require Rust and a source build. Qt also has platform and system
+library requirements. Windows, macOS, ARM64 and alternate Torch backends have not
+received equivalent scientific qualification.
+
+The package includes configured YAML resources and both dashboard HTML components,
+but no complete scientific experiment, trained-model collection, Stockfish or
+Syzygy installation. Source-development commands need the Git checkout; the sdist
+is a build distribution, not a complete contributor or experiment archive.
+
+Keep historical experiments in their original environments. Ordinary resume
+requires recorded source, dependency and recipe identities; installation of a new
+package never authorizes migration. Coral 0.2.0 scientific runs cannot silently
+resume under Coral 0.2.1, and no compatibility bridge is supplied. See
+[reproducibility](docs/maintenance/reproducibility.md).
+
 ### Using Make
 
 Use `make requirements` to install Chipiron and its core dependencies in
@@ -137,15 +181,13 @@ make init
 
 ### Docker
 
-The Chipiron Docker image is published to [Docker Hub](https://hub.docker.com/r/victorgabillon/chipiron).
+Docker publication is **deferred for 0.3.0**. Existing Docker Hub images are
+historical and must not be interpreted as the qualified 0.3.0 package. The release
+workflow has no Docker build, registry credentials or image push. The retained
+Dockerfile is a development starting point requiring separate dependency, asset,
+platform and installed-wheel acceptance before future publication.
 
-Simply pull the image
-
-```bash
-docker pull victorgabillon/chipiron:latest
-```
-
-Or, build the Docker image:
+An explicitly reviewed local development build can use:
 ```bash
 docker build -t chipiron-x11 .
 ```

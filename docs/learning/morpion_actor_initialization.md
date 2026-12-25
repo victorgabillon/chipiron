@@ -100,11 +100,13 @@ to that same check even when `upgrade_code=True`. A Coral 0.2.0 scientific
 continuation therefore cannot silently resume or use this upgrade route under
 0.2.1. Historical producer and decoder contracts remain unchanged.
 
-C owns the eventual explicitly qualified dependency transition. Offline actor
-consumption of authenticated old comparison evidence is distinct from restoring
-its search runtime. Candidate CI uses the verified Coral 0.2.1 override while
-the historical dependency contract retains 0.2.0. No scientific environment or
-producer-identity guard is altered by the actor tests or these documents.
+Any future dependency transition must be explicitly supported and qualified.
+Offline actor consumption of authenticated old comparison evidence is distinct
+from restoring its search runtime. The current project pins Coral 0.2.1.
+Earlier actor qualification used a verified 0.2.1 override against a then-0.2.0
+dependency contract; those receipts retain their original identities. No
+scientific environment or producer-identity guard is altered by the actor tests
+or these documents.
 
 `ActorPolicy` already supplies independently owned, frozen scores/probabilities
 on exact full action keys, canonical-to-original mapping, optional subset

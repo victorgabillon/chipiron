@@ -1,147 +1,97 @@
 name: Release
 
+# One existing manual pedantic CI run qualifies the final commit. Publishing is
+# a separate explicit decision; pushing a tag does not publish any artifact.
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      qualification_run_id:
+        description: Successful manual pedantic ci run on this exact tagged commit
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  quality:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      PIP_CONSTRAINT: ${{ github.workspace }}/.github/ci-cpu-constraints.txt
-      PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
-      QT_QPA_PLATFORM: offscreen
+  verify:
+    if: github.repository == 'victorgabillon/chipiron' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
-          cache: pip
-
-      - name: Verify clean main ancestry and release version
-        run: |
-          test -z "$(git status --porcelain)"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          python -c 'import os, tomllib; version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]; assert os.environ["GITHUB_REF_NAME"] == "v" + version'
-
-      - name: Install system deps (Qt + OpenGL bits)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --fix-missing \
-            libegl1 libgl1 libglu1-mesa-dev libxrender-dev libxi-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-xinerama0 libx11-xcb-dev
-
-      - run: python -m pip install -U pip tox==4.71.1 build==1.6.1
-      - name: Verify toolchain and formatting
-        timeout-minutes: 15
-        run: python -m tox -q -e tooling,ruff
-
-      - name: Test installed package
-        timeout-minutes: 45
+          python-version: "3.14.10"
+      - name: Install existing evidence-reader dependency
+        run: python -m pip install pytest==9.2.0
+      - name: Authenticate exhaustive qualification and tag source
+        id: qualification
         env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m tox -q -e py314
-
-      - name: Require clean strict static analysis
-        timeout-minutes: 15
-        run: python -m tox -q -e static
+          GH_TOKEN: ${{ github.token }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+        run: python -m scripts.ci_release source
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.qualification.outputs.artifact }}
+          run-id: ${{ inputs.qualification_run_id }}
+          github-token: ${{ github.token }}
+          path: .release-inputs/qualification
+      - name: Verify complete coverage and installed-source receipts
+        id: wheel
+        run: python -m scripts.ci_release qualification
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.wheel.outputs.artifact }}
+          run-id: ${{ inputs.qualification_run_id }}
+          github-token: ${{ github.token }}
+          path: .release-inputs/distributions
+      - name: Verify exact tested distributions and source membership
+        run: python -m scripts.ci_release distributions
+      - name: Retain verified publication bytes and identity
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-output/
+          include-hidden-files: true
+          if-no-files-found: error
 
   publish:
-    needs: [quality]
-    runs-on: ubuntu-latest
-
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       id-token: write
       contents: read
-
     environment:
       name: pypi
-
     steps:
       - uses: actions/checkout@v7
-
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
-
-      - name: Build
-        timeout-minutes: 15
-        run: |
-          python -m pip install -U pip build==1.6.1 twine
-          python -m build
-          python -m twine check dist/*
-          python - <<'PY'
-          import email.parser
-          import os
-          import pathlib
-          import tomllib
-          import zipfile
-
-          version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
-          assert os.environ["GITHUB_REF_NAME"] == "v" + version
-          wheels = list(pathlib.Path("dist").glob("*.whl"))
-          assert len(wheels) == 1
-          with zipfile.ZipFile(wheels[0]) as wheel:
-              metadata_path = next(name for name in wheel.namelist() if name.endswith(".dist-info/METADATA"))
-              metadata = email.parser.BytesParser().parsebytes(wheel.read(metadata_path))
-          assert metadata["Name"] == "chipiron"
-          assert metadata["Version"] == version
-          PY
-
-      - name: Publish to PyPI
+          python-version: "3.14.10"
+      - run: python -m pip install pytest==9.2.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-output
+      - name: Recheck source identity and publication bytes
+        run: python -m scripts.ci_release publish
+      - name: Publish the qualified wheel and sdist
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist/
+          packages-dir: .release-output/dist/
 
-  docker:
-    needs: [quality]
-    if: github.repository == 'victorgabillon/chipiron' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      IMAGE: victorgabillon/chipiron
-      RELEASE_TAG: ${{ github.ref_name }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build release image without publishing
-        timeout-minutes: 15
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile
-          push: false
-          load: true
-          tags: ${{ env.IMAGE }}:${{ env.RELEASE_TAG }}
-
-      - name: Check installed package in release image
-        timeout-minutes: 15
-        run: |
-          docker run --rm --entrypoint /app/.venv/bin/python \
-            "$IMAGE:$RELEASE_TAG" -c \
-            'import chipiron; from chipiron.environments.types import GameKind; print(chipiron.__file__, list(GameKind))'
-
-      - name: Login to Docker Hub after validation
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Publish the tested image
-        timeout-minutes: 15
-        run: |
-          docker push "$IMAGE:$RELEASE_TAG"
-          docker tag "$IMAGE:$RELEASE_TAG" "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+# Docker publication is explicitly deferred for 0.3.0. No image build, login,
+# credentials or push is part of this workflow. See docs/releasing.md.
