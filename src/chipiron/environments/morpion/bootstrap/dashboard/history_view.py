@@ -1073,12 +1073,11 @@ def build_current_certified_record_board_view(
             candidate.node_id,
         )
         return None
-    else:
-        return replace(
-            board,
-            snapshot_path=str(snapshot_path),
-            snapshot_generation=source_generation,
-        )
+    return replace(
+        board,
+        snapshot_path=str(snapshot_path),
+        snapshot_generation=source_generation,
+    )
 
 
 def format_num_bytes(num_bytes: int | None) -> str:

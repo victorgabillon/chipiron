@@ -11,6 +11,7 @@ import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import lru_cache
+from importlib import import_module
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
@@ -55,6 +56,11 @@ class SavedReplay:
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def _is_integer(value: object) -> bool:
+    """Accept integer metadata without accepting JSON booleans as integers."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def require_unchanged_source(before: str | None, after: str | None) -> None:
@@ -151,8 +157,8 @@ def prepare_replay(payload_json: str) -> PreparedReplay:
     texts = root.findall(f"{ns}text")
     texts[1].set("data-replay-meta", "true")
     texts[2].set("data-replay-status", "true")
-    for element, point in zip(texts[3:], numbered, strict=True):
-        element.set("data-move", str(point.move_index))
+    for element, numbered_point in zip(texts[3:], numbered, strict=True):
+        element.set("data-move", str(numbered_point.move_index))
     # Default namespaces avoid prefixed SVG tags when embedded as HTML.
     for element in root.iter():
         element.tag = element.tag.removeprefix(ns)
@@ -182,9 +188,9 @@ def _saved_entry(entry: object, work_dir: Path, generation: object) -> SavedRepl
     )
     for field in ("generation", "cycle_index", "moves_since_start", "total_points"):
         _require(
-            type(entry.get(field)) is int and entry[field] >= 0, f"Invalid {field}."
+            _is_integer(entry.get(field)) and entry[field] >= 0, f"Invalid {field}."
         )
-    _require(type(generation) is int, "Current run generation is unavailable.")
+    _require(_is_integer(generation), "Current run generation is unavailable.")
     _require(
         entry["generation"] <= generation, "Saved record is from a future generation."
     )
@@ -375,8 +381,8 @@ def load_replay_preview(work_dir: Path, identity: str | None) -> SavedReplay | N
             replay.fingerprint == body["fingerprint"], "Corrupt cached fingerprint."
         )
         _require(
-            (body["generation"] is None or type(body["generation"]) is int)
-            and (body["cycle_index"] is None or type(body["cycle_index"]) is int)
+            (body["generation"] is None or _is_integer(body["generation"]))
+            and (body["cycle_index"] is None or _is_integer(body["cycle_index"]))
             and isinstance(body["timestamp_utc"], str),
             "Invalid cached provenance.",
         )
@@ -393,7 +399,7 @@ def load_replay_preview(work_dir: Path, identity: str | None) -> SavedReplay | N
 
 @lru_cache(maxsize=1)
 def _component() -> Any:
-    import streamlit.components.v1 as components
+    components = import_module("streamlit.components.v1")
 
     return components.declare_component(
         "morpion_record_replay",

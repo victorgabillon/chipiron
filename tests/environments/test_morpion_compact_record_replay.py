@@ -145,6 +145,46 @@ def test_missing_incomplete_and_nonterminal_entries(tmp_path: Path) -> None:
         replay.load_leaderboard_replay(tmp_path, 3)
 
 
+@pytest.mark.parametrize("value", [True, False, 3.0, "3", None, -1.0])
+def test_integer_metadata_rejects_nonintegers(
+    tmp_path: Path,
+    terminal_payload: object,
+    monkeypatch: pytest.MonkeyPatch,
+    value: object,
+) -> None:
+    """Strict integers apply to saved entries, current authority and restart caches."""
+    import hashlib
+
+    record = entry(tmp_path, terminal_payload)
+    path = tmp_path / "leaderboard.jsonl"
+    for field in ("generation", "cycle_index", "moves_since_start", "total_points"):
+        path.write_text(json.dumps({**record, field: value}))
+        with pytest.raises(ValueError, match=f"Invalid {field}"):
+            replay.load_leaderboard_replay(tmp_path, 3)
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="Current run generation"):
+        replay.load_leaderboard_replay(tmp_path, value)
+    saved = replay.load_leaderboard_replay(tmp_path, 3)
+    assert saved is not None
+    monkeypatch.setenv(
+        "XDG_CACHE_HOME", str(tmp_path.parent / f"cache-{tmp_path.name}")
+    )
+    replay.save_replay_preview(tmp_path, "identity", saved)
+    cache = replay._cache_path(tmp_path)
+    original = json.loads(cache.read_text())
+    for field in ("generation", "cycle_index"):
+        envelope = {**original, "body": {**original["body"], field: value}}
+        envelope["sha256"] = hashlib.sha256(
+            json.dumps(envelope["body"], sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        cache.write_text(json.dumps(envelope))
+        restored = replay.load_replay_preview(tmp_path, "identity")
+        if value is None:
+            assert restored is not None  # Unknown cache provenance remains supported.
+        else:
+            assert restored is None
+
+
 def test_equal_scores_are_different_sequences() -> None:
     """Equal legal scores never collapse distinct replay identities or geometry."""
     state, dynamics = initial_state(), MorpionDynamics()
