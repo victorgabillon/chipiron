@@ -45,7 +45,11 @@ if "--reader-cache-dir" in sys.argv:
     cache.mkdir(parents=True,exist_ok=True)
     (cache/"owned.sqlite3").write_bytes(b"private lifecycle fixture")
 child=subprocess.Popen([sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)"])
-Path(os.environ["MORPION_WORK_DIR"], stage+".json").write_text(json.dumps({"pid":os.getpid(),"child":child.pid}))
+# Publish readiness only once the complete PID record can be read.
+identity=Path(os.environ["MORPION_WORK_DIR"], stage+".json")
+temporary=identity.with_suffix('.tmp')
+temporary.write_text(json.dumps({"pid":os.getpid(),"child":child.pid}))
+temporary.replace(identity)
 time.sleep(60)
 """)
     stub.chmod(0o755)
@@ -182,7 +186,11 @@ streams = {}
 if os.environ.get('FIXTURE_COLD_FAILURE') == '1' and stage == 'training_worker':
     streams = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
 child=subprocess.Popen([sys.executable,'-c','import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)'], **streams)
-Path(os.environ['MORPION_WORK_DIR'],stage+'.json').write_text(json.dumps({'pid':os.getpid(),'child':child.pid}))
+# Publish readiness only once the complete PID record can be read.
+identity=Path(os.environ['MORPION_WORK_DIR'],stage+'.json')
+temporary=identity.with_suffix('.tmp')
+temporary.write_text(json.dumps({'pid':os.getpid(),'child':child.pid}))
+temporary.replace(identity)
 time.sleep(60)
 """,
         encoding="utf-8",

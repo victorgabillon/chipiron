@@ -96,14 +96,12 @@ def apply_recipe(
             and rollout.random_seed is not None,
             "Selective transition requires ordinary rollouts with a saved continuation stream.",
         )
-        recipe = {
-            **asdict(rollout),
-            "max_extra_steps": 128,
-            "action_selector_kind": "random_legal_prefer_openable",
-            "stop_on_existing_node": False,
-            "allocation_count": 2,
-            "allocation_random_seed": None,
-        }
+        selective_rollout = replace(
+            rollout,
+            max_extra_steps=128,
+            action_selector_kind="random_legal_prefer_openable",
+            stop_on_existing_node=False,
+        )
         # Training options, destination, wall clock and process identity are
         # deliberately absent: composing the two patches cannot alter this RNG.
         material = {
@@ -112,7 +110,11 @@ def apply_recipe(
                 key: parent[key]
                 for key in ("run_state_sha256", "config_sha256", "head")
             },
-            "rollout": recipe,
+            "rollout": {
+                **asdict(selective_rollout),
+                "allocation_count": 2,
+                "allocation_random_seed": None,
+            },
             "seed_material": changes.allocation_seed_material,
         }
         digest = object_digest(material)
@@ -123,7 +125,9 @@ def apply_recipe(
             result,
             search=replace(
                 result.search,
-                rollout=replace(rollout, **{**recipe, "allocation_random_seed": seed}),
+                rollout=replace(
+                    selective_rollout, allocation_count=2, allocation_random_seed=seed
+                ),
             ),
         )
     return result, provenance
