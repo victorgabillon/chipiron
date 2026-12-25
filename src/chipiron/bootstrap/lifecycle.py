@@ -11,7 +11,8 @@ def select_action(
 ) -> RunAction:
     """Never reinterpret incomplete existing state as a fresh run."""
     if mode not in {"auto", "resume", "fresh"}:
-        message = "Unsupported lifecycle mode."
+        # Keep runtime rejection even when typed callers obey RunMode.
+        message = "Unsupported lifecycle mode."  # type: ignore[unreachable]
         raise ValueError(message)
     message = "Unsupported lifecycle state."
     if empty:

@@ -1259,7 +1259,8 @@ def bootstrap_fields_owned_by_stage(stage: MorpionPipelineStage) -> tuple[str, .
             *dataset_stage_owned_bootstrap_fields(),
             *training_stage_owned_bootstrap_fields(),
         )
-    return ()
+    # Preserve the runtime fallback for callers outside the typed stage contract.
+    return ()  # type: ignore[unreachable]
 
 
 def validate_stage_bootstrap_config_compatibility(

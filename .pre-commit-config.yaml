@@ -10,11 +10,13 @@ repos:
         pass_filenames: false
       - id: ruff-check
         name: ruff check
-        entry: python -m ruff check --no-fix
+        entry: python -m ruff check --no-fix .
         language: system
-        types_or: [python, pyi]
+        pass_filenames: false
+        always_run: true
       - id: ruff-format
         name: ruff format
-        entry: python -m ruff format --check
+        entry: python -m ruff format --check .
         language: system
-        types_or: [python, pyi]
+        pass_filenames: false
+        always_run: true

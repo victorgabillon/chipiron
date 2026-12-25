@@ -29,7 +29,7 @@ run_check() {
 }
 
 # No setup/install step. Tox must match the project pin even for config parsing.
-# Ruff 0.17.3 remains permitted for focused feedback; GitHub uses Ruff 0.17.6.
+# Focused checks require Ruff 0.17.8, matching the hosted toolchain.
 # These checks do not qualify the hosted toolchain.
 run_check environment "$CI_PYTHON" - <<'PY'
 import importlib.metadata as m
@@ -47,8 +47,8 @@ print(json.dumps(sorted((d.metadata['Name'], d.version) for d in m.distributions
 assert sys.version_info[:3] == (3, 14, 10)
 for name, versions in {
     'pytest': {'9.2.0'}, 'pytest-xdist': {'3.8.0'}, 'pytest-cov': {'7.1.0'},
-    'coverage': {'7.17.0'}, 'PyYAML': {'6.0.3'}, 'ruff': {'0.17.3', '0.17.6'},
-    'tox': {'4.67.16'},
+    'coverage': {'7.17.0'}, 'PyYAML': {'6.0.3'}, 'ruff': {'0.17.8'},
+    'tox': {'4.71.1'},
 }.items():
     actual = m.version(name)
     if actual not in versions:

@@ -186,7 +186,8 @@ def torch_execution_profile(
     including when setup or the body fails. No implicit profile is installed.
     """
     if profile not in {"existing", "strict_math"}:
-        message = f"Unknown Torch execution profile: {profile!r}."
+        # Runtime callers can violate the Literal annotation.
+        message = f"Unknown Torch execution profile: {profile!r}."  # type: ignore[unreachable]
         raise TorchExecutionProfileError(message)
     if not _PROFILE_LOCK.acquire(blocking=False):
         message = "Another thread owns the Torch execution profile scope."

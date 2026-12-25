@@ -366,3 +366,14 @@ an authorized baseline on the same inputs; do not silently compare different
 scientific candidates. Review measured first feedback, verdict and runner minutes
 against the initial five-minute and 20–25-minute targets before deciding on shared
 G100 preparation or a broader affected-test selector.
+
+### Subsequent toolchain maintenance boundary
+
+The preparation records above retain their historical versions and receipts.
+The subsequent toolchain candidate requires Ruff 0.17.8 and Tox 4.71.1 for new
+focused checks; it does not reuse the older Tox overlay as equivalent evidence.
+Hosted pins, project constraints, Tox requirements and focused preflight must
+remain aligned. Preserve frozen scientific environments and the exact identities
+of completed qualifications; only new candidates use the new declared toolchain.
+Use existing compatible local caches when available, otherwise prefer authorized
+hosted validation; no automatic local download or environment recreation.
