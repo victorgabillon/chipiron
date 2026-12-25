@@ -12,9 +12,57 @@ from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
 from .overview import history_rows, trend
 
 if TYPE_CHECKING:
+    from chipiron.environments.morpion.bootstrap.dashboard.history_view import (
+        MorpionBootstrapCertifiedRecordBoardView,
+    )
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
         BootstrapDashboardSnapshot,
     )
+
+
+def render_record_replay(
+    st: Any, board: MorpionBootstrapCertifiedRecordBoardView, work_dir: str
+) -> None:
+    """Browse one saved record, starting at its final position on record changes."""
+    from chipiron.environments.morpion.bootstrap.dashboard.history_view import (
+        build_certified_record_replay_svg,
+    )
+
+    if board.state_ref_payload is None or board.display_payload is None:
+        st.image(board.board_svg, width="stretch")
+        return
+    identity = (work_dir, board.board_svg)
+    identity_key = "bootstrap_record_replay_identity"
+    move_key = "bootstrap_record_replay_move"
+    if st.session_state.get(identity_key) != identity:
+        st.session_state[identity_key] = identity
+        st.session_state[move_key] = board.moves_since_start
+
+    def step(delta: int) -> None:
+        st.session_state[move_key] = max(
+            0, min(board.moves_since_start, st.session_state[move_key] + delta)
+        )
+
+    move_index = st.session_state[move_key]
+    back, counter, forward = st.columns((1, 2, 1))
+    back.button(
+        "←",
+        key="record_replay_back",
+        help="Previous move",
+        disabled=move_index == 0,
+        on_click=step,
+        args=(-1,),
+    )
+    counter.caption(f"Move {move_index} / {board.moves_since_start}")
+    forward.button(
+        "→",
+        key="record_replay_forward",
+        help="Next move",
+        disabled=move_index == board.moves_since_start,
+        on_click=step,
+        args=(1,),
+    )
+    st.image(build_certified_record_replay_svg(board, move_index), width="stretch")
 
 
 def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
@@ -51,8 +99,7 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
                 "The board appears once an exact or terminal result is persisted. Frontier estimates remain separate."
             )
         else:
-            # Render the SVG as a native image rather than embedding XML in HTML.
-            st.image(board.board_svg, width="stretch")
+            render_record_replay(st, board, str(snapshot.work_dir))
     with right:
         record = snapshot.record
         st.metric(

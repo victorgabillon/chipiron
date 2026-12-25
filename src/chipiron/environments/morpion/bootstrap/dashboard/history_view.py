@@ -5,7 +5,7 @@ import logging
 import shutil
 from collections.abc import Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, cast
@@ -64,6 +64,7 @@ from chipiron.environments.morpion.learning import (
     decode_morpion_state_ref_payload,
 )
 from chipiron.environments.morpion.morpion_display import (
+    MorpionDisplayPayload,
     MorpionNumberedPointReplayError,
     build_morpion_display_payload,
 )
@@ -263,6 +264,8 @@ class MorpionBootstrapCertifiedRecordBoardView:
     source: str
     board_svg: str
     board_text: str | None
+    state_ref_payload: object = None
+    display_payload: MorpionDisplayPayload | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1027,6 +1030,55 @@ def format_num_bytes(num_bytes: int | None) -> str:
     return f"{value:.1f} PB"
 
 
+def build_certified_record_replay_svg(
+    board: MorpionBootstrapCertifiedRecordBoardView, move_index: int
+) -> str:
+    """Render a saved move prefix, without rereading the tree or changing the record.
+
+    The checkpoint's replay order is used, which is not necessarily the original
+    search chronology. Intermediate positions are not certified terminal records.
+    """
+    if not 0 <= move_index <= board.moves_since_start:
+        message = "Replay move index is outside the saved record."
+        raise ValueError(message)
+    if move_index == board.moves_since_start:
+        return board.board_svg
+    if board.display_payload is None:
+        message = "Saved record has no replay display payload."
+        raise ValueError(message)
+    payload = board.state_ref_payload
+    if isinstance(payload, Mapping):
+        moves = cast("Sequence[object]", payload["played_moves"])
+        prefix: object = {**payload, "played_moves": moves[:move_index]}
+    else:
+        variant, moves = cast("tuple[object, Sequence[object]]", payload)
+        prefix = (variant, moves[:move_index])
+    state = decode_morpion_state_ref_payload(prefix)
+    # Reuse the authenticated record's numbering. Do not replay every prefix to
+    # rebuild labels or enumerate previews for moves outside the saved solution.
+    frame = replace(
+        board.display_payload,
+        moves=move_index,
+        point_count=len(state.points),
+        points=tuple(sorted(state.points)),
+        segments=tuple(sorted(state.used_unit_segments)),
+        numbered_added_points=board.display_payload.numbered_added_points[:move_index],
+        unique_legal_moves=(),
+        all_legal_moves=(),
+        is_terminal=False,  # A strict prefix still has the next saved legal move.
+    )
+    return _record_board_svg(frame, state_tag=move_index)
+
+
+def _record_board_svg(payload: MorpionDisplayPayload, *, state_tag: object) -> str:
+    """Use the shared SVG renderer for both the final board and replay frames."""
+    svg_adapter = MorpionSvgAdapter()
+    position = svg_adapter.position_from_update(
+        state_tag=state_tag, adapter_payload=payload
+    )
+    return svg_adapter.render_svg(position, 720, margin=8).svg_bytes.decode("utf-8")
+
+
 def _certified_record_board_view_from_atom_state(
     *,
     atom_state: AtomMorpionState,
@@ -1038,16 +1090,11 @@ def _certified_record_board_view_from_atom_state(
     """Render one decoded certified Morpion state through the shared SVG pipeline."""
     dynamics = MorpionDynamics()
     state = dynamics.wrap_atomheart_state(atom_state)
-    svg_adapter = MorpionSvgAdapter()
-    position = svg_adapter.position_from_update(
-        state_tag=state.tag,
-        adapter_payload=build_morpion_display_payload(
-            state=state,
-            dynamics=dynamics,
-            state_ref_payload=state_ref_payload,
-        ),
+    payload = build_morpion_display_payload(
+        state=state,
+        dynamics=dynamics,
+        state_ref_payload=state_ref_payload,
     )
-    render_result = svg_adapter.render_svg(position, 720, margin=8)
     return MorpionBootstrapCertifiedRecordBoardView(
         variant=state.variant.value,
         moves_since_start=state.moves,
@@ -1055,8 +1102,10 @@ def _certified_record_board_view_from_atom_state(
         is_exact=is_exact,
         is_terminal=is_terminal,
         source=source,
-        board_svg=render_result.svg_bytes.decode("utf-8"),
+        board_svg=_record_board_svg(payload, state_tag=state.tag),
         board_text=state.pprint(),
+        state_ref_payload=state_ref_payload,
+        display_payload=payload,
     )
 
 

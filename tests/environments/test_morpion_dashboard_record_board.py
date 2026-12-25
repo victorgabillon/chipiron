@@ -89,6 +89,7 @@ def test_current_record_svg(
     assert (board.moves_since_start, board.total_points) == (1, 37)
     assert board.is_terminal and board.is_exact
     assert "<svg" in board.board_svg and ">1</text>" in board.board_svg
+    assert ">1</text>" not in history.build_certified_record_replay_svg(board, 0)
     assert before == {p: p.read_bytes() for p in path.parent.rglob("*") if p.is_file()}
 
 
