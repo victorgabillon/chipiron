@@ -268,10 +268,24 @@ def main() -> None:
                 str(args.work_dir),
                 "--backend-child",
             ]
-            if args.verify_source and attempt == 1:
-                command.append("--verify-source")
             _run(command, output / f"backend-{attempt}.log", deadline)
             _ui(args.work_dir, output, attempt, deadline)
+        # Preserve inexpensive user-visible measurements even if full historical
+        # authentication subsequently exhausts the shared deadline.
+        if args.verify_source:
+            _run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(Path(__file__)),
+                    "--work-dir",
+                    str(args.work_dir),
+                    "--backend-child",
+                    "--verify-source",
+                ],
+                output / "verification.log",
+                deadline,
+            )
         if git("rev-parse", "HEAD") != identity["commit"] or git(
             "status", "--porcelain"
         ):
