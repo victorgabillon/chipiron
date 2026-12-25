@@ -1,0 +1,6 @@
+interface:
+  display_name: "Chipiron diagnosis"
+  short_description: "Isolate a failure or test a performance claim"
+  default_prompt: "Use $chipiron-diagnose to isolate the first failing assertion or bottleneck and identify the smallest decisive check."
+policy:
+  allow_implicit_invocation: false

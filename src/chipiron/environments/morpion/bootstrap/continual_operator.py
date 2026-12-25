@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from argparse import BooleanOptionalAction
 from contextlib import ExitStack, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -29,6 +30,7 @@ from .config import (
 )
 from .derived.provenance import atomic_json
 from .evaluator_family import (
+    CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET,
     CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET,
 )
 from .generation_publication_io import (
@@ -80,6 +82,33 @@ def add_continual_arguments(parser: ArgumentParser) -> None:
     )
     defaults = MorpionContinualLearningPolicy()
     for name, default in asdict(defaults).items():
+        if name == "automatic_activation":
+            parser.add_argument(
+                "--automatic-activation",
+                action=BooleanOptionalAction,
+                default=default,
+                help="Automatic promotion (default for fresh continual preparation); disable explicitly for manual activation.",
+            )
+            continue
+        if name == "limit_growth_job_runtime":
+            parser.add_argument(
+                "--limit-growth-job-runtime",
+                action=BooleanOptionalAction,
+                default=default,
+                help="Limit verified persistent Growth job age; global/resource limits always apply.",
+            )
+            continue
+        if name == "worker_max_seconds":
+            # Deferred until launcher parsing, after both modules are initialized.
+            from .launcher import _parse_optional_positive_int  # pylint: disable=cyclic-import
+
+            parser.add_argument(
+                "--worker-max-seconds",
+                type=_parse_optional_positive_int,
+                default=default,
+                help="Optional per-worker timeout in seconds; default none. Total run and resource limits always apply.",
+            )
+            continue
         if name == "transformer_cpu_threads":
             parser.add_argument(
                 "--transformer-cpu-threads",
@@ -108,8 +137,35 @@ def prepare_continual_experiment(
     policy: MorpionContinualLearningPolicy,
     *,
     managed_sessions: bool = False,
+    model_only_activation: bool | None = None,
 ) -> MorpionBootstrapRunState:
-    """Write an explicit nine-candidate configuration and zero-valued fresh genesis."""
+    """Default fresh automatic experiments to the existing progressive coordinator."""
+    from .continuous_contract import Policy
+    from .learning_schedule import preparation_environment
+
+    if (
+        args.learning_schedule is None
+        and model_only_activation is None
+        and policy.automatic_activation
+    ):
+        args = replace(args, learning_schedule=Policy())
+    with preparation_environment(args.learning_schedule):
+        return _prepare_continual_experiment(
+            args,
+            policy,
+            managed_sessions=managed_sessions,
+            model_only_activation=model_only_activation,
+        )
+
+
+def _prepare_continual_experiment(
+    args: MorpionBootstrapArgs,
+    policy: MorpionContinualLearningPolicy,
+    *,
+    managed_sessions: bool = False,
+    model_only_activation: bool | None = None,
+) -> MorpionBootstrapRunState:
+    """Write fresh genesis; omitted activation follows the scientific initializer."""
     from .execution_profile import require_args_profile
 
     require_args_profile(
@@ -121,8 +177,21 @@ def prepare_continual_experiment(
         save_morpion_model_bundle,
     )
 
-    from .scientific_publication_initialization import initialize_scientific_experiment
+    from .continuous_contract import Policy
+    from .scientific_publication_initialization import (
+        initialize_scientific_experiment,
+        resolve_model_only_activation,
+    )
 
+    if args.evaluators_config is None and args.evaluator_family_preset is None:
+        args = replace(
+            args,
+            evaluator_family_preset=(
+                CANONICAL_8_LINEAR_MLP_TRANSFORMER_V1_PRESET
+                if isinstance(args.learning_schedule, Policy)
+                else CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET
+            ),
+        )
     if policy.transformer_cpu_threads is not None:
         from .candidate_resources import require_serial_cpu
 
@@ -150,8 +219,6 @@ def prepare_continual_experiment(
         "Preparation requires a new workspace, never a historical run.",
     )
     inputs = root.with_name(root.name + "-inputs")
-    if args.learning_schedule is None:
-        inputs.mkdir(parents=True, exist_ok=False)
     args = replace(
         args,
         continual_learning=policy,
@@ -162,17 +229,11 @@ def prepare_continual_experiment(
         save_after_seconds=0.0,
         dataset_confidence_policy="selected_value_v2",
         # Ordinary restore attaches the committed evaluator without changing the
-        # checkpoint. Atomic activation separately performs a complete refresh.
+        # checkpoint. The recorded activation policy decides whether to refresh it.
         evaluator_update_policy="future_only",
         min_available_ram_mb=policy.min_available_ram_mb,
         candidate_checkpoint_load_headroom_factor=0.0,
         candidate_checkpoint_load_min_headroom_mb=0,
-        evaluator_family_preset=args.evaluator_family_preset
-        or (
-            None
-            if args.evaluators_config is not None
-            else CANONICAL_LINEAR_MLP_ENTITY_TRANSFORMER_SMALL_MORPION_EVALUATOR_FAMILY_PRESET
-        ),
         skip_evaluator_diagnostics=True,
     )
     require(
@@ -182,10 +243,9 @@ def prepare_continual_experiment(
     from .learning_schedule import validate_supported
 
     validate_supported(args)
-    if args.learning_schedule is not None:
-        inputs.mkdir(parents=True, exist_ok=False)
+    model_only_activation = resolve_model_only_activation(args, model_only_activation)
+    inputs.mkdir(parents=True, exist_ok=False)
     config = bootstrap_config_from_args(args)
-    from .continuous_contract import Policy
 
     managed_sessions = managed_sessions or isinstance(args.learning_schedule, Policy)
     if managed_sessions:
@@ -216,7 +276,11 @@ def prepare_continual_experiment(
             },
         )
     return initialize_scientific_experiment(
-        args, config, seed_model=inputs / "zero", initial_nodes=1
+        args,
+        config,
+        seed_model=inputs / "zero",
+        initial_nodes=1,
+        model_only_activation=model_only_activation,
     )
 
 
@@ -226,6 +290,7 @@ def resource_limit_reason(
     elapsed: float,
     *,
     elapsed_ceiling_seconds: float | None = None,
+    disable_worker_watchdog: bool = False,
 ) -> str | None:
     """Evaluate the declared research monitor limits without changing any budget."""
     require(
@@ -271,11 +336,145 @@ def resource_limit_reason(
         (sample["workspace_mb"] > policy.max_workspace_mb, "maximum_workspace_disk"),
         (sample["scratch_mb"] > policy.max_scratch_mb, "maximum_scratch_disk"),
         (
-            sample["longest_worker_seconds"] > policy.worker_max_seconds,
+            not disable_worker_watchdog
+            and policy.worker_max_seconds is not None
+            and (
+                sample["longest_worker_seconds"]
+                if policy.limit_growth_job_runtime
+                else sample.get(
+                    "longest_limited_worker_seconds", sample["longest_worker_seconds"]
+                )
+            )
+            > policy.worker_max_seconds,
             "maximum_worker_runtime",
         ),
     )
     return next((reason for reached, reason in checks if reached), None)
+
+
+def validate_worker_timeout_recovery(
+    paths: MorpionBootstrapPaths,
+    summary: dict[str, Any] | None,
+    expected_close: str,
+) -> dict[str, Any]:
+    """Authorize only a native-verified, quiescent, positively closed timeout.
+
+    The caller must obtain summary through managed.inspect, which checks receipt
+    hashes, accounting, ownership and absence of surviving processes. Recheck
+    under monitor/Growth ownership immediately before native session admission.
+    """
+    require(
+        summary is not None
+        and summary["status"] == "blocked/uncertain"
+        and summary["active"] is None
+        and bool(summary["sessions"])
+        and summary["sessions"][-1]["sha256"] == expected_close,
+        "Recovery requires the exact closed timeout predecessor; preview again.",
+    )
+    assert summary is not None
+    endpoint = summary["last_endpoint"]
+    require(
+        endpoint is not None and endpoint["reason"] == "maximum_worker_runtime",
+        "Only a worker-watchdog endpoint supports this recovery.",
+    )
+    assert endpoint is not None
+    receipt = read_object(
+        paths.work_dir / "resource_monitor" / f"session_{endpoint['session']}.json"
+    )
+    decision = receipt["decision"]
+    require(
+        receipt["reason"] == decision["reason"] == "maximum_worker_runtime"
+        and decision == endpoint["decision"]
+        and receipt["shutdown_confirmed"] is True
+        and receipt["admission_closed"] is True
+        and receipt["forced_group_cleanup"] is False
+        and receipt["shutdown_grace_expired"] is False
+        and decision["worker_failures"] == []
+        and decision["control_failure"] is None
+        and type(receipt["supervisor_exit_code"]) is int  # pylint: disable=unidiomatic-typecheck
+        and receipt["supervisor_exit_code"] in (0, 143),
+        "Recovery requires clean timeout shutdown, not a crash or forced cleanup.",
+    )
+    require(
+        summary["authorized_seconds"] - summary["consumed_seconds"] >= 1
+        and receipt["budget_elapsed_seconds"] == summary["consumed_seconds"],
+        "Recovery cannot extend or reset the cumulative budget.",
+    )
+    return {
+        "contract": "worker_watchdog_recovery_v1",
+        "previous_close": summary["sessions"][-1],
+        "state_sha256": file_digest(paths.run_state_path),
+        "configuration_sha256": file_digest(paths.bootstrap_config_path),
+        "controller_sha256": file_digest(Path(__file__)),
+        "effective_monitor_worker_max_seconds": None,
+        "scope": "monitor only; frozen scientific policy and claim deadlines unchanged",
+        "authorized_seconds": summary["authorized_seconds"],
+        "consumed_seconds": summary["consumed_seconds"],
+        "additional_seconds": 0,
+    }
+
+
+def plan_worker_timeout_recovery(
+    paths: MorpionBootstrapPaths, expected_close: str
+) -> dict[str, Any]:
+    """Reuse ordinary resume's source, recipe, head, parent and receipt checks."""
+    # Defer the ordinary launcher dependency until recovery is requested.
+    from .lifecycle import plan_start  # pylint: disable=cyclic-import
+
+    plan = plan_start(paths.work_dir, "resume", [], None)
+    require(
+        plan["action"] == "no-work"
+        and plan["no_work_reason"]
+        == "Managed launch has uncertain completion; explicit recovery required.",
+        "Expected a recoverable watchdog stop; no new run or time grant is allowed.",
+    )
+    return {
+        **plan,
+        "action": "recover-worker-timeout",
+        "worker_timeout_recovery": validate_worker_timeout_recovery(
+            paths, plan["managed_session"], expected_close
+        ),
+    }
+
+
+def execute_worker_timeout_recovery(
+    paths: MorpionBootstrapPaths, expected_close: str, *, dry_run: bool = False
+) -> int:
+    """Use ordinary numerical setup and the native monitor for explicit recovery."""
+    from .bootstrap_args import MorpionBootstrapArgs
+    from .execution_profile import bootstrap_execution
+    from .launcher import _scientific_args
+
+    plan = plan_worker_timeout_recovery(paths, expected_close)
+    policy = policy_from_metadata(
+        load_bootstrap_config(paths.bootstrap_config_path).metadata
+    )
+    assert policy is not None
+    # Conservatively reserve the entire workspace cap again, plus scratch and
+    # free-space floor; no old data or environment is removed to meet admission.
+    required = (
+        policy.max_workspace_mb + policy.max_scratch_mb + policy.min_free_disk_mb
+    ) * 2**20
+    free = shutil.disk_usage(paths.work_dir).free
+    plan["disk_preflight"] = {"free_bytes": free, "required_bytes": required}
+    print(json.dumps(plan, indent=2), flush=True)
+    require(
+        free >= required,
+        "Insufficient disk for retained workspace, scratch and free-space floor.",
+    )
+    if dry_run:
+        return 0
+    args = _scientific_args(
+        MorpionBootstrapArgs(work_dir=paths.work_dir),
+        load_bootstrap_config(paths.bootstrap_config_path),
+    )
+    with bootstrap_execution(args, process_start=True):
+        run_monitored_continual_experiment(
+            paths,
+            Path(plan["supervisor"]["path"]),
+            recover_worker_timeout=expected_close,
+        )
+    return 0
 
 
 def run_monitored_continual_experiment(
@@ -283,10 +482,23 @@ def run_monitored_continual_experiment(
     script: Path,
     *,
     additional_time: AdditionalTimeRequest | None = None,
+    recover_worker_timeout: str | None = None,
 ) -> MorpionBootstrapRunState:
     """Run the existing headless supervisor with the existing resource sampler contract."""
     from .execution_profile import require_workspace_profile
 
+    require(
+        recover_worker_timeout is None or additional_time is None,
+        "Timeout recovery cannot also grant additional time.",
+    )
+    recovery_plan = (
+        None
+        if recover_worker_timeout is None
+        else plan_worker_timeout_recovery(paths, recover_worker_timeout)
+    )
+    recovery = (
+        None if recovery_plan is None else recovery_plan["worker_timeout_recovery"]
+    )
     require_workspace_profile(paths, require_device=True)
     import anemone
     import psutil
@@ -363,7 +575,9 @@ def run_monitored_continual_experiment(
         managed.inspect(paths, config, state) if managed_data is not None else None
     )
     require(
-        managed_summary is None or managed_summary["status"] != "blocked/uncertain",
+        recovery is not None
+        or managed_summary is None
+        or managed_summary["status"] != "blocked/uncertain",
         "Managed completion is uncertain or blocked; no monitor metadata was changed.",
     )
     if additional_time is not None:
@@ -395,9 +609,21 @@ def run_monitored_continual_experiment(
             managed.recover_close_owned(paths, config)
             with growth_receipt_ownership(paths, create=False):
                 state = load_bootstrap_run_state(paths.run_state_path)
-                state, work = managed.admit_additional_time_owned(
-                    paths, config, state, additional_time
-                )
+                if recovery is None:
+                    state, work = managed.admit_additional_time_owned(
+                        paths, config, state, additional_time
+                    )
+                else:
+                    require(
+                        validate_worker_timeout_recovery(
+                            paths,
+                            managed.inspect(paths, config, state),
+                            str(recover_worker_timeout),
+                        )
+                        == recovery,
+                        "Recovery predecessor changed before admission.",
+                    )
+                    work = True
             if not work:
                 return state
             ceiling = state.metadata[managed.KEY]["authorized_seconds"]
@@ -418,6 +644,7 @@ def run_monitored_continual_experiment(
                 psutil,
                 resources,
                 managed_ceiling=ceiling,
+                recovery=recovery,
             )
     finally:
         lock.close()
@@ -432,6 +659,7 @@ def _run_monitored(
     resources: ExitStack,
     *,
     managed_ceiling: float | None = None,
+    recovery: dict[str, Any] | None = None,
 ) -> MorpionBootstrapRunState:
     usage_path = monitor / "usage.json"
     previous = (
@@ -446,6 +674,11 @@ def _run_monitored(
     require(math.isfinite(consumed) and consumed >= 0, "Invalid resource budget usage.")
     identifier = str(time.time_ns())
     session_path = monitor / f"session_{identifier}.json"
+    # This operational exception is bound into the new native receipt. Historical
+    # configuration, publications, close records and scientific workers stay intact.
+    if recovery is not None:
+        atomic_json(monitor / f"recovery_{identifier}.json", recovery)
+    worker_max_seconds = None if recovery is not None else policy.worker_max_seconds
     scratch = Path(tempfile.mkdtemp(prefix="morpion-continuous-"))
     interrupted: list[str] = []
     old_handlers = {
@@ -492,6 +725,14 @@ def _run_monitored(
     ordinary_pid: int | None = None
     current: dict[str, Any] = {}
     environment: dict[str, str] = {}
+
+    def runtime_limited(reading: WorkerJobStatus) -> bool:
+        """Apply an opted-in cap, respecting the verified persistent Growth exemption."""
+        return worker_max_seconds is not None and (
+            policy.limit_growth_job_runtime
+            or reading.record is None
+            or reading.record["worker"] != "growth"
+        )
 
     def read_shutdown() -> None:
         nonlocal shutdown, control_failure
@@ -547,16 +788,29 @@ def _run_monitored(
                 default=0.0,
             ),
         )
+        current["longest_limited_worker_seconds"] = max(
+            ordinary_age if worker_max_seconds is not None else 0.0,
+            max(
+                (
+                    reading.active_age(shutdown, now)
+                    for _pid, reading in readings
+                    if runtime_limited(reading)
+                ),
+                default=0.0,
+            ),
+        )
         resource_reason = resource_limit_reason(
             policy,
             current,
             consumed + now - started,
             elapsed_ceiling_seconds=managed_ceiling,
+            disable_worker_watchdog=recovery is not None,
         )
         if resource_reason not in {None, "maximum_worker_runtime"}:
             return resource_reason
         genuine_overrun = ordinary_overrun or any(
-            reading.record is not None
+            runtime_limited(reading)
+            and reading.record is not None
             and (
                 reading.record["phase"] in {"starting", "running", "cleanup"}
                 or (
@@ -564,7 +818,8 @@ def _run_monitored(
                     and reading.shutdown_failure(shutdown, now) is None
                 )
             )
-            and reading.active_age(shutdown, now) > policy.worker_max_seconds
+            and worker_max_seconds is not None
+            and reading.active_age(shutdown, now) > worker_max_seconds
             for _pid, reading in readings
         )
         failure = control_failure or next(
@@ -596,6 +851,7 @@ def _run_monitored(
                 + [
                     (pid, reading.active_age(shutdown, now))
                     for pid, reading in readings
+                    if runtime_limited(reading)
                 ],
                 key=lambda item: item[1],
             )[0]
@@ -612,6 +868,7 @@ def _run_monitored(
                     "status": reading.record,
                     "fallback_process_or_job_age_s": reading.age,
                     "accounted_job_age_s": reading.active_age(shutdown, now),
+                    "runtime_limited": runtime_limited(reading),
                 }
                 for pid, reading in readings
             ],
@@ -678,6 +935,12 @@ def _run_monitored(
                     ) / os.sysconf("SC_CLK_TCK")
                     if "--persistent-worker" in command:
                         reading = read_job_status(paths.work_dir, child.pid, elapsed)
+                        stage_index = command.index("--pipeline-stage") + 1
+                        if reading.record is not None and command[
+                            stage_index : stage_index + 1
+                        ] != [reading.record["worker"]]:
+                            # A Growth label cannot exempt another launched stage.
+                            reading = WorkerJobStatus(elapsed)
                         readings.append((child.pid, reading))
                         elapsed = reading.age
                     else:
@@ -713,7 +976,9 @@ def _run_monitored(
                 ordinary_longest,
                 *(reading.active_age(shutdown, now) for _pid, reading in readings),
             )
-        ordinary_overrun = ordinary_longest > policy.worker_max_seconds
+        ordinary_overrun = (
+            worker_max_seconds is not None and ordinary_longest > worker_max_seconds
+        )
         ordinary_age = ordinary_longest
         for key in peaks:
             peaks[key] = max(peaks[key], current[key])
@@ -1068,6 +1333,11 @@ def _run_monitored(
                 session_path,
                 {
                     "policy": policy.to_metadata(),
+                    **(
+                        {"worker_timeout_recovery": recovery}
+                        if recovery is not None
+                        else {}
+                    ),
                     **(
                         {
                             "managed_session": managed_link,

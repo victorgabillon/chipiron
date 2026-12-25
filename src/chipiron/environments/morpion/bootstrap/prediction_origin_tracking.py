@@ -4,8 +4,8 @@ This is volatile transaction state, never an acceptance ledger. Only the existin
 capsule and run-state commit authenticate its sealed form. No per-node history.
 """
 
-from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from dataclasses import asdict, dataclass, field, replace
+from typing import TYPE_CHECKING, Any, cast
 
 from valanga.evaluations import Certainty
 
@@ -23,6 +23,7 @@ class GrowthPredictionOrigins:
     """One private runner's last writes and inherited, authenticated current map."""
 
     generation: int = 1
+    ema_alpha: float | None = None
     parent_checkpoint: str | None = None
     creation: dict[str, int] = field(default_factory=dict)
     current: dict[str, PredictionOrigin] = field(default_factory=dict)
@@ -31,17 +32,35 @@ class GrowthPredictionOrigins:
     writes: dict[str, tuple[str, str]] = field(default_factory=dict)
     expected_values: dict[str, object] = field(default_factory=dict)
     model_sha256: str | None = None
+    inference_sha256: str | None = None
     operation: str = "growth_birth"
     disposition: PatchDisposition | None = None
     patch: MorpionReevaluationPatch | None = None
+    blend_evidence: dict[str, Any] | None = None
+    repeated: tuple[str, ...] = ()
+    blend_sha256: str | None = None
     revision: int = 0
     saved: tuple[str, int] | None = None
     valid: bool = True
     allowed_evaluator: object | None = None
+    imported_origins: frozenset[str] = frozenset()
+    imported_source: dict[str, Any] | None = None
+    source_values: dict[str, Any] = field(default_factory=dict)
 
-    def bind_model(self, model: Path) -> None:
+    def require_blend_config(self, alpha: float) -> None:
+        """EMA is fixed at genesis; old tracked runs are not silently migrated."""
+        require(
+            alpha == (1.0 if self.ema_alpha is None else self.ema_alpha),
+            "Tracked EMA coefficient differs from immutable genesis configuration.",
+        )
+
+    def bind_model(self, model: Path, evaluator: object) -> None:
         """Bind the actual loaded bytes; a requested evaluator is never an origin."""
         self.model_sha256 = artifact_digest(model)
+        if self.ema_alpha is not None:
+            from .prediction_ema import inference_identity
+
+            self.inference_sha256 = inference_identity(evaluator, model)
 
     def observe(self, node: Any, value: Any) -> None:
         """Record a successful native direct store, including an equal score."""
@@ -135,6 +154,7 @@ class GrowthPredictionOrigins:
         patch: MorpionReevaluationPatch,
         protected: tuple[str, ...],
         result: Any,
+        nodes: dict[str, Any] | None = None,
     ) -> None:
         """Partition native applied/missing results, preserving certificate semantics."""
         require(
@@ -144,8 +164,12 @@ class GrowthPredictionOrigins:
             not result.skipped_node_ids, "Unqualified native skipped prediction IDs."
         )
         missing = set(result.missing_node_ids)
-        skipped = set(protected)
-        nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
+        skipped = set(protected) | set(self.repeated)
+        if nodes is None:
+            nodes = cast(
+                "dict[str, Any]",
+                runtime._nodes_by_public_id(),  # pylint: disable=protected-access
+            )
         applied: list[str] = []
         reused: list[str] = []
         for row in patch.rows:
@@ -158,12 +182,22 @@ class GrowthPredictionOrigins:
                     value is not None and value.certainty == Certainty.ESTIMATE,
                     "Native prediction did not produce a direct estimate.",
                 )
+                assert value is not None
                 applied.append(row.node_id)
                 # External model generations are not Anemone's local counter.
                 node.tree_evaluation.direct_evaluation_version = None
                 # The accepted receipt supplies the patch model at sealing, never
                 # the evaluator currently loaded by Growth.
-                self.writes[row.node_id] = ("accepted_patch", "")
+                if self.blend_evidence is not None:
+                    require(
+                        value.score
+                        == self.blend_evidence["updates"][row.node_id]["value"],
+                        "Native EMA write differs from the planned arithmetic.",
+                    )
+                self.writes[row.node_id] = (
+                    "accepted_patch" if self.blend_evidence is None else "ema_patch_v1",
+                    "",
+                )
             else:
                 require(
                     value is not None and value.certainty == Certainty.TERMINAL,
@@ -175,7 +209,11 @@ class GrowthPredictionOrigins:
             self.expected_values[row.node_id] = value
             self.revision += 1
         disposition = PatchDisposition(
-            tuple(applied), protected, tuple(result.missing_node_ids), tuple(reused)
+            tuple(applied),
+            protected,
+            tuple(result.missing_node_ids),
+            tuple(reused),
+            self.repeated,
         )
         disposition.validate(tuple(row.node_id for row in patch.rows))
         require(
@@ -185,19 +223,28 @@ class GrowthPredictionOrigins:
         self.disposition, self.patch = disposition, patch
 
     def preflight_patch(
-        self, runtime: Any, patch: MorpionReevaluationPatch, blend: float
+        self,
+        runtime: Any,
+        patch: MorpionReevaluationPatch,
+        blend: float,
+        protected: tuple[str, ...] = (),
+        nodes: dict[str, Any] | None = None,
     ) -> None:
         """Reject unsupported writes before any native mutation."""
         require(
             self.patch is None and self.valid,
             "Invalid or already applied prediction transaction.",
         )
-        require(blend == 1.0, "Prediction origins do not qualify blended writes.")
+        self.require_blend_config(blend)
         require(
             len({row.node_id for row in patch.rows}) == len(patch.rows),
             "Duplicate prediction patch IDs.",
         )
-        nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
+        if nodes is None:
+            nodes = cast(
+                "dict[str, Any]",
+                runtime._nodes_by_public_id(),  # pylint: disable=protected-access
+            )
         for row in patch.rows:
             if (
                 row.metadata.get("source") == "terminal_existing_value"
@@ -228,6 +275,130 @@ class GrowthPredictionOrigins:
                     "Prediction patch requires the existing Growth numeric recipe.",
                 )
 
+        if blend < 1:
+            self._plan_blend(nodes, patch, blend, protected)
+
+    def _plan_blend(
+        self,
+        nodes: dict[str, Any],
+        patch: MorpionReevaluationPatch,
+        alpha: float,
+        protected: tuple[str, ...],
+    ) -> None:
+        """Capture committed operands and suppress repeated model observations."""
+        from .prediction_ema import (
+            CONTRACT,
+            ORIGIN_KIND,
+            blend_value,
+            observation,
+            predecessor,
+        )
+        from .reevaluation_transaction import TRANSACTION_KEY
+
+        require(
+            self.parent_checkpoint is not None,
+            "EMA requires committed tracked genesis.",
+        )
+        assert self.parent_checkpoint is not None
+        envelope = patch.metadata.get(TRANSACTION_KEY)
+        require(
+            isinstance(envelope, dict), "EMA proposal lacks its admitted transaction."
+        )
+        assert isinstance(envelope, dict)
+        model = envelope.get("model")
+        require(isinstance(model, dict), "EMA proposal lacks its accepted model.")
+        assert isinstance(model, dict)
+        require(
+            model.get("sha256") == self.model_sha256
+            and model.get("generation") == patch.evaluator_generation,
+            "EMA proposal does not identify the loaded accepted evaluator.",
+        )
+        assert self.model_sha256 is not None
+        require(
+            self.inference_sha256 is not None, "EMA has no loaded inference identity."
+        )
+        assert self.inference_sha256 is not None
+        models = {self.model_sha256: self.inference_sha256}
+        identity = observation(self.inference_sha256, self.native_recipe())
+        predecessors: dict[str, Any] = {}
+        updates: dict[str, Any] = {}
+        repeated: dict[str, Any] = {}
+        for row in patch.rows:
+            key = row.node_id
+            if (
+                key not in nodes
+                or key in protected
+                or row.metadata.get("source") != "active_model_reevaluation"
+            ):
+                continue
+            node = nodes[key]
+            value = node.tree_evaluation.direct_value
+            require(
+                value is self.expected_values.get(key),
+                "EMA predecessor changed outside owned writes.",
+            )
+            require(
+                row.metadata.get("tree_depth") == node.tree_depth,
+                "EMA prediction uses another depth convention.",
+            )
+            origin = self.current.get(key)
+            require(
+                (origin is not None) == (value is not None),
+                "EMA predecessor has no authenticated origin.",
+            )
+            previous = None if value is None else value.score
+            count = 0 if origin is None else 1
+            previous_observation = None
+            if origin is not None:
+                prior = self.evidence[origin.evidence_sha256]
+                inference = prior["inference_sha256"]
+                require(
+                    models.setdefault(origin.evaluator_sha256, inference) == inference,
+                    "Same authenticated model has different inference identities.",
+                )
+                previous_observation = observation(
+                    inference, origin.numeric_recipe_sha256
+                )
+                if origin.kind == ORIGIN_KIND:
+                    count = self.evidence[origin.evidence_sha256]["blend"]["updates"][
+                        key
+                    ]["observations"]
+            origin_sha = None if origin is None else object_digest(asdict(origin))
+            if origin is not None:
+                assert origin_sha is not None
+                predecessors[origin_sha] = asdict(origin)
+            commitment = predecessor(
+                key, self.parent_checkpoint, origin, previous, count
+            )
+            if previous_observation == identity:
+                repeated[key] = {
+                    "predecessor": commitment,
+                    "previous_origin": origin_sha,
+                    "observation": identity,
+                    "value": previous,
+                    "observations": count,
+                }
+            else:
+                updates[key] = {
+                    "predecessor": commitment,
+                    "previous_origin": origin_sha,
+                    "previous": previous,
+                    "prediction": row.direct_value,
+                    "value": blend_value(previous, row.direct_value, alpha),
+                    "observations": count + 1,
+                }
+        self.repeated = tuple(repeated)
+        self.blend_evidence = {
+            "contract": CONTRACT,
+            "parent_checkpoint": self.parent_checkpoint,
+            "models": models,
+            "predecessors": predecessors,
+            "updates": updates,
+            "repeated": repeated,
+        }
+
+        self.blend_sha256 = object_digest(self.blend_evidence)
+
     def checkpoint(self, runtime: Any, path: Path) -> None:
         """Bind the observation revision to the exact successfully written checkpoint."""
         self.audit(runtime)
@@ -236,6 +407,11 @@ class GrowthPredictionOrigins:
     def audit(self, runtime: Any) -> None:
         """Refuse unobserved mutations rather than authenticating a proposed map."""
         require(self.valid, "Prediction-origin transaction was invalidated.")
+        require(
+            self.blend_evidence is None
+            or object_digest(self.blend_evidence) == self.blend_sha256,
+            "EMA application evidence changed.",
+        )
         nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
         require(
             set(self.expected_values) == set(nodes), "Unobserved node birth or removal."
@@ -267,4 +443,7 @@ class GrowthPredictionOrigins:
             patch_bytes=dict(self.patch_bytes),
             writes=dict(self.writes),
             expected_values=dict(self.expected_values),
+            blend_evidence=None
+            if self.blend_evidence is None
+            else dict(self.blend_evidence),
         )

@@ -16,6 +16,9 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.feature_sc
 from chipiron.environments.morpion.players.evaluators.neural_networks.legacy_graph.config import (
     LegacyGraphConfig,
 )
+from chipiron.environments.morpion.players.evaluators.neural_networks.training_defaults import (
+    DEFAULT_MORPION_TRAINING_BATCH_SIZE,
+)
 from chipiron.learning.training_timing import (
     TrainingTimingMode,
     validate_training_timing_mode,
@@ -42,7 +45,7 @@ class MorpionTrainingArgs:
 
     dataset_file: str | os.PathLike[str]
     output_dir: str | os.PathLike[str]
-    batch_size: int = 64
+    batch_size: int = DEFAULT_MORPION_TRAINING_BATCH_SIZE
     num_epochs: int = 5
     learning_rate: float = 1e-3
     shuffle: bool = True

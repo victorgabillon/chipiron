@@ -117,6 +117,9 @@ def test_scientific_initialization_is_explicit_and_preserves_source(
         runtime_checkpoint_format="sharded",
         max_growth_steps_per_cycle=2,
         min_visit_count=None,
+        dataset_target_source="effective",
+        use_backed_up_value=None,
+        reevaluation_blend_alpha=1.0,
     )
     config = tmp_path / "config.json"
     save_bootstrap_config(bootstrap_config_from_args(args), config)
@@ -145,6 +148,17 @@ def test_scientific_initialization_is_explicit_and_preserves_source(
         )
     state = run_morpion_bootstrap_experiment(invocation)
     assert state.generation == 1
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
+    from chipiron.environments.morpion.bootstrap.model_activation import (
+        MODEL_ONLY_POLICY,
+        activation_policy,
+    )
+
+    assert activation_policy(MorpionBootstrapPaths.from_work_dir(root), state) == (
+        MODEL_ONLY_POLICY
+    )
     assert steps == [1, 1] and state.tree_size_at_last_save > 1
     assert original == {p.name: p.read_bytes() for p in seed.iterdir() if p.is_file()}
     with pytest.raises(ValueError, match="fresh workspace"):

@@ -19,10 +19,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from .ci_test_metrics import PARTITION, SHARD_COUNT, TestMetrics, shard_for
+from .ci_test_metrics import (
+    PARTITION,
+    SHARD_COUNT,
+    TestMetrics,
+    assign_shards,
+    pedantic_plan,
+    select_shard,
+    validation_profile,
+)
 
 FULL_LANES = tuple(f"full-{i}" for i in range(SHARD_COUNT))
-LANES = (*FULL_LANES, "fast", "pr", "integration")
+LANES = (*FULL_LANES, "fast", "dashboard", "integration")
 REQUIRED_JOBS = {
     "scope",
     "quality",
@@ -40,6 +48,8 @@ INPUTS = (
     "pyproject.toml",
     ".github/ci-source-contracts.json",
     ".github/ci-cpu-constraints.txt",
+    ".github/ci-test-durations.json",
+    ".github/ci-pedantic-tests.json",
     ".github/workflows/ci.yaml",
 )
 # Deliberately literal, reviewed prose paths: no general docs/** or suffix rule.
@@ -106,8 +116,18 @@ def check_seal(root: Path) -> dict[str, str]:
     return actual
 
 
-def check_execution(metrics: dict[str, Any]) -> None:
+def check_execution(metrics: dict[str, Any], *, workers_expected: int = 2) -> None:
     """Recheck real phases rather than trusting a green result or stored error list."""
+    require(
+        type(workers_expected) is int and workers_expected >= 0,
+        "Expected worker count must be an explicit nonnegative integer",
+    )
+    if "execution_plan" in metrics:
+        require(
+            type(metrics["execution_plan"]["workers"]) is int
+            and metrics["execution_plan"]["workers"] == workers_expected,
+            "Declared xdist worker count differs from the approved run plan",
+        )
     require(
         metrics["exit_code"] == 0 and not metrics["collect_only"], "No execution pass"
     )
@@ -126,23 +146,69 @@ def check_execution(metrics: dict[str, Any]) -> None:
         "Failed/unknown execution outcome",
     )
     workers = metrics["worker_collections"]
-    require(len(workers) == 2, "Expected both original xdist workers")
+    require(len(workers) == workers_expected, "Unexpected xdist worker count")
     for worker in workers.values():
         require(
             worker["selected"] == recorder.selected
             and worker["deselected"] == metrics["deselected_ids"]
-            and worker.get("shard") == metrics.get("shard"),
+            and worker.get("shard") == metrics.get("shard")
+            and worker["profile"] == metrics["profile"]
+            and worker["pedantic_ids"] == metrics["pedantic_ids"],
             "Worker disagreement",
         )
 
 
-def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
-    """Validate all scientific receipts and exact FULL partition equivalence."""
-    require(q["schema"] == 1 and q["source"] == source, "Wrong qualification source")
-    require(set(q["lanes"]) == set(LANES), "Missing/extra runtime lane")
-    contract = read_json(Path(".github/ci-source-contracts.json"))
-    packages = contract["packages"] | contract.get("candidate_package_overrides", {})
-    reference = q["reference"]
+def check_local_execution(
+    metrics: dict[str, Any],
+    reference: dict[str, Any],
+    *,
+    workers_expected: int,
+    distribution: str = "loadfile",
+) -> None:
+    """Verify a local pass against independent collection and its declared plan."""
+    check_execution(metrics, workers_expected=workers_expected)
+    require(
+        reference["collect_only"] is True
+        and reference["exit_code"] == 0
+        and not reference["reports"]
+        and not reference["execution_errors"]
+        and reference["execution_plan"]["workers"] == 0
+        and reference["shard"] is None
+        and metrics["shard"] is None,
+        "Invalid local unsharded reference/execution",
+    )
+    require(
+        metrics["execution_plan"]
+        == {"workers": workers_expected, "distribution": distribution},
+        "Local execution plan differs",
+    )
+    for key in ("profile", "selected_ids", "deselected_ids", "pedantic_ids"):
+        require(metrics[key] == reference[key], f"Local reference differs: {key}")
+    threads = reference.get("torch_threads")
+    require(metrics.get("torch_threads") == threads, "Local Torch thread plan differs")
+    require(
+        all(
+            w.get("torch_threads") == threads
+            for w in metrics["worker_collections"].values()
+        ),
+        "Worker Torch thread plan differs",
+    )
+    allowed_workers = set(metrics["worker_collections"]) or {"master"}
+    require(
+        all(r["worker_id"] in allowed_workers for r in metrics["reports"]),
+        "Phase reported by an undeclared worker",
+    )
+    phases_by_node: dict[str, set[str]] = {}
+    for report in metrics["reports"]:
+        phases_by_node.setdefault(report["nodeid"], set()).add(report["worker_id"])
+    require(
+        all(len(workers) == 1 for workers in phases_by_node.values()),
+        "A test's phases moved between workers",
+    )
+
+
+def pedantic_reference_ids(reference: dict[str, Any]) -> set[str]:
+    """Check the complete reference against the exact manifest for local and CI use."""
     require(
         reference["collect_only"] is True
         and reference["exit_code"] == 0
@@ -150,11 +216,43 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
         and reference.get("shard") is None,
         "Invalid independent unsharded reference",
     )
+    require(reference["profile"] == "pedantic", "Reference must collect all cases")
     full = reference["selected_ids"]
-    excluded = reference["deselected_ids"]
     require(
         bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
     )
+    reviewed = set(pedantic_plan()["seconds_by_nodeid"])
+    require(reviewed <= set(full), "Pedantic manifest contains unresolved cases")
+    require(
+        Counter(reference["pedantic_ids"]) == Counter(reviewed),
+        "Reference pedantic IDs differ from the reviewed manifest",
+    )
+    return reviewed
+
+
+def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
+    """Validate all scientific receipts and exact FULL partition equivalence."""
+    require(q["schema"] == 1 and q["source"] == source, "Wrong qualification source")
+    profile = q["profile"]
+    require(profile in {"normal", "pedantic"}, "Unknown qualification profile")
+    require(
+        q["full_qualification"] == (profile == "pedantic" and q["complete"]),
+        "Normal evidence cannot claim FULL qualification",
+    )
+    require(set(q["lanes"]) == set(LANES), "Missing/extra runtime lane")
+    contract = read_json(Path(".github/ci-source-contracts.json"))
+    packages = contract["packages"] | contract.get("candidate_package_overrides", {})
+    reference = q["reference"]
+    marked = pedantic_reference_ids(reference)
+    full = reference["selected_ids"]
+    excluded = reference["deselected_ids"]
+    if profile == "normal":
+        excluded = [*excluded, *(nodeid for nodeid in full if nodeid in marked)]
+        full = [nodeid for nodeid in full if nodeid not in marked]
+    require(
+        bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
+    )
+    assignments = assign_shards(full, SHARD_COUNT)
     observed: list[str] = []
     common_identity = None
     common_dependencies = None
@@ -229,7 +327,20 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
             "Missing scientific receipt hashes",
         )
         metrics = record["metrics"]
-        check_execution(metrics)
+        require(
+            candidate["profile"] == metrics["profile"] == profile,
+            "Mixed validation profiles",
+        )
+        if profile == "normal":
+            require(
+                not set(metrics["selected_ids"]).intersection({
+                    *marked,
+                    *pedantic_plan()["seconds_by_nodeid"],
+                    *metrics["pedantic_ids"],
+                }),
+                "Pedantic case executed in normal CI",
+            )
+        check_execution(metrics, workers_expected=0 if lane == "dashboard" else 2)
         if lane in FULL_LANES:
             index = FULL_LANES.index(lane)
             shard = metrics["shard"]
@@ -244,14 +355,12 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
                 },
                 "FULL collection mismatch",
             )
-            expected = [
-                nodeid for nodeid in full if shard_for(nodeid, SHARD_COUNT) == index
-            ]
+            expected = select_shard(full, index, SHARD_COUNT)
             require(metrics["selected_ids"] == expected, "Wrong shard assignment")
             require(
                 Counter(metrics["deselected_ids"])
                 == Counter(excluded)
-                + Counter(n for n in full if shard_for(n, SHARD_COUNT) != index),
+                + Counter(n for n in full if assignments[n] != index),
                 "Unaccounted shard deselection",
             )
             require(
@@ -262,6 +371,8 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
             observed.extend(metrics["selected_ids"])
         else:
             require(metrics.get("shard") is None, "Unexpected auxiliary sharding")
+            if lane == "dashboard":
+                require("dashboard.xml" in record["files"], "Missing dashboard JUnit")
     require(Counter(observed) == Counter(full), "FULL union is not exactly once")
     files = q["lanes"]["full-0"]["files"]
     require(
@@ -299,6 +410,8 @@ def assemble(inputs: Path) -> None:
     q: dict[str, Any] = {
         "schema": 1,
         "source": source,
+        "profile": validation_profile(),
+        "full_qualification": False,
         "complete": False,
         "run_id": os.environ["GITHUB_RUN_ID"],
         "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
@@ -377,6 +490,7 @@ def check_coverage(inputs: Path, combined: Path) -> None:
     )
     write_json(combined, final)
     q["complete"] = True
+    q["full_qualification"] = q["profile"] == "pedantic"
     q["coverage"] = {"sha256": digest(combined.read_bytes()), "totals": final["totals"]}
     write_json(Path(".ci-reports/qualification.json"), q)
 
@@ -486,7 +600,8 @@ def check_reuse(
         "Unauthenticated tested commit",
     )
     require(
-        q["event"] == "pull_request"
+        q["profile"] == validation_profile()
+        and q["event"] == "pull_request"
         and q["run_id"] == str(run["id"])
         and q["run_attempt"] == str(run["run_attempt"])
         and q["complete"] is True
@@ -669,6 +784,7 @@ def route() -> None:
         zipfile.BadZipFile,
     ) as error:
         result = {"mode": "full", "reason": f"Evidence reuse refused: {error}"}
+    result["profile"] = validation_profile()
     result["tests_executed_by_scope_job"] = False
     write_json(Path(".ci-reports/validation-route.json"), result)
     print(json.dumps(result, indent=2))

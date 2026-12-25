@@ -348,14 +348,14 @@ def test_old_uncommitted_proposal_is_stale_not_an_exact_receipt(
 
 def crash_retirement(root: Path, boundary: str) -> None:
     """Real SIGKILL seams: pre-replace, replaced/not-dir-synced, authorized and every unlink."""
-    import chipiron.environments.morpion.bootstrap.derived.provenance as provenance
+    from chipiron.bootstrap import artifact_io
     from scripts import report_morpion_rolling_recovery as module
 
     def die() -> None:
         os.kill(os.getpid(), signal.SIGKILL)
 
     original_save = module.save_bootstrap_run_state
-    original_replace = provenance.os.replace
+    original_replace = artifact_io.os.replace
 
     def replace_authority(source: Any, destination: Any) -> None:
         if Path(destination).name == "run_state.json":
@@ -367,7 +367,7 @@ def crash_retirement(root: Path, boundary: str) -> None:
         else:
             original_replace(source, destination)
 
-    provenance.os.replace = replace_authority
+    artifact_io.os.replace = replace_authority
 
     def save(*args: Any, **kwargs: Any) -> None:
         original_save(*args, **kwargs)

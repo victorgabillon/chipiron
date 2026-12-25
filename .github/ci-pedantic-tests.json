@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "threshold_seconds": 60,
+  "measurement": "Maximum recorded sum of setup, call and teardown seconds per parameterized test case; two local workers with coverage.",
+  "evidence": [
+    {
+      "commit": "bee248a35ec42ddf27475682e96228e142ddb4d0",
+      "status": "successful covered FULL",
+      "sha256": "200e6ea4d7490f078f9d6c949f497f0d2ed1df48bcb7326f0e8141adc620cf27"
+    },
+    {
+      "commit": "79c1a6ebf8f5ca530b8454fb752cde77cd7812b7",
+      "status": "completed covered FULL with one unrelated launcher failure",
+      "sha256": "18c384cbe36b418c865118e86069a5d387c4f68ad8664a60b19f40fe630c8baa"
+    }
+  ],
+  "seconds_by_nodeid": {
+    "tests/environments/test_morpion_candidate_threading.py::test_repeatable_three_accepted_rounds_and_retries[None]": 75.045752,
+    "tests/environments/test_morpion_continuous_native_lifecycle.py::test_actual_native_resume_and_settled_fork": 119.136682,
+    "tests/environments/test_morpion_fork.py::test_complete_independent_fork": 159.952434,
+    "tests/environments/test_morpion_fork.py::test_death_at_durability_seam[_copy]": 69.570381,
+    "tests/environments/test_morpion_fork.py::test_death_at_durability_seam[_validate_stage]": 73.657022,
+    "tests/environments/test_morpion_fork.py::test_death_at_durability_seam[_worker]": 72.67089,
+    "tests/environments/test_morpion_fork.py::test_death_at_durability_seam[publish_directory_if_absent]": 66.76918,
+    "tests/environments/test_morpion_fork.py::test_death_at_durability_seam[sync_artifact]": 68.62802,
+    "tests/environments/test_morpion_fork.py::test_node_completed_parent_new_absolute_goal": 67.96324,
+    "tests/environments/test_morpion_fork_contracts.py::test_three_missing_contracts": 66.24616,
+    "tests/environments/test_morpion_growth_acceptance.py::test_generation_100_dataset_acceptance_in_both_orders[dataset-first]": 1071.179821,
+    "tests/environments/test_morpion_growth_acceptance.py::test_generation_100_dataset_acceptance_in_both_orders[growth-first]": 689.957982,
+    "tests/environments/test_morpion_growth_activation_boundary.py::test_persistent_growth_stops_at_activation_then_grows[True]": 67.101034,
+    "tests/environments/test_morpion_managed_native.py::test_real_two_session_grant_keeps_loser_adam_and_scientific_suffix": 172.012416,
+    "tests/environments/test_morpion_progressive_continuous.py::test_real_comparison_abc_and_candidate_adam": 72.08332,
+    "tests/environments/test_morpion_progressive_default.py::test_installed_start_promotes_grows_and_restores[default]": 198.575389,
+    "tests/environments/test_morpion_progressive_default.py::test_installed_start_promotes_grows_and_restores[ema]": 275.371926,
+    "tests/environments/test_morpion_progressive_default.py::test_installed_start_promotes_grows_and_restores[full]": 173.414891,
+    "tests/environments/test_morpion_t2_ema_integration.py::test_installed_native_d_training_activation_and_recovery[mlp_10-1.0]": 282.502378,
+    "tests/environments/test_morpion_t2_ema_integration.py::test_installed_native_d_training_activation_and_recovery[transformer_v1-0.1]": 660.477224,
+    "tests/environments/test_morpion_t2_ema_integration.py::test_installed_native_d_training_activation_and_recovery[transformer_v1-1.0]": 293.233573
+  }
+}

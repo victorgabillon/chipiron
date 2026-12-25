@@ -355,6 +355,7 @@ def test_authenticated_mixed_eager_indexed_creation_and_recovery(
         load_closed_scientific_snapshot,
     )
     from chipiron.environments.morpion.bootstrap.dataset_publication import (
+        OPTIONS,
         _validate_mixed_rows,
     )
     from chipiron.environments.morpion.bootstrap.sharded_training_reader import (
@@ -397,12 +398,24 @@ def test_authenticated_mixed_eager_indexed_creation_and_recovery(
     ]["generations"][0]
     admitted = {
         "generation": 1,
+        "options": {
+            **{key: getattr(args, key) for key in OPTIONS},
+            "dataset_target_source": target,
+        },
         "source": {
             key: record[key]
             for key in ("id", "descriptor_sha256", "scientific_identity")
         },
     }
     _validate_mixed_rows(MorpionBootstrapPaths.from_work_dir(root), rows_path, admitted)
+    # Recovery must still refuse a different admitted objective, even when the
+    # immutable mixed source and all row-origin evidence are otherwise valid.
+    mismatched = copy.deepcopy(admitted)
+    mismatched["options"]["value_supervision_policy"] = "A"
+    with pytest.raises(ValueError, match="Dataset supervision differs"):
+        _validate_mixed_rows(
+            MorpionBootstrapPaths.from_work_dir(root), rows_path, mismatched
+        )
     # Change only one node's origin to another otherwise valid interned model.
     # Serialization remains structurally valid; source admission must reject it.
     damaged = list(expected.rows)

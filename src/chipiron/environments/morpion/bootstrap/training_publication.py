@@ -4,8 +4,9 @@ import json
 import os
 import platform
 import shutil
+import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -26,6 +27,7 @@ from chipiron.learning.torch_runtime import (
 from . import dataset_publication as dataset
 from .derived.provenance import atomic_json, inside
 from .generation_publication_io import (
+    GrowthOwnershipBlockingIOError,
     artifact_digest,
     copy_artifact,
     file_digest,
@@ -296,6 +298,10 @@ def _proposal(
     return read_proposal(paths, reference, namespace=NAMESPACE)
 
 
+class TrainingAdmissionContendedError(GrowthOwnershipBlockingIOError):
+    """Initial Training ownership was not acquired; no work was admitted."""
+
+
 @contextmanager
 def admit_training(
     paths: MorpionBootstrapPaths,
@@ -314,7 +320,13 @@ def admit_training(
     claim_path = paths.pipeline_training_claim_path_for_generation(generation)
     attempt = None
     result: TrainingAttempt | MorpionPipelineGenerationManifest
-    with growth_receipt_ownership(paths, wait=True):
+    with ExitStack() as admission_stack:
+        try:
+            admission_stack.enter_context(growth_receipt_ownership(paths))
+        except GrowthOwnershipBlockingIOError as exc:
+            # Only acquisition is deferred. Errors in the owned transaction or
+            # subsequent computation/publication retain their fatal behavior.
+            raise TrainingAdmissionContendedError(*exc.args) from exc
         state = load_bootstrap_run_state(paths.run_state_path)
         require(enabled(state), "Durable Training is not enabled.")
         from .continuous_publication import enabled as continuous_enabled
@@ -592,6 +604,19 @@ def _validate(
                 inside(paths.work_dir, expected) / "morpion_manifest.json"
             )
             validate_torch_execution_profile(manifest.get("metadata", {}))
+            from chipiron.environments.morpion.learning.value_supervision import (
+                objective_name,
+            )
+
+            expected_loss = objective_name(manifest["metadata"])
+            require(
+                "value_supervision" not in manifest["metadata"]
+                or (
+                    status.evaluator_results[name].loss_name == expected_loss
+                    and manifest["metadata"]["loss_name"] == expected_loss
+                ),
+                "Published validation objective differs from model provenance.",
+            )
             if "parents" in admission:
                 _validate_continuation(paths, admission, name, model)
     if verify:
@@ -675,6 +700,24 @@ def _validate_continuation(
         trained, _, manifest = load_morpion_model_bundle(
             inside(paths.work_dir, model["path"])
         )
+    from chipiron.environments.morpion.learning.value_supervision import (
+        supervision_metadata,
+    )
+
+    from .config import load_bootstrap_config
+
+    dataset_config = load_bootstrap_config(paths.bootstrap_config_path).dataset
+    supervision_policy = dataset_config.value_supervision_policy
+    require(
+        manifest.metadata.get("dataset_sampling_policy")
+        == dataset_config.dataset_sampling_policy,
+        "Trained sampling differs from immutable experiment policy.",
+    )
+    require(
+        manifest.metadata.get("value_supervision")
+        == supervision_metadata(supervision_policy).get("value_supervision"),
+        "Trained supervision differs from the immutable experiment policy.",
+    )
     evidence = manifest.metadata["continuation"]
     parent = admission["parents"][name]
     policy = admission["configuration"]["continual_learning"]
@@ -703,7 +746,12 @@ def _validate_continuation(
     )
     require(
         evidence["seed"]
-        == candidate_training_seed(policy["seed"], name, admission["generation"])
+        == candidate_training_seed(
+            policy["seed"],
+            name,
+            admission["generation"],
+            paired_initial=supervision_policy is not None and parent is None,
+        )
         and evidence["optimizer_state_loaded"]
         == (inherits and policy["optimizer_state_policy"] == "continue_adam")
         and evidence["optimizer_sha256"]
@@ -909,6 +957,33 @@ def _repair(
     )
 
 
+def _acceptance_deadline(
+    paths: MorpionBootstrapPaths, reference: dict[str, Any]
+) -> float | None:
+    """Authorize waiting on the original job, not acceptance or another budget.
+
+    The owned body reloads and revalidates the source, inputs, claim and job.
+    Legacy results and already accepted projection repairs keep their old wait.
+    """
+    from .continuous_publication import authenticate_job
+    from .continuous_publication import enabled as continuous_enabled
+
+    state = load_bootstrap_run_state(paths.run_state_path)
+    if not continuous_enabled(state):
+        return None
+    admission = _proposal(paths, reference)["admission"]
+    if publication_record(state, admission["generation"]).get(ACCEPTED) == reference:
+        return None
+    from .continuous_training import admitted
+
+    # Deferred runtime import: preparation already uses Training admission types.
+    from .prepared_dataset import _continuous_reader_deadline  # pylint: disable=cyclic-import
+
+    job = admitted(paths, state, admission)
+    authenticate_job(paths, state, job)
+    return _continuous_reader_deadline(paths, job)
+
+
 def accept_training(
     paths: MorpionBootstrapPaths, reference: dict[str, Any]
 ) -> MorpionPipelineGenerationManifest:
@@ -918,7 +993,8 @@ def accept_training(
     require_workspace_profile(paths)
     from .checkpoint_patch_receipts import receipt_ledger
 
-    with growth_receipt_ownership(paths, wait=True):
+    deadline = _acceptance_deadline(paths, reference)
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
         state = load_bootstrap_run_state(paths.run_state_path)
         from .managed_sessions import require_managed_execution
 
@@ -943,6 +1019,10 @@ def accept_training(
                     from .continuous_training import admitted
 
                     authenticate_job(paths, state, admitted(paths, state, admission))
+                    require(
+                        deadline is not None and time.monotonic() < deadline,
+                        "Original Training acceptance deadline exhausted.",
+                    )
                 else:
                     validate_source(paths, state, generation)
                 if "parents" in admission:
@@ -1189,6 +1269,7 @@ def _compare_incumbent(
     import math
     from dataclasses import fields
 
+    from chipiron.environments.morpion.learning.value_supervision import objective_name
     from chipiron.environments.morpion.players.evaluators.neural_networks.bundle import (
         load_morpion_model_bundle,
     )
@@ -1227,6 +1308,16 @@ def _compare_incumbent(
                 for key, value in expected_targets.items()
             ),
             "Candidate target provenance differs from the current Dataset.",
+        )
+        require(
+            "value_supervision" not in expected_targets
+            or (
+                result.evaluator_metrics[name].loss_name
+                == objective_name(expected_targets)
+                and candidate_manifest["metadata"]["loss_name"]
+                == objective_name(expected_targets)
+            ),
+            "Candidate selection objective differs from current Dataset.",
         )
         populations.append(candidate_manifest["metadata"]["state_split"])
         loss = result.evaluator_metrics[name].validation_loss

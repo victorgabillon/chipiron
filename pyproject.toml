@@ -39,9 +39,9 @@ dependencies = [
   "zstandard>=0.25.0",
   "rich>=15.0.0",
   "valanga==0.3.0",
-  "atomheart==0.3.1",
-  "algorhino-coral==0.2.0",
-  "algorhino-anemone==0.4.1",
+  "atomheart==0.3.2",
+  "algorhino-coral==0.2.1",
+  "algorhino-anemone==0.7.0",
   "torch>=2.14.1",
   "torchinfo>=1.8.0",
   "platformdirs>=4.13.7",
@@ -99,6 +99,7 @@ package-dir = { "" = "src" }
 chipiron = [
   "py.typed",
   "environments/morpion/bootstrap/streamlit_morpion_clickable_board_frontend/*.html",
+  "environments/morpion/bootstrap/dashboard/record_replay_frontend/*.html",
   "data/players/**/*.yaml",
   "data/players/**/*.pt",
   "data/settings/*.yaml",
@@ -132,6 +133,7 @@ addopts = "--cov=chipiron --cov-config=pyproject.toml --cov-report=term-missing"
 testpaths = ["tests"]
 norecursedirs = ["src"]
 markers = [
+  "pedantic: reviewed cases over 60 seconds; excluded from normal CI",
   "fast: representative scientific and recovery checks for developer feedback",
   "exhaustive: expensive scale or fault matrix; retained in unfiltered FULL validation",
   "integration: marks integration tests (deselect with '-m \"not integration\"')",
@@ -372,6 +374,7 @@ commands = [["python", "scripts/check_toolchain_versions.py"]]
 [tool.tox.env.py314]
 deps = ["build==1.6.1", "pytest-xdist==3.8.0"]
 description = "Build + install package, run tests"
+pass_env = ["CHIPIRON_CI_PROFILE"]
 extras = ["test", "dashboard"]
 set_env = { CHIPIRON_TEST_INSTALLED = "1", PYTHONPATH = "", QT_QPA_PLATFORM = "offscreen" }
 changedir = "{toxinidir}"
@@ -416,7 +419,7 @@ commands = [
     "python",
     "scripts/ci_test_metrics.py",
     "-n",
-    "2",
+    "{env:CHIPIRON_TEST_WORKERS:2}",
     "--dist=loadfile",
     "--durations=100",
     "--durations-min=0",
@@ -503,4 +506,6 @@ description = "require clean strict mypy, Pyright and Pylint results"
 package = "editable"
 extras = ["lint", "typecheck"]
 pass_env = ["CI"]
+# Collect every diagnostic in one run; any command failure still fails Tox.
+ignore_errors = true
 commands = [["python", "-m", "mypy", "--strict", "src/chipiron"], ["python", "-m", "pyright", "--pythonpath", "{envpython}", "src/chipiron"], ["python", "-m", "pylint", "src/chipiron"]]

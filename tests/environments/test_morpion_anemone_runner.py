@@ -7,6 +7,7 @@ import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -670,6 +671,19 @@ class _NoopAwareFakeRuntime(FakeAnemoneRuntime):
     def __init__(self, nodes: tuple[object, ...] = ()) -> None:
         super().__init__(nodes)
         self.node_selector = _SelectorInvalidationSpy()
+
+    def _require_valid_runtime(self) -> None:
+        """Leave lifecycle validation to the native application in this fixture."""
+
+    def _invalidate_selector_cache_if_supported(self) -> bool:
+        self.node_selector.invalidate()
+        return True
+
+    def apply_node_value_updates(self, updates: object, **kwargs: Any) -> Any:
+        """Exercise the native backup and invalidation implementation."""
+        from anemone.tree_exploration import TreeExploration
+
+        return TreeExploration.apply_node_value_updates(self, updates, **kwargs)
 
     def _apply_node_value_update(
         self,

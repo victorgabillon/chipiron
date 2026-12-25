@@ -63,9 +63,10 @@ def restore_scientific_leaderboard_override(
 def test_fresh_single_and_nine_candidate_family_resolve_one_epoch(
     tmp_path: Path,
 ) -> None:
-    """The public fresh launcher persists one epoch for every generated member."""
+    """The public fresh launcher persists one epoch and batch eight per member."""
     single = bootstrap_config_from_args(MorpionBootstrapArgs(work_dir=tmp_path))
     assert [spec.num_epochs for spec in single.evaluators.evaluators.values()] == [1]
+    assert [spec.batch_size for spec in single.evaluators.evaluators.values()] == [8]
 
     launch = launcher_args_from_cli([
         "--work-dir",
@@ -78,6 +79,7 @@ def test_fresh_single_and_nine_candidate_family_resolve_one_epoch(
     assert len(specs) == 9
     assert specs["transformer_v1"].num_epochs == 1
     assert {spec.num_epochs for spec in specs.values()} == {1}
+    assert {spec.batch_size for spec in specs.values()} == {8}
     assert (
         load_bootstrap_config(startup.paths.bootstrap_config_path)
         == startup.bootstrap_config
@@ -180,7 +182,11 @@ def test_direct_loop_preserves_explicit_epoch_intent(
 ) -> None:
     """Public legacy loop honors explicit one/three/five; omission preserves history."""
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
-    saved = bootstrap_config_from_args(MorpionBootstrapArgs(tmp_path, num_epochs=5))
+    saved = bootstrap_config_from_args(
+        MorpionBootstrapArgs(
+            tmp_path, num_epochs=5, batch_size=64 if history == "legacy" else 8
+        )
+    )
     if history == "saved":
         save_bootstrap_config(saved, paths.bootstrap_config_path)
     elif history == "legacy":
@@ -292,7 +298,13 @@ def test_named_family_keeps_precedence_over_explicit_single_option(
         saved,
         evaluators=MorpionEvaluatorsConfig(
             evaluators={
-                name: replace(spec, num_epochs=5)
+                name: replace(
+                    spec,
+                    num_epochs=5,
+                    batch_size=64
+                    if history == "legacy" and spec.model_type in {"linear", "mlp"}
+                    else spec.batch_size,
+                )
                 for name, spec in saved.evaluators.evaluators.items()
             }
         ),
@@ -363,7 +375,7 @@ def test_scientific_public_entry_rejects_explicit_epoch_conflict(
 def test_scientific_public_worker_keeps_saved_epochs_without_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, epochs: int | None
 ) -> None:
-    """Omitted or matching explicit epochs reach execution with the saved identity."""
+    """Saved epochs and historical minibatches survive fresh-default changes."""
     from chipiron.environments.morpion.bootstrap import generation_publication_io
 
     class ScientificExecutionBoundaryError(Exception):
@@ -376,6 +388,7 @@ def test_scientific_public_worker_keeps_saved_epochs_without_conflict(
     args = MorpionBootstrapArgs(
         tmp_path,
         num_epochs=5,
+        batch_size=64,
         pipeline_mode="artifact_pipeline",
         runtime_checkpoint_format="sharded",
         training_export_mode="sharded",
@@ -389,7 +402,7 @@ def test_scientific_public_worker_keeps_saved_epochs_without_conflict(
     with pytest.raises(ScientificExecutionBoundaryError):
         run_morpion_bootstrap_experiment(
             MorpionBootstrapLauncherArgs(
-                bootstrap_args=replace(args, num_epochs=epochs),
+                bootstrap_args=replace(args, num_epochs=epochs, batch_size=8),
                 scientific=True,
                 pipeline_stage="training_worker",
                 print_startup_summary=False,

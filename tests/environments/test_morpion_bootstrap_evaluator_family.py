@@ -54,6 +54,7 @@ def test_canonical_evaluator_family_contains_exact_expected_members() -> None:
     assert len(config.evaluators["linear_10"].feature_names) == 10
     assert len(config.evaluators["linear_20"].feature_names) == 20
     assert len(config.evaluators["linear_41"].feature_names) == 41
+    assert {spec.batch_size for spec in config.evaluators.values()} == {8}
     assert "entity_token_transformer_small" not in config.evaluators
 
 
@@ -136,6 +137,7 @@ def test_comparison_preset_contains_both_entity_transformers() -> None:
     assert ordinary.entity_n_head == relational.entity_n_head
     assert ordinary.entity_n_layer == relational.entity_n_layer
     assert ordinary.entity_dim_feedforward == relational.entity_dim_feedforward
+    assert {spec.batch_size for spec in config.evaluators.values()} == {8}
     assert relational.entity_relation_schema == MORPION_ENTITY_RELATION_SCHEMA
     assert relational.entity_relation_type_count == MORPION_ENTITY_RELATION_TYPE_COUNT
 

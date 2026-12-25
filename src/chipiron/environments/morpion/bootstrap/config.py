@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from chipiron.environments.morpion.learning.target_policy import (
     TargetSource,
@@ -208,9 +208,33 @@ class MorpionBootstrapDatasetConfig:
     family_target_policy: PvFamilyTargetPolicy = "none"
     family_prediction_blend: float = 0.25
     target_source: TargetSource | None = None
+    value_supervision_policy: str | None = None
+    dataset_sampling_policy: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         """Refuse ambiguous combinations without changing historical defaults."""
+        from chipiron.environments.morpion.learning.value_supervision import (
+            supervision_metadata,
+            validate_sampling_policy,
+        )
+
+        validate_sampling_policy(self.dataset_sampling_policy)
+        if self.dataset_sampling_policy is not None and (
+            self.target_source != "effective"
+            or self.family_target_policy != "none"
+            or self.max_rows is None
+            or self.max_rows <= 0
+        ):
+            raise ValueError(  # noqa: TRY003
+                "Representative sampling requires effective targets and a positive Dataset cap."
+            )
+        supervision_metadata(self.value_supervision_policy)
+        if self.value_supervision_policy is not None and (
+            self.target_source != "effective" or self.family_target_policy != "none"
+        ):
+            raise ValueError(  # noqa: TRY003
+                "A/D supervision requires effective targets without family adjustment."
+            )
         validate_target_policy(self.target_source, self.use_backed_up_value)
 
 
@@ -220,7 +244,9 @@ class MorpionBootstrapRolloutConfig:
 
     Disabled by default to preserve old Python launcher behavior.
     ``max_extra_steps=None`` means Anemone rollout continues until a normal stop
-    condition.
+    condition. An explicit ``allocation_count`` opts into uniform selective
+    allocation and requires bounded rollout and a separate allocation seed.
+    Selective settings are fixed for the lifetime of a persisted run.
     """
 
     enabled: bool = False
@@ -228,6 +254,8 @@ class MorpionBootstrapRolloutConfig:
     action_selector_kind: str = "random_legal_prefer_openable"
     random_seed: int | None = 0
     stop_on_existing_node: bool = False
+    allocation_count: int | None = None
+    allocation_random_seed: int | None = None
 
     def __post_init__(self) -> None:
         """Validate rollout scalar controls."""
@@ -243,6 +271,31 @@ class MorpionBootstrapRolloutConfig:
             raise MalformedMorpionBootstrapConfigError.invalid_int(
                 "search.rollout.random_seed"
             )
+        if self.allocation_count is None:
+            if self.allocation_random_seed is not None:
+                message = "An allocation seed requires an explicit allocation count."
+                raise MalformedMorpionBootstrapConfigError(message)
+            return
+        if (
+            isinstance(self.allocation_count, bool)
+            or not isinstance(cast("object", self.allocation_count), int)
+            or self.allocation_count <= 0
+        ):
+            raise MalformedMorpionBootstrapConfigError.invalid_int(
+                "search.rollout.allocation_count"
+            )
+        if isinstance(self.allocation_random_seed, bool) or not isinstance(
+            self.allocation_random_seed, int
+        ):
+            raise MalformedMorpionBootstrapConfigError.invalid_int(
+                "search.rollout.allocation_random_seed"
+            )
+        if not self.enabled or self.max_extra_steps is None:
+            message = "Selective allocation requires enabled, bounded rollouts."
+            raise MalformedMorpionBootstrapConfigError(message)
+        if self.random_seed is None or self.random_seed == self.allocation_random_seed:
+            message = "Selective allocation requires distinct explicit continuation and allocation seeds."
+            raise MalformedMorpionBootstrapConfigError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,6 +500,8 @@ GROWTH_SEARCH_BOOTSTRAP_STAGE_VALUE_FIELDS = frozenset({
     "rollout_action_selector_kind",
     "rollout_random_seed",
     "rollout_stop_on_existing_node",
+    "rollout_allocation_count",
+    "rollout_allocation_random_seed",
 })
 
 GROWTH_SEARCH_BOOTSTRAP_CONFIG_DIFF_FIELDS = frozenset({
@@ -455,6 +510,8 @@ GROWTH_SEARCH_BOOTSTRAP_CONFIG_DIFF_FIELDS = frozenset({
     "search.rollout.action_selector_kind",
     "search.rollout.random_seed",
     "search.rollout.stop_on_existing_node",
+    "search.rollout.allocation_count",
+    "search.rollout.allocation_random_seed",
 })
 
 STAGE_IRRELEVANT_BOOTSTRAP_CONFIG_FIELDS: dict[str, frozenset[str]] = {
@@ -474,6 +531,8 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
     """Build the canonical persisted bootstrap config from current args."""
     from .execution_policy import policy_metadata
     from .execution_policy import validate_supported as validate_execution_policy
+    from .reevaluation_queue import DEFAULT_POLICY as QUEUE_POLICY
+    from .reevaluation_queue import KEY as QUEUE_KEY
 
     validate_execution_policy(args)
     if args.learning_schedule is not None:
@@ -530,6 +589,8 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
             max_rows=args.max_rows,
             use_backed_up_value=args.use_backed_up_value,
             target_source=args.dataset_target_source,
+            value_supervision_policy=args.value_supervision_policy,
+            dataset_sampling_policy=args.dataset_sampling_policy,
             family_target_policy=args.dataset_family_target_policy,
             family_prediction_blend=args.dataset_family_prediction_blend,
         ),
@@ -542,6 +603,7 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
         pipeline_mode=args.pipeline_mode,
         training_export_mode=args.training_export_mode,
         metadata=policy_metadata(args)
+        | ({QUEUE_KEY: dict(QUEUE_POLICY)} if args.queued_reevaluation else {})
         | (
             {
                 **(
@@ -625,6 +687,16 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
                 if config.dataset.target_source is not None
                 else {}
             ),
+            **(
+                {"dataset_sampling_policy": config.dataset.dataset_sampling_policy}
+                if config.dataset.dataset_sampling_policy is not None
+                else {}
+            ),
+            **(
+                {"value_supervision_policy": config.dataset.value_supervision_policy}
+                if config.dataset.value_supervision_policy is not None
+                else {}
+            ),
             "family_target_policy": config.dataset.family_target_policy,
             "family_prediction_blend": config.dataset.family_prediction_blend,
         },
@@ -635,6 +707,14 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
                 "action_selector_kind": config.search.rollout.action_selector_kind,
                 "random_seed": config.search.rollout.random_seed,
                 "stop_on_existing_node": config.search.rollout.stop_on_existing_node,
+                **(
+                    {
+                        "allocation_count": config.search.rollout.allocation_count,
+                        "allocation_random_seed": config.search.rollout.allocation_random_seed,
+                    }
+                    if config.search.rollout.allocation_count is not None
+                    else {}
+                ),
             }
         },
         "evaluators": _evaluators_config_to_dict(config.evaluators),
@@ -814,6 +894,12 @@ def bootstrap_config_from_dict(data: object) -> MorpionBootstrapConfig:
                 )
             ),
             target_source=cast("TargetSource | None", dataset.get("target_source")),
+            dataset_sampling_policy=cast(
+                "dict[str, Any] | None", dataset.get("dataset_sampling_policy")
+            ),
+            value_supervision_policy=cast(
+                "str | None", dataset.get("value_supervision_policy")
+            ),
             family_target_policy=cast(
                 "PvFamilyTargetPolicy",
                 _required_str(
@@ -956,6 +1042,38 @@ def preserve_legacy_generated_epochs(
     return replace(requested, evaluators=MorpionEvaluatorsConfig(evaluators=evaluators))
 
 
+def preserve_generated_batch_sizes(
+    args: MorpionBootstrapArgs,
+    requested: MorpionBootstrapConfig,
+    saved: MorpionBootstrapConfig | None = None,
+) -> MorpionBootstrapConfig:
+    """Keep regenerated batches from migrating an existing training recipe.
+
+    Call only for an existing workspace. An explicit catalog or single-model
+    override retains its intent. Pre-config-file presets use their historical
+    64/8 recipe; the old single-model entrypoint always defaulted to 64.
+    """
+    if args.evaluators_config is not None or (
+        args.evaluator_family_preset is None and args.batch_size is not None
+    ):
+        return requested
+    previous = {} if saved is None else saved.evaluators.evaluators
+    evaluators = {}
+    for name, spec in requested.evaluators.evaluators.items():
+        if name in previous:
+            spec = replace(spec, batch_size=previous[name].batch_size)
+        elif saved is None:
+            historical_batch = (
+                8
+                if args.evaluator_family_preset is not None
+                and spec.model_type not in {"linear", "mlp"}
+                else 64
+            )
+            spec = replace(spec, batch_size=historical_batch)
+        evaluators[name] = spec
+    return replace(requested, evaluators=MorpionEvaluatorsConfig(evaluators=evaluators))
+
+
 def diff_bootstrap_configs(
     previous: MorpionBootstrapConfig,
     current: MorpionBootstrapConfig,
@@ -1009,8 +1127,30 @@ def validate_bootstrap_config_change(
             prefix="experiment",
         )
     )
+    if (
+        previous.search.rollout.allocation_count is not None
+        or current.search.rollout.allocation_count is not None
+    ):
+        unsafe_changes.extend(
+            _diff_dataclass_section(
+                previous.search.rollout,
+                current.search.rollout,
+                prefix="search.rollout",
+            )
+        )
     if previous.dataset.target_source != current.dataset.target_source:
         unsafe_changes.append("dataset.target_source")
+    unsafe_changes.extend(
+        "dataset." + key
+        for key in ("value_supervision_policy", "dataset_sampling_policy")
+        if getattr(previous.dataset, key) != getattr(current.dataset, key)
+    )
+    if previous.dataset.dataset_sampling_policy is not None:
+        unsafe_changes.extend(
+            key
+            for key in ("validation_fraction", "validation_seed")
+            if getattr(previous, key) != getattr(current, key)
+        )
     if not unsafe_changes:
         return
 
@@ -1029,6 +1169,8 @@ def dataset_stage_owned_bootstrap_fields() -> tuple[str, ...]:
         "require_exact_or_terminal",
         "use_backed_up_value",
         "dataset_target_source",
+        "value_supervision_policy",
+        "dataset_sampling_policy",
         "dataset_family_target_policy",
         "dataset_family_prediction_blend",
         "min_depth",
@@ -1089,6 +1231,8 @@ def growth_stage_owned_bootstrap_fields() -> tuple[str, ...]:
         "rollout_action_selector_kind",
         "rollout_random_seed",
         "rollout_stop_on_existing_node",
+        "rollout_allocation_count",
+        "rollout_allocation_random_seed",
         "evaluator_update_policy",
         "training_export_mode",
     )
@@ -1137,6 +1281,8 @@ def validate_stage_bootstrap_config_compatibility(
         if (
             stage in {"growth", "loop"}
             and field_name in GROWTH_SEARCH_BOOTSTRAP_STAGE_VALUE_FIELDS
+            and persisted_config.search.rollout.allocation_count is None
+            and requested_config.search.rollout.allocation_count is None
         ):
             continue
         if field_name in irrelevant_fields:
@@ -1182,10 +1328,10 @@ def _resolve_diff_value(
     config: MorpionBootstrapConfig, dotted_field_name: str
 ) -> object:
     """Resolve one dotted config field path against one config object."""
-    if "." not in dotted_field_name:
-        return getattr(config, dotted_field_name)
-    section_name, field_name = dotted_field_name.split(".", maxsplit=1)
-    return getattr(getattr(config, section_name), field_name)
+    value: object = config
+    for field_name in dotted_field_name.split("."):
+        value = getattr(value, field_name)
+    return value
 
 
 def _stage_bootstrap_config_field_values(
@@ -1238,6 +1384,8 @@ def _stage_bootstrap_config_field_values(
         "rollout_action_selector_kind": config.search.rollout.action_selector_kind,
         "rollout_random_seed": config.search.rollout.random_seed,
         "rollout_stop_on_existing_node": config.search.rollout.stop_on_existing_node,
+        "rollout_allocation_count": config.search.rollout.allocation_count,
+        "rollout_allocation_random_seed": config.search.rollout.allocation_random_seed,
         "require_exact_or_terminal": config.dataset.require_exact_or_terminal,
         "min_depth": config.dataset.min_depth,
         "min_visit_count": config.dataset.min_visit_count,
@@ -1319,6 +1467,14 @@ def _search_config_from_payload(value: object) -> MorpionBootstrapSearchConfig:
             stop_on_existing_node=_required_bool(
                 rollout.get("stop_on_existing_node"),
                 field_name="search.rollout.stop_on_existing_node",
+            ),
+            allocation_count=_optional_int(
+                rollout.get("allocation_count"),
+                field_name="search.rollout.allocation_count",
+            ),
+            allocation_random_seed=_optional_int(
+                rollout.get("allocation_random_seed"),
+                field_name="search.rollout.allocation_random_seed",
             ),
         )
     )

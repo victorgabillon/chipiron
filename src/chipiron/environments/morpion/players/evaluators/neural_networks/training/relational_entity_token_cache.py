@@ -26,6 +26,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.entity_tok
 )
 from chipiron.environments.morpion.types import MorpionDynamics
 from chipiron.learning.supervised import TensorSupervisedBatch
+from chipiron.learning.supervised.value_supervision import ValueSupervision
 
 RELATIONAL_ENTITY_TOKEN_CACHE_DIR_NAME: Final[str] = "tensor_cache"
 MORPION_RELATIONAL_ENTITY_TOKEN_CACHE_FORMAT: Final[str] = (
@@ -138,6 +139,7 @@ class MorpionRelationalEntityTokenCache:
     rebuilt: bool
     materialize_seconds: float
     load_seconds: float
+    value_supervision: ValueSupervision | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +361,9 @@ def relational_entity_token_cache_batch(
         auxiliary_input_tensors=(relation_triples,),
         target_tensor=cache.target_tensor.index_select(0, index_tensor),
         is_batch=True,
+        value_supervision=None
+        if cache.value_supervision is None
+        else cache.value_supervision.select(index_tensor),
     )
 
 

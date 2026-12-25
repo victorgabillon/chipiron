@@ -10,6 +10,7 @@ from .context import find_linoo_selector_root
 from .deep_size import (
     DeepSizeStats,
     deep_size,
+    exclusive_deep_size,
     measure_standalone_reachable,
     size_or_zero,
 )
@@ -68,21 +69,6 @@ def _ordered_counter_items(
         if ordered_items:
             return ordered_items
     return sorted(counts.items(), key=lambda item: (item[0],))
-
-
-def _exclusive_deep_size(
-    roots: Iterable[object | None],
-    *,
-    seen: set[int],
-    max_depth: int | None = _DEFAULT_DEEP_SIZE_MAX_DEPTH,
-    stats: DeepSizeStats,
-) -> int:
-    total = 0
-    for root in roots:
-        if root is None:
-            continue
-        total += deep_size(root, seen=seen, max_depth=max_depth, stats=stats)
-    return total
 
 
 def resolve_linoo_selector(
@@ -538,21 +524,21 @@ def linoo_node_state_table_histogram(
         max_objects=max_objects,
     )
     key_stats = DeepSizeStats(max_objects=max_objects)
-    keys_recursive_reachable_bytes = _exclusive_deep_size(
+    keys_recursive_reachable_bytes = exclusive_deep_size(
         node_state_by_id.keys(),
         seen=set(),
         max_depth=max_depth,
         stats=key_stats,
     )
     value_stats = DeepSizeStats(max_objects=max_objects)
-    values_recursive_reachable_bytes = _exclusive_deep_size(
+    values_recursive_reachable_bytes = exclusive_deep_size(
         node_state_by_id.values(),
         seen=set(),
         max_depth=max_depth,
         stats=value_stats,
     )
     node_state_stats = DeepSizeStats(max_objects=max_objects)
-    node_states_recursive_reachable_bytes = _exclusive_deep_size(
+    node_states_recursive_reachable_bytes = exclusive_deep_size(
         node_state_by_id.values(),
         seen=set(),
         max_depth=max_depth,
@@ -669,7 +655,7 @@ def linoo_node_state_slots_histogram(
     for slot_name in slot_names_seen:
         values = slot_values_by_name.get(slot_name, [])
         stats = DeepSizeStats(max_objects=max_objects)
-        slot_recursive_reachable_bytes[slot_name] = _exclusive_deep_size(
+        slot_recursive_reachable_bytes[slot_name] = exclusive_deep_size(
             values,
             seen=set(),
             max_depth=max_depth,
@@ -684,7 +670,7 @@ def linoo_node_state_slots_histogram(
         )
 
     sampled_states_recursive_stats = DeepSizeStats(max_objects=max_objects)
-    sampled_states_recursive_reachable_bytes = _exclusive_deep_size(
+    sampled_states_recursive_reachable_bytes = exclusive_deep_size(
         sampled_states,
         seen=set(),
         max_depth=max_depth,

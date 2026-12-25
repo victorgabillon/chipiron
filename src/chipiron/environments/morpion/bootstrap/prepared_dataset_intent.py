@@ -28,7 +28,7 @@ def _deadline(
     """Capture original claim/job bounds, never a renewed preparation timeout."""
     assert args.continual_learning is not None
     return original_deadline(
-        paths, args.continual_learning.worker_max_seconds, claim, owner
+        paths, args.continual_learning.job_budget_seconds, claim, owner
     )
 
 
@@ -39,6 +39,21 @@ def original_deadline(
     owner: dict[str, Any],
 ) -> tuple[float, float]:
     """Read the original dispatch clock for the existing Dataset or Training worker."""
+    dispatched_end = dispatch_deadline(paths, max_seconds, claim, owner)
+    now, wall = time.monotonic(), time.time()
+    claim_end = datetime.fromisoformat(claim.expires_at_utc).timestamp()
+    end = min(now + claim_end - wall, dispatched_end)
+    require(end > now, "Original Dataset job allowance exhausted")
+    return end, wall + end - now
+
+
+def dispatch_deadline(
+    paths: MorpionBootstrapPaths,
+    max_seconds: int,
+    claim: MorpionPipelineStageClaim,
+    owner: dict[str, Any],
+) -> float:
+    """Return the original monotonic dispatch bound without converting wall time."""
     require(claim.stage in {"dataset", "training"}, "Unsupported job clock stage.")
     now = time.monotonic()
     # A persistent worker resets this clock at original dispatch, not at acceptance.
@@ -63,11 +78,7 @@ def original_deadline(
         and 0 <= started <= now,
         "Invalid Dataset job clock",
     )
-    wall = time.time()
-    claim_end = datetime.fromisoformat(claim.expires_at_utc).timestamp()
-    end = min(now + claim_end - wall, started + max_seconds)
-    require(end > now, "Original Dataset job allowance exhausted")
-    return end, wall + end - now
+    return float(started + max_seconds)
 
 
 def intent_owned(

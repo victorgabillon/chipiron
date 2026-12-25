@@ -593,3 +593,46 @@ def test_ready_window_summary_is_read_only(run: tuple[Path, Path]) -> None:
     assert summary["Completed ordinary cycles in window"] == 2
     assert summary["Remaining ordinary cycles in window"] == 2
     assert repr(snapshot) == before
+
+
+def test_record_snapshot_skips_unrelated_metadata(
+    run: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Record keeps authority/score semantics without workers, models or time audit."""
+    from chipiron.environments.morpion.bootstrap import managed_sessions
+    from chipiron.environments.morpion.bootstrap.dashboard import runtime_view
+    from chipiron.environments.morpion.bootstrap.dashboard.performance_evidence import (
+        EvidenceReader,
+    )
+
+    work, root = run
+    full = vm.load_dashboard_snapshot(work, root)
+    observed = []
+    original = EvidenceReader.read
+
+    def read(self: EvidenceReader, path: Path, **kwargs: Any) -> dict[str, Any]:
+        observed.append(path)
+        assert path.name != "training_status.json"
+        assert "models" not in path.parts
+        assert "worker_processes" not in path.parts
+        return original(self, path, **kwargs)
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Record-only metadata must not inspect workers or managed time")
+
+    monkeypatch.setattr(EvidenceReader, "read", read)
+    monkeypatch.setattr(managed_sessions, "status_summary", forbidden)
+    monkeypatch.setattr(runtime_view, "load_runtime", forbidden)
+    monkeypatch.setattr(runtime_view, "worker_summary", forbidden)
+    record = vm.load_dashboard_snapshot(work, root, record_only=True)
+    assert record.run_state == full.run_state and record.event == full.event
+    assert record.record == full.record and record.frontier == full.frontier
+    assert record.dataset_history == full.dataset_history
+    assert record.history == full.history
+    assert record.status == "saved" and "Overview" in record.status_detail
+    assert (
+        record.workers == () and record.runtime == {} and record.managed_session == {}
+    )
+    assert record.model_manifest == record.active_model == record.training == {}
+    assert record.training_history == ()
+    assert work / "run_state.json" in observed

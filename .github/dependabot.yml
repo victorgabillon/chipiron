@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: "weekly"
     groups:
+      numerical-stack:
+        patterns:
+          - "numpy"
+          - "pandas"
       quality-toolchain:
         patterns:
           - "ruff"
@@ -20,3 +24,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      artifact-actions:
+        patterns:
+          - "actions/upload-artifact"
+          - "actions/download-artifact"

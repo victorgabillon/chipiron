@@ -29,6 +29,7 @@ from chipiron.environments.morpion.bootstrap.pipeline_claims import (
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
+from tests.environments.morpion_job_helpers import preparation_job
 from tests.environments.test_morpion_continual_publication import grow, setup_continual
 from tests.environments.test_morpion_continuous_runtime import candidate_family, fixture
 from tests.environments.test_morpion_continuous_runtime import continuous as continuous
@@ -125,7 +126,8 @@ def test_real_growth_training_overlap_reloads_and_accepts(
             assert children[0].wait(timeout=60) == 0
             generation = load_bootstrap_run_state(paths.run_state_path).generation
             assert generation > old_generation
-            run_dataset(args, generation=generation)
+            with preparation_job(paths, "dataset"):
+                run_dataset(args, generation=generation)
             ready_state = load_bootstrap_run_state(paths.run_state_path)
             ready = continuous_publication.load_frame(paths, ready_state).state.ready
             assert ready is not None
@@ -232,8 +234,10 @@ def test_comparison_reacquisition_failure_remains_fatal(
     """Actual reserved comparison is admitted before injecting later lock failure."""
     args, paths = fixture(tmp_path / "work")
     generation = grow(args).generation
-    run_dataset(args, generation=generation)
-    stages.run_pipeline_training_stage(args, generation=generation)
+    with preparation_job(paths, "dataset"):
+        run_dataset(args, generation=generation)
+    with preparation_job(paths, "training"):
+        stages.run_pipeline_training_stage(args, generation=generation)
     ownership = promotion.growth_receipt_ownership
     entries = 0
 
@@ -260,9 +264,12 @@ def test_comparison_reacquisition_failure_remains_fatal(
             yield
 
     monkeypatch.setattr(promotion, "growth_receipt_ownership", controlled)
-    with pytest.raises(
-        GrowthOwnershipBlockingIOError, match="after comparison admission"
-    ) as caught:
+    with (
+        preparation_job(paths, "training"),
+        pytest.raises(
+            GrowthOwnershipBlockingIOError, match="after comparison admission"
+        ) as caught,
+    ):
         pipeline_orchestrator.run_next_pipeline_training_stage_once(args)
     assert type(caught.value) is GrowthOwnershipBlockingIOError
     assert entries == 3

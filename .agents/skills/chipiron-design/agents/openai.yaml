@@ -1,0 +1,6 @@
+interface:
+  display_name: "Chipiron design review"
+  short_description: "Check ownership and recovery before changing design"
+  default_prompt: "Use $chipiron-design to trace the current behavior, check a crash or restore case and identify the smallest decision still open."
+policy:
+  allow_implicit_invocation: false

@@ -333,6 +333,11 @@ def load_morpion_search_checkpoint_payload(
             data=normalized_payload,
             config=Config(cast=[tuple], check_types=False),
         )
+        if payload.allocation_rng_state is not None and payload.rng_state is None:
+            raise InvalidMorpionSearchCheckpointError(  # noqa: TRY301 - preserve typed checkpoint boundary error.
+                resolved_path,
+                "selective checkpoint requires saved search RNG state",
+            )
         if restore_memory_logger is not None:
             restore_memory_logger.log(
                 "after_typed_checkpoint_payload_build",

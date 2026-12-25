@@ -39,7 +39,9 @@ def prepared(tmp_path: Path) -> tuple[Path, Path]:
     """Actual native fresh genesis, not a fabricated committed head."""
     root = tmp_path / "normal"
     prepare_continual_experiment(
-        MorpionBootstrapArgs(work_dir=root), MorpionContinualLearningPolicy()
+        MorpionBootstrapArgs(work_dir=root),
+        MorpionContinualLearningPolicy(),
+        model_only_activation=False,
     )
     script = tmp_path / "supervisor.sh"
     script.write_text("#!/bin/bash\nexit 0\n")

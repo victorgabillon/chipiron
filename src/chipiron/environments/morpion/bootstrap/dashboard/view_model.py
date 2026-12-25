@@ -248,13 +248,13 @@ class BootstrapDashboardSnapshot:
     @property
     def generation(self) -> object:
         """Report search generation independently of active model generation."""
-        return self.event.get("generation", self.run_state.get("generation"))
+        return self.run_state.get("generation", self.event.get("generation"))
 
     @property
     def tree_nodes(self) -> object:
-        """Use the current search event or persisted run-state count."""
-        return mapping(self.event.get("tree")).get(
-            "num_nodes", self.run_state.get("tree_size_at_last_save")
+        """Use saved authority; cycle summaries can lag activation publications."""
+        return self.run_state.get(
+            "tree_size_at_last_save", mapping(self.event.get("tree")).get("num_nodes")
         )
 
     @property
@@ -303,12 +303,32 @@ def _certified_record(candidate: JsonObject, errors: list[str]) -> JsonObject:
     return candidate
 
 
+def _latest_observation_timestamp(
+    state: JsonObject, *observations: JsonObject
+) -> str | None:
+    """Use existing saved observation clocks without probing live processes."""
+    times = [
+        v
+        for obj in observations
+        for key in ["timestamp_utc", "updated_at_utc"]
+        if isinstance(v := obj.get(key), str) and timestamp(v)
+    ]
+    saved_at = number(state.get("last_save_unix_s"))
+    if saved_at is not None:
+        with suppress(OverflowError, OSError, ValueError):
+            times.append(datetime.fromtimestamp(saved_at, UTC).isoformat())
+    return (
+        max(times, key=lambda value: cast("datetime", timestamp(value)))
+        if times
+        else None
+    )
+
+
 def load_dashboard_snapshot(
-    work_dir: Path, runtime_root: Path | None = None
+    work_dir: Path, runtime_root: Path | None = None, *, record_only: bool = False
 ) -> BootstrapDashboardSnapshot:
     """Read monitoring JSON only: no tree deserialization, disk walk or model load."""
     from .performance_evidence import EvidenceReader
-    from .runtime_view import load_runtime, runtime_lifecycle, worker_summary
 
     work_dir = work_dir.resolve()
     errors: list[str] = []
@@ -319,9 +339,13 @@ def load_dashboard_snapshot(
     latest = read_artifact(work_dir / "latest_status.json", errors)
     history = read_history(work_dir / "history.jsonl", errors)
     event = mapping(latest.get("latest_event")) or (history[-1] if history else {})
-    active = read_artifact(work_dir / "pipeline/active_model.json", errors)
+    active = (
+        {}
+        if record_only
+        else read_artifact(work_dir / "pipeline/active_model.json", errors)
+    )
     stage_history = {}
-    for stage in ("dataset", "training"):
+    for stage in ("dataset",) if record_only else ("dataset", "training"):
         if reader.publications:
             generations = sorted(reader.publications)[-64:]
             files = [
@@ -353,9 +377,44 @@ def load_dashboard_snapshot(
             value for path in files if (value := reader.read(path))
         )
     dataset_history = stage_history["dataset"]
-    training_history = stage_history["training"]
+    training_history = stage_history.get("training", ())
     dataset = dataset_history[-1] if dataset_history else {}
     training = training_history[-1] if training_history else {}
+    record = (
+        mapping(dataset.get("record_status"))
+        or mapping(event.get("record"))
+        or mapping(state.get("latest_record_status"))
+    )
+    frontier = (
+        mapping(dataset.get("frontier_status"))
+        or mapping(event.get("frontier"))
+        or mapping(state.get("latest_frontier_status"))
+    )
+    if record_only:
+        return BootstrapDashboardSnapshot(
+            work_dir=work_dir,
+            status="saved",
+            status_detail="Saved record artifacts only; open Overview for lifecycle and worker status.",
+            config=config,
+            manifest=manifest,
+            run_state=state,
+            event=event,
+            history=history,
+            active_model={},
+            model_manifest={},
+            model_args={},
+            dataset=dataset,
+            training={},
+            record=_certified_record(record, errors),
+            frontier=frontier,
+            workers=(),
+            errors=tuple(errors),
+            updated_at=_latest_observation_timestamp(state, event, dataset),
+            dataset_history=dataset_history,
+        )
+
+    from .runtime_view import load_runtime, runtime_lifecycle, worker_summary
+
     activation_requests: tuple[JsonObject, ...] = ()
     training_generation = training.get("generation")
     if isinstance(training_generation, int) and not isinstance(
@@ -421,27 +480,7 @@ def load_dashboard_snapshot(
             "running",
             "Local worker process identity verified; worker activity and saved scheduling context are separate.",
         )
-    times = [
-        v
-        for obj in [event, active, dataset, training]
-        for key in ["timestamp_utc", "updated_at_utc"]
-        if isinstance(v := obj.get(key), str) and timestamp(v)
-    ]
-    updated = (
-        max(times, key=lambda value: cast("datetime", timestamp(value)))
-        if times
-        else None
-    )
-    record = (
-        mapping(dataset.get("record_status"))
-        or mapping(event.get("record"))
-        or mapping(state.get("latest_record_status"))
-    )
-    frontier = (
-        mapping(dataset.get("frontier_status"))
-        or mapping(event.get("frontier"))
-        or mapping(state.get("latest_frontier_status"))
-    )
+    updated = _latest_observation_timestamp(state, event, active, dataset, training)
     from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
         MorpionBootstrapPaths,
     )
@@ -527,7 +566,7 @@ def active_model_summary(snapshot: BootstrapDashboardSnapshot) -> JsonObject:
         "Loss name": metadata.get("loss_name"),
         "Validation MSE": metadata.get("validation_loss")
         if metadata.get("loss_name") == "mse"
-        else validation.get("mse"),
+        else metadata.get("validation_mse_against_e", validation.get("mse")),
         "Validation MAE": metadata.get("validation_mae", validation.get("mae")),
         "Metric provenance": "Active bundle metadata; flat current fields take precedence over legacy training_config/validation_metrics. Never latest Training result.",
     }

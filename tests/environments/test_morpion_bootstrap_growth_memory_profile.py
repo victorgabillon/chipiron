@@ -1044,7 +1044,7 @@ def test_exclusive_deep_size_respects_shared_seen_across_roots() -> None:
         RecursiveDictObject(shared),
     )
 
-    exclusive_size = recursive_runner_profile_module._exclusive_deep_size(
+    exclusive_size = deep_size_module.exclusive_deep_size(
         roots,
         seen=set(),
         max_depth=None,
@@ -1058,6 +1058,62 @@ def test_exclusive_deep_size_respects_shared_seen_across_roots() -> None:
     )
 
     assert exclusive_size == combined_size
+
+
+@pytest.mark.parametrize(
+    ("max_depth", "max_objects", "visited_objects", "depth_caps", "capped"),
+    [
+        (None, None, 2, 0, False),
+        (0, None, 1, 1, True),
+        (1, None, 2, 1, True),
+        (None, 0, 0, 0, True),
+        (None, 1, 1, 0, True),
+    ],
+)
+def test_exclusive_deep_size_preserves_cycle_and_cap_statistics(
+    max_depth: int | None,
+    max_objects: int | None,
+    visited_objects: int,
+    depth_caps: int,
+    *,
+    capped: bool,
+) -> None:
+    """Absent and repeated roots must not consume visits or repeat cap events."""
+    shared: list[object] = []
+    child: list[object] = [shared]
+    shared.append(child)
+    seen: set[int] = set()
+    stats = DeepSizeStats(max_objects=max_objects)
+
+    size = deep_size_module.exclusive_deep_size(
+        (None, shared, shared),
+        seen=seen,
+        max_depth=max_depth,
+        stats=stats,
+    )
+
+    expected_objects = (shared, child)[:visited_objects]
+    assert size == sum(sys.getsizeof(value) for value in expected_objects)
+    assert seen == {id(value) for value in expected_objects}
+    assert stats == DeepSizeStats(
+        visited_objects=visited_objects,
+        max_objects=max_objects,
+        capped=capped,
+        max_depth_reached_count=depth_caps,
+        recursion_error_count=0,
+    )
+
+
+def test_exclusive_deep_size_ignores_none_with_no_remaining_budget() -> None:
+    """Missing roots alone must not trigger the exhausted object budget."""
+    seen: set[int] = set()
+    stats = DeepSizeStats(max_objects=0)
+
+    assert (
+        deep_size_module.exclusive_deep_size((None, None), seen=seen, stats=stats) == 0
+    )
+    assert seen == set()
+    assert stats == DeepSizeStats(max_objects=0)
 
 
 def test_deep_size_catches_recursion_error_from_attribute_iteration(

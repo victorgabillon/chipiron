@@ -66,6 +66,7 @@ from .sharded_training_v2 import (
     _envelope,
     _integer,
     _path,
+    _validate_producer,
     _validate_update,
 )
 from .sharded_training_v2 import (
@@ -264,14 +265,17 @@ def _source_kind(path: Path) -> object:
     """Recognize an explicit kind without ever building a creation-index map."""
     kind: object = MORPION_SHARDED_TRAINING_EXPORT_FORMAT_KIND
     scientific_fields = False
-    with _closing_events(_parser_events(path)) as events:
-        for prefix, event, value in events:
-            if prefix == "format_kind" and event not in ("map_key", "end_map"):
-                kind = value
-                if kind in (SCIENTIFIC_KIND, CLOSED_KIND):
-                    return kind
-            if prefix in ("scientific_contract", "creation_index"):
-                scientific_fields = True
+    try:
+        with _closing_events(_parser_events(path)) as events:
+            for prefix, event, value in events:
+                if prefix == "format_kind" and event not in ("map_key", "end_map"):
+                    kind = value
+                    if kind in (SCIENTIFIC_KIND, CLOSED_KIND):
+                        return kind
+                if prefix in ("scientific_contract", "creation_index"):
+                    scientific_fields = True
+    except ijson.JSONError as exc:
+        raise ValueError(f"Malformed or incomplete JSON source {path}: {exc}") from exc
     if scientific_fields:
         raise ValueError("Missing or ambiguous explicit scientific format kind")
     return kind
@@ -333,7 +337,7 @@ def _scientific_manifest(
 
 def read_closed_manifest(path: Path) -> dict[str, Any]:
     """Strict bounded header for layout 1, independent of the historical catalog."""
-    from .sharded_training_v2 import _producer, _require
+    from .sharded_training_v2 import _require
 
     manifest = _scientific_manifest(path, "generation", closed=True)
     mixed = manifest["scientific_contract"] == MIXED_SOURCE_CONTRACT
@@ -353,15 +357,7 @@ def read_closed_manifest(path: Path) -> dict[str, Any]:
     _require(_integer(manifest["storage_layout_version"]), "invalid layout version")
     generation = manifest["generation"]
     _require(_integer(generation) and generation >= 1, "invalid generation")
-    producer = manifest["producer"]
-    _require(
-        isinstance(producer, dict) and isinstance(producer.get("identity"), dict),
-        "invalid producer",
-    )
-    _require(
-        producer == _producer(producer["identity"]),
-        "incompatible producer/codec identity",
-    )
+    _validate_producer(manifest["producer"])
     info = manifest["snapshot"]
     _require(
         isinstance(info, dict)
@@ -666,6 +662,10 @@ class ShardedTrainingGenerationView:
             f"{self.index_path.as_uri()}?mode=ro", uri=True
         )
         _configure_connection(self._connection)
+        self._authenticated_index_stamp = self._index_stamp()
+        self._authenticated_data_version = self._connection.execute(
+            "PRAGMA data_version"
+        ).fetchone()
         self._count = int(
             self._connection.execute("SELECT COUNT(*) FROM updates").fetchone()[0]
         )
@@ -802,6 +802,7 @@ class ShardedTrainingGenerationView:
         if manifest["producer"] != catalog["producer"]:
             raise ValueError("Mixed scientific producer identity")
         self._set_scientific_header(manifest)
+        _validate_producer(manifest["producer"])
         self._v2_manifest = manifest
         self._node_shards = []
         self._source_paths = [self.manifest_path, catalog_path]
@@ -829,7 +830,7 @@ class ShardedTrainingGenerationView:
     def _set_scientific_header(self, manifest: dict[str, Any]) -> None:
         """Share value semantics across the historical and closed layouts."""
         if (
-            importlib.metadata.version("atomheart") != "0.3.1"
+            importlib.metadata.version("atomheart") != "0.3.2"
             or not isinstance(manifest["producer"], dict)
             or manifest["producer"].get("state_ref_contract") != REFERENCE_CONTRACT
         ):
@@ -1419,6 +1420,32 @@ class ShardedTrainingGenerationView:
                 if self.format_version == 1
                 else "Training export changed during scientific consumption"
             )
+            raise ValueError(message)
+
+    def _index_stamp(self) -> tuple[int, int, int, int, int]:
+        """Identify the already fully authenticated index, including replacements."""
+        stat = self.index_path.stat()
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+        )
+
+    def validate_reuse(self) -> None:
+        """Keep source hashing; reject any change to a lifetime-authenticated index.
+
+        The initial open still checks the full SQLite integrity/content digest.
+        A retained connection never accepts a modified or replaced cache as trusted.
+        """
+        self.validate_source_identity()
+        if (
+            self._index_stamp() != self._authenticated_index_stamp
+            or self._connection.execute("PRAGMA data_version").fetchone()
+            != self._authenticated_data_version
+        ):
+            message = "Authenticated reader index changed during reuse"
             raise ValueError(message)
 
     @contextmanager

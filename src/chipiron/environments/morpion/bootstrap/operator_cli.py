@@ -172,6 +172,13 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="Canonical fresh recipe options after --",
     )
+    recover = commands.add_parser(
+        "recover-worker-timeout",
+        parents=[shared],
+        help="Continue an exactly identified clean watchdog stop without that watchdog",
+    )
+    recover.add_argument("--expect-close", required=True)
+    recover.add_argument("--dry-run", action="store_true")
     commands.add_parser(
         "settled-discard",
         parents=[shared],
@@ -186,6 +193,26 @@ def build_parser() -> argparse.ArgumentParser:
     fork.add_argument("--max-tree-nodes", type=int, required=True)
     fork.add_argument("--expect-plan")
     fork.add_argument("--dry-run", action="store_true")
+    fork.add_argument(
+        "--upgrade-code",
+        action="store_true",
+        help="Explicit compatible code transition preserving tree, candidate weights/Adam and prediction origins",
+    )
+    fork.add_argument(
+        "--training-batch-size",
+        type=int,
+        help="Explicit batch size for every saved evaluator in the descendant",
+    )
+    fork.add_argument(
+        "--selective-rollouts",
+        action="store_true",
+        help="Enable uniform two-action collection with up to 128 continuation decisions",
+    )
+    fork.add_argument(
+        "--allocation-seed-material",
+        type=int,
+        help="Explicit seed material bound to the parent cut and collection recipe",
+    )
     return parser
 
 
@@ -196,14 +223,22 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "fork":
             from .fork import execute_fork, plan_fork
+            from .recipe_transition import RecipeChanges
 
             try:
+                recipe = RecipeChanges(
+                    training_batch_size=args.training_batch_size,
+                    selective_rollouts=args.selective_rollouts,
+                    allocation_seed_material=args.allocation_seed_material,
+                )
                 if args.dry_run:
                     result = plan_fork(
                         args.parent,
                         args.target,
                         args.max_elapsed_seconds,
                         args.max_tree_nodes,
+                        upgrade_code=args.upgrade_code,
+                        recipe=recipe,
                     )
                 else:
                     from .bootstrap_args import MorpionBootstrapArgs
@@ -230,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
                             args.max_elapsed_seconds,
                             args.max_tree_nodes,
                             expected=args.expect_plan,
+                            upgrade_code=args.upgrade_code,
+                            recipe=recipe,
                         )
                     else:
                         with bootstrap_execution(configured, process_start=True):
@@ -239,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
                                 args.max_elapsed_seconds,
                                 args.max_tree_nodes,
                                 expected=args.expect_plan,
+                                upgrade_code=args.upgrade_code,
+                                recipe=recipe,
                             )
             except (ValueError, KeyError, TypeError) as exc:
                 print(str(exc), file=sys.stderr)
@@ -251,6 +290,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "start":
             return _start(args)
         work_dir = resolve_work_dir(args.work_dir)
+        if args.command == "recover-worker-timeout":
+            from .bootstrap_paths import MorpionBootstrapPaths
+            from .continual_operator import execute_worker_timeout_recovery
+
+            try:
+                return execute_worker_timeout_recovery(
+                    MorpionBootstrapPaths.from_work_dir(work_dir),
+                    args.expect_close,
+                    dry_run=args.dry_run,
+                )
+            except (ValueError, KeyError, TypeError) as exc:
+                print(f"Recovery refused: {exc}", file=sys.stderr)
+                return 2
         if args.command == "current":
             print(work_dir)
             return 0

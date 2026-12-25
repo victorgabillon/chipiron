@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 
 from chipiron.environments.morpion.bootstrap.pipeline_memory import format_metric
 
-from .deep_size import DeepSizeStats, deep_size, size_or_zero
+from .deep_size import DeepSizeStats, exclusive_deep_size, size_or_zero
 from .object_access import (
     CONTAINER_TYPES,
     iter_direct_field_entries,
@@ -52,21 +52,6 @@ def _ordered_counter_items(
         if ordered_items:
             return ordered_items
     return sorted(counts.items(), key=lambda item: (item[0],))
-
-
-def _exclusive_deep_size(
-    roots: Iterable[object | None],
-    *,
-    seen: set[int],
-    max_depth: int | None = _DEFAULT_DEEP_SIZE_MAX_DEPTH,
-    stats: DeepSizeStats,
-) -> int:
-    total = 0
-    for root in roots:
-        if root is None:
-            continue
-        total += deep_size(root, seen=seen, max_depth=max_depth, stats=stats)
-    return total
 
 
 def node_evaluation_runtime_histograms(nodes: Iterable[object]) -> dict[str, object]:
@@ -163,7 +148,7 @@ def node_evaluation_runtime_detail_histograms(
                 non_empty_count += 1
 
         states_stats = DeepSizeStats(max_objects=max_objects)
-        recursive_bytes = _exclusive_deep_size(
+        recursive_bytes = exclusive_deep_size(
             states,
             seen=set(),
             max_depth=max_depth,
@@ -182,7 +167,7 @@ def node_evaluation_runtime_detail_histograms(
                 if name == field_name
             ]
             field_stats = DeepSizeStats(max_objects=max_objects)
-            field_recursive_bytes[field_name] = _exclusive_deep_size(
+            field_recursive_bytes[field_name] = exclusive_deep_size(
                 field_values,
                 seen=set(),
                 max_depth=max_depth,

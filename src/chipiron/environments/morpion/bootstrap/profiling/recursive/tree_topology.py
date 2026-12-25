@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sized
 
 from chipiron.environments.morpion.bootstrap.pipeline_memory import format_metric
 
-from .deep_size import DeepSizeStats, deep_size, size_or_zero
+from .deep_size import DeepSizeStats, exclusive_deep_size, size_or_zero
 from .object_access import len_or_none, qualified_type_name, raw_getattr
 
 _DEFAULT_DEEP_SIZE_MAX_DEPTH = 64
@@ -40,21 +40,6 @@ def _ordered_counter_items(
         if ordered_items:
             return ordered_items
     return sorted(counts.items(), key=lambda item: (item[0],))
-
-
-def _exclusive_deep_size(
-    roots: Iterable[object | None],
-    *,
-    seen: set[int],
-    max_depth: int | None = _DEFAULT_DEEP_SIZE_MAX_DEPTH,
-    stats: DeepSizeStats,
-) -> int:
-    total = 0
-    for root in roots:
-        if root is None:
-            continue
-        total += deep_size(root, seen=seen, max_depth=max_depth, stats=stats)
-    return total
 
 
 def _exclusive_shell_size(roots: Iterable[object | None], *, seen: set[int]) -> int:
@@ -245,14 +230,14 @@ def parent_link_storage_histogram(
         parent_branch_ref_count += _parent_storage_branch_ref_count(parent_nodes)
 
     single_stats = DeepSizeStats(max_objects=max_objects)
-    single_parent_recursive_bytes = _exclusive_deep_size(
+    single_parent_recursive_bytes = exclusive_deep_size(
         single_parent_storages,
         seen=set(),
         max_depth=max_depth,
         stats=single_stats,
     )
     multi_stats = DeepSizeStats(max_objects=max_objects)
-    multi_parent_recursive_bytes = _exclusive_deep_size(
+    multi_parent_recursive_bytes = exclusive_deep_size(
         multi_parent_storages,
         seen=set(),
         max_depth=max_depth,
@@ -384,14 +369,14 @@ def child_link_storage_detail_histogram(
             parent_branch_key_ids.add(id(branch_key))
 
     container_stats = DeepSizeStats(max_objects=max_objects)
-    child_link_container_recursive_bytes = _exclusive_deep_size(
+    child_link_container_recursive_bytes = exclusive_deep_size(
         child_link_containers,
         seen=set(),
         max_depth=max_depth,
         stats=container_stats,
     )
     branch_key_stats = DeepSizeStats(max_objects=max_objects)
-    branch_key_sample_recursive_bytes = _exclusive_deep_size(
+    branch_key_sample_recursive_bytes = exclusive_deep_size(
         sampled_branch_keys,
         seen=set(),
         max_depth=max_depth,

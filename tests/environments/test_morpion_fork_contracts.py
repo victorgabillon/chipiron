@@ -39,7 +39,14 @@ from tests.environments.test_morpion_committed_evaluator_restore import fingerpr
 from tests.environments.test_morpion_lifecycle_continuation import equal_state
 
 
-def initialize(root: Path, *, nodes: int = 5000) -> None:
+def initialize(
+    root: Path,
+    *,
+    nodes: int = 5000,
+    tracked: bool = False,
+    evaluators: Any = None,
+    queued: bool = False,
+) -> None:
     """Fresh managed parent with a generous native cap; work ends at a barrier."""
     from chipiron.environments.morpion.bootstrap.config import (
         MorpionBootstrapRolloutConfig,
@@ -73,12 +80,17 @@ def initialize(root: Path, *, nodes: int = 5000) -> None:
         validation_fraction=0.25,
         validation_seed=17,
         continual_learning=policy,
+        reevaluation_blend_alpha=0.1 if tracked else 1.0,
+        queued_reevaluation=queued,
+        dataset_target_source="effective" if tracked else None,
+        use_backed_up_value=None if tracked else True,
         search=MorpionBootstrapSearchConfig(
             rollout=MorpionBootstrapRolloutConfig(
                 enabled=True, max_extra_steps=2, random_seed=19
             )
         ),
-        evaluators_config=MorpionEvaluatorsConfig(
+        evaluators_config=evaluators
+        or MorpionEvaluatorsConfig(
             evaluators={
                 name: MorpionEvaluatorSpec(
                     name=name,
@@ -93,7 +105,9 @@ def initialize(root: Path, *, nodes: int = 5000) -> None:
         ),
     )
     with bootstrap_execution(args):
-        prepare_continual_experiment(args, policy, managed_sessions=True)
+        prepare_continual_experiment(
+            args, policy, managed_sessions=True, model_only_activation=tracked
+        )
 
 
 def semantic(root: Path) -> Any:

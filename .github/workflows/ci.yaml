@@ -8,15 +8,21 @@ on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
+    inputs:
+      pedantic:
+        description: Include the expensive cases and perform complete FULL qualification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'normal' }}
   cancel-in-progress: true
 
 env:
+  CHIPIRON_CI_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'normal' }}
   PYTHONPATH: ""
   CHIPIRON_TEST_INSTALLED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
@@ -92,7 +98,7 @@ jobs:
           - {lane: full-2, shard: 2}
           - {lane: full-3, shard: 3}
           - {lane: fast}
-          - {lane: pr}
+          - {lane: dashboard}
           - {lane: integration}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -141,12 +147,12 @@ jobs:
         if: matrix.lane == 'full-0'
         timeout-minutes: 60
         run: |
-          python -m tox -e py314 -- --collect-only -n 0 --no-cov --basetemp=${{ runner.temp }}/chipiron-full-reference
+          python -m tox -e py314 -- --ci-profile=pedantic --collect-only -n 0 --no-cov --basetemp=${{ runner.temp }}/chipiron-full-reference
           cp .ci-reports/tests.json .ci-reports/full-reference-tests.json
       - name: Test installed package
         if: startsWith(matrix.lane, 'full-')
         timeout-minutes: 60
-        run: python -m tox -e py314 -- --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=4 --ci-shard-index=${{ matrix.shard }}
+        run: python -m tox -e py314 -- --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=4 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder
       - name: Preserve FULL evidence
         if: always() && startsWith(matrix.lane, 'full-')
         run: |
@@ -158,22 +164,16 @@ jobs:
         if: matrix.lane == 'fast'
         timeout-minutes: 45
         run: |
-          make test-fast PYTHON=.tox/py314/bin/python TEST_ARGS=--junitxml=.ci-reports/fast.xml
+          make test-fast PYTHON=.tox/py314/bin/python TEST_PROFILE="$CHIPIRON_CI_PROFILE" TEST_ARGS=--junitxml=.ci-reports/fast.xml
           cp .ci-reports/tests.json .ci-reports/fast-tests.json
       - name: Dashboard installed-package regression
-        if: matrix.lane == 'pr'
+        if: matrix.lane == 'dashboard'
         env:
           PYTEST_PLUGINS: scripts.ci_test_metrics
           CI_TEST_METRICS_OUTPUT: .ci-reports/dashboard-tests.json
         run: |
           .tox/py314/bin/python -c 'import streamlit; from chipiron.environments.morpion.bootstrap.dashboard.app import run_dashboard_app; print("Dashboard Streamlit:", streamlit.__version__, streamlit.__file__); print("Dashboard entry:", run_dashboard_app.__module__)'
-          .tox/py314/bin/python -m pytest --no-cov -n 0 tests/environments/test_morpion_bootstrap_operator_ui.py tests/environments/test_morpion_bootstrap_tree_lazy.py --junitxml=.ci-reports/dashboard.xml
-      - name: PR installed-package regression lane
-        if: matrix.lane == 'pr'
-        timeout-minutes: 60
-        run: |
-          make test-pr PYTHON=.tox/py314/bin/python TEST_ARGS=--junitxml=.ci-reports/pr.xml
-          cp .ci-reports/tests.json .ci-reports/pr-tests.json
+          .tox/py314/bin/python -m pytest --no-cov -n 0 tests/environments/test_morpion_bootstrap_operator_ui.py tests/environments/test_morpion_bootstrap_tree_lazy.py tests/maintenance/test_ci_test_metrics.py::test_duration_partition_keeps_every_current_id_and_splits_real_g100 tests/maintenance/test_ci_test_metrics.py::test_expensive_file_starts_first_without_reordering_its_cases tests/maintenance/test_ci_validation.py::test_workflow_preserves_resource_selection_identity_and_aggregate_contracts --junitxml=.ci-reports/dashboard.xml
       - name: Chess and scientific integration contracts
         if: matrix.lane == 'integration'
         env:
@@ -285,11 +285,11 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: python -m pip install pytest==9.2.0 coverage==7.17.0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: ci-validation-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-inputs
-      - name: Require exact FULL selection and complete installed scientific evidence
+      - name: Require exact profile selection and complete installed scientific evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.ci_validation assemble .ci-inputs
@@ -311,6 +311,7 @@ jobs:
           if-no-files-found: error
 
   test:
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'test' }}
     if: ${{ always() }}
     needs: [scope, quality, pytest, static, full-evidence]
     runs-on: ubuntu-24.04
@@ -324,6 +325,7 @@ jobs:
           PYTEST_RESULT: ${{ needs.pytest.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           EVIDENCE_RESULT: ${{ needs.full-evidence.result }}
+          VALIDATION_PROFILE: ${{ env.CHIPIRON_CI_PROFILE }}
         run: |
           test "$SCOPE_RESULT" = success
           test "$QUALITY_RESULT" = success
@@ -332,7 +334,7 @@ jobs:
               test "$PYTEST_RESULT" = success
               test "$STATIC_RESULT" = success
               test "$EVIDENCE_RESULT" = success
-              echo "Complete installed-package validation and FULL selection/coverage verified." >> "$GITHUB_STEP_SUMMARY"
+              echo "Validation profile: $VALIDATION_PROFILE. Installed-package selection and coverage verified for this profile. Normal excludes pedantic cases; only pedantic provides complete FULL qualification." >> "$GITHUB_STEP_SUMMARY"
               ;;
             docs|reuse)
               test "$PYTEST_RESULT" = skipped
@@ -342,7 +344,7 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ci-route-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-route

@@ -76,3 +76,113 @@ even after child progress or parent removal. Directory existence alone is insuff
 CPU `strict_math` with Torch1/1 is the numerical acceptance fixture. AMD installation
 identity checks do not establish AMD numerical replay. Broader validation and independent
 review remain required before integration.
+
+## Explicit compatible code upgrade
+
+`fork --upgrade-code` prepares a continuation on a compatible newer installed
+Chipiron/Anemone build. It uses the same bounded copy, source ownership, private
+helper, atomic publication and expected-plan mechanism described above:
+
+```sh
+chipiron-bootstrap fork --from runs/parent --to runs/continued \
+  --upgrade-code --max-elapsed-seconds 36000 --max-tree-nodes 500000 --dry-run
+# Review the plan, then repeat without --dry-run, adding --expect-plan DIGEST.
+```
+
+The supported decoder transition is Anemone 0.6.0 or 0.7.0 to 0.7.0, with exact
+state codec/value serialization API identities. Python, Torch, numerical profile,
+atomheart, Coral, Valanga and Parsley identities must still match. Unknown formats
+or decoder changes need a separately implemented migration. Ordinary resume/fork
+still require exact source identities; this option is not a force flag.
+
+The existing tree, native search/rollout RNG, values, certificates, incumbent and
+each candidate's own accepted weights/Adam are retained. The scientific recipe,
+including model architectures and EMA coefficient, is inherited. New defaults do
+not silently reinterpret an already trained model. The explicit new time/node
+allowances belong to the child; the parent's consumed budget is never rewritten.
+
+Prediction-tracked/model-only and EMA runs retain their complete current origin
+map and original write events. The copied source head, preceding sealed
+descriptors, model pins and accepted patch evidence authenticate these assignments.
+Local creation coordinates restart at one, while imported prediction events keep
+their original generations, producer/config identities and observation counts.
+No reevaluation or training runs during the transition. Future births/patches are
+attributed to the new producer. A changed imported node value or origin refuses.
+Imports are bound to `genesis/fork/origin.json` and may have up to eight ancestry
+levels. Their evidence remains a permanent retention root.
+
+A positively finalized stop can be used after reboot on the same host/PID
+namespace. A crash without verified shutdown remains blocked. With this explicit
+upgrade, unaccepted work need not be settled: pending jobs, deadlines, temporary
+weights and caches stay in the unchanged parent and are regenerated locally from
+committed state. They are never presented as accepted training. This original
+exact-recipe code-upgrade contract still refuses selective sources; the explicit
+recipe transition below supplies their comparison-history import contract.
+
+## Explicit training and collection changes
+
+The existing fork accepts two independent, composable options:
+
+```sh
+chipiron-bootstrap fork --from runs/parent --to runs/descendant \
+  --upgrade-code --training-batch-size 8 \
+  --selective-rollouts --allocation-seed-material 41 \
+  --max-elapsed-seconds 1800 --max-tree-nodes 10000 --dry-run
+# Review the resolved candidate changes and allocation seed; then repeat with
+# --expect-plan DIGEST instead of --dry-run. Starting a run is a separate action.
+```
+
+Omit either recipe option to inherit that part of the persisted configuration.
+Without either option, the previous exact-recipe fork behavior is unchanged.
+`--upgrade-code` remains independently necessary when installed Chipiron/Anemone
+sources differ. Coral, Python, Torch and other protected dependencies still must
+match. Coral 0.2.1 requires a future explicitly qualified code transition; this
+feature does not authorize that dependency upgrade or relax ordinary resume.
+
+`--training-batch-size` patches every saved evaluator specification by its exact
+name. It preserves architectures, features, learning rates, epochs, weights and
+each candidate's own Adam history. It never rebuilds a family from current
+presets. The preview lists every before/after batch size, including unchanged
+values. Learning-rate and epoch controls are not implemented.
+
+`--selective-rollouts` admits only an ordinary rollout source with both native
+search and continuation RNG states. It keeps Linoo/ALL_CHILDREN and enables the
+qualified uniform allocator without replacement, up to two distinct initials,
+random legal prefer-openable continuation, at most 128 extra decisions and
+continuation through existing nodes. Native shared budgets and stopping remain
+authoritative. The allocation seed is derived deterministically from the sealed
+parent cut, collection recipe and explicit integer seed material. Training
+options, destination, timestamps and process IDs do not affect it.
+
+The new `scientific_recipe_transition_v1` contract preserves the authenticated
+original checkpoint and proves the precise permitted delta before importing
+prediction origins. Only the private input's allocation RNG, metadata shard
+reference and selective policy envelope change. All graph/value/selector shards,
+existing RNG streams, incumbent, EMA and original prediction events remain
+unchanged. A small retained proof binds the original and derived checkpoint and
+before/after RNG identities; later origin reads independently verify it against
+the retained sealed source. Normal restoration uses the saved allocation state,
+never the transition initializer. A training-only fork of an already selective
+source preserves its advanced allocation stream exactly. Replacing an existing
+selective policy or transitioning back to ordinary is not supported.
+
+Accepted checkpoint values are preserved even when parent queue acknowledgement
+was interrupted. Unaccepted queue packets and operational jobs remain in the
+parent; the descendant starts fresh native authority and regenerates local work.
+No old queue packet is imported or relabelled as local acceptance.
+
+`action_comparison_publication.iter_action_history(work_dir, state)` composes
+authenticated ancestor chunks and local committed chunks. It retains original
+observation/run/policy identities, including evidence whose tree payload was
+retired. The new selective genesis has an empty local chunk with a fresh stable
+run identity and no local predecessor. Repeated canonical parent/actions are
+legitimate new measurements; duplicate observation IDs are rejected. The existing
+`iter_committed_action_chunks` continues to read the local publication chain.
+Allocation and continuation policy identities remain distinct; evaluator artifact
+identity in the source is not an actor allocation-model identity. Actor learning
+and refresh remain separate work.
+
+The cross-release acceptance test uses `MORPION_UPGRADE_BASELINE_PYTHON` to create
+a small real 0.6 parent with trained candidates and EMA, then checks exact tree/RNG,
+origin and bundle continuity, subsequent training, a second upgrade and corruption
+refusal. It must run against the installed candidate before a long continuation.

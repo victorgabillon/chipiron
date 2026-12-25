@@ -32,14 +32,22 @@ assert spec is not None and spec.loader is not None
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
-PARTITION, SHARD_COUNT, shard_for = gate.PARTITION, gate.SHARD_COUNT, gate.shard_for
+PARTITION, SHARD_COUNT = gate.PARTITION, gate.SHARD_COUNT
 pytestmark = pytest.mark.fast
 
 
 def execution(ids: list[str], shard: dict[str, Any] | None = None) -> dict[str, Any]:
     """Make complete receipt fixtures; real plugin execution is exercised separately."""
-    worker = {"selected": ids, "deselected": [], "shard": shard}
+    worker = {
+        "selected": ids,
+        "deselected": [],
+        "shard": shard,
+        "profile": gate.validation_profile(),
+        "pedantic_ids": [],
+    }
     return {
+        "profile": gate.validation_profile(),
+        "pedantic_ids": [],
         "selected_ids": ids,
         "deselected_ids": [],
         "collect_only": False,
@@ -60,25 +68,109 @@ def execution(ids: list[str], shard: dict[str, Any] | None = None) -> dict[str, 
 
 def full_ids() -> list[str]:
     """Use two real file names in every partition, including parameterized cases."""
-    buckets: dict[int, list[str]] = {i: [] for i in range(SHARD_COUNT)}
-    i = 0
-    while any(len(names) < 2 for names in buckets.values()):
-        name = f"test_partition_{i}.py"
-        bucket = buckets[shard_for(name, SHARD_COUNT)]
-        if len(bucket) < 2:
-            bucket.append(name)
-        i += 1
     return sorted(
-        f"{name}::test_ok[{p}]"
-        for names in buckets.values()
-        for name in names
+        f"test_partition_{index}.py::test_ok[{p}]"
+        for index in range(2 * SHARD_COUNT)
         for p in range(2)
     )
 
 
+@pytest.mark.parametrize("workers", [2, 4, 6, 8])
+def test_local_workers_keep_explicit_plan_and_reference(workers: int) -> None:
+    """Different local counts must preserve every phase and collection check."""
+    data = execution(["test_one.py::test_ok", "test_two.py::test_ok"])
+    sample = data["worker_collections"]["gw0"]
+    data["worker_collections"] = {
+        f"gw{i}": copy.deepcopy(sample) for i in range(workers)
+    }
+    data["execution_plan"] = {"workers": workers, "distribution": "loadfile"}
+    for r in data["reports"]:
+        r["worker_id"] = "gw0"
+    reference = copy.deepcopy(data)
+    reference.update(collect_only=True, reports=[], worker_collections={})
+    reference["execution_plan"] = {"workers": 0, "distribution": "no"}
+    gate.check_local_execution(data, reference, workers_expected=workers)
+    with pytest.raises(ValueError, match="approved run plan"):
+        gate.check_local_execution(data, reference, workers_expected=workers + 1)
+    changed = copy.deepcopy(data)
+    changed["worker_collections"].pop("gw0")
+    with pytest.raises(ValueError, match="worker count"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    for key in ("selected_ids", "deselected_ids", "pedantic_ids", "profile"):
+        changed = copy.deepcopy(reference)
+        if key == "profile":
+            changed[key] = "normal" if data[key] != "normal" else "pedantic"
+        else:
+            changed[key] = ["unexpected"]
+        with pytest.raises(ValueError, match="Local reference differs"):
+            gate.check_local_execution(data, changed, workers_expected=workers)
+    changed = copy.deepcopy(data)
+    changed["reports"][0]["worker_id"] = "unknown"
+    with pytest.raises(ValueError, match="undeclared worker"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    changed = copy.deepcopy(data)
+    changed["reports"][0]["worker_id"] = "gw1"
+    with pytest.raises(ValueError, match="moved between workers"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    changed = copy.deepcopy(data)
+    changed["reports"].pop()
+    with pytest.raises(ValueError, match="Incomplete/duplicate"):
+        gate.check_local_execution(changed, reference, workers_expected=workers)
+    with pytest.raises(ValueError, match="execution plan differs"):
+        gate.check_local_execution(
+            data, reference, workers_expected=workers, distribution="load"
+        )
+
+
+@pytest.mark.parametrize("workers", [True, -1, 2.0, "2"])
+def test_expected_worker_count_requires_explicit_integer(workers: Any) -> None:
+    """Coercion must not turn malformed run-plan values into valid evidence."""
+    with pytest.raises(ValueError, match="explicit nonnegative integer"):
+        gate.check_execution({}, workers_expected=workers)
+
+
+def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real receipt writer must not omit newly authenticated source inputs."""
+    specification = importlib.util.spec_from_file_location(
+        "runtime_receipt_fixture", ROOT / ".github/scripts/ci_evidence.py"
+    )
+    assert specification is not None and specification.loader is not None
+    writer = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(writer)
+    candidate = "a" * 40
+
+    def git_output(args: list[str], **_kwargs: Any) -> str:
+        if args == ["git", "rev-parse", "HEAD"]:
+            return candidate
+        if args[1] == "show":
+            return " ".join(["c" * 40, "d" * 40])
+        if args[-1].endswith("^{tree}"):
+            return "b" * 40
+        assert args[-1].removeprefix(candidate + ":") in gate.INPUTS
+        return "e" * 40
+
+    monkeypatch.setattr(writer.subprocess, "check_output", git_output)
+    for name, value in {
+        "GITHUB_SHA": candidate,
+        "CI_TEST_LANE": "dashboard",
+        "GITHUB_RUN_ID": "7",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_EVENT_NAME": "pull_request",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tmp_path)
+    writer.main()
+    receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
+    assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
+    assert receipt["lane"] == "dashboard"
+
+
 @pytest.fixture
-def evidence() -> dict[str, Any]:
+def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Build a fully bound PR/main pair with distinct SHAs and an equal tree."""
+    monkeypatch.setattr(gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {}})
     source = {
         "candidate": "a" * 40,
         "tree": "b" * 40,
@@ -104,6 +196,8 @@ def evidence() -> dict[str, Any]:
     ids = full_ids()
     q: dict[str, Any] = {
         "schema": 1,
+        "profile": gate.validation_profile(),
+        "full_qualification": gate.validation_profile() == "pedantic",
         "source": source,
         "run_id": "7",
         "run_attempt": "1",
@@ -112,6 +206,8 @@ def evidence() -> dict[str, Any]:
         "lanes": {},
         "coverage": {"sha256": "f" * 64},
         "reference": {
+            "profile": "pedantic",
+            "pedantic_ids": [],
             "collect_only": True,
             "exit_code": 0,
             "reports": [],
@@ -133,8 +229,10 @@ def evidence() -> dict[str, Any]:
                 "full_selected_ids": ids,
                 "full_deselected_ids": [],
             }
-            selected = [n for n in ids if shard_for(n, SHARD_COUNT) == index]
+            selected = gate.select_shard(ids, index, SHARD_COUNT)
         metrics = execution(selected, shard)
+        if lane == "dashboard":
+            metrics["worker_collections"] = {}
         if shard is not None:
             deselected = [n for n in ids if n not in selected]
             metrics["deselected_ids"] = deselected
@@ -163,10 +261,13 @@ def evidence() -> dict[str, Any]:
             })
         if lane == "full-0":
             files.update({"chipiron.whl": "4" * 64, "chipiron.tar.gz": "5" * 64})
+        if lane == "dashboard":
+            files["dashboard.xml"] = "6" * 64
         q["lanes"][lane] = {
             "candidate": {
                 **source,
                 "lane": lane,
+                "profile": gate.validation_profile(),
                 "run_id": "7",
                 "run_attempt": "1",
                 "event": "pull_request",
@@ -267,6 +368,10 @@ def test_distinct_commit_same_reviewed_merge_tree_reuses(
         "wrong_reference",
         "worker_disagreement",
         "missing_lane",
+        "dashboard_workers",
+        "dashboard_phases",
+        "dashboard_junit",
+        "duration_plan",
         "coverage",
         "distribution",
     ],
@@ -310,6 +415,7 @@ def test_reuse_refuses_incomplete_or_changed_evidence(
         evidence["run"]["conclusion"] = "cancelled"
     elif fault == "partial":
         q["complete"] = False
+        q["full_qualification"] = False
     elif fault == "wrong_attempt":
         q["run_attempt"] = "2"
     elif fault == "fork":
@@ -333,7 +439,18 @@ def test_reuse_refuses_incomplete_or_changed_evidence(
     elif fault == "worker_disagreement":
         lane["metrics"]["worker_collections"]["gw1"]["selected"] = []
     elif fault == "missing_lane":
-        del q["lanes"]["pr"]
+        del q["lanes"]["dashboard"]
+    elif fault == "dashboard_workers":
+        q["lanes"]["dashboard"]["metrics"]["worker_collections"] = {"gw0": {}}
+    elif fault == "dashboard_phases":
+        q["lanes"]["dashboard"]["metrics"]["reports"].pop()
+    elif fault == "dashboard_junit":
+        del q["lanes"]["dashboard"]["files"]["dashboard.xml"]
+    elif fault == "duration_plan":
+        evidence["main"]["git_objects"] = {
+            **evidence["main"]["git_objects"],
+            ".github/ci-test-durations.json": "9" * 40,
+        }
     elif fault == "coverage":
         del q["coverage"]
     else:
@@ -386,21 +503,29 @@ def test_artifact_redirect_strips_github_credential() -> None:
     assert redirected is not None and not redirected.has_header("Authorization")
 
 
-def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_real_four_shard_xdist_selection_matches_unsharded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
     """Resolve the actual workflow through Tox, then execute its real pytest argv."""
+    monkeypatch.setenv("CHIPIRON_CI_PROFILE", profile)
     for name in {n.split("::")[0] for n in full_ids()}:
         (tmp_path / name).write_text(
             "import pytest\n@pytest.mark.parametrize('x',[0,1])\ndef test_ok(x): assert x < 2\n@pytest.mark.skip(reason='setup skip')\ndef test_skip(): pass\n"
+            "@pytest.mark.pedantic\ndef test_pedantic(): pass\n"
         )
     (tmp_path / "conftest.py").write_text(
-        "import json\nfrom pathlib import Path\n"
+        "import json\nfrom pathlib import Path\nimport ci_test_metrics\n"
         "def pytest_configure(config):\n"
+        " ci_test_metrics.pedantic_plan = lambda: {'seconds_by_nodeid': {\n"
+        "  p.name + '::test_pedantic': 61 for p in Path('.').glob('test_partition_*.py')}}\n"
         " if not hasattr(config, 'workerinput'):\n"
         "  Path('parsed.json').write_text(json.dumps({\n"
         "   'args': list(config.invocation_params.args),\n"
         "   'collect_only': config.option.collectonly,\n"
         "   'workers': config.option.numprocesses,\n"
         "   'dist': config.option.dist,\n"
+        "   'reorder': config.option.loadscopereorder,\n"
         "   'marker': config.option.markexpr,\n"
         "   'index': config.getoption('ci_shard_index'),\n"
         "   'count': config.getoption('ci_shard_count')}))\n"
@@ -409,6 +534,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
     steps = workflow["jobs"]["pytest"]["steps"]
+    # Hosted Tox lives outside the installed application test environment.
     tox = shutil.which("tox") or str(Path(sys.executable).with_name("tox"))
 
     def run(index: int | None) -> dict[str, Any]:
@@ -426,6 +552,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
             [
                 tox,
                 "c",
+                "--no-provision",
                 "--workdir",
                 str(tmp_path / "tox"),
                 "-k",
@@ -435,9 +562,10 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
             cwd=ROOT,
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
             timeout=30,
         )
+        assert configured.returncode == 0, configured.stdout + configured.stderr
         command = next(
             shlex.split(line.strip())
             for line in configured.stdout.splitlines()
@@ -449,6 +577,11 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
         result = subprocess.run(
             command,
             cwd=tmp_path,
+            env={
+                key: value
+                for key, value in os.environ.items()
+                if key != "CI_TEST_METRICS_OUTPUT"
+            },
             capture_output=True,
             text=True,
             check=False,
@@ -461,6 +594,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
             "collect_only": index is None,
             "workers": 0 if index is None else 2,
             "dist": "no" if index is None else "loadfile",
+            "reorder": index is None,
             "marker": "not integration and not external_data",
             "index": index,
             "count": None if index is None else SHARD_COUNT,
@@ -470,17 +604,28 @@ def test_real_four_shard_xdist_selection_matches_unsharded(tmp_path: Path) -> No
         return metrics
 
     reference = run(None)
-    assert reference["selected_ids"] == sorted([
-        *full_ids(),
-        *(f"{name}::test_skip" for name in {n.split("::")[0] for n in full_ids()}),
-    ])
+    files = sorted({nodeid.split("::")[0] for nodeid in full_ids()})
+    assert reference["selected_ids"] == [
+        f"{filename}::{case}"
+        for filename in files
+        for case in ("test_ok[0]", "test_ok[1]", "test_skip", "test_pedantic")
+    ]
+    assert reference["pedantic_ids"] == [
+        f"{filename}::test_pedantic" for filename in files
+    ]
     seen: list[str] = []
     for index in range(SHARD_COUNT):
         metrics = run(index)
         gate.check_execution(metrics)
-        assert metrics["shard"]["full_selected_ids"] == reference["selected_ids"]
+        expected = [
+            n
+            for n in reference["selected_ids"]
+            if profile == "pedantic" or n not in reference["pedantic_ids"]
+        ]
+        assert metrics["shard"]["full_selected_ids"] == expected
+        assert metrics["profile"] == profile
         seen.extend(metrics["selected_ids"])
-    assert Counter(seen) == Counter(reference["selected_ids"])
+    assert Counter(seen) == Counter(expected)
     assert all(count == 1 for count in Counter(seen).values())
 
 
@@ -554,7 +699,7 @@ def test_documentation_policy_checks_content_paths_modes_and_nonempty_diff(
 def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts() -> (
     None
 ):
-    """No marker/time/resource change is hidden in the job partition."""
+    """Explicit profiles preserve resource, installed identity and aggregate checks."""
     workflow = yaml.load(
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
@@ -567,12 +712,24 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     assert full["timeout-minutes"] == "60"
     assert (
         "--ci-shard-count=4" in full["run"]
+        and "--no-loadscope-reorder" in full["run"]
         and "-m " not in full["run"].split(" -- ", 1)[1]
     )
+    assert not any("make test-pr" in step.get("run", "") for step in steps)
+    dashboard = next(
+        step
+        for step in steps
+        if step.get("name") == "Dashboard installed-package regression"
+    )
+    assert dashboard["if"] == "matrix.lane == 'dashboard'"
+    assert "--no-cov -n 0" in dashboard["run"]
+    assert "import streamlit" in dashboard["run"]
     verify = [s for s in steps if "verify-candidate" in s.get("run", "")]
     assert len(verify) == 2 and verify[-1]["if"] == "always()"
     assert "pip check" in verify[-1]["run"]
     assert jobs["test"]["if"] == "${{ always() }}"
+    assert "inputs.pedantic" in jobs["test"]["name"]
+    assert "'pedantic' || 'test'" in jobs["test"]["name"]
     assert set(jobs["test"]["needs"]) == {
         "scope",
         "quality",
@@ -581,6 +738,18 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         "full-evidence",
     }
     assert "schedule" in workflow["on"]
+    assert (
+        workflow["on"]["workflow_dispatch"]["inputs"]["pedantic"]["default"] == "false"
+    )
+    profile = workflow["env"]["CHIPIRON_CI_PROFILE"]
+    assert "workflow_dispatch" in profile and "inputs.pedantic" in profile
+    assert "'pedantic' || 'normal'" in profile
+    collect = next(
+        step
+        for step in steps
+        if step.get("name") == "Collect unchanged unsharded FULL reference"
+    )
+    assert "--ci-profile=pedantic" in collect["run"]
     assert workflow["permissions"] == {"contents": "read"}
     assert "pull_request_target" not in workflow["on"]
     assert jobs["scope"]["permissions"] == {
@@ -1071,6 +1240,7 @@ def test_coverage_gate_rechecks_qualification_before_completion(
     monkeypatch.chdir(tmp_path)
     q = copy.deepcopy(evidence["q"])
     q["complete"] = False
+    q["full_qualification"] = False
     contract = tmp_path / ".github/ci-source-contracts.json"
     contract.parent.mkdir()
     contract.write_bytes((ROOT / ".github/ci-source-contracts.json").read_bytes())
@@ -1085,3 +1255,80 @@ def test_coverage_gate_rechecks_qualification_before_completion(
     with pytest.raises(ValueError):
         gate.check_coverage(tmp_path / "inputs", tmp_path / "combined.json")
     assert gate.read_json(Path(".ci-reports/qualification.json"))["complete"] is False
+
+
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_qualification_checks_profile_without_claiming_normal_is_full(
+    evidence: dict[str, Any], profile: str
+) -> None:
+    """Identical complete receipts retain their explicit validation scope."""
+    q = evidence["q"]
+    q["profile"] = profile
+    q["full_qualification"] = profile == "pedantic"
+    for lane in q["lanes"].values():
+        lane["candidate"]["profile"] = profile
+        lane["metrics"]["profile"] = profile
+        for worker in lane["metrics"]["worker_collections"].values():
+            worker["profile"] = profile
+    gate.check_qualification(q, q["source"])
+    q["full_qualification"] = not q["full_qualification"]
+    with pytest.raises(ValueError, match="cannot claim FULL"):
+        gate.check_qualification(q, q["source"])
+
+
+@pytest.mark.parametrize(
+    "fault", ["mixed_profile", "unclassified_reference", "slow_in_normal"]
+)
+def test_profile_gate_refuses_missing_or_contradictory_selection(
+    evidence: dict[str, Any], monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """Neither a profile mismatch nor an incorrectly filtered case can pass."""
+    q = evidence["q"]
+    q["profile"] = "normal"
+    q["full_qualification"] = False
+    for lane in q["lanes"].values():
+        lane["candidate"]["profile"] = "normal"
+        lane["metrics"]["profile"] = "normal"
+        for worker in lane["metrics"]["worker_collections"].values():
+            worker["profile"] = "normal"
+    if fault == "mixed_profile":
+        q["lanes"]["integration"]["candidate"]["profile"] = "pedantic"
+        message = "Mixed validation profiles"
+    elif fault == "unclassified_reference":
+        slow = q["reference"]["selected_ids"][0]
+        monkeypatch.setattr(
+            gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {slow: 61}}
+        )
+        message = "differ from the reviewed manifest"
+    else:
+        metrics = q["lanes"]["integration"]["metrics"]
+        metrics["pedantic_ids"] = metrics["selected_ids"].copy()
+        message = "Pedantic case executed"
+    with pytest.raises(ValueError, match=message):
+        gate.check_qualification(q, q["source"])
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "extra", "duplicate", "stale"])
+def test_complete_reference_requires_exact_reviewed_manifest(
+    evidence: dict[str, Any], monkeypatch: pytest.MonkeyPatch, fault: str | None
+) -> None:
+    """Local and hosted qualification cannot omit or invent reviewed identities."""
+    reference = evidence["q"]["reference"]
+    slow, ordinary = reference["selected_ids"][:2]
+    monkeypatch.setattr(
+        gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {slow: 61}}
+    )
+    reference["pedantic_ids"] = [slow]
+    if fault == "missing":
+        reference["pedantic_ids"] = []
+    elif fault == "extra":
+        reference["pedantic_ids"].append(ordinary)
+    elif fault == "duplicate":
+        reference["pedantic_ids"].append(slow)
+    elif fault == "stale":
+        reference["selected_ids"].remove(slow)
+    if fault is None:
+        assert gate.pedantic_reference_ids(reference) == {slow}
+    else:
+        with pytest.raises(ValueError, match="manifest"):
+            gate.pedantic_reference_ids(reference)

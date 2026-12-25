@@ -13,6 +13,9 @@ from chipiron.environments.morpion.learning import (
     decode_morpion_state_ref_payload,
     load_morpion_supervised_rows,
 )
+from chipiron.environments.morpion.learning.supervision_tensors import (
+    row_value_supervision,
+)
 from chipiron.environments.morpion.players.evaluators.neural_networks.entity_relations import (
     MorpionRelationalEntityTokenConverter,
 )
@@ -37,6 +40,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.state_to_t
 )
 from chipiron.environments.morpion.types import MorpionDynamics
 from chipiron.learning.supervised import TensorSupervisedBatch
+from chipiron.learning.supervised.value_supervision import stack_value_supervision
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -138,6 +142,7 @@ def process_morpion_supervised_row_to_tensors(
         input_tensor=input_tensor,
         target_tensor=target_tensor,
         is_batch=False,
+        value_supervision=row_value_supervision(row),
     )
 
 
@@ -162,6 +167,7 @@ def process_morpion_supervised_row_to_entity_token_tensors(
         input_tensor=input_tensor,
         target_tensor=target_tensor,
         is_batch=False,
+        value_supervision=row_value_supervision(row),
     )
 
 
@@ -187,6 +193,7 @@ def process_morpion_supervised_row_to_relational_entity_token_tensors(
         auxiliary_input_tensors=(relational.relation_triples,),
         target_tensor=target_tensor,
         is_batch=False,
+        value_supervision=row_value_supervision(row),
     )
 
 
@@ -365,6 +372,9 @@ def collate_morpion_entity_token_supervised_samples(
         input_tensor=input_tensor,
         target_tensor=target_tensor,
         is_batch=True,
+        value_supervision=stack_value_supervision([
+            sample.value_supervision for sample in samples
+        ]),
     )
 
 
@@ -425,6 +435,9 @@ def collate_morpion_relational_entity_token_supervised_samples(
         auxiliary_input_tensors=(relation_tensor,),
         target_tensor=target_tensor,
         is_batch=True,
+        value_supervision=stack_value_supervision([
+            sample.value_supervision for sample in samples
+        ]),
     )
 
 
@@ -442,6 +455,9 @@ def collate_morpion_supervised_samples(
         input_tensor=torch.stack([sample.input_tensor for sample in samples]),
         target_tensor=torch.stack([sample.target_tensor for sample in samples]),
         is_batch=True,
+        value_supervision=stack_value_supervision([
+            sample.value_supervision for sample in samples
+        ]),
     )
 
 

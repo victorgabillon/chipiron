@@ -13,7 +13,7 @@ from .checkpoint_states import (
     _is_checkpoint_backed_state_handle,
     _resolver_payloads,
 )
-from .deep_size import DeepSizeStats, deep_size, size_or_zero
+from .deep_size import DeepSizeStats, exclusive_deep_size, size_or_zero
 from .object_access import (
     qualified_type_name,
     raw_getattr,
@@ -62,21 +62,6 @@ def _shallow_object_and_dict_size(value: object, *, seen: set[int]) -> int:
         if dict_id not in seen:
             seen.add(dict_id)
             total += size_or_zero(raw_dict)
-    return total
-
-
-def _exclusive_deep_size(
-    roots: Iterable[object | None],
-    *,
-    seen: set[int],
-    max_depth: int | None = _DEFAULT_DEEP_SIZE_MAX_DEPTH,
-    stats: DeepSizeStats,
-) -> int:
-    total = 0
-    for root in roots:
-        if root is None:
-            continue
-        total += deep_size(root, seen=seen, max_depth=max_depth, stats=stats)
     return total
 
 
@@ -341,7 +326,7 @@ def _payload_shape_memory_stats(
     """Return shallow and recursive memory stats for one payload-field group."""
     normalized_roots = tuple(root for root in roots if root is not None)
     recursive_stats = DeepSizeStats(max_objects=max_objects)
-    recursive_bytes = _exclusive_deep_size(
+    recursive_bytes = exclusive_deep_size(
         normalized_roots,
         seen=set(),
         max_depth=max_depth,

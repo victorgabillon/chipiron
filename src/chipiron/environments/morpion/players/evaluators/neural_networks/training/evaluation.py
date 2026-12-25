@@ -17,6 +17,7 @@ from chipiron.learning.supervised import (
     evaluate_regression_batch,
     infer_batch_sample_count,
 )
+from chipiron.learning.supervised.regression import RegressionMetricAccumulator
 from chipiron.learning.timing import PhaseDurations
 from chipiron.learning.torch_runtime import synchronize_torch_device_if_needed
 
@@ -50,11 +51,11 @@ def evaluate_streaming_metrics(
     device: torch.device,
     synchronize_cuda: bool = True,
 ) -> RegressionEvaluationStats:
-    """Compute streaming mean MSE and MAE for one regression split."""
+    """Compute the current objective and point diagnostics for one regression split."""
     synchronize_torch_device_if_needed(device)
     evaluation_started_at = perf_counter()
     timings = PhaseDurations()
-    squared_error_sum = 0.0
+    totals = RegressionMetricAccumulator()
     absolute_error_sum = 0.0
     sample_count = 0
     target_count = 0
@@ -103,7 +104,7 @@ def evaluate_streaming_metrics(
                     synchronize_cuda=synchronize_cuda,
                     timings=timings,
                 )
-                squared_error_sum += batch_metrics.squared_error_sum
+                totals.add(batch_metrics)
                 absolute_error_sum += batch_metrics.absolute_error_sum
                 target_count += batch_metrics.target_count
     synchronize_torch_device_if_needed(device)
@@ -118,7 +119,8 @@ def evaluate_streaming_metrics(
             elapsed_seconds=elapsed_seconds,
         )
     return RegressionEvaluationStats(
-        loss=squared_error_sum / target_count,
+        loss=totals.loss,
+        diagnostics=totals.diagnostics(),
         mae=absolute_error_sum / target_count,
         sample_count=sample_count,
         target_count=target_count,
@@ -136,7 +138,7 @@ def evaluate_regression_metrics(
     synchronize_cuda: bool = True,
     collate_fn: Callable[[Any], Any] | None = None,
 ) -> RegressionEvaluationStats:
-    """Compute full-dataset mean MSE and MAE for one regression split."""
+    """Compute the current objective and point diagnostics over the full split."""
     synchronize_torch_device_if_needed(device)
     evaluation_started_at = perf_counter()
     timings = PhaseDurations()
@@ -156,7 +158,7 @@ def evaluate_regression_metrics(
         shuffle=False,
         collate_fn=collate_fn,
     )
-    squared_error_sum = 0.0
+    totals = RegressionMetricAccumulator()
     absolute_error_sum = 0.0
     sample_count = 0
     target_count = 0
@@ -171,7 +173,7 @@ def evaluate_regression_metrics(
                 synchronize_cuda=synchronize_cuda,
                 timings=timings,
             )
-            squared_error_sum += batch_metrics.squared_error_sum
+            totals.add(batch_metrics)
             absolute_error_sum += batch_metrics.absolute_error_sum
             target_count += batch_metrics.target_count
     synchronize_torch_device_if_needed(device)
@@ -186,7 +188,8 @@ def evaluate_regression_metrics(
             elapsed_seconds=elapsed_seconds,
         )
     return RegressionEvaluationStats(
-        loss=squared_error_sum / target_count,
+        loss=totals.loss,
+        diagnostics=totals.diagnostics(),
         mae=absolute_error_sum / target_count,
         sample_count=sample_count,
         target_count=target_count,

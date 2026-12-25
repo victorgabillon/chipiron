@@ -680,6 +680,16 @@ def _iter_validated_morpion_jsonl_rows(
     source: Path, *, max_rows: int | None = None
 ) -> Iterator[_ValidatedMorpionRow]:
     """Share the certified decode without changing the native JSONL checks."""
+    for data, version, metadata in _iter_morpion_jsonl_row_records(
+        source, max_rows=max_rows
+    ):
+        yield _validated_row_from_dict(data, version=version, dataset_metadata=metadata)
+
+
+def _iter_morpion_jsonl_row_records(
+    source: Path, *, max_rows: int | None = None
+) -> Iterator[tuple[dict[str, object], int, dict[str, Any]]]:
+    """Read the same strict envelope for decoded and scalar-only cache consumers."""
     _validate_optional_max_rows(max_rows)
     emitted = 0
     saw_metadata = False
@@ -716,11 +726,7 @@ def _iter_validated_morpion_jsonl_rows(
             if max_rows is not None and emitted >= max_rows:
                 break
             emitted += 1
-            yield _validated_row_from_dict(
-                _require_row_mapping(record.get("row")),
-                version=version,
-                dataset_metadata=metadata,
-            )
+            yield _require_row_mapping(record.get("row")), version, metadata
     if not saw_metadata:
         raise MalformedMorpionSupervisedRowsError.missing_jsonl_metadata_record()
 
@@ -1055,6 +1061,23 @@ def _validated_row_from_dict(
         raise MalformedMorpionSupervisedRowsError.missing_target_value()
 
     state = _decode_validated_payload(data.get("state_ref_payload"))
+    return _ValidatedMorpionRow(
+        _supervised_row_from_dict(
+            data, version=version, dataset_metadata=dataset_metadata
+        ),
+        state,
+    )
+
+
+def _supervised_row_from_dict(
+    data: dict[str, object], *, version: int, dataset_metadata: Mapping[str, Any] | None
+) -> MorpionSupervisedRow:
+    """Validate scalar semantics; callers separately own canonical codec validation."""
+    node_id = data.get("node_id")
+    if not isinstance(node_id, str):
+        raise MalformedMorpionSupervisedRowsError.missing_or_invalid_node_id()
+    if "target_value" not in data:
+        raise MalformedMorpionSupervisedRowsError.missing_target_value()
     row = MorpionSupervisedRow(
         node_id=node_id,
         state_ref_payload=checkpoint_payload_to_jsonable(data.get("state_ref_payload")),
@@ -1080,7 +1103,27 @@ def _validated_row_from_dict(
             row_metadata=row.metadata,
             dataset_metadata=dataset_metadata,
         )
-    return _ValidatedMorpionRow(row, state)
+    from .value_supervision import (
+        SUPERVISION_KEY,
+        validate_supervision_evidence,
+        validate_supervision_metadata,
+    )
+
+    if row.metadata.get("dataset_sampling_policy") != (dataset_metadata or {}).get(
+        "dataset_sampling_policy"
+    ):
+        raise ValueError("Row and Dataset sampling policies disagree.")  # noqa: TRY003
+    policy = validate_supervision_metadata(row.metadata)
+    if policy != validate_supervision_metadata(dataset_metadata or {}):
+        raise ValueError("Row and Dataset supervision policies disagree.")  # noqa: TRY003
+    if policy is not None:
+        validate_supervision_evidence(
+            row.metadata.get(f"{SUPERVISION_KEY}_evidence", {}),
+            node_id=row.node_id,
+            target=row.target_value,
+            exact=row.is_exact,
+        )
+    return row
 
 
 def _validate_jsonl_confidence_version(

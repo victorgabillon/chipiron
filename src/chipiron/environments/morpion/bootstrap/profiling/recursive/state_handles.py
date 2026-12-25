@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping
 
-from .deep_size import DeepSizeStats, deep_size, size_or_zero
+from .deep_size import DeepSizeStats, exclusive_deep_size, size_or_zero
 from .linoo import resolve_linoo_selector, selector_node_status_from_table
 from .object_access import (
     iter_direct_field_entries,
@@ -42,21 +42,6 @@ def _ordered_counter_items(
         if ordered_items:
             return ordered_items
     return sorted(counts.items(), key=lambda item: (item[0],))
-
-
-def _exclusive_deep_size(
-    roots: Iterable[object | None],
-    *,
-    seen: set[int],
-    max_depth: int | None = _DEFAULT_DEEP_SIZE_MAX_DEPTH,
-    stats: DeepSizeStats,
-) -> int:
-    total = 0
-    for root in roots:
-        if root is None:
-            continue
-        total += deep_size(root, seen=seen, max_depth=max_depth, stats=stats)
-    return total
 
 
 def _node_state_handle(node: object) -> object | None:
@@ -138,7 +123,7 @@ def state_handle_materialization_detail_histogram(
                 frozenset_field_shallow_bytes[field_name] += size_or_zero(field_value)
 
     states_stats = DeepSizeStats(max_objects=max_objects)
-    materialized_states_recursive_bytes = _exclusive_deep_size(
+    materialized_states_recursive_bytes = exclusive_deep_size(
         materialized_states,
         seen=set(),
         max_depth=max_depth,

@@ -334,7 +334,7 @@ def test_metadata_and_identity_bounds_refuse_before_authorization(
     elif damage == "scope":
         identity = managed._local_identity()
         identity["boot"] = "unknown"
-        with pytest.raises(ValueError, match="host/boot"):
+        with pytest.raises(ValueError, match="Invalid managed boot identity"):
             managed._same_scope(identity)
         return
     else:
@@ -417,7 +417,9 @@ def test_ready_growth_pending_claim_survives_managed_time_grant(tmp_path: Any) -
     policy = MorpionContinualLearningPolicy(
         max_elapsed_seconds=2, min_available_ram_mb=1, automatic_activation=True
     )
-    prepare_continual_experiment(args, policy, managed_sessions=True)
+    prepare_continual_experiment(
+        args, policy, managed_sessions=True, model_only_activation=False
+    )
     paths = MorpionBootstrapPaths.from_work_dir(root)
     code = """import fcntl,os,sys,time
 from pathlib import Path

@@ -1,4 +1,32 @@
-# Morpion bootstrap: current implementation and ownership map
+# Morpion bootstrap implementation and ownership map
+
+## Where to check the current contract
+
+The detailed map below captures a November revision. Use the same revision of
+the source, tests and configuration when checking a change. For an existing
+experiment, start with the recorded producer and saved recipe.
+
+- **Dependencies.** Check [project pins](../../pyproject.toml) and the
+  [scientific producer check](../../src/chipiron/environments/morpion/bootstrap/sharded_training_v2.py).
+  The release numbers in the November snapshot describe that revision.
+- **Growth publication.** Trace admission and final publication separately in
+  [the stage](../../src/chipiron/environments/morpion/bootstrap/pipeline/stages.py).
+  Prepared Growth may wait within the configured budget. It still has to revalidate
+  the source. See [contention and stale-source tests](../../tests/environments/test_morpion_growth_publication_wait.py).
+- **Queued Reevaluation.** [The queue](../../src/chipiron/environments/morpion/bootstrap/reevaluation_queue.py)
+  can hold several chunks. Growth commits progress through the receipt.
+  Distinguish pending files from accepted updates.
+- **Continuation.** Compare [ordinary resume](../morpion_run_lifecycle.md) with
+  [explicit recipe changes in a descendant](../research/morpion_quiescent_fork.md).
+  See [transition tests](../../tests/environments/test_morpion_recipe_transition.py).
+- **Rollout comparisons.** Use [the history reader](../../src/chipiron/environments/morpion/bootstrap/action_comparison_publication.py)
+  to trace committed observations across eligible ancestors. Repeating a parent
+  under a new observation ID differs from replaying a duplicate ID.
+
+See [validation scope](../testing.md) and the
+[pre-change checklist](#required-pre-change-review-discipline) before extending a contract.
+
+## November 2026 snapshot
 
 > **Source-reviewed snapshot:** 2026-11-17, local C6 integration on shared
 > `308e04f524369733c2acdbc38876b86ac1013be5` (reviewed main `4c882db5`, C2–C5).

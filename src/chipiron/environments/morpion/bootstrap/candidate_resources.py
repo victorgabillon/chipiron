@@ -154,7 +154,7 @@ def resolve_candidate_plan(
         memory,
         per_worker,
         policy.min_available_ram_mb,
-        policy.worker_max_seconds,
+        policy.job_budget_seconds,
     )
 
 

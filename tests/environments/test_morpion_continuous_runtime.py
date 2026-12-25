@@ -84,14 +84,16 @@ def fixture(
     extra_steps: int = 2,
     target_source: TargetSource | None = None,
     supervisor_limit_seconds: int = 60,
+    workspace_mb: int = 32768,
 ) -> tuple[Any, Any]:
     """Create fresh managed context4 with two supported tiny independent models."""
     args, paths = setup_continual(
         root,
         automatic=True,
         memory_floor_mb=1,
+        workspace_mb=workspace_mb,
         evaluators=candidate_family(),
-        learning_schedule=Policy(),
+        learning_schedule=Policy(activation="owned_cold_full"),
         strict_execution=True,
         managed=True,
         target_source=target_source,

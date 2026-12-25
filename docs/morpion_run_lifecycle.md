@@ -13,6 +13,36 @@ Canonical recipe options follow `--`. Omitted options on resume inherit the
 persisted recipe; explicit conflicts refuse. Preparation fixes its existing
 artifact/sharded publication settings; omit overrides for those fixed fields.
 
+New runs have no independent per-worker timeout (`--worker-max-seconds none`,
+also the default). The cumulative managed time budget, memory/disk limits,
+worker failure detection, ownership leases and shutdown grace still apply.
+Dataset/Training admission and candidate subprocesses retain finite job ceilings
+derived from the configured total run allowance; existing claim expiry can be
+earlier. Disabling the watchdog never renews a claim or grants extra run time.
+To opt into a shorter worker timeout, supply a positive number of seconds.
+It applies to ordinary workers as well as persistent jobs; the existing
+`--no-limit-growth-job-runtime` exemption is narrower and only covers verified
+persistent Growth jobs.
+
+Historical saved policies retain their recorded timeout (including 600 seconds);
+metadata without that field retains its historical 7200-second default. Explicit
+JSON `null` identifies the new uncapped-worker policy. This source change is not
+a migration of an existing run: resume still rejects a changed recipe or producer
+identity. Do not edit historical configuration, receipts or frozen runtimes to
+disable their watchdog.
+
+Focused owner validation (no installation, new environment, training or search):
+
+```bash
+bash scripts/validate_optional_worker_timeout.sh \
+  /path/to/existing/env/bin/python /path/to/existing/evidence-parent
+```
+
+The script saves source commit/tree, dependency versions, pytest arguments, JUnit,
+the detailed log and exit codes in one `worker-timeout-check-*` directory. It
+exercises fake-clock monitor shutdowns and original job deadlines; it does not
+qualify a replacement scientific runtime or migrate an existing workspace.
+
 `--mode resume` requires committed state. `--mode fresh` requires an absent or
 empty destination. The default `auto` selects between these two actions. Partial,
 corrupt, foreign, legacy, sealed experiment or incompatible source/runtime/profile
@@ -68,8 +98,13 @@ usage samples alone cannot supply free credit. An exact validated close can fini
 an interrupted accounting commit without repeating scientific work. All native
 receipts and scientific terminal evidence remain intact.
 
-This first managed slice supports the same local host, boot and PID namespace with
-fresh coordinator processes (the normal CLI uses exec). Cross-boot/remote recovery,
+Finalized, positively confirmed native shutdowns can be inspected after a reboot
+on the same local host/PID namespace. Historical monotonic intervals stay in their
+original boot; old PIDs are never compared with unrelated current processes.
+Unclosed launches, uncertain shutdowns and remote recovery still refuse. Pending
+continuous jobs keep their original clock restrictions; a code-upgrade copy can
+regenerate them from committed state without editing the parent.
+The normal CLI uses fresh coordinator processes via exec. Remote recovery,
 per-invocation --session-seconds, cap extensions, resets, forks, imports and migration
 remain unsupported. Native restore/admission still verifies scientific dependencies;
 renewal itself does not regenerate data, train, activate or refresh a tree. The
@@ -81,3 +116,28 @@ No-argument dashboard and run prepared-script delegation keep their behavior.
 Existing advanced unmanaged APIs retain their policy/receipt contracts. Frozen
 experiment wrappers/reporters are not managed-run completion authorities; use the
 new normal status/accounting view. This interface adds no scheduler or training loop.
+
+### Explicit recovery after a worker watchdog stop
+
+`recover-worker-timeout --work-dir RUN --expect-close CLOSE_SHA256 --dry-run`
+uses the ordinary resume preview and requires a positively closed
+`maximum_worker_runtime` endpoint, confirmed admission closure, no surviving
+process group, no worker/control failure, and remaining original cumulative time.
+Omit `--dry-run` only after reviewing the preview. The exact predecessor is checked
+again under monitor/Growth ownership; a completed successor cannot be replayed.
+This operation cannot grant additional time.
+
+Recovery uses the existing monitor, native admission reopening and worker restore.
+It appends a recovery record and binds the operational exception into the next
+native session receipt. It leaves the scientific configuration, publications,
+weights, Adam state and old receipts unchanged. Only the monitor's independent
+worker-age watchdog is disabled for this recovery session. Existing finite
+Dataset/Training claim deadlines remain part of the frozen scientific policy.
+Resource limits, total elapsed time, tree limits and failure detection still apply.
+
+For an older frozen installation, `scripts/recover_worker_timeout.py` loads just
+this reviewed controller under a distinct module name, pinned by SHA256. It calls
+the same native recovery entrypoint, without replacing installed modules or
+changing scientific child-process imports. The native producer checks continue
+to verify the original installed scientific sources. The new controller's digest
+is recorded separately. No installation, environment or new trajectory is needed.

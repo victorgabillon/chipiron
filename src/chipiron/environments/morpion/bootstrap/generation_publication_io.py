@@ -31,7 +31,7 @@ from .sharded_training_v2_contract import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
     from pathlib import Path
 
     from .bootstrap_paths import MorpionBootstrapPaths
@@ -141,6 +141,10 @@ class GrowthOwnershipBlockingIOError(BlockingIOError):
     """The stable Growth lease was unavailable before entering its owned body."""
 
 
+class GrowthAdmissionContendedError(GrowthOwnershipBlockingIOError):
+    """Initial Growth/activation ownership was unavailable; no owned work began."""
+
+
 @contextmanager
 def growth_tree_ownership(paths: MorpionBootstrapPaths) -> Iterator[None]:
     """Own the live tree, before shared publication ownership; never wait for it.
@@ -174,7 +178,8 @@ def growth_receipt_ownership(
     """Keep the stable kernel lock; optionally wait a bounded time for publication.
 
     Learning workers can wait at admission/commit without repeating computation.
-    Growth remains nonblocking. Waiting neither owns nor changes authority.
+    Growth admission remains nonblocking; prepared Growth may wait at publication.
+    Waiting neither owns nor changes authority, nor renews a supervised job clock.
     An admitted publisher may supply its authenticated original job deadline;
     this consumes that allowance rather than starting another admission timeout.
     """
@@ -597,6 +602,41 @@ def capsule_payload_files(descriptor: dict[str, Any]) -> set[str]:
     }
 
 
+def validate_action_reference(
+    descriptor: Mapping[str, Any], record: Mapping[str, Any]
+) -> None:
+    """Bind the tiny reference to the seal inventory, including empty generations."""
+    from .action_comparisons import (
+        CHUNK_PATH,
+        KEY,
+    )
+    from .action_comparisons import (
+        CONTRACT as ACTION_CONTRACT,
+    )
+
+    reference = descriptor.get(KEY)
+    require(
+        reference == record.get(KEY),
+        "Action evidence reference differs from the committed record.",
+    )
+    if reference is None:
+        return
+    require(
+        isinstance(reference, dict)
+        and reference.get("contract") == ACTION_CONTRACT
+        and reference.get("path") == CHUNK_PATH,
+        "Unsupported action evidence reference.",
+    )
+    entries = [entry for entry in descriptor["files"] if entry["path"] == CHUNK_PATH]
+    require(
+        len(entries) == 1
+        and entries[0]["sha256"] == reference.get("sha256")
+        and entries[0]["size"] == reference.get("size")
+        and reference.get("generation") == record["generation"],
+        "Action evidence is not bound to the committed file inventory.",
+    )
+
+
 def validate_capsule(
     work_dir: Path, record: dict[str, Any], *, retired_evidence: bool = False
 ) -> dict[str, Any]:
@@ -693,6 +733,8 @@ def validate_capsule(
                 and inventory.get(reference[key]) == reference.get(digest_key),
                 "Prediction reference is not bound to the capsule inventory.",
             )
+    if "action_comparisons" in descriptor or "action_comparisons" in record:
+        validate_action_reference(descriptor, record)
     return descriptor
 
 

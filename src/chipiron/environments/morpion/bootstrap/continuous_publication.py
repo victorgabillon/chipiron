@@ -307,8 +307,12 @@ def validate_growth_authority(
         >= before.state.last_consumed_generation,
         "Growth continuous prerequisite changed or worker authority moved backward.",
     )
+    # Admission open/close does not advance scientific revision. Compare every
+    # other field; the caller must still enforce the current admission gate.
     require(
-        current.state == before.state or current.state.revision > before.state.revision,
+        replace(current.state, admission_open=before.state.admission_open)
+        == before.state
+        or current.state.revision > before.state.revision,
         "Changed continuous authority did not advance its revision.",
     )
     slot_records(paths, current)
@@ -646,7 +650,7 @@ def authenticate_job(
     require(
         budget.launch == job.payload.managed_launch
         and budget.consumed_job_seconds < budget.max_job_seconds
-        and budget.max_job_seconds == policy.worker_max_seconds
+        and budget.max_job_seconds == policy.job_budget_seconds
         and budget.limits_sha256 == object_digest(policy.to_metadata())
         and budget.reserved_output_bytes <= policy.max_workspace_mb * 2**20
         and budget.reserved_scratch_bytes <= policy.max_scratch_mb * 2**20,
@@ -661,16 +665,21 @@ def authenticate_job(
         clock["owner"]["boot"] == owner["boot"], "Original job clock predates boot."
     )
     from .pipeline_artifacts import load_pipeline_stage_claim
-    from .prepared_dataset_intent import original_deadline
+    from .prepared_dataset_intent import dispatch_deadline
 
-    original, _ = original_deadline(
+    original = dispatch_deadline(
         paths,
-        policy.worker_max_seconds,
+        policy.job_budget_seconds,
         load_pipeline_stage_claim(expected_claim),
         owner,
     )
+    # Compare each immutable bound in its own clock domain. Reprojecting the
+    # claim's UTC expiry onto today's monotonic clock rejects ordinary wall-clock
+    # slewing even when _remaining accepts it and neither real bound has expired.
     require(
-        clock["deadline"] <= original + 0.1,
+        clock["deadline"] <= original + 0.1
+        and clock["utc_deadline"]
+        <= datetime.fromisoformat(claim["expires_at_utc"]).timestamp() + 0.1,
         "Job clock exceeds original dispatch or claim.",
     )
 

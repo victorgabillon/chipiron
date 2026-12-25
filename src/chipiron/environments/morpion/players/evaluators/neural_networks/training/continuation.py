@@ -35,8 +35,12 @@ if TYPE_CHECKING:
     )
 
 
-def candidate_training_seed(base_seed: int, name: str, generation: int) -> int:
-    """Keep initialization/retry seeds independent of candidate iteration order."""
+def candidate_training_seed(
+    base_seed: int, name: str, generation: int, *, paired_initial: bool = False
+) -> int:
+    """Keep retry seeds stable; explicit paired genesis ignores scheduling generation."""
+    if paired_initial:
+        generation = 0
     return (
         int.from_bytes(
             hashlib.sha256(f"{base_seed}:{name}:{generation}".encode()).digest()[:8],
@@ -81,7 +85,7 @@ class MorpionTrainingContinuation:
         )
 
 
-def weights_digest(model: MorpionRegressor) -> str:
+def weights_digest(model: torch.nn.Module) -> str:
     """Hash actual named tensor values independently of Torch archive serialization."""
     digest = hashlib.sha256()
     for name, tensor in sorted(model.state_dict().items()):
@@ -117,6 +121,7 @@ def initialize_training(
     learning_rate: float,
     dataset_target_policy: dict[str, Any] | None = None,
     dataset_source_binding: dict[str, str] | None = None,
+    value_supervision: dict[str, Any] | None = None,
 ) -> tuple[MorpionRegressor, torch.optim.Adam, dict[str, Any]]:
     """Load strict accepted weights before creating an optimizer; never fall back."""
     provenance: dict[str, Any] = {}
@@ -169,6 +174,10 @@ def initialize_training(
             and manifest.metadata.get("dataset_target_policy") == dataset_target_policy,
             "Accepted parent output semantics differ.",
         )
+        require(
+            manifest.metadata.get("value_supervision") == value_supervision,
+            "Accepted parent supervision policy differs.",
+        )
         parent_metadata = manifest.metadata.get("continuation", {})
         require(
             parent_metadata.get("candidate_name") == continuation.candidate_name,
@@ -185,6 +194,8 @@ def initialize_training(
     model = model.to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
     if continuation is not None:
+        if value_supervision is not None:
+            provenance["value_supervision"] = dict(value_supervision)
         if dataset_source_binding is not None:
             provenance["dataset_source_binding"] = dict(dataset_source_binding)
             provenance["parent_dataset_source_binding"] = parent_metadata.get(

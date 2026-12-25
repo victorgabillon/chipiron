@@ -1,5 +1,10 @@
 # Static-analysis no-regression gate
 
+> **Archived Python 3.13 baseline.** The measurements and ratchet procedure below
+> describe the historical gate, not the current acceptance policy. Current Python
+> 3.14 builds require clean strict results; see [strict source checks](../../testing.md#strict-source-checks)
+> and the Tox configuration in [pyproject.toml](../../../pyproject.toml).
+
 Static analysis currently contains inherited debt; CI prevents new debt.
 The initial baseline has 91 Mypy, 73 Pyright and 45 Pylint diagnostics. All
 209 file/rule/message identities (including duplicate counts) match the earlier

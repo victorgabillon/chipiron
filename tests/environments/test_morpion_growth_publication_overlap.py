@@ -36,6 +36,7 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     committed_evaluator,
     file_digest,
     growth_receipt_ownership,
+    growth_tree_ownership,
     publication_namespace,
     publication_records,
 )
@@ -45,6 +46,9 @@ from chipiron.environments.morpion.bootstrap.pipeline import stages
 from chipiron.environments.morpion.bootstrap.run_state import (
     load_bootstrap_run_state,
     save_bootstrap_run_state,
+)
+from chipiron.environments.morpion.bootstrap.runtime.runner import (
+    AnemoneMorpionSearchRunner,
 )
 from chipiron.environments.morpion.bootstrap.worker_result_io import publication_record
 from tests.environments.growth_publication_workload import worker
@@ -86,10 +90,14 @@ def workers(args: Any, root: Path) -> Iterator[tuple[Any, Any, Any]]:
             child.close()
 
 
-def finished(child: Any) -> None:
+def finished(child: Any, log: Path | None = None) -> None:
     """Wait once, with a diagnostic bound; never retry a scientific command."""
     child.join(timeout=120)
-    assert child.exitcode == 0, "See retained worker log"
+    assert child.exitcode == 0, (
+        log.read_text()
+        if log is not None and log.exists()
+        else "See retained worker log"
+    )
 
 
 @pytest.mark.usefixtures("continuous")
@@ -108,7 +116,7 @@ def test_admission_closure_during_search_prevents_stale_growth(tmp_path: Path) -
         assert not publication.load_frame(paths, closed).state.admission_open
         assert closed.generation == source.generation
         release.set()
-        finished(growth)
+        finished(growth, tmp_path / "growth.log")
         assert load_bootstrap_run_state(paths.run_state_path) == closed
         assert paths.history_jsonl_path.read_bytes() == history_before
         assert paths.latest_status_path.read_bytes() == status_before
@@ -328,7 +336,7 @@ def test_collector_overlaps_real_staging_to_objects_move(
 @pytest.mark.usefixtures("continuous")
 @pytest.mark.parametrize("publisher", ["dataset_worker", "training_worker"])
 def test_worker_publishes_while_growth_is_inside_real_search(
-    tmp_path: Path, publisher: str
+    tmp_path: Path, publisher: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Acceptance is durable BEFORE release, then both results survive cold restore."""
     args, paths = fixture(tmp_path / "work", supervisor_limit_seconds=240)
@@ -346,12 +354,28 @@ def test_worker_publishes_while_growth_is_inside_real_search(
         paused = json.loads((tmp_path / "c72-growth-paused.json").read_text())
         assert paused["nodes_after_real_step"] > source.tree_size_at_last_save
         assert load_bootstrap_run_state(paths.run_state_path).generation == generation
-        # A second ordinary owner and activation must fail BEFORE touching the
-        # live tree, even though shared publication is available to the worker.
-        with pytest.raises(GrowthOwnershipBlockingIOError):
-            grow(args)
-        with pytest.raises(GrowthOwnershipBlockingIOError):
-            activate_model(paths, {})
+        # A second Growth yields at admission; direct ownership and activation
+        # still refuse. None may restore/mutate the live tree or publish state.
+        before = load_bootstrap_run_state(paths.run_state_path)
+        authority = paths.run_state_path.read_bytes()
+
+        def forbidden_restore(*_args: Any, **_kwargs: Any) -> None:
+            pytest.fail("Contending owner attempted to restore the live tree")
+
+        with (
+            pytest.raises(GrowthOwnershipBlockingIOError),
+            growth_tree_ownership(paths),
+        ):
+            pytest.fail("Concurrent Growth acquired the tree owner")
+        with monkeypatch.context() as blocked:
+            blocked.setattr(
+                AnemoneMorpionSearchRunner, "load_or_create", forbidden_restore
+            )
+            assert grow(args) == before
+            with pytest.raises(GrowthOwnershipBlockingIOError):
+                activate_model(paths, {})
+        assert paths.run_state_path.read_bytes() == authority
+        assert growth.is_alive() and not release.is_set()
         learning = start(publisher)
         finished(learning)
         accepted = load_bootstrap_run_state(paths.run_state_path)

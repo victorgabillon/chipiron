@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -75,9 +76,21 @@ def test_execution_guard_refuses_incomplete_or_duplicate_evidence(
 
 
 @pytest.mark.fast
+def test_reporter_refuses_lost_workers(metrics: ModuleType, tmp_path: Path) -> None:
+    """An otherwise successful empty worker pool cannot satisfy its declared plan."""
+    recorder = metrics.TestMetrics()
+    recorder.execution_plan = {"workers": 4, "distribution": "loadfile"}
+    output = tmp_path / "metrics.json"
+    assert metrics.write_report(recorder, 0, 0.0, output) == 1
+    assert json.loads(output.read_text())["execution_errors"] == [
+        "Unexpected xdist worker count"
+    ]
+
+
+@pytest.mark.fast
 @pytest.mark.parametrize("collect_only", [False, True])
 def test_reporter_preserves_real_execution_and_collection(
-    tmp_path: Path, collect_only: bool
+    tmp_path: Path, collect_only: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Real passes/skips and intentional collection-only runs retain distinct evidence."""
     (tmp_path / "test_probe.py").write_text(
@@ -88,10 +101,20 @@ def test_reporter_preserves_real_execution_and_collection(
     args = [sys.executable, str(script), "-q", "test_probe.py"]
     if collect_only:
         args.append("--collect-only")
+    parent_output = tmp_path / "parent-metrics.json"
+    parent_output.write_text("parent evidence")
+    monkeypatch.setenv("CI_TEST_METRICS_OUTPUT", str(parent_output))
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key != "CI_TEST_METRICS_OUTPUT"
+    }
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     result = subprocess.run(
-        args, cwd=tmp_path, capture_output=True, text=True, check=False
+        args, cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert parent_output.read_text() == "parent evidence"
     report = json.loads((tmp_path / ".ci-reports/tests.json").read_text())
     assert len(report["selected_ids"]) == 2
     assert report["collect_only"] is collect_only
@@ -100,7 +123,7 @@ def test_reporter_preserves_real_execution_and_collection(
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.parametrize("workers", [0, 2, 8])
 @pytest.mark.parametrize("fails", [False, True])
 def test_module_plugin_preserves_phases_and_exit_status(
     tmp_path: Path, workers: int, fails: bool
@@ -115,7 +138,8 @@ def test_module_plugin_preserves_phases_and_exit_status(
     env = {
         **os.environ,
         "PYTHONPATH": str(root),
-        "PYTEST_PLUGINS": "scripts.ci_test_metrics",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_PLUGINS": "scripts.ci_test_metrics,xdist.plugin",
         "CI_TEST_METRICS_OUTPUT": str(output),
     }
     result = subprocess.run(
@@ -133,3 +157,261 @@ def test_module_plugin_preserves_phases_and_exit_status(
     assert report["exit_code"] == int(fails)
     assert len(report["reports"]) == 5
     assert len(report["worker_collections"]) == workers
+    assert report["execution_plan"]["workers"] == workers
+    assert {r["worker_id"] for r in report["reports"]} <= (
+        set(report["worker_collections"]) or {"master"}
+    )
+    failure = tmp_path / ".ci-reports/first-failure.json"
+    assert failure.exists() is fails
+    if fails:
+        first = json.loads(failure.read_text())
+        assert first["nodeid"] == "test_probe.py::test_result"
+        assert first["phase"] == "call"
+        assert "assert False" in first["longrepr"]
+        assert "First failing test: test_probe.py::test_result" in result.stdout
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("distribution,workers", [("loadfile", 8), ("load", 3)])
+def test_local_worker_distribution(
+    tmp_path: Path, distribution: str, workers: int
+) -> None:
+    """Real xdist workers execute separate files or independent parameter cases."""
+    if distribution == "loadfile":
+        for i in range(workers):
+            (tmp_path / f"test_{i}.py").write_text(
+                "import time\ndef test_ok(): time.sleep(0.02)\n"
+            )
+    else:
+        (tmp_path / "test_cases.py").write_text(
+            "import pytest, time\n@pytest.mark.parametrize('case', range(3))\n"
+            "def test_ok(case): time.sleep(0.02)\n"
+        )
+    root = Path(__file__).resolve().parents[2]
+    output = tmp_path / "metrics.json"
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(root),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_PLUGINS": "scripts.ci_test_metrics,xdist.plugin",
+        "CI_TEST_METRICS_OUTPUT": str(output),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "pytest",
+            "-q",
+            "-n",
+            str(workers),
+            "--dist=" + distribution,
+            "--max-worker-restart=0",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads(output.read_text())
+    assert report["execution_plan"] == {
+        "workers": workers,
+        "distribution": distribution,
+    }
+    assert len(report["selected_ids"]) == workers
+    assert len(report["reports"]) == 3 * workers
+    assert {r["worker_id"] for r in report["reports"]} == {
+        f"gw{i}" for i in range(workers)
+    }
+
+
+@pytest.mark.fast
+def test_local_torch_thread_plan_is_explicit(tmp_path: Path) -> None:
+    """The opt-in test process cap uses the native helper before any model work."""
+    (tmp_path / "test_threads.py").write_text(
+        "import torch\ndef test_threads():\n"
+        " assert torch.get_num_threads() == torch.get_num_interop_threads() == 1\n"
+    )
+    root = Path(__file__).resolve().parents[2]
+    output = tmp_path / "metrics.json"
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join((str(root), str(root / "src"))),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_PLUGINS": "scripts.ci_test_metrics",
+        "CI_TEST_METRICS_OUTPUT": str(output),
+    }
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-q", "--ci-torch-threads=1"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(output.read_text())["torch_threads"] == 1
+
+
+@pytest.mark.fast
+def test_duration_partition_keeps_every_current_id_and_splits_real_g100(
+    metrics: ModuleType,
+) -> None:
+    """New tests cannot disappear; stale cost entries cannot create executions."""
+    split = metrics.duration_plan()["split_nodeids"]
+    ids = [
+        *split,
+        "tests/new.py::test_new[one]",
+        "tests/new.py::test_new[two]",
+        "tests/environments/test_morpion_growth_acceptance.py::test_other",
+    ]
+    assignment = metrics.assign_shards(ids, 4)
+    assert assignment == metrics.assign_shards(list(reversed(ids)), 4)
+    assert assignment[split[0]] != assignment[split[1]]
+    assert assignment[ids[2]] == assignment[ids[3]]
+    assert set(assignment) == set(ids)
+    selections = [metrics.select_shard(ids, index, 4) for index in range(4)]
+    assert Counter(n for selected in selections for n in selected) == Counter(ids)
+
+
+@pytest.mark.fast
+def test_expensive_file_starts_first_without_reordering_its_cases(
+    metrics: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The xdist queue gets cost order while fixture/parameter order stays intact."""
+    monkeypatch.setattr(
+        metrics,
+        "duration_plan",
+        lambda: {
+            "split_nodeids": [],
+            "seconds_by_unit": {"slow.py": 100, "fast.py": 1, "stale.py": 500},
+        },
+    )
+    ids = ["fast.py::test_a", "slow.py::test_z", "slow.py::test_a"]
+    assert metrics.select_shard(ids, 0, 1) == [ids[1], ids[2], ids[0]]
+    assert metrics.assign_shards([], 4) == {}
+    with pytest.raises(ValueError, match="positive"):
+        metrics.assign_shards(ids, 0)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_reviewed_pedantic_marker_filters_individual_cases_before_sharding(
+    tmp_path: Path, workers: int, profile: str
+) -> None:
+    """A long parameter leaves normal; its short sibling and complete FULL remain."""
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('size',['small','large'])\n"
+        "def test_case(size): pass\n"
+    )
+    (tmp_path / "conftest.py").write_text(
+        "import ci_test_metrics\n"
+        "def pytest_configure(config):\n"
+        " ci_test_metrics.pedantic_plan = lambda: {"
+        "'seconds_by_nodeid': {'test_probe.py::test_case[large]': 61}}\n"
+    )
+    script = Path(__file__).resolve().parents[2] / "scripts/ci_test_metrics.py"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "-q",
+            "-n",
+            str(workers),
+            "--ci-profile=" + profile,
+            "test_probe.py",
+        ],
+        cwd=tmp_path,
+        env={
+            key: value
+            for key, value in os.environ.items()
+            if key != "CI_TEST_METRICS_OUTPUT"
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((tmp_path / ".ci-reports/tests.json").read_text())
+    small = "test_probe.py::test_case[small]"
+    large = "test_probe.py::test_case[large]"
+    assert report["profile"] == profile
+    assert report["selected_ids"] == (
+        [small] if profile == "normal" else [small, large]
+    )
+    assert report["deselected_ids"] == ([large] if profile == "normal" else [])
+    assert report["pedantic_ids"] == [large]
+    assert not report["execution_errors"]
+    assert len(report["reports"]) == 3 * len(report["selected_ids"])
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("seconds", [60.0, 60.01])
+def test_new_over_minute_case_is_reported_without_aborting_execution(
+    tmp_path: Path, metrics: ModuleType, seconds: float
+) -> None:
+    """Record newly slow cases for review, without timing out a running test."""
+    recorder = metrics.TestMetrics()
+    recorder.selected = ["test_new"]
+    recorder.reports = [
+        {
+            "nodeid": "test_new",
+            "phase": phase,
+            "outcome": "passed",
+            "duration": duration,
+        }
+        for phase, duration in [("setup", 0.0), ("call", seconds), ("teardown", 0.0)]
+    ]
+    output = tmp_path / "metrics.json"
+    assert metrics.write_report(recorder, 0, metrics.time.monotonic(), output) == 0
+    report = json.loads(output.read_text())
+    assert report["over_minute_cases"] == (
+        {"test_new": seconds} if seconds > 60 else {}
+    )
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_unreviewed_pedantic_marker_refuses_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    """A hand-applied marker cannot silently remove an ordinary regression."""
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n@pytest.mark.pedantic\n"
+        "def test_unreviewed(): raise AssertionError('must not execute')\n"
+    )
+    parent_output = tmp_path / "parent-metrics.json"
+    parent_output.write_text("parent evidence")
+    monkeypatch.setenv("CI_TEST_METRICS_OUTPUT", str(parent_output))
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key != "CI_TEST_METRICS_OUTPUT"
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[2] / "scripts/ci_test_metrics.py"),
+            "--ci-profile=" + profile,
+            "test_probe.py",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert "Unreviewed pedantic case: test_probe.py::test_unreviewed" in (
+        result.stdout + result.stderr
+    )
+    assert "must not execute" not in result.stdout + result.stderr
+    assert parent_output.read_text() == "parent evidence"

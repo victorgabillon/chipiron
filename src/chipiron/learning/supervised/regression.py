@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -13,6 +13,10 @@ from chipiron.learning.optimization import backward_and_step, forward_tensors
 from chipiron.learning.supervised.batches import (
     SupervisedBatch,
     move_supervised_batch_to_device,
+)
+from chipiron.learning.supervised.value_supervision import (
+    interval_squared_penalties,
+    supervised_objective,
 )
 
 # Explicit re-export preserves the legacy typed import path.
@@ -44,13 +48,17 @@ class RegressionBatchMetricSums:
     squared_error_sum: float
     absolute_error_sum: float
     target_count: int
+    objective_sum: float | None = None
+    diagnostic_sums: dict[str, float] = field(default_factory=dict)
 
     @property
     def loss(self) -> float:
-        """Return MSE over all targets, or 0.0 for empty batches."""
+        """Return the configured objective over all targets, or 0.0 for empty batches."""
         if self.target_count == 0:
             return 0.0
-        return self.squared_error_sum / self.target_count
+        return (
+            self.squared_error_sum if self.objective_sum is None else self.objective_sum
+        ) / self.target_count
 
     @property
     def mae(self) -> float:
@@ -70,6 +78,7 @@ class RegressionEvaluationStats:
     target_count: int
     phase_durations: dict[str, float]
     elapsed_seconds: float
+    diagnostics: dict[str, float | None] = field(default_factory=dict)
 
 
 @contextmanager
@@ -126,7 +135,9 @@ def train_regression_batch(
         predictions = forward_tensors(model, device_batch.get_model_input_tensors())
     targets = device_batch.get_target_value()
     with phase("loss"):
-        loss = criterion(predictions, targets)
+        loss = supervised_objective(
+            predictions, targets, device_batch.value_supervision, criterion
+        )
     backward_and_step(
         loss,
         optimizer,
@@ -171,7 +182,36 @@ def evaluate_regression_batch(
         absolute_error_sum = float(torch.sum(torch.abs(errors)).item())
         target_count = int(targets.numel())
 
+    supervision = device_batch.value_supervision
+    objective_sum = squared_error_sum
+    diagnostics: dict[str, float] = {}
+    if supervision is not None:
+        if not supervision.point_objective:
+            objective_sum = (
+                float(
+                    supervised_objective(
+                        predictions, targets, supervision, nn.MSELoss()
+                    ).item()
+                )
+                * target_count
+            )
+        lower, upper = interval_squared_penalties(predictions, supervision)
+        bound = supervision.bounds[..., 0]
+        exact = bound == supervision.bounds[..., 1]
+        deficit = torch.where(torch.isnan(bound), 0.0, torch.relu(bound - predictions))
+        diagnostics = {
+            "exact_count": float(exact.sum().item()),
+            "exact_absolute_error": float(errors[exact].abs().sum().item()),
+            "exact_signed_error": float(errors[exact].sum().item()),
+            "bound_violation_count": float((deficit > 0).sum().item()),
+            "bound_deficit": float(deficit.sum().item()),
+            "estimated_count": float((~exact).sum().item()),
+            "estimated_lower_penalty": float(lower[~exact].sum().item()),
+            "estimated_upper_penalty": float(upper[~exact].sum().item()),
+        }
     return RegressionBatchMetricSums(
+        objective_sum=objective_sum,
+        diagnostic_sums=diagnostics,
         squared_error_sum=squared_error_sum,
         absolute_error_sum=absolute_error_sum,
         target_count=target_count,
@@ -240,3 +280,56 @@ def _unsupported_loss_reconstruction_error() -> TypeError:
         "Can only reconstruct scalar losses for MSELoss "
         "or L1Loss from common regression metric sums."
     )
+
+
+@dataclass
+class RegressionMetricAccumulator:
+    """Row-weighted objective and explicit point/bound diagnostics for every backend."""
+
+    objective_sum: float = 0.0
+    squared_sum: float = 0.0
+    absolute_sum: float = 0.0
+    count: int = 0
+    sums: dict[str, float] = field(default_factory=dict)
+
+    def add(self, batch: RegressionBatchMetricSums) -> None:
+        """Accumulate sums, never means of uneven batch means."""
+        self.objective_sum += (
+            batch.squared_error_sum
+            if batch.objective_sum is None
+            else batch.objective_sum
+        )
+        self.squared_sum += batch.squared_error_sum
+        self.absolute_sum += batch.absolute_error_sum
+        self.count += batch.target_count
+        for key, value in batch.diagnostic_sums.items():
+            self.sums[key] = self.sums.get(key, 0.0) + value
+
+    @property
+    def loss(self) -> float:
+        """Average over every target, including inactive penalties."""
+        return self.objective_sum / self.count if self.count else 0.0
+
+    def diagnostics(self) -> dict[str, float | None]:
+        """Expose diagnostics without changing the historical metric schema."""
+        if not self.sums:
+            return {}
+        exact = self.sums["exact_count"]
+        return {
+            "mse_against_e": self.squared_sum / self.count,
+            "mae_against_e": self.absolute_sum / self.count,
+            "exact_count": exact,
+            "exact_mae": self.sums["exact_absolute_error"] / exact if exact else None,
+            "exact_signed_bias": self.sums["exact_signed_error"] / exact
+            if exact
+            else None,
+            "certified_lower_violation_count": self.sums["bound_violation_count"],
+            "certified_lower_violation_fraction": self.sums["bound_violation_count"]
+            / self.count,
+            "certified_lower_deficit_mean": self.sums["bound_deficit"] / self.count,
+            "estimated_count": self.sums["estimated_count"],
+            "estimated_lower_penalty_mean_all": self.sums["estimated_lower_penalty"]
+            / self.count,
+            "estimated_upper_penalty_mean_all": self.sums["estimated_upper_penalty"]
+            / self.count,
+        }

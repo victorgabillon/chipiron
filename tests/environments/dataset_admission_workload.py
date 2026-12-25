@@ -19,6 +19,75 @@ def main() -> int:
     """Run the stock persistent dispatcher with bounded timing/observation hooks."""
     root, signals, stage = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
     publication_overlap = sys.argv[4:] == ["publication"]
+    dispatch_overlap = sys.argv[4:] == ["dispatch"]
+    training_admission_overlap = sys.argv[4:] == ["training_admission"]
+    dataset_admission_overlap = sys.argv[4:] == ["dataset_admission"]
+
+    def wait_for(name: str) -> None:
+        deadline = time.monotonic() + 60
+        while not (signals / name).exists():
+            if time.monotonic() >= deadline:
+                message = f"Test controller did not signal {name}"
+                raise TimeoutError(message)
+            time.sleep(0.02)
+
+    if (dispatch_overlap or training_admission_overlap) and stage != "growth":
+        from chipiron.environments.morpion.bootstrap import continuous_lifecycle
+
+        prepare = continuous_lifecycle.prepare_dispatch
+        dispatches = 0
+
+        def dispatch(*args: Any, **kwargs: Any) -> Any:
+            nonlocal dispatches
+            dispatches += 1
+            if dispatch_overlap and dispatches == 1:
+                # The earlier promotion/reconciliation acquisition has succeeded.
+                (signals / "dispatch-entered").touch()
+                wait_for("growth-owned")
+            start = time.monotonic()
+            result = prepare(*args, **kwargs)
+            with (signals / "dispatch-results.jsonl").open("a") as stream:
+                stream.write(
+                    json.dumps({
+                        "result": result,
+                        "elapsed_s": time.monotonic() - start,
+                    })
+                    + "\n"
+                )
+            return result
+
+        continuous_lifecycle.prepare_dispatch = dispatch
+    if training_admission_overlap and stage == "training_worker":
+        from chipiron.environments.morpion.bootstrap import training_publication
+
+        admit = training_publication.admit_training
+        admission_calls = 0
+
+        @contextmanager
+        def admitted(*args: Any, **kwargs: Any) -> Iterator[Any]:
+            nonlocal admission_calls
+            admission_calls += 1
+            first = admission_calls == 1
+            with (signals / "selected-training.jsonl").open("a") as stream:
+                stream.write(json.dumps({"generation": args[1].generation}) + "\n")
+            if first:
+                # Promotion and prepare_dispatch have both returned successfully.
+                (signals / "admission-entered").touch()
+                wait_for("growth-owned")
+            start = time.monotonic()
+            try:
+                with admit(*args, **kwargs) as result:
+                    if isinstance(result, training_publication.TrainingAttempt):
+                        with (signals / "training-attempts.jsonl").open("a") as stream:
+                            stream.write(json.dumps(result.admission) + "\n")
+                    yield result
+            finally:
+                if first:
+                    (signals / "admission-elapsed.json").write_text(
+                        json.dumps(time.monotonic() - start)
+                    )
+
+        training_publication.admit_training = admitted
     if publication_overlap and stage == "dataset_worker":
         from chipiron.environments.morpion.bootstrap import generation_publication_io
 
@@ -79,6 +148,10 @@ def main() -> int:
 
         stages.publish_dataset = published
     if stage == "growth":
+        if dispatch_overlap:
+            wait_for("dispatch-entered")
+        if training_admission_overlap:
+            wait_for("admission-entered")
         owned = stages._run_pipeline_growth_stage_owned
 
         def paused(*args: Any, **kwargs: Any) -> Any:
@@ -97,6 +170,11 @@ def main() -> int:
         training = launcher.run_next_pipeline_training_stage_once
 
         def observed_training(*args: Any, **kwargs: Any) -> Any:
+            if (dispatch_overlap or training_admission_overlap) and (
+                signals / "training-contended"
+            ).exists():
+                (signals / "next-poll-entered").touch()
+                wait_for("resume-training")
             result = training(*args, **kwargs)
             with (signals / "training-results.jsonl").open("a") as stream:
                 stream.write(json.dumps(asdict(result)) + "\n")
@@ -105,7 +183,10 @@ def main() -> int:
                 # Controller releases Growth and publishes real Dataset input.
                 # The next stock persistent poll must reload that new state.
                 deadline = time.monotonic() + 60
-                while not (signals / "resume-training").exists():
+                while (
+                    not (dispatch_overlap or training_admission_overlap)
+                    and not (signals / "resume-training").exists()
+                ):
                     if time.monotonic() >= deadline:
                         message = "Test controller did not resume Training"
                         raise TimeoutError(message)
@@ -117,7 +198,23 @@ def main() -> int:
         dataset = launcher.run_next_pipeline_dataset_stage_once
 
         def observed(*args: Any, **kwargs: Any) -> Any:
+            if (dispatch_overlap or dataset_admission_overlap) and (
+                signals / "dataset-contended"
+            ).exists():
+                (signals / "next-poll-entered").touch()
+                wait_for("resume-dataset")
+            started = time.monotonic()
             result = dataset(*args, **kwargs)
+            if dataset_admission_overlap:
+                with (signals / "dataset-timeline.jsonl").open("a") as stream:
+                    stream.write(
+                        json.dumps({
+                            "started": started,
+                            "finished": time.monotonic(),
+                            "result": asdict(result),
+                        })
+                        + "\n"
+                    )
             with (signals / "dataset-results.jsonl").open("a") as stream:
                 stream.write(json.dumps(asdict(result)) + "\n")
             if result.reason == "ownership_contended":

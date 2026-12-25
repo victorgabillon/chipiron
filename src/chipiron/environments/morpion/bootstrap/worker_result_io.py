@@ -4,15 +4,17 @@ No stage dispatch, journal or authority: callers validate their own contracts an
 hold existing Growth ownership before attaching a reference to run_state.
 """
 
+import json
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
+
+from chipiron.bootstrap import result_reference
 
 from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
-    file_digest,
+    GenerationPublicationError,
     publication_records,
-    read_object,
     require,
 )
 from .reevaluation_transaction import transaction_state
@@ -79,16 +81,23 @@ def read_proposal(
     path = inside(
         paths.work_dir, paths.relative_to_work_dir(directory / "proposal.json")
     )
-    require(
-        file_digest(path) == reference["descriptor_sha256"],
-        "Worker result descriptor changed.",
-    )
-    proposal = read_object(path)
-    require(
-        proposal["admission"]["attempt_id"] == reference["attempt_id"],
-        "Worker result attempt identity mismatch.",
-    )
-    return proposal
+
+    def decode(payload: bytes) -> dict[str, Any]:
+        proposal = json.loads(payload)
+        require(isinstance(proposal, dict), f"Expected transaction object: {path}")
+        require(
+            proposal["admission"]["attempt_id"] == reference["attempt_id"],
+            "Worker result attempt identity mismatch.",
+        )
+        return cast("dict[str, Any]", proposal)
+
+    try:
+        return result_reference.read_verified_result(
+            path, reference["descriptor_sha256"], decode=decode
+        )
+    except result_reference.ResultIntegrityError as error:
+        message = "Worker result descriptor changed."
+        raise GenerationPublicationError(message) from error
 
 
 def with_accepted_result(

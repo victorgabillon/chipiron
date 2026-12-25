@@ -93,7 +93,7 @@ class Policy(_Wire):
     max_source_age_cycles: int = 8
     max_unresolved_growth_cycles: int = 8
     max_promotion_growth_cycles: int = 2
-    activation: str = "owned_cold_full"
+    activation: str = "owned_cold_model_only_v1"
     selection: str = "newest_complete_once"
     slots: tuple[int, ...] = (1, 1, 1, 1, 1, 1)
 

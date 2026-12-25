@@ -6,6 +6,10 @@ import types
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
 
 EVALUATOR_PATH = (
     Path(__file__).resolve().parents[2]
@@ -128,7 +132,13 @@ def _load_integer_reduction_evaluator_modules() -> tuple[
         "chipiron.players.boardevaluators.board_evaluator"
     ].StateEvaluator = StateEvaluator
 
-    original_modules = {name: sys.modules.get(name) for name in stub_modules}
+    loaded_names = (
+        "chipiron.environments.integer_reduction.players.evaluators.integer_reduction_state_evaluator",
+        "chipiron.environments.integer_reduction.players.evaluators.wiring",
+    )
+    original_modules = {
+        name: sys.modules.get(name) for name in (*stub_modules, *loaded_names)
+    }
     sys.modules.update(stub_modules)
 
     try:
@@ -154,19 +164,27 @@ def _load_integer_reduction_evaluator_modules() -> tuple[
 
         return evaluator_module, wiring_module, IntegerReductionState
     finally:
-        sys.modules.pop(
-            "chipiron.environments.integer_reduction.players.evaluators.integer_reduction_state_evaluator",
-            None,
-        )
-        sys.modules.pop(
-            "chipiron.environments.integer_reduction.players.evaluators.wiring",
-            None,
-        )
         for name, original_module in original_modules.items():
             if original_module is None:
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = original_module
+
+
+def test_direct_load_preserves_existing_evaluator_modules(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lightweight loading cannot evict modules already used by other tests."""
+    names = (
+        "chipiron.environments.integer_reduction.players.evaluators.integer_reduction_state_evaluator",
+        "chipiron.environments.integer_reduction.players.evaluators.wiring",
+    )
+    existing = {name: types.ModuleType(name) for name in names}
+    for name, module in existing.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    evaluator, wiring, _ = _load_integer_reduction_evaluator_modules()
+    assert evaluator is not existing[names[0]] and wiring is not existing[names[1]]
+    assert all(sys.modules[name] is module for name, module in existing.items())
 
 
 def test_integer_reduction_state_evaluator_orders_states_for_maximizing_search() -> (

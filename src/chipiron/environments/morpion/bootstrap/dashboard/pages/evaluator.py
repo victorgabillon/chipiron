@@ -11,9 +11,10 @@ from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
     active_model_summary,
     display,
     mapping,
+    number,
 )
 
-from .overview import loss_rows, trend
+from .overview import loss_plot_rows, loss_rows, loss_scale, trend
 
 if TYPE_CHECKING:
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
@@ -94,7 +95,30 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         "Each candidate continues its own saved lineage. Selection does not establish activation. Loss curves span changing validation populations and are diagnostics, not a shared test-set ranking."
     )
     st.subheader("All evaluator loss curves")
-    render_all_evaluator_losses(st, snapshot)
+    logarithmic = loss_scale(st, key="evaluator-loss-scale")
+    render_all_evaluator_losses(st, snapshot, log_scale=logarithmic)
+    comparison: list[dict[str, Any]] = [
+        {
+            "Evaluator": name,
+            "Validation loss": number(mapping(result).get("validation_loss")),
+            "Validation MAE": number(mapping(result).get("validation_mae")),
+            "Objective": mapping(result).get("loss_name"),
+            "Validation rows": mapping(result).get("num_validation_samples"),
+        }
+        for name, result in results.items()
+        if number(mapping(result).get("validation_loss")) is not None
+    ]
+    if comparison:
+        st.caption(
+            "Latest saved training comparison · generation "
+            + display(snapshot.training.get("generation"))
+            + " · lower validation loss is better within the same objective and dataset."
+        )
+        st.dataframe(
+            sorted(comparison, key=lambda row: row["Validation loss"]),
+            hide_index=True,
+            width="stretch",
+        )
     selected = st.selectbox(
         "Inspect evaluator",
         names,
@@ -115,9 +139,13 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         [
             ("Train loss", metrics.get("train_loss", result.get("final_loss"))),
             ("Validation loss", metrics.get("validation_loss")),
+            ("Objective", metrics.get("loss_name", result.get("loss_name"))),
             ("Train MAE", metrics.get("train_mae")),
             ("Validation MAE", metrics.get("validation_mae")),
         ],
+    )
+    st.caption(
+        "Validation loss uses the configured objective on that generation's Dataset. Values across generations are descriptive."
     )
     losses = loss_rows(snapshot, selected)
     trend(
@@ -126,6 +154,7 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         rows=losses,
         color=PALETTE["green"],
         key="evaluator-loss",
+        log_scale=logarithmic,
     )
     metric_row(
         st,
@@ -153,7 +182,9 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         st.json(snapshot.dataset)
 
 
-def render_all_evaluator_losses(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
+def render_all_evaluator_losses(
+    st: Any, snapshot: BootstrapDashboardSnapshot, *, log_scale: bool = False
+) -> None:
     """Keep each evaluator identifiable by color, with train/validation line styles."""
     import plotly.express as px
 
@@ -161,6 +192,7 @@ def render_all_evaluator_losses(st: Any, snapshot: BootstrapDashboardSnapshot) -
     if not rows:
         st.caption("Waiting for the first saved observation.")
         return
+    rows = loss_plot_rows(st, rows, log_scale=log_scale)
     for row in rows:
         row["evaluator"], row["split"] = row["series"].rsplit(" · ", 1)
     figure = px.line(
@@ -182,6 +214,7 @@ def render_all_evaluator_losses(st: Any, snapshot: BootstrapDashboardSnapshot) -
     figure.update_layout(
         margin={"l": 8, "r": 8, "t": 12, "b": 8}, legend_title_text="Evaluator · split"
     )
+    figure.update_yaxes(type="log" if log_scale else "linear")
     st.plotly_chart(
         figure,
         width="stretch",

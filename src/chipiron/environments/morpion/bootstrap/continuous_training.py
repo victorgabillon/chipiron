@@ -168,7 +168,7 @@ def reader_job(
         paths, state, policy, dataset=False, comparison=reserved_id is not None
     )
     owner = monitored_identity()
-    end, wall = original_deadline(paths, policy.worker_max_seconds, claim, owner)
+    end, wall = original_deadline(paths, policy.job_budget_seconds, claim, owner)
     launch = publication.put_proof(paths, state.metadata[MANAGED]["active"])
     clock = publication.put_proof(
         paths, {"owner": owner, "deadline": end, "utc_deadline": wall}
@@ -179,7 +179,7 @@ def reader_job(
             frame.context,
             Budget(
                 launch,
-                policy.worker_max_seconds,
+                policy.job_budget_seconds,
                 0.0,
                 clock,
                 output_bytes,
@@ -288,6 +288,16 @@ def learned(
         require(
             manifest["metadata"]["state_split"] == expected,
             "Candidate common population differs.",
+        )
+        from chipiron.environments.morpion.learning.value_supervision import (
+            objective_name,
+        )
+
+        require(
+            "value_supervision" not in manifest["metadata"]
+            or results.evaluator_metrics[name].loss_name
+            == objective_name(manifest["metadata"]),
+            "Candidate report objective differs from current supervision.",
         )
         loss = results.evaluator_metrics[name].validation_loss
         require(

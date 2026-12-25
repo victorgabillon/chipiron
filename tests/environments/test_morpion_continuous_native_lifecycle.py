@@ -40,7 +40,9 @@ def test_actual_native_resume_and_settled_fork(
     def prepare(args: Any, policy: Any, **kwargs: Any) -> Any:
         return original(
             replace(
-                args, learning_schedule=Policy(), evaluators_config=candidate_family()
+                args,
+                learning_schedule=Policy(activation="owned_cold_full"),
+                evaluators_config=candidate_family(),
             ),
             replace(policy, automatic_activation=True),
             **kwargs,
@@ -99,6 +101,41 @@ def test_actual_native_resume_and_settled_fork(
     child_paths = MorpionBootstrapPaths.from_work_dir(child_root)
     child = load_bootstrap_run_state(child_paths.run_state_path)
     child_frame = continuous_publication.load_frame(child_paths, child)
+    from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        publication_records,
+    )
+    from chipiron.environments.morpion.bootstrap.learning_schedule import (
+        schedule_from_metadata,
+    )
+    from chipiron.environments.morpion.bootstrap.model_activation import (
+        POLICY,
+        activation_policy,
+    )
+    from chipiron.environments.morpion.bootstrap.prediction_origin_publication import (
+        read_committed_prediction_origins,
+    )
+
+    assert schedule_from_metadata(
+        load_bootstrap_config(child_paths.bootstrap_config_path).metadata
+    ) == Policy(activation="owned_cold_full")
+    assert (
+        activation_policy(child_paths, child)
+        == activation_policy(paths, state)
+        == POLICY
+    )
+    assert (
+        read_committed_prediction_origins(
+            child_paths.work_dir, publication_records(child.metadata)[-1]
+        )
+        is None
+    )
+    assert (
+        read_committed_prediction_origins(
+            paths.work_dir, publication_records(state.metadata)[-1]
+        )
+        is None
+    )
     assert (
         child_frame.state.incumbent_epoch == 0
         and child_frame.state.last_accepted_round == 0

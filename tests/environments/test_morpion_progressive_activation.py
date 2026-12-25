@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     committed_evaluator,
+    file_digest,
     publication_records,
     read_object,
 )
@@ -33,6 +35,13 @@ from chipiron.environments.morpion.bootstrap.model_activation import (
 )
 from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
     load_reevaluation_patch,
+)
+from chipiron.environments.morpion.bootstrap.prediction_origin_publication import (
+    read_committed_prediction_origins,
+)
+from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
+    TRANSACTION_KEY,
+    cursor_digest,
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from chipiron.environments.morpion.bootstrap.runtime.runner import (
@@ -131,6 +140,108 @@ def test_switch_preserves_native_state_and_truthful_completion(
         if key in current.current_origins
     )
     assert grown.generation > after.generation
+
+
+@pytest.mark.parametrize("patch_limit", [1, 1000])
+def test_pending_patch_drains_and_switches_in_one_activation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, patch_limit: int
+) -> None:
+    """Real Training and Reevaluation commit a drain then cutover without a restart."""
+    args, paths, before = setup(tmp_path, monkeypatch)
+    request = prepare_model_activation_request(paths, training_generation=1)
+    previous_model, _ = committed_evaluator(paths.work_dir, before)
+    assert previous_model is not None
+    assert previous_model == request["previous_model"]
+    assert request["candidate"]["sha256"] != previous_model["sha256"]
+    # Genesis has no accepted packet yet. The accepted() helper deliberately
+    # expects a committed cursor and cannot describe this initial None state.
+    assert (
+        load_bootstrap_run_state(paths.run_state_path).metadata[TRANSACTION_KEY][
+            "accepted_cursor"
+        ]
+        is None
+    )
+    assert not receipt_ledger(before)
+    assert propose(args, patch_limit).patch_written
+    patch = load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
+    patch_sha256 = file_digest(paths.pipeline_reevaluation_patch_path)
+    expected_cursor = patch.metadata[TRANSACTION_KEY]["next_cursor"]
+    assert expected_cursor is not None
+    assert (
+        load_bootstrap_run_state(paths.run_state_path).metadata[TRANSACTION_KEY][
+            "accepted_cursor"
+        ]
+        is None
+    )
+
+    # No patched activation, publication, runner or certificate methods: the
+    # retained receipt used to leak from the drain into this same-call cutover.
+    after = activate_model(paths, request)
+    records = publication_records(after.metadata)
+    assert len(records) == len(publication_records(before.metadata)) + 2
+    drain, cutover = records[-2:]
+    assert (drain["generation"], cutover["generation"]) == (
+        before.generation + 1,
+        before.generation + 2,
+    )
+    assert cutover["parent_id"] == drain["id"]
+    assert after.cycle_index == before.cycle_index
+    assert after.tree_size_at_last_save == before.tree_size_at_last_save
+    drain_descriptor = read_object(paths.work_dir / drain["descriptor_path"])
+    cutover_descriptor = read_object(paths.work_dir / cutover["descriptor_path"])
+    assert drain_descriptor["active_evaluator"] == previous_model
+    assert "model_activation" not in drain_descriptor
+    assert cutover_descriptor["active_evaluator"] == request["candidate"]
+    assert committed_evaluator(paths.work_dir, after)[0] == request["candidate"]
+    assert activation_completion(paths, after, cutover)["mode"] == (
+        "owned_cold_model_only_v1"
+    )
+
+    receipts = receipt_ledger(after)
+    assert set(receipts) == {patch.patch_id}
+    receipt = receipts[patch.patch_id]
+    assert receipt.content_sha256 == patch_sha256
+    assert receipt.committed_generation == drain["generation"]
+    assert receipt.checkpoint_path == drain["checkpoint_path"]
+    assert receipt.accepted_cursor_sha256 == cursor_digest(expected_cursor)
+    assert accepted(paths) == expected_cursor
+    assert not paths.pipeline_reevaluation_patch_path.exists()
+
+    drain_evidence = read_object(
+        (paths.work_dir / drain["descriptor_path"]).parent
+        / drain_descriptor["prediction_lineage"]["evidence_path"]
+    )
+    cutover_evidence = read_object(
+        (paths.work_dir / cutover["descriptor_path"]).parent
+        / cutover_descriptor["prediction_lineage"]["evidence_path"]
+    )
+    assert drain_evidence["accepted_patch"]["receipt"] == asdict(receipt)
+    assert drain_evidence["accepted_patch"]["disposition"] is not None
+    # The receipt is historical at cutover, not a second application. Its
+    # authenticated origins and original patch bytes must remain recoverable.
+    assert cutover_evidence["accepted_patch"] is None
+    assert cutover_evidence["events"] == drain_evidence["events"]
+    for record, evidence in (
+        (drain, drain_evidence),
+        (cutover, cutover_evidence),
+    ):
+        root = (paths.work_dir / record["descriptor_path"]).parent
+        assert file_digest(root / evidence["patches"][patch_sha256]) == patch_sha256
+    drain_origins = read_committed_prediction_origins(paths.work_dir, drain)
+    cutover_origins = tracked(paths)
+    assert drain_origins is not None
+    assert cutover_origins.current_origins == drain_origins.current_origins
+    assert cutover_origins.creation_generations == drain_origins.creation_generations
+
+    restored = cold_state(paths)
+    assert cold_state(paths) == restored
+    authority = paths.run_state_path.read_bytes()
+    assert activate_model(paths, request) == after
+    assert paths.run_state_path.read_bytes() == authority
+    assert receipt_ledger(load_bootstrap_run_state(paths.run_state_path)) == receipts
+    assert accepted(paths) == expected_cursor
+    assert not paths.pipeline_reevaluation_patch_path.exists()
+    assert cold_state(paths) == restored
 
 
 def test_real_abc_mixed_dataset_training_and_finite_cursor(
@@ -286,7 +397,7 @@ def crash(root: Path, phase: str) -> None:
     original_publish = publication.publish_directory_if_absent
 
     def publish(*args: Any, **kwargs: Any) -> Any:
-        if phase == "before_capsule":
+        if phase == "before_capsule" or (phase == "before_cutover" and commits == 1):
             os._exit(91)
         result = original_publish(*args, **kwargs)
         if phase == "after_capsule":
@@ -324,7 +435,14 @@ def crash(root: Path, phase: str) -> None:
 
 @pytest.mark.parametrize(
     "phase",
-    ["before_capsule", "after_capsule", "before_commit", "after_commit", "after_drain"],
+    [
+        "before_capsule",
+        "after_capsule",
+        "before_commit",
+        "after_commit",
+        "after_drain",
+        "before_cutover",
+    ],
 )
 def test_process_death_and_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
@@ -332,8 +450,10 @@ def test_process_death_and_recovery(
     """Only complete old/drained/new heads survive; retry never re-applies."""
     args, paths, before = setup(tmp_path, monkeypatch)
     request = prepare_model_activation_request(paths, training_generation=1)
-    if phase == "after_drain":
+    drained_phase = phase in {"after_drain", "before_cutover"}
+    if drained_phase:
         assert propose(args, 1).patch_written
+        pending_bytes = paths.pipeline_reevaluation_patch_path.read_bytes()
     (paths.work_dir / "activation-request.json").write_text(json.dumps(request))
     result = subprocess.run(
         [
@@ -349,14 +469,20 @@ def test_process_death_and_recovery(
     assert result.returncode == 91
     survived = load_bootstrap_run_state(paths.run_state_path)
     assert survived.generation == before.generation + (
-        phase in {"after_commit", "after_drain"}
+        phase in {"after_commit", "after_drain", "before_cutover"}
     )
-    if phase == "after_drain":
+    if drained_phase:
         assert len(receipt_ledger(survived)) == 1
+        assert paths.pipeline_reevaluation_patch_path.read_bytes() == pending_bytes
+        drained_cursor = accepted(paths)
         with pytest.raises(ValueError, match="Stale"):
             activate_model(paths, request)
         request = prepare_model_activation_request(paths, training_generation=1)
     after = activate_model(paths, request)
+    if drained_phase:
+        assert receipt_ledger(after) == receipt_ledger(survived)
+        assert accepted(paths) == drained_cursor
+        assert not paths.pipeline_reevaluation_patch_path.exists()
     assert tracked(paths).current_origins
     authority = paths.run_state_path.read_bytes()
     assert activate_model(paths, request) == after
