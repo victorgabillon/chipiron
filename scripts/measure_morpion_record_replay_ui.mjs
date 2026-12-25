@@ -1,6 +1,6 @@
 // Owner-run browser probe. Uses existing Chrome's local DevTools pipe, no npm/CDN.
 import {spawn, spawnSync} from 'node:child_process';
-import {openSync, closeSync, writeFileSync} from 'node:fs';
+import {openSync, closeSync, writeFileSync, mkdtempSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 
@@ -8,6 +8,9 @@ const [url, output, attempt] = process.argv.slice(2);
 if (!url || !output || !attempt) throw Error('Expected URL OUTPUT ATTEMPT');
 const binary = ['google-chrome', 'chromium'].find(name => spawnSync('which', [name]).status === 0);
 if (!binary) throw Error('No existing local Chrome');
+// Chrome singleton sockets have a strict Unix path limit. Keep transient socket
+// files short even when the retained evidence directory has a long name.
+const socketRoot = mkdtempSync('/tmp/mrr-');
 const log = openSync(join(output, `chrome-${attempt}.log`), 'w');
 const browser = spawn(binary, [
   '--headless', '--no-sandbox', '--disable-gpu', '--disable-background-networking',
@@ -15,8 +18,17 @@ const browser = spawn(binary, [
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
   '--remote-debugging-pipe', '--window-size=1440,1100',
   `--user-data-dir=${join(output, `chrome-profile-${attempt}`)}`, 'about:blank',
-], {stdio: ['ignore', log, log, 'pipe', 'pipe']});
+], {stdio: ['ignore', log, log, 'pipe', 'pipe'], env: {...process.env, TMPDIR: socketRoot}});
 let sequence = 0, pending = new Map(), buffer = '';
+const rejectPending = error => {
+  for (const {reject, timer} of pending.values()) { clearTimeout(timer); reject(error); }
+  pending.clear();
+};
+browser.on('error', rejectPending);
+browser.stdio[3].on('error', rejectPending);
+browser.stdio[4].on('error', rejectPending);
+browser.on('exit', (code, signal) => rejectPending(Error(`Chrome exited: ${code ?? signal}; inspect chrome log`)));
+
 browser.stdio[4].on('data', chunk => {
   buffer += chunk.toString();
   let end;
@@ -104,4 +116,5 @@ try {
   browser.kill('SIGTERM');
   await new Promise(resolve => { browser.once('exit', resolve); setTimeout(() => { browser.kill('SIGKILL'); resolve(); }, 3000).unref(); });
   closeSync(log);
+  rmSync(socketRoot, {recursive: true, force: true});
 }
