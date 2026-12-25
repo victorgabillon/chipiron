@@ -42,7 +42,7 @@ dependencies = [
   "atomheart==0.3.2",
   "algorhino-coral==0.2.1",
   "algorhino-anemone==0.7.0",
-  "torch>=2.14.1",
+  "torch>=2.16.0",
   "torchinfo>=1.8.0",
   "platformdirs>=4.13.7",
   "psutil>=7.2.2",
