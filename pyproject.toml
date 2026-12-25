@@ -99,6 +99,7 @@ package-dir = { "" = "src" }
 chipiron = [
   "py.typed",
   "environments/morpion/bootstrap/streamlit_morpion_clickable_board_frontend/*.html",
+  "environments/morpion/bootstrap/dashboard/record_replay_frontend/*.html",
   "data/players/**/*.yaml",
   "data/players/**/*.pt",
   "data/settings/*.yaml",

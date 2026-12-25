@@ -92,8 +92,93 @@ and validation datasets and do not establish playing strength.
 A small current closed-scientific fixture is valid through the current scientific
 reader, but the existing full-history materializer only understands legacy flat
 and sharded training snapshots and returns no snapshot for this format. Thus its
-whole-tree classifications/current record reconstruction are unavailable for that
-format. K1 retains this separately scoped limitation; it does not route overview
-refreshes through a full scientific oracle. Existing checkpoint-based Tree
-inspection and legacy sharded inspection are covered by their tests; no full-tree
-inspection of the real L1/L4 experiments was performed.
+full-history classifications remain unavailable for that format. Explicit saved-tree
+statistics and Record verification now use the authenticated indexed reader for
+scientific v2/closed sources, independently of this legacy materializer. Overview
+refreshes still avoid a full scientific oracle. No full-tree inspection of the
+real L1/L4 experiments was performed.
+
+## Record replay: compact previews and explicit source verification
+
+The Record page opens the first saved 5T leaderboard entry in its persisted
+order. The ordinary path reads at most 64 KiB for that entry, checks its run,
+generation, strict producer flags and SHA-256 fingerprint, then uses Atomheart's
+public checkpoint delta codec once per move. It verifies the Greek cross, legal
+sequence, achieved point/move counts and terminal geometry. It imports no Torch,
+Anemone, tree reader or checkpoint restoration pipeline. No leaderboard ranking
+or scientific producer is changed.
+
+This is labelled **Saved replay preview**, even when its score equals the current
+reported record. The leaderboard ranks by descending points then ascending
+saved timestamp, retaining earlier duplicates. The snapshot selector takes the
+first maximum in export order. Leaderboard entries lack a snapshot/node binding,
+acceptance receipt and export-order winner proof. An earlier-generation record
+can remain first. The retained generation-22 reference actually has two different
+89-move / 125-point entries from generations 21 and 22. Small dataset statuses,
+publication manifests and run status report scores/source identities but contain
+no exact winning sequence binding. They cannot resolve this ambiguity.
+
+**Verify current source** explicitly uses the existing authenticated reader and
+unchanged snapshot selection contract. Older runs without a compact witness use
+this same button. It can take minutes for a large source. Verification is labelled
+with its observation time; navigation does not renew that observation. A changed
+source authority invalidates session verification. Changed underlying immutable
+bytes are detected on explicit re-verification, never certified from cached data.
+
+The shared board SVG is rendered once at fixed final-board bounds. Move tags let
+the browser reveal prefixes, number points and highlight the current point/line.
+Previous/next, first/last, the slider, play/pause, speeds from 0.5 to 8 moves/s and
+focused keyboard shortcuts work locally. No control sends a component value or
+reruns Streamlit. Refresh retains the cursor for the same identity; a new run,
+source or sequence starts at its final position. Move zero is the 36-point Greek
+cross. Checkpoint replay order need not be original search chronology.
+
+After explicit verification, a restart preview may be saved outside the experiment
+at `$XDG_CACHE_HOME/chipiron/record-replay-v1` (default `~/.cache`). Eight hashed
+slots retain at most 64 KiB each, plus one bounded pending file and a lock per
+slot. Atomic replacement and nonblocking writer locks protect concurrent readers;
+slot collisions only evict a disposable preview. A cache stores the compact
+sequence, never executable data or pre-rendered SVG. Version, envelope checksum,
+run path, full small authority, source path/manifest digest and replay fingerprint
+are checked. Changed/missing/oversized source descriptors or damaged caches miss.
+These checks bind descriptors, **not all tree bytes**: every restart cache hit is
+still a saved preview, not current-source certification. Unsupported local file
+locking disables persistent writes without preventing session replay. No cache
+or index is written inside the scientific run. The existing temporary authenticated
+index remains separate and retains its unchanged full validation on reuse.
+
+The smallest future producer improvement is to append the exact winner witness
+and node ID to the existing accepted record/status publication, bound to its
+immutable source digest and versioned export-order selection contract. Persist it
+where the existing selector already knows the winner; do not add another scan or
+database. This requires separate producer review and is not part of this PR.
+
+### Owner measurement gate
+
+Targets, not established results: compact cold load <1 s, cached opening <500 ms,
+perceived navigation <100 ms. Quick fixture checks are correctness evidence, not
+real-run performance measurements. The owner probe separates backend imports,
+metadata, compact cold/cached loads, one-pass reconstruction, SVG rendering,
+server readiness, first Record request, real headless browser frames and process
+restart. Optional authenticated cold/reuse timings expose the reader's nested
+index observation. Source-byte verification is timed around the unchanged reader
+method. Reader/index timings also contain canonical/contract checks; overlapping
+observations are not additive.
+Manual physical-display latency still requires observation in the owner browser.
+
+One fresh external output directory; total cap 600 seconds; aggregate retained
+allowance 4 GiB; preflight at least 8 GiB free on the output filesystem. There have
+been no owner probe attempts for this revision. Existing Chrome, Node and the
+compatible offline Python dependency donor are reused; no environment, package
+or browser installation. This is read-only dashboard observation, not a scientific
+trajectory, migration, training or benchmark of the search algorithm.
+
+Run the command in the independent replay handoff after quick checks. It invokes
+`scripts/measure_morpion_record_replay.py --work-dir RUN --output NEW_DIRECTORY`.
+Add `--verify-source` to include two authenticated opens (cold/index reuse) within
+the same cap. Keep completed or failed evidence; a retry counts against the same
+allowance. `source.json`, backend/server/browser logs, `startup-{1,2}.json`,
+`ui-{1,2}.json`, screenshots and `exit-code.txt` are retained. Success is exit 0;
+missing stages/timeouts are inconclusive, not passing measurements. Required
+repository integration/CI classification remains C's gate; no automatic FULL run
+is added by these quick tests.

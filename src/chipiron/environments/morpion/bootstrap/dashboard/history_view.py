@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
 from anemone.training_export import load_training_tree_snapshot
@@ -269,6 +270,8 @@ class MorpionBootstrapCertifiedRecordBoardView:
     board_text: str | None
     state_ref_payload: object = None
     display_payload: MorpionDisplayPayload | None = None
+    snapshot_path: str | None = None
+    snapshot_generation: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -996,14 +999,21 @@ def _best_indexed_record_candidate(
 
 def build_current_certified_record_board_view(
     work_dir: str | Path,
+    *,
+    timings: dict[str, object] | None = None,
 ) -> MorpionBootstrapCertifiedRecordBoardView | None:
     """Build the current strict certified-record board view for the dashboard."""
+    started = perf_counter()
     run_view = load_morpion_bootstrap_run_view(work_dir)
     resolved_snapshot = _resolve_latest_tree_snapshot_reference(run_view)
     snapshot_path = resolved_snapshot.snapshot_path
+    if timings is not None:
+        timings["source_resolution_seconds"] = perf_counter() - started
     if snapshot_path is None:
         return None
 
+    source_generation = None
+    reader_started = perf_counter()
     if _source_kind(snapshot_path) in (CLOSED_KIND, KIND):
         # A local strong reference keeps an evicted cache alive until this reader
         # closes. Every open still authenticates source bytes and index integrity.
@@ -1014,7 +1024,14 @@ def build_current_certified_record_board_view(
             allow_scientific_v2=True,
             allow_closed_snapshot=True,
         ) as view:
+            source_generation = view.generation
+            if timings is not None:
+                timings["reader_open_seconds"] = perf_counter() - reader_started
+                timings["reader"] = view.initialization_observation
+            selection_started = perf_counter()
             candidate = _best_indexed_record_candidate(view)
+            if timings is not None:
+                timings["winner_selection_seconds"] = perf_counter() - selection_started
     else:
         snapshot = _load_resolved_training_tree_snapshot(resolved_snapshot)
         if snapshot is None:
@@ -1026,18 +1043,24 @@ def build_current_certified_record_board_view(
         return None
 
     try:
+        reconstruction_started = perf_counter()
         state_ref_payload = candidate.state_ref_payload
         atom_state = decode_morpion_state_ref_payload(state_ref_payload)
         display_state_ref_payload = cast(
             "Mapping[str, object] | None", state_ref_payload
         )
-        return _certified_record_board_view_from_atom_state(
+        board = _certified_record_board_view_from_atom_state(
             atom_state=atom_state,
             state_ref_payload=display_state_ref_payload,
             is_exact=True,
             is_terminal=True,
             source="certified_terminal_leaf",
         )
+        if timings is not None:
+            timings["board_preparation_seconds"] = (
+                perf_counter() - reconstruction_started
+            )
+            timings["total_seconds"] = perf_counter() - started
     except (
         InvalidMorpionStateRefPayloadError,
         MorpionNumberedPointReplayError,
@@ -1050,6 +1073,12 @@ def build_current_certified_record_board_view(
             candidate.node_id,
         )
         return None
+    else:
+        return replace(
+            board,
+            snapshot_path=str(snapshot_path),
+            snapshot_generation=source_generation,
+        )
 
 
 def format_num_bytes(num_bytes: int | None) -> str:

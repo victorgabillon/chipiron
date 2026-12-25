@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: light; font-family: system-ui, sans-serif; color: #0f172a; }
+body { margin: 0; background: #f8fafc; }
+#replay { padding: 8px; border-radius: 12px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+button, select { font: inherit; background: white; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 7px; padding: 8px 12px; min-height: 40px; }
+button { cursor: pointer; }
+button:disabled { opacity: .35; cursor: default; }
+button:hover:enabled { background: #e2e8f0; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+#play { background: #0f172a; color: white; min-width: 90px; }
+#counter { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
+#jump { width: 100%; accent-color: #b45309; margin: 16px 0 4px; }
+#board { max-width: 720px; margin: auto; }
+#board svg { display: block; width: 100%; height: auto; }
+#board [hidden] { display: none; }
+#board line.current { stroke: #d97706; stroke-width: 4; }
+#board circle.current { fill: #fbbf24; stroke: #92400e; stroke-width: 2; }
+#board text.current { fill: #451a03; }
+.hint { color: #475569; font-size: 12px; line-height: 1.5; margin: 4px 0; }
+label { font-size: 13px; }
+</style>
+</head>
+<body>
+<section id="replay" aria-label="Saved Morpion replay" tabindex="0">
+  <div class="toolbar" role="group" aria-label="Replay controls">
+    <button id="first" title="First move (Home)" aria-label="First move">⇤</button>
+    <button id="previous" title="Previous move (Left arrow)" aria-label="Previous move">←</button>
+    <button id="play" title="Play or pause (Space)" aria-label="Play replay">Play</button>
+    <button id="next" title="Next move (Right arrow)" aria-label="Next move">→</button>
+    <button id="last" title="Last move (End)" aria-label="Last move">⇥</button>
+    <span id="counter" role="status" aria-live="polite">Loading replay…</span>
+  </div>
+  <input id="jump" type="range" min="0" max="0" value="0" aria-label="Move number">
+  <div class="toolbar">
+    <label for="speed">Playback</label>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.5">0.5 moves / s</option>
+      <option value="1">1 move / s</option>
+      <option value="2" selected>2 moves / s</option>
+      <option value="4">4 moves / s</option>
+      <option value="8">8 moves / s</option>
+    </select>
+    <span class="hint">← → step · Home / End · Space play / pause</span>
+  </div>
+  <div id="board" role="img" aria-label="Saved Morpion position"></div>
+  <p class="hint">Amber marks the current point and line. Playback stops at the last move.</p>
+</section>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  let identity = null, total = 0, move = 0, timer = null, args = null, elements = [];
+  const timings = { render_ms: null, navigation_ms: [], received_at: null };
+  // Read-only browser diagnostics: backend timings are reported separately.
+  window.morpionReplayTimings = timings;
+  const post = (type, extra) => window.parent.postMessage({isStreamlitMessage: true, type, ...extra}, "*");
+  const resize = () => post("streamlit:setFrameHeight", {height: Math.ceil(byId("replay").getBoundingClientRect().height)});
+  const remember = () => {
+    try { sessionStorage.setItem("morpion-record-replay", JSON.stringify({identity, move, speed: byId("speed").value})); } catch (_) { /* Storage is optional in sandboxed browsers. */ }
+  };
+  function pause() {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+    byId("play").textContent = "Play";
+    byId("play").setAttribute("aria-label", "Play replay");
+  }
+  function show(next) {
+    const started = performance.now();
+    move = Math.max(0, Math.min(total, Math.trunc(Number(next)) || 0));
+    elements.forEach(element => {
+      const at = Number(element.dataset.move);
+      element.toggleAttribute("hidden", at > move);
+      element.classList.toggle("current", at === move && move > 0);
+    });
+    byId("counter").textContent = `Move ${move} / ${total}`;
+    byId("jump").value = move;
+    byId("jump").setAttribute("aria-valuetext", `Move ${move} of ${total}`);
+    byId("first").disabled = byId("previous").disabled = move === 0;
+    byId("last").disabled = byId("next").disabled = move === total;
+    byId("jump").disabled = byId("play").disabled = total === 0;
+    const meta = document.querySelector("[data-replay-meta]");
+    if (meta) meta.textContent = `variant = ${args.variant} | moves = ${move} | points = ${36 + move}`;
+    const status = document.querySelector("[data-replay-status]");
+    if (status) status.textContent = move === 0 ? "Initial Greek cross" : (move === total ? (args.terminal ? "No legal moves remain" : "End of saved sequence") : "Saved sequence · intermediate position");
+    byId("board").setAttribute("aria-label", `Morpion ${args.variant}, move ${move} of ${total}, ${36 + move} points`);
+    if (move === total) pause();
+    remember();
+    requestAnimationFrame(() => {
+      timings.navigation_ms.push(performance.now() - started);
+      if (timings.navigation_ms.length > 200) timings.navigation_ms.shift();
+    });
+  }
+  function play() {
+    if (!total) return;
+    if (timer !== null) { pause(); return; }
+    if (move === total) show(0);
+    byId("play").textContent = "Pause";
+    byId("play").setAttribute("aria-label", "Pause replay");
+    timer = setInterval(() => show(move + 1), 1000 / Number(byId("speed").value));
+  }
+  function seek(next) { pause(); show(next); }
+  byId("first").onclick = () => seek(0);
+  byId("previous").onclick = () => seek(move - 1);
+  byId("next").onclick = () => seek(move + 1);
+  byId("last").onclick = () => seek(total);
+  byId("play").onclick = play;
+  byId("jump").oninput = event => seek(event.target.value);
+  byId("speed").onchange = () => { const playing = timer !== null; pause(); if (playing) play(); remember(); };
+  byId("replay").onkeydown = event => {
+    if (event.target.tagName === "SELECT" || event.target.tagName === "INPUT") return;
+    const actions = {ArrowLeft: () => seek(move - 1), ArrowRight: () => seek(move + 1), Home: () => seek(0), End: () => seek(total), " ": play};
+    if (actions[event.key]) { event.preventDefault(); actions[event.key](); }
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+  window.addEventListener("pagehide", pause);
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent || event.data?.type !== "streamlit:render") return;
+    const received = performance.now();
+    const incoming = event.data.args;
+    if (!incoming || !Number.isInteger(incoming.total) || incoming.total < 0 || incoming.total > 1000) return;
+    if (identity === incoming.identity) { resize(); return; }
+    pause();
+    args = incoming;
+    identity = args.identity;
+    total = args.total;
+    move = total;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("morpion-record-replay"));
+      if (saved?.identity === identity) { move = saved.move; byId("speed").value = saved.speed; }
+    } catch (_) { /* Fresh component or unavailable session storage. */ }
+    if (!byId("speed").value) byId("speed").value = "2";
+    byId("jump").max = total;
+    // SVG is generated exclusively by the shared Python renderer, never loaded
+    // from a leaderboard/cache string. All textual provenance stays outside it.
+    byId("board").innerHTML = args.svg;
+    elements = [...byId("board").querySelectorAll("[data-move]")];
+    timings.received_at = received;
+    timings.navigation_ms.length = 0;
+    show(move);
+    requestAnimationFrame(() => { timings.render_ms = performance.now() - received; resize(); });
+  });
+  new ResizeObserver(resize).observe(byId("replay"));
+  post("streamlit:componentReady", {apiVersion: 1});
+  resize();
+})();
+</script>
+</body>
+</html>

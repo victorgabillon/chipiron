@@ -122,26 +122,30 @@ def test_zero_move_record_disables_both_arrows() -> None:
 def test_record_page_keeps_final_metrics_while_replaying(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real Record fragment updates the picture while retaining final metrics."""
-    from chipiron.environments.morpion.bootstrap.dashboard import data_cache
-
+    """Explicit verification sends one local replay while metrics describe the end."""
     board = record_board(2)
-    monkeypatch.setattr(
-        data_cache, "cached_build_current_certified_record_board_view", lambda *_: board
-    )
+    calls = []
+
+    def load(*_: object) -> history.MorpionBootstrapCertifiedRecordBoardView:
+        calls.append(True)
+        return board
+
+    monkeypatch.setattr(history, "build_current_certified_record_board_view", load)
     app = AppTest.from_string(
         "from pathlib import Path\n"
         "from chipiron.environments.morpion.bootstrap.dashboard.app import run_dashboard_app\n"
         f"run_dashboard_app(Path({str(tmp_path)!r}))\n"
     ).run()
     app.radio(key="bootstrap_operator_page").set_value("Record").run()
-    assert not app.exception
-    final_image = app.get("image")[0].value
-    app.button(key="record_replay_back").click().run()
-    assert not app.exception
-    assert any(caption.value == "Move 1 / 2" for caption in app.caption)
-    assert app.get("image")[0].value != final_image
+    assert not app.exception and not calls
+    app.button(key="record_verify_source").click().run()
+    assert not app.exception and calls == [True]
+    args = json.loads(app.get("component_instance")[0].proto.json_args)
+    assert args["total"] == 2
+    assert 'data-move="1"' in args["svg"] and 'data-move="2"' in args["svg"]
     metrics = {metric.label: metric.value for metric in app.metric}
     assert metrics["Certified · total points"] == "38"
     assert metrics["Moves since start"] == "2"
+    # Browser arrow/slider/play behavior is exercised in the real-browser test.
+    # The component never emits values, so navigation cannot rerun this page.
     assert not list(tmp_path.rglob("*"))
