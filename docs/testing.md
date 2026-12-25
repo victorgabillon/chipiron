@@ -84,8 +84,12 @@ manifest, pass it to pytest `-n`, and verify with the **same declared value**:
 ```python
 from scripts.ci_validation import check_local_execution
 
-check_local_execution(metrics, independent_reference,
-                      workers_expected=plan['workers'], distribution='loadfile')
+check_local_execution(
+    metrics,
+    independent_reference,
+    workers_expected=plan["workers"],
+    distribution="loadfile",
+)
 ```
 
 The reference collects the identical exact selection/profile with the same thread
