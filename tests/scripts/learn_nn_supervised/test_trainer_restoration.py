@@ -1,4 +1,4 @@
-"""Real legacy checkpoint restoration onto a new live chess model."""
+"""Native state-dictionary restoration onto a new live chess model."""
 
 import pickle
 from types import SimpleNamespace
@@ -145,8 +145,10 @@ def test_fresh_initialization(tmp_path: Path) -> None:
     assert (tmp_path / "training_copies").is_dir()
 
 
-def test_legacy_independent_pickles(tmp_path: Path) -> None:
-    """Original optimizer.pi/scheduler.pi objects remain supported."""
+def test_legacy_object_pickles_are_refused_without_loading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Historical artifacts remain intact and need their original runtime."""
     model = _model()
     optimizer = torch.optim.SGD(
         model.parameters(), lr=0.03, momentum=0.6, nesterov=True
@@ -158,18 +160,32 @@ def test_legacy_independent_pickles(tmp_path: Path) -> None:
             pickle.dump(value, stream)
     resumed = _model()
     resumed.load_state_dict(model.state_dict())
-    restored = _create_optimizer_and_scheduler(
-        args=_args(reuse=True), model=resumed, saving_folder=tmp_path
-    )
-    assert restored[1].optimizer is restored[0]
-    _update(model, optimizer, scheduler, 1, event=True)
-    _update(resumed, *restored, 1, event=True)
-    _assert_training_equal((model, optimizer, scheduler), (resumed, *restored))
+    original = {p.name: p.read_bytes() for p in tmp_path.glob("*.pi")}
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Legacy pickle loader was invoked")
+
+    monkeypatch.setattr(pickle, "load", forbidden)
+    with pytest.raises(ValueError, match="historical object-pickle"):
+        _create_optimizer_and_scheduler(
+            args=_args(reuse=True), model=resumed, saving_folder=tmp_path
+        )
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("*.pi")} == original
 
 
 @pytest.mark.parametrize(
     "invalid",
-    ["optimizer", "scheduler", "groups", "shape", "dtype", "count", "momentum", "pair"],
+    [
+        "optimizer",
+        "scheduler",
+        "groups",
+        "shape",
+        "dtype",
+        "count",
+        "momentum",
+        "pair",
+        "weights",
+    ],
 )
 def test_incompatible_checkpoint_rejected(tmp_path: Path, invalid: str) -> None:
     """Unsupported recipes and incompatible model/state layouts fail explicitly."""
@@ -190,15 +206,81 @@ def test_incompatible_checkpoint_rejected(tmp_path: Path, invalid: str) -> None:
     if invalid == "pair":
         other = torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.6)
         scheduler = torch.optim.lr_scheduler.StepLR(other, step_size=2)
-    safe_nn_trainer_save(
-        SimpleNamespace(optimizer=optimizer, scheduler=scheduler), tmp_path
-    )
     resumed = nn.Linear(3, 1, dtype=torch.float64) if invalid == "shape" else _model()
+    if invalid not in {"shape", "count"}:
+        resumed.load_state_dict(model.state_dict())
     if invalid == "dtype":
         resumed = _model().float()
     if invalid == "count":
         resumed = nn.Linear(2, 1, bias=False, dtype=torch.float64)
+    if invalid == "weights":
+        with torch.no_grad():
+            resumed.weight.add_(1)
     with pytest.raises(ValueError, match=r"[Cc]heckpoint|[Rr]estor|[Ss]upported"):
+        safe_nn_trainer_save(
+            SimpleNamespace(optimizer=optimizer, scheduler=scheduler), tmp_path
+        )
         _create_optimizer_and_scheduler(
             args=_args(reuse=True), model=resumed, saving_folder=tmp_path
         )
+
+
+@pytest.mark.parametrize("field", ["format", "optimizer", "scheduler"])
+def test_corrupt_native_checkpoint_does_not_mutate_live_state(
+    tmp_path: Path, field: str
+) -> None:
+    """Malformed native metadata refuses before applying either state dictionary."""
+    model = _model()
+    optimizer, scheduler = _create_optimizer_and_scheduler(
+        args=_args(), model=model, saving_folder=tmp_path
+    )
+    safe_nn_trainer_save(
+        SimpleNamespace(optimizer=optimizer, scheduler=scheduler), tmp_path
+    )
+    path = tmp_path / "trainer.pt"
+    payload = torch.load(path, weights_only=True)
+    if field == "format":
+        payload["format"] = "foreign"
+    elif field == "optimizer":
+        payload["optimizer"]["state"][999] = {}
+    else:
+        payload["scheduler"]["optimizer"] = {}
+    torch.save(payload, path)
+    from chipiron.scripts.learn_nn_supervised.trainer_restoration import (
+        restore_sgd_step_lr,
+    )
+
+    before_optimizer = optimizer.state_dict()
+    before_scheduler = scheduler.state_dict()
+    with pytest.raises(ValueError, match="checkpoint"):
+        restore_sgd_step_lr(optimizer, scheduler, tmp_path)
+    assert optimizer.state_dict() == before_optimizer
+    assert scheduler.state_dict() == before_scheduler
+    assert scheduler.optimizer is optimizer
+
+
+def test_failed_native_publication_keeps_previous_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed private serialization cannot replace accepted state or retry it."""
+    model = _model()
+    optimizer, scheduler = _create_optimizer_and_scheduler(
+        args=_args(), model=model, saving_folder=tmp_path
+    )
+    holder = SimpleNamespace(optimizer=optimizer, scheduler=scheduler)
+    safe_nn_trainer_save(holder, tmp_path)
+    path = tmp_path / "trainer.pt"
+    before = path.read_bytes()
+    calls = []
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        calls.append(True)
+        message = "private checkpoint serialization failed"
+        raise OSError(message)
+
+    monkeypatch.setattr(torch, "save", fail)
+    with pytest.raises(OSError, match="serialization failed"):
+        safe_nn_trainer_save(holder, tmp_path)
+    assert calls == [True]
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob(".trainer-*"))

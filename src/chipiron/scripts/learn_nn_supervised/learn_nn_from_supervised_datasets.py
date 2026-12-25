@@ -24,15 +24,10 @@ from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 import mlflow
-import mlflow.pytorch
 import torch
 from coral.neural_networks.factory import (
     create_nn_state_eval_from_architecture_args,
     create_nn_state_eval_from_nn_parameters_file_and_existing_model,
-)
-from mlflow.models.signature import (
-    ModelSignature,
-    infer_signature,  # pyright: ignore[reportUnknownVariableType]
 )
 from torch.utils.data import DataLoader
 from torchinfo import summary  # pyright: ignore[reportUnknownVariableType]
@@ -47,12 +42,13 @@ from chipiron.environments.chess.players.evaluators.boardevaluators.datasets.dat
     process_stockfish_value,  # pyright: ignore[reportUnknownVariableType]
 )
 from chipiron.environments.chess.players.evaluators.boardevaluators.neural_networks.chipiron_nn_args import (
+    CHIPIRON_NN_ARGS_FILENAME,
     ChipironNNArgs,
     create_content_to_input_convert,
     create_content_to_input_from_folder,
     save_chipiron_nn_args,
 )
-from chipiron.learning import module_device, resolve_torch_device, torch_device_info
+from chipiron.learning import resolve_torch_device, torch_device_info
 from chipiron.learning.supervised import (
     RegressionBatchMetricSums,
     SupervisedBatch,
@@ -64,6 +60,7 @@ from chipiron.learning.supervised.regression import (
 )
 from chipiron.scripts.learn_nn_supervised.checkpoint_helpers import (
     get_folder_training_copies_path_from,
+    get_trainer_file_path_from,
     safe_nn_architecture_save,
     safe_nn_param_save,
     safe_nn_trainer_save,
@@ -435,7 +432,6 @@ class LearnNNScript:
                     # saving the learning process
                     self.saving_things_to_file(
                         count_train_step=count_train_step,
-                        x_train=fens_and_values_sample_batch.get_input_layer(),
                     )
 
     def _evaluate_loss_on_dataset(
@@ -470,9 +466,7 @@ class LearnNNScript:
         chipiron_logger.info("test error %f", test_error)
         return test_error
 
-    def saving_things_to_file(
-        self, count_train_step: int, x_train: torch.Tensor
-    ) -> None:
+    def saving_things_to_file(self, count_train_step: int) -> None:
         """Save the neural network parameters and trainer to file.
 
         Args:
@@ -483,7 +477,7 @@ class LearnNNScript:
 
         """
         if count_train_step % self.args.nn_trainer_args.saving_interval == 0:
-            safe_nn_param_save(
+            weights_path = safe_nn_param_save(
                 nn_module=self.nn_board_evaluator.net,
                 nn_param_folder_name=self.saving_folder,
                 file_name=self.args.nn_trainer_args.neural_network_architecture_args.filename(),
@@ -508,20 +502,15 @@ class LearnNNScript:
                 self.saving_folder,
             )
 
-            signature: ModelSignature = infer_signature(
-                x_train.numpy(),
-                self.nn_board_evaluator
-                .net(x_train.to(module_device(self.nn_board_evaluator.net)).detach())
-                .cpu()
-                .detach()
-                .numpy(),
-            )
-            mlflow.pytorch.log_model(
-                self.nn_board_evaluator.net,
-                "model",
-                signature=signature,
-                conda_env=mlflow.pytorch.get_default_conda_env(),
-            )
+            # Track the existing native recovery bundle. MLflow's model flavor
+            # would export a second graph or pickle the live model object.
+            for path in (
+                weights_path,
+                get_trainer_file_path_from(self.saving_folder),
+                os.path.join(self.saving_folder, "architecture.yaml"),
+                os.path.join(self.saving_folder, CHIPIRON_NN_ARGS_FILENAME),
+            ):
+                mlflow.log_artifact(path, artifact_path="model")
 
         if (
             self.args.nn_trainer_args.saving_intermediate_copy

@@ -118,11 +118,13 @@ python -m pip install "chipiron[dashboard]==0.3.0"
 chipiron-bootstrap --help
 ```
 
-The 0.3.0 publication remains gated on a reviewed Torch dependency contract:
-2.16.0 fails existing Coral loading/TorchScript contracts, while the historical
-2.14.1 baseline is affected by a [PyTorch security advisory](https://github.com/pytorch/pytorch/security/advisories/GHSA-v32g-mr63-3j83)
-fixed in 2.15.0. A version bound alone does not qualify the replacement. Keep
-historical runtimes unchanged and do not load untrusted checkpoints into them.
+The 0.3.0 dependency line uses native PyTorch 2.16, Coral 0.3.0 and Anemone
+0.8.0. Release qualification uses the exact verified public library distributions
+and CPU Torch 2.16.0+cpu. Check publication and qualification status before installing:
+a merged development version is not a public release or a scientific migration.
+TorchScript and historical object-pickle trainer loading are retired. Preserve
+old artifacts with their original environments; never disable safe loading to
+make an old checkpoint load under a new runtime.
 
 Core installation includes Torch and Qt even for headless use. Choose a compatible
 Torch backend before installation; generic package resolution can download large
@@ -143,8 +145,8 @@ is a build distribution, not a complete contributor or experiment archive.
 
 Keep historical experiments in their original environments. Ordinary resume
 requires recorded source, dependency and recipe identities; installation of a new
-package never authorizes migration. Coral 0.2.0 scientific runs cannot silently
-resume under Coral 0.2.1, and no compatibility bridge is supplied. See
+package never authorizes migration. Historical Coral 0.2.x scientific runs cannot
+silently resume under Coral 0.3.0, and no compatibility bridge is supplied. See
 [reproducibility](docs/maintenance/reproducibility.md).
 
 ### Using Make

@@ -1,6 +1,7 @@
 """Owned EMA arithmetic, actual pipeline writes and authenticated cold recovery."""
 
 import copy
+import io
 import json
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
@@ -471,9 +472,11 @@ def test_repacked_weights_repeat_after_cold_restore(
             },
         )
         # A different Torch container, with exactly the same named tensor values.
-        torch.save(
-            model.state_dict(), clone / "param.pt", _use_new_zipfile_serialization=False
-        )
+        # BytesIO uses a different ZIP root than the named bundle file. Both
+        # archives remain modern restricted-loadable state dictionaries.
+        stream = io.BytesIO()
+        torch.save(model.state_dict(), stream)
+        (clone / "param.pt").write_bytes(stream.getvalue())
         reloaded, _, _ = load_morpion_model_bundle(clone)
     assert file_digest(bundle / "param.pt") != file_digest(clone / "param.pt")
     assert weights_digest(model) == weights_digest(reloaded)

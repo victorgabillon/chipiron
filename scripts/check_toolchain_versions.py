@@ -7,6 +7,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from packaging.requirements import Requirement
+
 ROOT = Path(__file__).resolve().parents[1]
 
 REQUIRED_EXACT_PINS = {
@@ -241,8 +243,10 @@ def check_dependabot(pins: dict[str, str], errors: list[str]) -> None:
     )
 
 
-def check_constraints(pins: dict[str, str], errors: list[str]) -> None:
-    """Keep the reproducible CPU environment aligned with canonical tool pins."""
+def check_constraints(
+    pyproject: dict[str, Any], pins: dict[str, str], errors: list[str]
+) -> None:
+    """Reject incompatible declared requirements before installing the CPU stack."""
     constraints = pinned_versions(
         read_text(".github/ci-cpu-constraints.txt").splitlines()
     )
@@ -251,6 +255,32 @@ def check_constraints(pins: dict[str, str], errors: list[str]) -> None:
         for name, version in pins.items()
         if constraints.get(name) != version
     )
+    project = pyproject["project"]
+    requirements = [*project["dependencies"], *pyproject["build-system"]["requires"]]
+    for dependencies in project["optional-dependencies"].values():
+        requirements.extend(dependencies)
+    for environment in tox_config(pyproject, errors).get("env", {}).values():
+        requirements.extend(environment.get("deps", []))
+    requirements.extend(read_text("docs/requirements.txt").splitlines())
+    for raw in requirements:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        requirement = Requirement(raw)
+        if requirement.marker and not requirement.marker.evaluate({"extra": ""}):
+            continue
+        name = normalized_name(requirement.name)
+        version = constraints.get(name)
+        if version is None or version not in requirement.specifier:
+            errors.append(f"CPU constraint {name}=={version} does not satisfy {raw}.")
+    # Aggregation runs outside the Tox test environment, but must read the same
+    # coverage format and use the same pytest version as the producing workers.
+    workflow = read_text(".github/workflows/ci.yaml")
+    for name in ("coverage", "pytest"):
+        selected = re.findall(rf"(?<![\w-]){name}==([^\s'\"]+)", workflow)
+        if not selected or any(v != constraints.get(name) for v in selected):
+            errors.append(
+                f"CI {name} pins must match CPU {name}=={constraints.get(name)}."
+            )
 
 
 def main() -> int:
@@ -263,7 +293,7 @@ def main() -> int:
     check_pre_commit(pins, errors)
     check_workflows(pins, errors)
     check_dependabot(pins, errors)
-    check_constraints(pins, errors)
+    check_constraints(pyproject, pins, errors)
 
     if errors:
         print("Toolchain version drift detected:")

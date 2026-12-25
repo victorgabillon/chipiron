@@ -71,7 +71,7 @@ def _generation() -> ScientificGeneration:
 
 def test_installed_reducer_terminal_and_exact_nonterminal_are_distinct() -> None:
     """Exact nonterminals bound L but never invent terminal witnesses for T."""
-    assert importlib.metadata.version("algorhino-anemone") == "0.7.0"
+    assert importlib.metadata.version("algorhino-anemone") == "0.8.0"
     generation = _generation()
     before = copy.deepcopy(generation)
     result = reachable_training_evidence(
@@ -90,7 +90,7 @@ def test_public_recursive_estimates_available_without_changing_training_evidence
     None
 ):
     """The released L/U API is available, independent of the existing D inputs."""
-    assert importlib.metadata.version("algorhino-anemone") == "0.7.0"
+    assert importlib.metadata.version("algorhino-anemone") == "0.8.0"
     facts = {
         "seed": StatisticalInput(direct=3),
         "exact": StatisticalInput(exact=5, terminal=True),
@@ -111,11 +111,11 @@ def test_public_recursive_estimates_available_without_changing_training_evidence
 
 
 def test_existing_closed_reader_supplies_on_demand_evidence(tmp_path: Path) -> None:
-    """Read an actual small 0.7.0 export; keep all targets and provenance intact."""
+    """Read an actual small current export; keep all targets and provenance intact."""
     path = closed(tmp_path / "snapshot")
     generation = load_closed_scientific_snapshot(path)
     before = copy.deepcopy(generation)
-    assert generation.provenance["producer"]["packages"]["algorhino-anemone"] == "0.7.0"
+    assert generation.provenance["producer"]["packages"]["algorhino-anemone"] == "0.8.0"
     result = reachable_training_evidence(
         generation, played_moves={n.node_id: n.depth for n in generation.snapshot.nodes}
     )

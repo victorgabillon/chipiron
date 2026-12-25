@@ -86,7 +86,7 @@ jobs:
         run: python -m tox -e tooling,ruff
 
   pytest:
-    needs: scope
+    needs: [scope, quality]
     if: needs.scope.outputs.mode == 'full'
     name: pytest (${{ matrix.lane }})
     strategy:
@@ -259,7 +259,7 @@ jobs:
           include-hidden-files: true
 
   static:
-    needs: scope
+    needs: [scope, quality]
     if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -326,7 +326,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14.10"
-      - run: python -m pip install pytest==9.2.0 coverage==7.17.0
+      - run: python -m pip install pytest==9.2.0 coverage==7.18.0
       - uses: actions/download-artifact@v8
         with:
           pattern: ci-validation-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -338,7 +338,7 @@ jobs:
       - name: Combine original line, branch, and subprocess coverage
         run: |
           python -m venv .tox/py314
-          .tox/py314/bin/python -m pip install coverage==7.17.0
+          .tox/py314/bin/python -m pip install coverage==7.18.0
           .tox/py314/bin/python -m pip install --no-deps .ci-inputs/ci-validation-full-0-*/*.whl
           .tox/py314/bin/python -m coverage combine --keep .ci-inputs/ci-validation-full-*/.coverage
           .tox/py314/bin/python -m coverage json -o .ci-reports/full-coverage.json

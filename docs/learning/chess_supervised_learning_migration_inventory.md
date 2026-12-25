@@ -493,17 +493,29 @@ PR14:
 
 ## Chess optimizer/scheduler continuation
 
-`reuse_existing_trainer` restores the legacy `optimizer.pi` and `scheduler.pi`
-objects as state into a new SGD optimizer bound to the supplied live model and a
-new StepLR scheduler bound to that optimizer. Saved SGD options, momentum buffers,
-learning rates and scheduler progress override fresh initialization settings.
-The file names and pickle format are unchanged.
+`reuse_existing_trainer` restores the native `trainer.pt` archive into a new SGD
+optimizer bound to the supplied live model and a new StepLR scheduler bound to
+that optimizer. The archive contains only a format identity, ordered CPU parameter
+tensors and optimizer/scheduler state dictionaries. Restricted
+`torch.load(..., weights_only=True, map_location="cpu")` never unpickles trainer
+objects. Saved SGD options, momentum buffers, learning rates and scheduler
+progress override fresh initialization settings.
 
 The supported recipe is standard SGD plus StepLR with one ordered parameter
 group. Other optimizer/scheduler classes, multiple groups, incompatible parameter
-counts/shapes/dtypes, malformed momentum buffers and mismatched file pairs are
-rejected. The files contain no parameter names: the caller must restore the same
-model architecture and parameter order. Use trusted checkpoint files only.
+counts/shapes/dtypes or values, malformed momentum buffers, unrelated state and
+inconsistent learning rates are rejected before applying state. The caller first
+restores the same model weights, architecture and parameter order. Trainer
+publication privately serializes, flushes and replaces one archive; failed
+serialization preserves the previous trainer archive. This is not a transaction
+covering the separately saved model weights: a mismatched model/trainer pair is
+refused.
+
+The preceding migration inventory records historical steps. Its object-pickle
+format (`optimizer.pi`, `scheduler.pi`) is retired from the current trainer; use
+the original retained runtime for those artifacts. No automatic conversion or
+unsafe loading fallback is provided. Historical files and environments remain
+unchanged.
 
 Given the same subsequent batches and explicit scheduler events, this preserves
 optimizer updates, including learning-rate decay boundaries. It does not provide

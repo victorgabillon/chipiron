@@ -293,7 +293,7 @@ def train_entity_value(
     if checkpoint_path.exists():
         checkpoint = cast(
             "dict[str, Any]",
-            torch.load(checkpoint_path, map_location=device, weights_only=False),
+            torch.load(checkpoint_path, map_location=device, weights_only=True),
         )
         if checkpoint["identity"] != identity:
             raise ValueError("Checkpoint configuration differs.")

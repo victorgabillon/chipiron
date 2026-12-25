@@ -1,10 +1,20 @@
 """Safety contracts for validation and release publication workflows."""
 
+import copy
+import importlib.util
+import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "chipiron_toolchain_guard_fixture", ROOT / "scripts/check_toolchain_versions.py"
+)
+assert spec is not None and spec.loader is not None
+toolchain = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(toolchain)
 
 
 def test_dependabot_separates_security_and_scientific_maintenance() -> None:
@@ -19,8 +29,12 @@ def test_dependabot_separates_security_and_scientific_maintenance() -> None:
         assert all(g["applies-to"] == "version-updates" for g in groups.values())
         routine = [g for g in groups.values() if g["applies-to"] == "version-updates"]
         assert routine[-1]["patterns"] == ["*"]
-    assert updates["pip", "/"]["versioning-strategy"] == "increase"
-    assert updates["pip", "/"]["exclude-paths"] == [".github/ci-cpu-constraints.txt"]
+    assert updates["pip", "/"]["versioning-strategy"] == "increase-if-necessary"
+    assert not updates["pip", "/"].get("exclude-paths")
+    manifest = (ROOT / "requirements-ci.txt").read_text()
+    assert "-c .github/ci-cpu-constraints.txt" in manifest
+    assert "-r docs/requirements.txt" in manifest
+    assert "-e .[test,lint,typecheck,dev,dashboard]" in manifest
     scientific = updates["pip", "/"]["groups"]["scientific-runtime"]["patterns"]
     assert {"algorhino-coral", "algorhino-anemone", "torch*"} <= set(scientific)
     actions = updates["github-actions", "/"]["groups"]["artifact-actions"]
@@ -42,6 +56,46 @@ def test_pr_validation_has_no_publication_credentials_or_push() -> None:
     assert "docker push" not in text
     assert "push: true" not in text
     assert "python -m tox" in text
+    for name in ("pytest", "static"):
+        assert workflow["jobs"][name]["needs"] == ["scope", "quality"]
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "qt", "arrow", "xdist", "docs", "coverage", "missing"]
+)
+def test_cpu_constraints_reject_manifest_drift_before_install(
+    monkeypatch: pytest.MonkeyPatch, fault: str | None
+) -> None:
+    """Compatible public floors pass; conflicting runtime/docs/tool pins refuse."""
+    project = copy.deepcopy(tomllib.loads((ROOT / "pyproject.toml").read_text()))
+    contents = {
+        path: (ROOT / path).read_text()
+        for path in (
+            ".github/ci-cpu-constraints.txt",
+            "docs/requirements.txt",
+            ".github/workflows/ci.yaml",
+        )
+    }
+    if fault == "qt":
+        contents[".github/ci-cpu-constraints.txt"] = contents[
+            ".github/ci-cpu-constraints.txt"
+        ].replace("pyside6==6.12.1\n", "pyside6==6.12.0\n")
+    elif fault == "arrow":
+        project["project"]["dependencies"].append("pyarrow>=27")
+    elif fault == "xdist":
+        project["tool"]["tox"]["env"]["py314"]["deps"].append("pytest-xdist==3.8.0")
+    elif fault == "docs":
+        contents["docs/requirements.txt"] += "\nsphinx-rtd-theme==3.1.0\n"
+    elif fault == "coverage":
+        contents[".github/workflows/ci.yaml"] = contents[
+            ".github/workflows/ci.yaml"
+        ].replace("coverage==7.18.0", "coverage==7.17.0")
+    elif fault == "missing":
+        project["project"]["dependencies"].append("unrecorded-package>=1")
+    monkeypatch.setattr(toolchain, "read_text", contents.__getitem__)
+    errors: list[str] = []
+    toolchain.check_constraints(project, toolchain.tool_pins(project, []), errors)
+    assert bool(errors) == (fault is not None)
 
 
 def test_publication_requires_explicit_dispatch_and_qualified_artifacts() -> None:

@@ -8,10 +8,15 @@ update from 0.2.4, rather than a transparent replacement for historical runtimes
 
 ### Requirements and upgrade considerations
 
+- The refreshed CPU validation baseline includes chess 2.0, Qt 6.12.1, MLflow
+  3.19, PyArrow 26.0.1 and current test/coverage tools. Compatible public floors
+  are retained except necessary security fixes and existing exact pins; see
+  [dependency maintenance](docs/releasing.md#dependency-baseline-and-maintenance).
+
 - Python 3.14 or newer is required, replacing the Python 3.13 minimum in 0.2.4.
   The qualified platform is CPython 3.14 on Linux with CPU Torch. Wheel tags do
   not establish equivalent numerical recovery on other platforms or backends.
-- Published foundational dependencies are pinned to Anemone 0.7.0, Coral 0.2.1,
+- The new dependency line pins Anemone 0.8.0, Coral 0.3.0,
   Atomheart 0.3.2, Valanga 0.3.0 and Parsley 0.3.0. NumPy and pandas use the
   coordinated versions in the package metadata and CPU constraints.
 - The optional `dashboard` extra installs the reviewed Streamlit version.
@@ -20,8 +25,8 @@ update from 0.2.4, rather than a transparent replacement for historical runtimes
 - Preserve existing experiment environments. Ordinary resume authenticates the
   saved recipe, producer and dependency identities. Installing 0.3.0 does not
   migrate an experiment, update its batch size or activate a learned policy.
-  In particular, Coral 0.2.0 scientific runtimes cannot silently resume under
-  0.2.1. No Coral compatibility bridge is supplied.
+  In particular, historical Coral 0.2.x scientific runtimes cannot silently
+  resume under 0.3.0. No Coral compatibility bridge is supplied.
 
 ### Added
 
@@ -61,6 +66,12 @@ update from 0.2.4, rather than a transparent replacement for historical runtimes
 
 ### Changed
 
+- Neural evaluators use native eager PyTorch modules with Torch >=2.16.0.
+  The CPU acceptance baseline is 2.16.0+cpu. TorchScript options and scripted
+  evaluator wrappers are retired; training keeps the original parameter objects.
+  Chess trainer recovery uses a restricted native `trainer.pt` archive of model
+  tensors and SGD/StepLR state dictionaries, preserving momentum and live ownership.
+  Historical object-pickle trainer files require their retained original runtime.
 - Fresh Morpion training uses batch size eight across the supported evaluators.
   Explicit and persisted recipes remain authoritative; learning-rate and
   epochs-per-dataset transition options are not introduced.

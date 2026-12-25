@@ -142,7 +142,7 @@ def test_mid_epoch_resume_matches_uninterrupted_with_dropout(
             config.learning_rate,
         ]
     checkpoints = [
-        torch.load(tmp_path / name / "checkpoint.pt", weights_only=False)
+        torch.load(tmp_path / name / "checkpoint.pt", weights_only=True)
         for name in ("full", "resume")
     ]
     for key in ("model", "optimizer", "step", "torch_rng", "cuda_rng"):

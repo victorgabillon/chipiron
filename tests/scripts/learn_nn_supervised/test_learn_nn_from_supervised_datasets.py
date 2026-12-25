@@ -141,6 +141,55 @@ def test_supervised_learning_script_no_longer_uses_legacy_trainer_factory(
     assert "NNPytorchTrainer" not in source
 
 
+def test_tracking_reuses_native_checkpoint_without_model_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tracking preserves native artifacts without another forward or model pickle."""
+    _install_learning_script_observability_stubs(monkeypatch)
+    from chipiron.scripts.learn_nn_supervised import (
+        learn_nn_from_supervised_datasets as learning,
+    )
+
+    saving_root = tmp_path / "training"
+    folder = saving_root / "piece_difference"
+    folder.mkdir(parents=True)
+    script = learning.LearnNNScript(
+        base_script=_FakeBaseScript(_make_config(saving_root=saving_root))
+    )
+    model = script.nn_board_evaluator.net
+    before = {name: value.clone() for name, value in model.state_dict().items()}
+    rng = torch.get_rng_state().clone()
+    uploads: list[tuple[str, str | None]] = []
+
+    def upload(path: str, artifact_path: str | None = None) -> None:
+        assert Path(path).is_file()
+        uploads.append((path, artifact_path))
+
+    monkeypatch.setattr(learning.mlflow, "log_artifact", upload)
+    monkeypatch.setattr(
+        model, "forward", Mock(side_effect=AssertionError("Unexpected export forward"))
+    )
+    script.saving_things_to_file(count_train_step=0)
+    weights_name = (
+        script.args.nn_trainer_args.neural_network_architecture_args.filename() + ".pt"
+    )
+    assert {Path(path).name for path, _ in uploads} == {
+        weights_name,
+        "trainer.pt",
+        "architecture.yaml",
+        "chipiron_nn.yaml",
+    }
+    assert len(uploads) == 4 and all(target == "model" for _, target in uploads)
+    weights = torch.load(folder / weights_name, map_location="cpu", weights_only=True)
+    assert set(weights) == set(before)
+    assert all(torch.equal(value, weights[name]) for name, value in before.items())
+    assert torch.equal(rng, torch.get_rng_state())
+    model.forward.assert_not_called()
+    uploads.clear()
+    script.saving_things_to_file(count_train_step=1)
+    assert not uploads
+
+
 class _FakeBaseScript:
     """Tiny base-script adapter avoiding the parser/factory stack."""
 
@@ -189,7 +238,7 @@ def _install_learning_script_observability_stubs(
     mlflow_module.set_tracking_uri = lambda uri: None
     mlflow_module.log_metric = lambda *args, **kwargs: None
     mlflow_module.log_params = lambda params: None
-    mlflow_module.log_artifact = lambda path: None
+    mlflow_module.log_artifact = lambda path, **kwargs: None
     mlflow_module.start_run = lambda: _NoopRun()
     mlflow_pytorch_module.log_model = lambda *args, **kwargs: None
     mlflow_pytorch_module.get_default_conda_env = dict
@@ -217,6 +266,3 @@ def _install_learning_script_observability_stubs(
     if module is not None:
         monkeypatch.setattr(module, "mlflow", mlflow_module)
         monkeypatch.setattr(module, "summary", torchinfo_module.summary)
-        monkeypatch.setattr(
-            module, "infer_signature", mlflow_signature_module.infer_signature
-        )

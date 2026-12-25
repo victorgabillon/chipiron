@@ -89,9 +89,12 @@ chipiron-bootstrap fork --from runs/parent --to runs/continued \
 # Review the plan, then repeat without --dry-run, adding --expect-plan DIGEST.
 ```
 
-The supported decoder transition is Anemone 0.6.0 or 0.7.0 to 0.7.0, with exact
-state codec/value serialization API identities. Python, Torch, numerical profile,
-atomheart, Coral, Valanga and Parsley identities must still match. Unknown formats
+The current decoder contract admits Anemone 0.6.0, 0.7.0 or 0.8.0 source
+identities against the exact 0.8.0 producer, only with identical state codec/value
+serialization API identities. The earlier 0.6-to-0.7 acceptance remains historical
+evidence; it does not qualify a transition across Torch or Coral releases.
+Python, Torch, numerical profile, atomheart, Coral, Valanga and Parsley identities
+must still match. Unknown formats
 or decoder changes need a separately implemented migration. Ordinary resume/fork
 still require exact source identities; this option is not a force flag.
 

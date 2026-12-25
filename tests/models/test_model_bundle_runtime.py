@@ -2,7 +2,8 @@
 
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -11,12 +12,81 @@ pytest.importorskip("dacite")
 from chipiron.models.model_bundle import ResolvedModelBundle
 from chipiron.players.boardevaluators.neural_networks import model_bundle_runtime
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 
 @dataclass(frozen=True, slots=True)
 class _FakeArchitectureArgs:
     """Small dataclass used to test generic architecture loading."""
 
     width: int
+
+
+def test_native_bundle_factory_preserves_inference_and_training(tmp_path: Path) -> None:
+    """Use the real public Coral factory and safe weights through Chipiron's caller."""
+    import torch
+    import yaml
+    from coral.board_evaluation import PointOfView
+    from coral.neural_networks.models.multi_layer_perceptron import (
+        MultiLayerPerceptron,
+        MultiLayerPerceptronArgs,
+    )
+    from coral.neural_networks.neural_net_architecture_args import (
+        NeuralNetArchitectureArgs,
+    )
+    from coral.neural_networks.nn_model_type import ActivationFunctionType, NNModelType
+    from coral.neural_networks.output_converters.model_output_type import (
+        ModelOutputType,
+    )
+    from valanga import Color
+
+    from chipiron.utils.dataclass import custom_asdict_factory
+
+    args = MultiLayerPerceptronArgs(
+        type=NNModelType.MULTI_LAYER_PERCEPTRON,
+        number_neurons_per_layer=[5, 1],
+        list_of_activation_functions=[ActivationFunctionType.TANGENT_HYPERBOLIC],
+    )
+    architecture = NeuralNetArchitectureArgs(
+        args, ModelOutputType(point_of_view=PointOfView.WHITE)
+    )
+    weights, configuration = tmp_path / "param.pt", tmp_path / "architecture.yaml"
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(216)
+        original = MultiLayerPerceptron(args)
+        torch.save(original.state_dict(), weights)
+        configuration.write_text(
+            yaml.safe_dump(asdict(architecture, dict_factory=custom_asdict_factory))
+        )
+        bundle = ResolvedModelBundle(
+            str(tmp_path),
+            str(weights),
+            str(configuration),
+            str(tmp_path / "unused.yaml"),
+        )
+        inputs = torch.ones(5, requires_grad=True)
+        evaluator = (
+            model_bundle_runtime.create_nn_state_eval_from_model_bundle_and_converter(
+                bundle, lambda state: inputs
+            )
+        )
+        position = types.SimpleNamespace(turn=Color.WHITE)
+        with torch.no_grad():
+            expected = original(inputs).item()
+        assert evaluator.evaluate(position).score == expected
+        assert not evaluator.net.training
+        assert torch.is_grad_enabled() and inputs.grad is None
+        for actual, saved in zip(
+            evaluator.net.parameters(), original.parameters(), strict=True
+        ):
+            torch.testing.assert_close(actual, saved, rtol=0, atol=0)
+        evaluator.net.train()
+        evaluator.net(inputs).sum().backward()
+        assert inputs.grad is not None
+        assert all(
+            parameter.grad is not None for parameter in evaluator.net.parameters()
+        )
 
 
 def test_load_nn_architecture_args_from_file() -> None:

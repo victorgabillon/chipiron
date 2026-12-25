@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 def test_released_producer_records_exact_identity(tmp_path: Path, layout: str) -> None:
     """Both layouts record the installed release and restore with both readers."""
     identity = _producer(PRODUCER)
-    assert identity["packages"]["algorhino-anemone"] == "0.7.0"
+    assert identity["packages"]["algorhino-anemone"] == "0.8.0"
     assert identity["packages"]["atomheart"] == "0.3.2"
     assert identity["packages"]["valanga"] == "0.3.0"
     assert identity["identity"] == PRODUCER
@@ -72,8 +72,11 @@ def test_released_producer_records_exact_identity(tmp_path: Path, layout: str) -
         ("algorhino-anemone", "0.6.0"),
         ("algorhino-anemone", "0.6.0rc1"),
         ("algorhino-anemone", "0.6.0+unqualified"),
+        ("algorhino-anemone", "0.7.0"),
         ("algorhino-anemone", "0.7.0rc1"),
         ("algorhino-anemone", "0.7.0+unqualified"),
+        ("algorhino-anemone", "0.8.0rc1"),
+        ("algorhino-anemone", "0.8.0+unqualified"),
         ("atomheart", "0.3.0"),
         ("atomheart", "0.3.1"),
         ("atomheart", "0.3.3"),
@@ -105,6 +108,7 @@ def test_unqualified_dependency_refused_before_publication(
     [
         "old-package",
         "previous-release",
+        "previous-native-release",
         "previous-atomheart",
         "api",
         "previous-atomheart-api",
@@ -124,6 +128,8 @@ def test_previous_or_changed_provenance_is_not_reinterpreted(
         producer["packages"]["algorhino-anemone"] = "0.3.1"
     elif change == "previous-release":
         producer["packages"]["algorhino-anemone"] = "0.5.0"
+    elif change == "previous-native-release":
+        producer["packages"]["algorhino-anemone"] = "0.7.0"
     elif change == "previous-atomheart":
         producer["packages"]["atomheart"] = "0.3.1"
     elif change == "api":

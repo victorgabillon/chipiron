@@ -1,12 +1,10 @@
 """Canonical checkpoint helpers for supervised chess neural-network training.
 
-The ``safe_nn_*`` function names are legacy-compatible helper names. Checkpoint
-filenames and file formats remain compatible with the legacy supervised chess
-training artifacts.
+Weights use native state dictionaries. Trainer state has one atomic, restricted
+Torch archive; historical object-pickle trainers require their original runtime.
 """
 
 import os.path
-import pickle
 import sys
 from dataclasses import asdict
 from datetime import datetime
@@ -17,12 +15,26 @@ import yaml
 from torch import nn
 
 from chipiron.learning import state_dict_on_cpu
+from chipiron.scripts.learn_nn_supervised.trainer_restoration import (
+    get_trainer_file_path_from,
+    save_sgd_step_lr,
+)
 from chipiron.utils.dataclass import custom_asdict_factory
 from chipiron.utils.logger import chipiron_logger
 
 if TYPE_CHECKING:
     from chipiron.utils import MyPath
     from chipiron.utils.dataclass import IsDataclass
+
+__all__ = [
+    "OptimizerSchedulerHolder",
+    "ReadableWeightsModule",
+    "get_folder_training_copies_path_from",
+    "get_trainer_file_path_from",
+    "safe_nn_architecture_save",
+    "safe_nn_param_save",
+    "safe_nn_trainer_save",
+]
 
 
 class ReadableWeightsModule(Protocol):
@@ -33,7 +45,7 @@ class ReadableWeightsModule(Protocol):
 
 
 class OptimizerSchedulerHolder(Protocol):
-    """Protocol for objects exposing legacy trainer checkpoint state."""
+    """Protocol for the paired live optimizer and scheduler."""
 
     @property
     def optimizer(self) -> torch.optim.Optimizer:
@@ -44,16 +56,6 @@ class OptimizerSchedulerHolder(Protocol):
     def scheduler(self) -> torch.optim.lr_scheduler.LRScheduler:
         """Read the scheduler whose state is saved."""
         ...
-
-
-def get_optimizer_file_path_from(folder_path: MyPath) -> str:
-    """Return the optimizer checkpoint path in a trainer folder."""
-    return os.path.join(folder_path, "optimizer.pi")
-
-
-def get_scheduler_file_path_from(folder_path: MyPath) -> str:
-    """Return the scheduler checkpoint path in a trainer folder."""
-    return os.path.join(folder_path, "scheduler.pi")
 
 
 def get_folder_training_copies_path_from(folder_path: MyPath) -> str:
@@ -102,8 +104,8 @@ def safe_nn_param_save(
     nn_param_folder_name: MyPath,
     file_name: str | None = None,
     training_copy: bool = False,
-) -> None:
-    """Save portable CPU-normalized neural-network parameters."""
+) -> str:
+    """Save portable CPU-normalized weights and return the primary archive path."""
     folder_path = nn_param_folder_name
     folder_path_training_copies = get_folder_training_copies_path_from(folder_path)
 
@@ -135,27 +137,12 @@ def safe_nn_param_save(
         with open(path_to_param_file + "_save", "wb") as file_nnw:
             torch.save(state_dict, file_nnw)
         sys.exit(-1)
+    return str(path_to_param_file)
 
 
 def safe_nn_trainer_save(
     training_state: OptimizerSchedulerHolder,
     nn_folder_path: MyPath,
 ) -> None:
-    """Safely save optimizer and scheduler state in the legacy trainer format."""
-    file_optimizer_path = get_optimizer_file_path_from(nn_folder_path)
-    file_scheduler_path = get_scheduler_file_path_from(nn_folder_path)
-    try:
-        with open(file_optimizer_path, "wb") as file_optimizer:
-            pickle.dump(training_state.optimizer, file_optimizer)
-        with open(file_scheduler_path, "wb") as file_scheduler:
-            pickle.dump(training_state.scheduler, file_scheduler)
-        with open(str(file_optimizer_path) + "_save", "wb") as file_optimizer:
-            pickle.dump(training_state.optimizer, file_optimizer)
-        with open(file_scheduler_path + "_save", "wb") as file_scheduler:
-            pickle.dump(training_state.scheduler, file_scheduler)
-    except KeyboardInterrupt:
-        with open(file_optimizer_path + "_save", "wb") as file_optimizer:
-            pickle.dump(training_state.optimizer, file_optimizer)
-        with open(file_scheduler_path + "_save", "wb") as file_scheduler:
-            pickle.dump(training_state.scheduler, file_scheduler)
-        sys.exit(-1)
+    """Publish the paired native SGD/StepLR state through its existing owner."""
+    save_sgd_step_lr(training_state.optimizer, training_state.scheduler, nn_folder_path)

@@ -37,23 +37,25 @@ import importlib.util
 import json
 import os
 import sys
+from pathlib import Path
 
 from packaging.requirements import Requirement
+
+from scripts.check_toolchain_versions import pinned_versions
 
 print(sys.executable, sys.version)
 print('PYTHONPATH:', os.environ.get('PYTHONPATH', ''))
 print('Tox module:', importlib.util.find_spec('tox'))
 print(json.dumps(sorted((d.metadata['Name'], d.version) for d in m.distributions()), indent=2))
 assert sys.version_info[:3] == (3, 14, 10)
-for name, versions in {
-    'pytest': {'9.2.0'}, 'pytest-xdist': {'3.8.0'}, 'pytest-cov': {'7.1.0'},
-    'coverage': {'7.17.0'}, 'PyYAML': {'6.0.3'}, 'ruff': {'0.17.8'},
-    'tox': {'4.71.1'},
-}.items():
+# Current preflight follows the same exact baseline as hosted CI, rather than
+# silently retaining old test-tool pins after a coherent dependency refresh.
+pins = pinned_versions(Path('.github/ci-cpu-constraints.txt').read_text().splitlines())
+for name in ('pytest', 'pytest-xdist', 'pytest-cov', 'coverage', 'pyyaml', 'ruff', 'tox'):
     actual = m.version(name)
-    if actual not in versions:
+    if actual != pins[name]:
         raise SystemExit(
-            f'{name}: installed {actual}, required {sorted(versions)}. '
+            f'{name}: installed {actual}, required {pins[name]}. '
             'No installation attempted. See docs/ci_validation.md; '
             'do not upgrade the scientific environment.'
         )

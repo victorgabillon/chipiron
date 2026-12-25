@@ -1,7 +1,7 @@
 """Explicit compatible-code transition for retained search and prediction origins.
 
 Ordinary resume and fork still require identical installed sources. This adapter
-admits the 0.6/0.7 Anemone data contract, preserves the foreign evidence verbatim,
+admits the 0.6/0.7/0.8 Anemone data contract, preserves the foreign evidence verbatim,
 and starts new operational authority through the existing fork transaction.
 """
 
@@ -37,7 +37,7 @@ def compatible_producer(recorded: dict[str, Any]) -> None:
     packages = recorded.get("packages", {})
     require(isinstance(packages, dict), "Invalid upgrade package identities.")
     require(
-        packages.get("algorhino-anemone") in {"0.6.0", "0.7.0"}
+        packages.get("algorhino-anemone") in {"0.6.0", "0.7.0", "0.8.0"}
         and {k: v for k, v in packages.items() if k != "algorhino-anemone"}
         == {k: v for k, v in current["packages"].items() if k != "algorhino-anemone"}
         and {k: v for k, v in recorded.items() if k != "packages"}

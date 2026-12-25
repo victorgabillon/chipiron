@@ -51,7 +51,7 @@ own entrypoints. An old-build workspace cannot resume merely because a new relea
 is installed.
 
 
-### Five-year architectural direction
+## Five-year architectural direction
 
 Preserve scientific knowledge and reproducibility over the long term, rather than
 freezing today's software design. Retain experiments, negative results, provenance,
@@ -137,7 +137,7 @@ Existing advanced unmanaged APIs retain their policy/receipt contracts. Frozen
 experiment wrappers/reporters are not managed-run completion authorities; use the
 new normal status/accounting view. This interface adds no scheduler or training loop.
 
-### Explicit recovery after a worker watchdog stop
+## Explicit recovery after a worker watchdog stop
 
 `recover-worker-timeout --work-dir RUN --expect-close CLOSE_SHA256 --dry-run`
 uses the ordinary resume preview and requires a positively closed

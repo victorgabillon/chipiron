@@ -140,7 +140,7 @@ def test_upgrade_decoder_contract_is_explicit(
 
     current: dict[str, Any] = {
         "identity": {"revision": "a" * 64},
-        "packages": {"algorhino-anemone": "0.7.0", "atomheart": "0.3.2"},
+        "packages": {"algorhino-anemone": "0.8.0", "atomheart": "0.3.2"},
         "api_sha256": {"decoder": "b" * 64},
         "state_ref_contract": "fixed-codec",
     }
@@ -259,7 +259,7 @@ def test_installed_060_to_070_enforces_dependency_boundary(
     recorded = validate_capsule(parent, head)["scientific_identity"]["producer"]
     current = _producer(recorded["identity"])
     assert recorded["packages"]["algorhino-anemone"] == "0.6.0"
-    assert current["packages"]["algorhino-anemone"] == "0.7.0"
+    assert current["packages"]["algorhino-anemone"] == "0.8.0"
     before = hashes(parent)
     command = [
         sys.executable,

@@ -328,7 +328,7 @@ def resolve_torch_device(requested_device: str = "auto") -> torch.device:
 
 
 def synchronize_torch_device_if_needed(device: torch.device) -> None:
-    """Wait for device work using backend APIs present in pinned Torch 2.14.1.
+    """Wait for device work using the selected native Torch backend APIs.
 
     CPU is a no-op. ROCm uses the CUDA API; MPS synchronization is device-wide
     and takes no device argument. Errors propagate instead of hiding bad timings.
