@@ -240,13 +240,13 @@ new experiments. These options are not needed to operate an already prepared run
 
 ```bash
 python -m chipiron.environments.morpion.bootstrap.launcher \
-  --work-dir ~/oldata/victor/morpion_runs/big_run_01 \
+  --work-dir /path/to/run \
   --max-cycles 100000 \
   --max-growth-steps-per-cycle 5 \
   --save-after-seconds 10 \
   --save-after-tree-growth-factor 1.2 \
   --tree-branch-limit 1000000 \
-  2>&1 | tee ~/oldata/victor/morpion_runs/big_run_01/launcher_console.log
+  2>&1 | tee /path/to/run/launcher_console.log
 ```
 
 Use `--verbose-checkpoint-logs` only when debugging Anemone checkpoint restore
@@ -282,7 +282,7 @@ checkpoints use the compressed default checkpoint format.
 ### 📌 Notes
 
 * `--work-dir` is where all artifacts are stored (checkpoints, models, logs, etc.)
-* Make sure this directory is on a **large partition** (e.g. `~/oldata`)
+* Choose a filesystem with enough free space for the approved run and its retained evidence.
 * Logs are saved to `launcher_console.log`
 
 ### Run modes
@@ -329,7 +329,7 @@ Dataset/training workers may initially report `no_pending_work`; this is normal.
 Use one shared work directory visible to all workers:
 
 ```bash
-export MORPION_WORK_DIR=~/oldata/victor/morpion_runs/big_run_01
+export MORPION_WORK_DIR=/path/to/run
 ```
 
 #### 1. Growth worker
@@ -497,16 +497,24 @@ There is still only one live checkpoint/tree owner: the growth process. This
 avoids multiple huge checkpoint copies while reevaluation produces bounded patch
 artifacts.
 
-### Reevaluation batch size
+### Reevaluation patch sizing
 
-`--reevaluation-max-nodes-per-patch` bounds one patch artifact. The default is
-`10000`.
+`--reevaluation-max-nodes-per-patch` is a requested ceiling, defaulting to
+**10,000** nodes in the launcher. In queued mode, the worker uses
+`min(requested_limit, recorded_queue_policy["chunk_rows"])`.
+A newly configured queue defaults to **2,048** rows per chunk, so the default
+requested limit does not make its patches 10,000 rows. Existing saved queue
+policies retain their recorded values; changing a source default does not
+migrate them. Without a queue, the requested limit applies directly.
 
-* Smaller values reduce patch size and application latency.
-* Larger values improve throughput but can create large JSON artifacts.
-* The worker uses `pipeline/reevaluation_cursor.json`, so repeated passes should
-  eventually cover the whole tree instead of looping forever on the first N
-  nodes.
+A smaller request further bounds a queued chunk. Raising the request above the
+recorded queue ceiling does not enlarge it. A finite pass or fewer eligible
+nodes can produce a smaller patch; these limits do not guarantee a throughput.
+See [queue policy](reevaluation_queue.py) and [worker selection](reevaluation_worker.py).
+
+Cursor progress is accepted through the transaction and Growth receipt protocol;
+a cursor projection or pending queue file alone does not establish acceptance.
+See the [coordination rules](#coordination-by-mode) for queued versus singleton work.
 
 ### Active evaluator behavior
 
@@ -565,20 +573,20 @@ are not the recommended normal operator pattern.
 ```bash
 # One local/debug mini-orchestrator pass: growth, then pending dataset/training
 python -m chipiron.environments.morpion.bootstrap.launcher \
-  --work-dir ~/oldata/victor/morpion_runs/big_run_01 \
+  --work-dir /path/to/run \
   --pipeline-mode artifact_pipeline \
   --pipeline-stage loop
 
 # One dataset stage for a known generation
 python -m chipiron.environments.morpion.bootstrap.launcher \
-  --work-dir ~/oldata/victor/morpion_runs/big_run_01 \
+  --work-dir /path/to/run \
   --pipeline-mode artifact_pipeline \
   --pipeline-stage dataset \
   --pipeline-generation N
 
 # One training stage for a known generation
 python -m chipiron.environments.morpion.bootstrap.launcher \
-  --work-dir ~/oldata/victor/morpion_runs/big_run_01 \
+  --work-dir /path/to/run \
   --pipeline-mode artifact_pipeline \
   --pipeline-stage training \
   --pipeline-generation N
@@ -642,7 +650,7 @@ sanity check requires an existing tree export in `tree_exports/`.
 
 ```bash
 python -m chipiron.environments.morpion.bootstrap.evaluator_sanity_check \
-  --work-dir ~/oldata/victor/morpion_runs/big_run_01 \
+  --work-dir /path/to/run \
   --generation 1 \
   --dataset-mode terminal_path \
   --evaluator-name mlp_41 \
@@ -667,7 +675,7 @@ Exact/terminal-only overfit probe:
 
 ```bash
 python -m chipiron.environments.morpion.bootstrap.evaluator_sanity_check \
-  --work-dir ~/oldata/victor/morpion_runs/big_run_01 \
+  --work-dir /path/to/run \
   --dataset-mode bootstrap_like \
   --max-rows 200 \
   --require-exact-or-terminal \
@@ -682,7 +690,7 @@ Fixed-tree fitted-backup probe:
 
 ```bash
 python -m chipiron.environments.morpion.bootstrap.evaluator_fitted_backup_sanity \
-  --work-dir ~/oldata/victor/morpion_runs/big_run_01 \
+  --work-dir /path/to/run \
   --dataset-mode bootstrap_like \
   --max-rows 200 \
   --max-backup-nodes 5000 \
@@ -718,25 +726,26 @@ If you see:
 OSError: [Errno 28] inotify watch limit reached
 ```
 
-Fix it with:
+Confirm that this is an inotify resource limit before changing the host. A
+read-only check of the configured watch ceiling on Linux is:
 
 ```bash
-sudo sysctl fs.inotify.max_user_watches=524288
+cat /proc/sys/fs/inotify/max_user_watches
 ```
 
-To make it permanent:
-
-```bash
-echo "fs.inotify.max_user_watches=524288" | sudo tee -a /etc/sysctl.conf
-sudo sysctl -p
-```
+This value is a ceiling, not a measurement of current usage. Persistent system-wide
+`sysctl` changes are not a routine bootstrap step. Any host-specific adjustment
+belongs to the system administrator after diagnosis, accounting for other users
+and workloads.
 
 ---
 
 ## 🧠 Tips
 
-* Always store runs under `~/oldata/...` (large partition)
-* Use retention (latest 1–2 checkpoints) to avoid disk explosion
+* Keep runtime outputs outside the source checkout on an appropriately sized filesystem.
+* Follow the run's recorded retention, recovery and provenance requirements. Preserve
+  referenced checkpoints, models, origins and evidence; a fixed checkpoint count
+  or file age does not establish that anything is removable.
 * The dashboard reads from the same `--work-dir`
 * The new dashboard entrypoint avoids relative-import issues with Streamlit
 

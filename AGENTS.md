@@ -19,3 +19,8 @@ environment constraints.
 - When a change affects an operator command, default or ownership contract,
   update its nearest guide in the same change. Link to the authoritative
   definition instead of duplicating settings or recording transient run status.
+
+- At integration, verify the approved source, required checks and resulting main
+  identity. Record the disposition of the PR, branch and any exceptional checkout.
+  Retire only specifically authorized refs or paths after preservation and usage
+  checks; a clean checkout alone does not establish that it is disposable.
