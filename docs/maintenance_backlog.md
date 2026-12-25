@@ -1,26 +1,25 @@
 # Maintenance backlog
 
-Concrete items retained from the repository audit and the former hidden TODOs.
-No new model architecture, search policy, or research campaign is scheduled here.
+## Recheck before scheduling
 
-1. **HIGH — Publish and validate compatible sibling dependencies.** Publish/review Coral evaluator-v1 commit
-   `40e4e76088f93764bedd01d19a16563f00ef20cb`, then update Chipiron's declared
-   release and verify a clean install. Resolve the Anemone checkpoint-API wheel/source
-   mismatch as well; see [dependency gate](maintenance/reproducibility.md).
-2. **HIGH — Protect canonical main after review.** Require PRs and successful CI;
-   disallow force pushes/deletion. Merge and branch administration belong to Victor.
-3. **MEDIUM — Resolve inherited static typing debt.** Baseline strict Pyright has
-   73 diagnostics and mypy 91 errors in the audited local environment, primarily
-   lazy-export typing and supervised batch protocols; Pylint also reports inherited
-   compatibility-facade/annotation warnings. The strict tox gates remain enabled.
-   Compare changes against that
-   baseline; do not silence the whole gate. Reproduce with declared dependencies.
-4. **MEDIUM — Clarify parser/circular-import contracts.** Replace ad-hoc forward
-   reference workarounds with explicit package API tests; document normal script
-   argument parsing. This consolidates the actionable `src/chipiron/todo` items.
-5. **MEDIUM — Validate legacy packaged chess bundle completeness.** Determine
-   whether `prelu_no_bug/param.yaml` can be retired after the remaining package-URI
-   training examples migrate to complete model bundles. Keep it until then.
-6. **LOW — Refresh legacy Sphinx API pages.** Several generated `.rst` pages
-   still describe moved `chess_env`/`treevalue` packages. Regenerate in a dedicated
-   documentation pass and check links without restoring old implementations.
+- **High priority — branch protection.** Inspect the live settings for required checks, forced
+  updates and deletion restrictions. Repository settings can change independently
+  of source commits. Coordinate changes with the repository owner.
+- **Medium priority — parser and import contracts.** Cover package imports and
+  normal argument parsing with focused tests before replacing workarounds.
+- **Medium priority — chess bundles.** Determine
+  whether `prelu_no_bug/param.yaml` can be retired after the remaining package-URI
+  training examples migrate to complete model bundles. Keep it until then.
+- **Low priority — legacy Sphinx pages.** Audit generated module pages against
+  the current package tree. Start with the missing `atomheart` page referenced
+  by `docs/chipiron.environments.rst` and the old `treevalue` API index.
+  Check imports and links in a dedicated documentation build.
+
+## Superseded audit items
+
+- The [published dependency reconciliation](maintenance/cross_repo_reconciliation.md)
+  resolved the original Coral and Anemone publication blockers. Check
+  [project dependencies](../pyproject.toml) for the requirements at this revision.
+- The [old diagnostic counts](maintenance/static_analysis_baseline/README.md)
+  describe the archived Python 3.13 environment. The
+  [static gate](testing.md#strict-source-checks) now requires clean results.

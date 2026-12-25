@@ -119,6 +119,16 @@ def check_seal(root: Path) -> dict[str, str]:
 def check_execution(metrics: dict[str, Any], *, workers_expected: int = 2) -> None:
     """Recheck real phases rather than trusting a green result or stored error list."""
     require(
+        type(workers_expected) is int and workers_expected >= 0,
+        "Expected worker count must be an explicit nonnegative integer",
+    )
+    if "execution_plan" in metrics:
+        require(
+            type(metrics["execution_plan"]["workers"]) is int
+            and metrics["execution_plan"]["workers"] == workers_expected,
+            "Declared xdist worker count differs from the approved run plan",
+        )
+    require(
         metrics["exit_code"] == 0 and not metrics["collect_only"], "No execution pass"
     )
     require(bool(metrics["selected_ids"]), "Empty execution")
@@ -146,6 +156,55 @@ def check_execution(metrics: dict[str, Any], *, workers_expected: int = 2) -> No
             and worker["pedantic_ids"] == metrics["pedantic_ids"],
             "Worker disagreement",
         )
+
+
+def check_local_execution(
+    metrics: dict[str, Any],
+    reference: dict[str, Any],
+    *,
+    workers_expected: int,
+    distribution: str = "loadfile",
+) -> None:
+    """Verify a local pass against independent collection and its declared plan."""
+    check_execution(metrics, workers_expected=workers_expected)
+    require(
+        reference["collect_only"] is True
+        and reference["exit_code"] == 0
+        and not reference["reports"]
+        and not reference["execution_errors"]
+        and reference["execution_plan"]["workers"] == 0
+        and reference["shard"] is None
+        and metrics["shard"] is None,
+        "Invalid local unsharded reference/execution",
+    )
+    require(
+        metrics["execution_plan"]
+        == {"workers": workers_expected, "distribution": distribution},
+        "Local execution plan differs",
+    )
+    for key in ("profile", "selected_ids", "deselected_ids", "pedantic_ids"):
+        require(metrics[key] == reference[key], f"Local reference differs: {key}")
+    threads = reference.get("torch_threads")
+    require(metrics.get("torch_threads") == threads, "Local Torch thread plan differs")
+    require(
+        all(
+            w.get("torch_threads") == threads
+            for w in metrics["worker_collections"].values()
+        ),
+        "Worker Torch thread plan differs",
+    )
+    allowed_workers = set(metrics["worker_collections"]) or {"master"}
+    require(
+        all(r["worker_id"] in allowed_workers for r in metrics["reports"]),
+        "Phase reported by an undeclared worker",
+    )
+    phases_by_node: dict[str, set[str]] = {}
+    for report in metrics["reports"]:
+        phases_by_node.setdefault(report["nodeid"], set()).add(report["worker_id"])
+    require(
+        all(len(workers) == 1 for workers in phases_by_node.values()),
+        "A test's phases moved between workers",
+    )
 
 
 def pedantic_reference_ids(reference: dict[str, Any]) -> set[str]:
