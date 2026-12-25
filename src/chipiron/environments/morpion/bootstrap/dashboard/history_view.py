@@ -5,9 +5,11 @@ import logging
 import shutil
 from collections.abc import Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
 from anemone.training_export import load_training_tree_snapshot
@@ -36,7 +38,9 @@ from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
     load_pipeline_training_status_file,
 )
 from chipiron.environments.morpion.bootstrap.record_status import (
+    MORPION_BOOTSTRAP_VARIANT,
     MorpionBootstrapRecordStatus,
+    MorpionCertifiedRecordCandidate,
     current_frontier_score,
     current_record_score,
     select_best_certified_record_candidate_from_training_tree_snapshot,
@@ -64,6 +68,7 @@ from chipiron.environments.morpion.learning import (
     decode_morpion_state_ref_payload,
 )
 from chipiron.environments.morpion.morpion_display import (
+    MorpionDisplayPayload,
     MorpionNumberedPointReplayError,
     build_morpion_display_payload,
 )
@@ -263,6 +268,10 @@ class MorpionBootstrapCertifiedRecordBoardView:
     source: str
     board_svg: str
     board_text: str | None
+    state_ref_payload: object = None
+    display_payload: MorpionDisplayPayload | None = None
+    snapshot_path: str | None = None
+    snapshot_generation: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -948,33 +957,81 @@ def _evaluator_loss_series_by_name_from_training_status(
     }
 
 
+@lru_cache(maxsize=1)
+def _record_index_cache(
+    snapshot_path: Path, modified_ns: int
+) -> TemporaryDirectory[str]:
+    """Retain at most one disposable index; never retain its reader or pin."""
+    _ = snapshot_path, modified_ns
+    return TemporaryDirectory(prefix="morpion-record-board-")
+
+
+def _best_indexed_record_candidate(
+    view: ShardedTrainingGenerationView,
+) -> MorpionCertifiedRecordCandidate | None:
+    """Rank validated compact references cheaply; decode only the winning state.
+
+    Scientific readers enforce the compact reference contract and canonicality
+    before exposing nodes. Move count is the saved sequence length, independent
+    of tree depth or evaluator scores. Keep the first equal candidate, matching
+    the existing selector's export-order tie break.
+    """
+    best_node_id = None
+    best_moves = -1
+    variants: dict[int, str] = {}
+    for node in view.iter_nodes_in_export_order():
+        if not node.is_terminal or not node.is_exact or node.state_ref_payload is None:
+            continue
+        variant, moves = cast("tuple[int, Sequence[object]]", node.state_ref_payload)
+        if variant not in variants:
+            variants[variant] = decode_morpion_state_ref_payload((
+                variant,
+                (),
+            )).variant.value
+        if variants[variant] == MORPION_BOOTSTRAP_VARIANT and len(moves) > best_moves:
+            best_node_id, best_moves = node.node_id, len(moves)
+    if best_node_id is None:
+        return None
+    return select_best_certified_record_candidate_from_training_tree_snapshot(
+        IndexedDatasetSource(view, node_ids=(best_node_id,))
+    )
+
+
 def build_current_certified_record_board_view(
     work_dir: str | Path,
+    *,
+    timings: dict[str, object] | None = None,
 ) -> MorpionBootstrapCertifiedRecordBoardView | None:
     """Build the current strict certified-record board view for the dashboard."""
+    started = perf_counter()
     run_view = load_morpion_bootstrap_run_view(work_dir)
     resolved_snapshot = _resolve_latest_tree_snapshot_reference(run_view)
     snapshot_path = resolved_snapshot.snapshot_path
+    if timings is not None:
+        timings["source_resolution_seconds"] = perf_counter() - started
     if snapshot_path is None:
         return None
 
+    source_generation = None
+    reader_started = perf_counter()
     if _source_kind(snapshot_path) in (CLOSED_KIND, KIND):
-        # Reuse the authenticated, bounded reader. Keep only the best witness;
-        # dispose of its index so browsing successive records cannot fill disk.
-        with (
-            TemporaryDirectory(prefix="morpion-record-board-") as cache,
-            ShardedTrainingGenerationView(
-                snapshot_path,
-                cache_dir=cache,
-                allow_scientific_v2=True,
-                allow_closed_snapshot=True,
-            ) as view,
-        ):
-            candidate = (
-                select_best_certified_record_candidate_from_training_tree_snapshot(
-                    IndexedDatasetSource(view)
-                )
-            )
+        # A local strong reference keeps an evicted cache alive until this reader
+        # closes. Every open still authenticates source bytes and index integrity.
+        cache = _record_index_cache(snapshot_path, snapshot_path.stat().st_mtime_ns)
+        with ShardedTrainingGenerationView(
+            snapshot_path,
+            cache_dir=cache.name,
+            allow_scientific_v2=True,
+            allow_closed_snapshot=True,
+        ) as view:
+            source_generation = view.generation
+            if timings is not None:
+                timings["reader_open_seconds"] = perf_counter() - reader_started
+                timings["reader"] = view.initialization_observation
+            selection_started = perf_counter()
+            candidate = _best_indexed_record_candidate(view)
+            if timings is not None:
+                timings["winner_selection_seconds"] = perf_counter() - selection_started
     else:
         snapshot = _load_resolved_training_tree_snapshot(resolved_snapshot)
         if snapshot is None:
@@ -986,18 +1043,24 @@ def build_current_certified_record_board_view(
         return None
 
     try:
+        reconstruction_started = perf_counter()
         state_ref_payload = candidate.state_ref_payload
         atom_state = decode_morpion_state_ref_payload(state_ref_payload)
         display_state_ref_payload = cast(
             "Mapping[str, object] | None", state_ref_payload
         )
-        return _certified_record_board_view_from_atom_state(
+        board = _certified_record_board_view_from_atom_state(
             atom_state=atom_state,
             state_ref_payload=display_state_ref_payload,
             is_exact=True,
             is_terminal=True,
             source="certified_terminal_leaf",
         )
+        if timings is not None:
+            timings["board_preparation_seconds"] = (
+                perf_counter() - reconstruction_started
+            )
+            timings["total_seconds"] = perf_counter() - started
     except (
         InvalidMorpionStateRefPayloadError,
         MorpionNumberedPointReplayError,
@@ -1010,6 +1073,11 @@ def build_current_certified_record_board_view(
             candidate.node_id,
         )
         return None
+    return replace(
+        board,
+        snapshot_path=str(snapshot_path),
+        snapshot_generation=source_generation,
+    )
 
 
 def format_num_bytes(num_bytes: int | None) -> str:
@@ -1027,6 +1095,55 @@ def format_num_bytes(num_bytes: int | None) -> str:
     return f"{value:.1f} PB"
 
 
+def build_certified_record_replay_svg(
+    board: MorpionBootstrapCertifiedRecordBoardView, move_index: int
+) -> str:
+    """Render a saved move prefix, without rereading the tree or changing the record.
+
+    The checkpoint's replay order is used, which is not necessarily the original
+    search chronology. Intermediate positions are not certified terminal records.
+    """
+    if not 0 <= move_index <= board.moves_since_start:
+        message = "Replay move index is outside the saved record."
+        raise ValueError(message)
+    if move_index == board.moves_since_start:
+        return board.board_svg
+    if board.display_payload is None:
+        message = "Saved record has no replay display payload."
+        raise ValueError(message)
+    payload = board.state_ref_payload
+    if isinstance(payload, Mapping):
+        moves = cast("Sequence[object]", payload["played_moves"])
+        prefix: object = {**payload, "played_moves": moves[:move_index]}
+    else:
+        variant, moves = cast("tuple[object, Sequence[object]]", payload)
+        prefix = (variant, moves[:move_index])
+    state = decode_morpion_state_ref_payload(prefix)
+    # Reuse the authenticated record's numbering. Do not replay every prefix to
+    # rebuild labels or enumerate previews for moves outside the saved solution.
+    frame = replace(
+        board.display_payload,
+        moves=move_index,
+        point_count=len(state.points),
+        points=tuple(sorted(state.points)),
+        segments=tuple(sorted(state.used_unit_segments)),
+        numbered_added_points=board.display_payload.numbered_added_points[:move_index],
+        unique_legal_moves=(),
+        all_legal_moves=(),
+        is_terminal=False,  # A strict prefix still has the next saved legal move.
+    )
+    return _record_board_svg(frame, state_tag=move_index)
+
+
+def _record_board_svg(payload: MorpionDisplayPayload, *, state_tag: object) -> str:
+    """Use the shared SVG renderer for both the final board and replay frames."""
+    svg_adapter = MorpionSvgAdapter()
+    position = svg_adapter.position_from_update(
+        state_tag=state_tag, adapter_payload=payload
+    )
+    return svg_adapter.render_svg(position, 720, margin=8).svg_bytes.decode("utf-8")
+
+
 def _certified_record_board_view_from_atom_state(
     *,
     atom_state: AtomMorpionState,
@@ -1038,16 +1155,11 @@ def _certified_record_board_view_from_atom_state(
     """Render one decoded certified Morpion state through the shared SVG pipeline."""
     dynamics = MorpionDynamics()
     state = dynamics.wrap_atomheart_state(atom_state)
-    svg_adapter = MorpionSvgAdapter()
-    position = svg_adapter.position_from_update(
-        state_tag=state.tag,
-        adapter_payload=build_morpion_display_payload(
-            state=state,
-            dynamics=dynamics,
-            state_ref_payload=state_ref_payload,
-        ),
+    payload = build_morpion_display_payload(
+        state=state,
+        dynamics=dynamics,
+        state_ref_payload=state_ref_payload,
     )
-    render_result = svg_adapter.render_svg(position, 720, margin=8)
     return MorpionBootstrapCertifiedRecordBoardView(
         variant=state.variant.value,
         moves_since_start=state.moves,
@@ -1055,8 +1167,10 @@ def _certified_record_board_view_from_atom_state(
         is_exact=is_exact,
         is_terminal=is_terminal,
         source=source,
-        board_svg=render_result.svg_bytes.decode("utf-8"),
+        board_svg=_record_board_svg(payload, state_tag=state.tag),
         board_text=state.pprint(),
+        state_ref_payload=state_ref_payload,
+        display_payload=payload,
     )
 
 
