@@ -40,7 +40,7 @@ dependencies = [
   "rich>=15.0.0",
   "valanga==0.3.0",
   "atomheart==0.3.2",
-  "algorhino-coral==0.2.0",
+  "algorhino-coral==0.2.1",
   "algorhino-anemone==0.7.0",
   "torch>=2.14.1",
   "torchinfo>=1.8.0",

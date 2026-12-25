@@ -311,6 +311,36 @@
       "module": "anemone",
       "version": "0.7.0"
     },
+    "algorhino-coral": {
+      "files": {
+        "coral/__init__.py": "d5f206dc8df7694a6ebbf15151f4c963d10e22ea66c7be39c2217670b3de0261",
+        "coral/board_evaluation.py": "aabe14ad52d524c3859eba82f152b448546453360629cb4254f5f475a0adc349",
+        "coral/chi_nn.py": "d8e7fc530af52032bc3b7cc7f64cdf94f9e94843b8edd2981184803e31740ec6",
+        "coral/neural_networks/__init__.py": "4f2f3982fa073c48cb1727ddd503e681cdd48e33ea4e114d40fe24636fda7430",
+        "coral/neural_networks/factory.py": "1cd9dd53f38d3d266dd45a050b2e1436b6ed6523715100ba0fb130b37b62bd56",
+        "coral/neural_networks/input_converters/__init__.py": "f5e4c108f2305e066d2a5ca24b460f109034141304a958ee7ce8cf9cb57dbbf0",
+        "coral/neural_networks/input_converters/content_to_input.py": "55ed4db3bdedbafb3281cbc13d453c32c5b69809497111a216df08acdf1ae41a",
+        "coral/neural_networks/models/__init__.py": "7c282e4fc4bdb91b3dabc9033978a1db00e78dfe595c2f853b9c51f80c6cb6e3",
+        "coral/neural_networks/models/entity_token_transformer_value_net.py": "69974ec3e70f2b9d6a5311fd862f8f299f4f5f155fd8ff2185ee5f26cc56e288",
+        "coral/neural_networks/models/multi_layer_perceptron.py": "bd38dea7acb748e610d860cd1828204dbfc9aeedc27a46577dd2f03d4fe7b8da",
+        "coral/neural_networks/models/relation_biased_entity_token_transformer_value_net.py": "779b14b5dc7afb551362c350c111b6c2ec66c3c16457c5265a3910170f4409d2",
+        "coral/neural_networks/models/transformer_one.py": "17f8e9aa884cfac5171b83290025b343e05b0ab87d2d678b6d42595ab0ccf45d",
+        "coral/neural_networks/neural_net_architecture_args.py": "43cb0dff53362d3dc499caceb21d38d1f95c378923d76eeca8a8ec9372bab45c",
+        "coral/neural_networks/neural_net_board_eval_args.py": "5d8836b9e2f4bc458404ee914558101f4784be1c788896a150a41eb2a6ebb6fc",
+        "coral/neural_networks/nn_model_type.py": "d993d2db2365da12b76bb78e48ec07e2f96346320cedf0bf2c8d323055054a9c",
+        "coral/neural_networks/nn_model_type_args.py": "6eb829642fa475f4419efe078737ed0af6872f97633ab31d9b1ebbf48d9dd17d",
+        "coral/neural_networks/nn_state_evaluator.py": "cd6b98ea3e588afc7fc4111ee048cc526e79d9bd85b9b58ad22c1546a95ac7ae",
+        "coral/neural_networks/output_converters/__init__.py": "6f075db91c2c151b2def93d2cd02d7ba1b7ec5185b64d942f3a5ef02f2a824b5",
+        "coral/neural_networks/output_converters/factory.py": "a08295adb593edacb676058c5e053790e0c3dabc9488373248436d66b1bbdc00",
+        "coral/neural_networks/output_converters/model_output_type.py": "c1a9c93232307919058149c48cfbf8e80073a55545d67b729e41cf13e570543c",
+        "coral/neural_networks/output_converters/output_value_converter.py": "290c97fc1d34f07a5d55043c75df2dc2be21686dd5fc40b225363cba8ddcff4f",
+        "coral/py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "coral/utils/logger.py": "ee57722c60c4c42a7ee20488715dc539f25712835c3b095070a7bb08090c35e8",
+        "coral/utils/small_tools.py": "09045730e72025970ed06530a494e7eacd498e45cb13570ee766275409d72431"
+      },
+      "module": "coral",
+      "version": "0.2.1"
+    },
     "atomheart": {
       "files": {
         "atomheart/__init__.py": "391d012688408a297ae5f46c52ebe8cd54cda76882aa92ea62aaddf3f80fb8c3",
