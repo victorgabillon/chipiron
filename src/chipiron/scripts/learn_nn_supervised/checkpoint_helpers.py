@@ -16,15 +16,25 @@ from torch import nn
 
 from chipiron.learning import state_dict_on_cpu
 from chipiron.scripts.learn_nn_supervised.trainer_restoration import (
-    get_trainer_file_path_from as get_trainer_file_path_from,
+    get_trainer_file_path_from,
+    save_sgd_step_lr,
 )
-from chipiron.scripts.learn_nn_supervised.trainer_restoration import save_sgd_step_lr
 from chipiron.utils.dataclass import custom_asdict_factory
 from chipiron.utils.logger import chipiron_logger
 
 if TYPE_CHECKING:
     from chipiron.utils import MyPath
     from chipiron.utils.dataclass import IsDataclass
+
+__all__ = [
+    "OptimizerSchedulerHolder",
+    "ReadableWeightsModule",
+    "get_folder_training_copies_path_from",
+    "get_trainer_file_path_from",
+    "safe_nn_architecture_save",
+    "safe_nn_param_save",
+    "safe_nn_trainer_save",
+]
 
 
 class ReadableWeightsModule(Protocol):
