@@ -471,6 +471,7 @@ def test_replay_component_resource_is_packaged() -> None:
     import importlib.metadata
     import importlib.resources
     import os
+    import tomllib
 
     from streamlit.testing.v1 import AppTest
 
@@ -482,7 +483,16 @@ def test_replay_component_resource_is_packaged() -> None:
     assert 'id="last"' in html and ">End</button>" in html
     assert "<script src=" not in html and "streamlit:setComponentValue" not in html
     if os.environ.get("CHIPIRON_TEST_INSTALLED") == "1":
-        assert importlib.metadata.version("streamlit") == "1.67.0"
+        import streamlit
+
+        project = tomllib.loads(
+            (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text()
+        )
+        version = importlib.metadata.version("streamlit")
+        assert project["project"]["optional-dependencies"]["dashboard"] == [
+            f"streamlit=={version}"
+        ]
+        assert streamlit.__version__ == version
     app = AppTest.from_string(
         "from chipiron.environments.morpion.bootstrap.dashboard.record_replay import prepare_replay, render_prepared_replay\n"
         "render_prepared_replay(prepare_replay('[0, []]'), 'resource-test')\n"
