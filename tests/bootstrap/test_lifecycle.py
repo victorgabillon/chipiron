@@ -28,3 +28,10 @@ def test_empty_routing() -> None:
     assert select_action("fresh", empty=True, committed=False) == "create"
     with pytest.raises(ValueError, match="existing committed"):
         select_action("resume", empty=True, committed=False)
+
+
+@pytest.mark.fast
+def test_invalid_mode_is_rejected_at_runtime() -> None:
+    """Type annotations must not replace runtime validation of external callers."""
+    with pytest.raises(ValueError, match="Unsupported lifecycle mode"):
+        select_action("unsupported", empty=True, committed=False)

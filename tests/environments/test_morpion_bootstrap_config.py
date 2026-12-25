@@ -1051,6 +1051,11 @@ def test_package_root_reexports_stage_config_ownership_helpers() -> None:
     )
 
 
+def test_unsupported_stage_retains_empty_ownership() -> None:
+    """An out-of-contract runtime stage must not acquire any field ownership."""
+    assert bootstrap_fields_owned_by_stage("unsupported") == ()
+
+
 def test_stage_owned_field_helpers_are_stable() -> None:
     """Stage ownership helpers should expose deterministic bootstrap field names."""
     assert "min_visit_count" in dataset_stage_owned_bootstrap_fields()
