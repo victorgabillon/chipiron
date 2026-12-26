@@ -89,8 +89,8 @@ chipiron-bootstrap fork --from runs/parent --to runs/continued \
 # Review the plan, then repeat without --dry-run, adding --expect-plan DIGEST.
 ```
 
-The current decoder contract admits Anemone 0.6.0, 0.7.0 or 0.8.0 source
-identities against the exact 0.8.0 producer, only with identical state codec/value
+The current decoder contract admits Anemone 0.6.0, 0.7.0, 0.8.0 or 0.9.0 source
+identities against the exact 0.9.0 producer, only with identical state codec/value
 serialization API identities. The earlier 0.6-to-0.7 acceptance remains historical
 evidence; it does not qualify a transition across Torch or Coral releases.
 Python, Torch, numerical profile, atomheart, Coral, Valanga and Parsley identities

@@ -132,20 +132,23 @@ def test_closed_native_clocks_remain_in_their_original_boot(
 @pytest.mark.parametrize(
     "damage", [None, "version", "api", "codec", "dependency", "extra"]
 )
+@pytest.mark.parametrize("recorded_version", ["0.6.0", "0.7.0", "0.8.0", "0.9.0"])
 def test_upgrade_decoder_contract_is_explicit(
-    monkeypatch: pytest.MonkeyPatch, damage: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str | None,
+    recorded_version: str,
 ) -> None:
     """A version transition never authorizes an unknown decoder or dependency."""
     from chipiron.environments.morpion.bootstrap import sharded_training_v2
 
     current: dict[str, Any] = {
         "identity": {"revision": "a" * 64},
-        "packages": {"algorhino-anemone": "0.8.0", "atomheart": "0.3.2"},
+        "packages": {"algorhino-anemone": "0.9.0", "atomheart": "0.3.2"},
         "api_sha256": {"decoder": "b" * 64},
         "state_ref_contract": "fixed-codec",
     }
     old = copy.deepcopy(current)
-    old["packages"]["algorhino-anemone"] = "0.6.0"
+    old["packages"]["algorhino-anemone"] = recorded_version
     if damage == "version":
         old["packages"]["algorhino-anemone"] = "0.5.0"
     elif damage == "api":
@@ -259,7 +262,7 @@ def test_installed_060_to_070_enforces_dependency_boundary(
     recorded = validate_capsule(parent, head)["scientific_identity"]["producer"]
     current = _producer(recorded["identity"])
     assert recorded["packages"]["algorhino-anemone"] == "0.6.0"
-    assert current["packages"]["algorhino-anemone"] == "0.8.0"
+    assert current["packages"]["algorhino-anemone"] == "0.9.0"
     before = hashes(parent)
     command = [
         sys.executable,

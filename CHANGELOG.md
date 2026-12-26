@@ -30,9 +30,9 @@ remain separate gates. It does not launch or migrate an experiment.
 
 ### Release gates
 
-- Public Anemone 0.9.0 adoption and its exact artifact verification must complete
-  before the final installed qualification. Preserve the existing Coral 0.3.0 and
-  CPU Torch 2.16 baseline; candidate-source checks are not installed acceptance.
+- Adopts verified public Anemone 0.9.0 with exact package membership and scientific
+  writer identity checks. Coral 0.3.0 and CPU Torch 2.16 remain unchanged.
+  The combined installed qualification remains a separate release gate.
 - Existing experiment recipes remain unchanged. No historical migration, live
   actor activation or Docker publication is included.
 
