@@ -213,3 +213,76 @@ membership. Runner/publication integration tests separately exercise actual nati
 Growth, staging failure/retry, checkpoint recovery and retention. Follow the [testing guide](../testing.md) for
 validation scope. Historical qualification receipts retain their original source,
 inputs and outcomes; this contract is not new execution evidence.
+
+
+## Explicit value-only natural continuations
+
+The fresh B2 contract uses `--rollout-evidence-mode value_only`,
+`--rollout-allocation-count 1`, explicit independent seeds and
+`--rollout-max-extra-steps none`. These are explicit opt-ins, not changed defaults
+or a launch authorization. Existing finite comparative recipes retain their
+serialized identities when the evidence-mode field is absent. Count remains
+configurable; count two does not imply comparative collection.
+
+This mode preserves alternating Linoo depth selection, within-depth Zipf ranking,
+native representative actions and `random_legal_prefer_openable`. Every remaining
+initial action of the selected parent is opened before uniform allocation. A
+terminal allocated child consumes its allocation, with zero extra decisions and
+no replacement. Continuation stops naturally or at a genuine resource boundary;
+accepted prefixes receive ordinary evaluation and all-parent backup. No actor
+collector, comparison anchors, trajectory replay or actor training is created.
+D loss, EMA, evaluator architectures and activation criteria are unchanged.
+
+A complete initial batch is conservatively admitted against remaining global
+node/branch capacities before graph mutation. Refusal restores native selector
+ordinal/parity and RNG state; it produces no completed-selection outcome. Actual
+new nodes are charged separately from connections and existing-edge traversals.
+Resource checks run before every extra decision, including traversals; actual
+terminality takes precedence at the boundary. Conservative admission can leave
+unused space, and zero remaining node capacity also stops existing-edge suffixes.
+
+Natural Growth requires the original managed deadline, node cap and a committed
+outcome context. The monitor derives the deadline from original consumed time and
+this session's monotonic clock, intersected with existing earlier watchdogs.
+The existing shutdown grace is reserved **inside** that deadline for evaluation,
+backup and publication, not added to the scientific allowance. Per-decision checks
+read only the clock and cached signal cancellation. A first signal within a
+native step allows coherent finalization; repeated signals and the supervisor's
+hard termination retain the last-authoritative-capsule fallback. Publication
+rechecks the hard deadline. The reserve is not a guarantee that a large export
+can finish: a failed/late private attempt cannot become committed evidence.
+C's soft node/time batch targets are checked only between complete steps and do
+not truncate natural paths. Fresh value-only genesis is root-only; search starts
+under the managed monitor. Cold restore rebinds resources without renewing them.
+
+`morpion_value_only_outcomes_v1` writes a compact
+`metrics/rollout_outcomes.json` inside each existing publication capsule. It binds
+run/source/output generation, immutable policy, active model and accepted patch
+reference once per batch. Per-selection scalars include ordinal/parity, parent,
+rank/frontier count, decision-time direct/effective values/source and available
+direct prediction origin. Per allocated action, retain the full native action,
+initial child, candidate count and uniform inclusion probability, creation/edge/
+traversal counts, endpoint, actual terminality and completion/resource reason.
+Unknown freshness remains null; a direct origin does not describe every ancestor
+of a backed-up value. Absolute terminal moves include root moves, and total points
+add the 36-point cross. Incomplete paths receive no achieved-terminal label.
+
+A passive K64 marker records node/depth/terminality after exactly 64 **extra**
+decisions; the final outcome supplies subsequent work and terminal return if
+completed. It does not stop play, consume RNG or alter values. Its counterfactual
+meaning is limited to that observed uncapped path, not an entire alternative
+capped-search run. Continuation trace copies are disabled. Storage is proportional
+to allocated outcomes, not trajectory length (provisionally 1–3 KiB per outcome
+plus selection/context; no workload benchmark is claimed).
+
+Only the existing durable run-state switch accepts these metrics. Failed attempts
+and sealed orphans are excluded; retry uses the same source/event identity and
+commits once. Activation-only publications preserve policy with an empty outcome
+batch. `iter_committed_rollout_outcomes` verifies seal inventory, content, lineage,
+policy and duplicate selections without restoring old graphs. Historical
+comparative evidence remains separate and unchanged. This fresh-only contract
+adds no historical migration, fork adoption or prepared-evaluator v1 capability.
+
+Deployment requires the approved Anemone resource-hook release, exact downstream
+artifact/source pins and installed consumer acceptance. Source-overlay unit checks
+are development evidence, not an installed qualification or fresh-launch approval.

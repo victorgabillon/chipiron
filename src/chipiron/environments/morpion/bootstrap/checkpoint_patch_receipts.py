@@ -49,6 +49,7 @@ from .reevaluation_transaction import (
 )
 from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
 from .runtime_capabilities import (
+    ActivationDrainRuntime,
     CheckpointWriter,
     ClosedScientificExportRuntime,
     ReevaluationPatchRuntime,
@@ -379,10 +380,38 @@ class GrowthPatchReceiptSession:
         self._prepared_metadata: dict[str, Any] | None = None
         self._prepared_result: MorpionBootstrapRunState | None = None
         self._prepared_artifacts: dict[Path, dict[str, tuple[int, ...]]] = {}
+        self._retained_drain: MorpionBootstrapRunState | None = None
 
     def begin_cycle(self, model_bundle_path: str | Path | None) -> None:
         """Cold restore only; bind the selected bundle before loading or applying."""
         self.discard_runtime()
+        self._begin_cycle(model_bundle_path)
+
+    def continue_activation_drain(self, state: MorpionBootstrapRunState) -> bool:
+        """Consume exactly the successful drain retained by this session, once."""
+        if self._retained_drain is None:
+            return False
+        from .continuous_publication import validate_growth_authority
+        from .ordinary_growth import validate_worker_progress
+
+        latest = load_bootstrap_run_state(self.paths.run_state_path)
+        # Dataset/Training may advance their metadata while the same graph stays
+        # owned. Reuse the normal source rules instead of rejecting valid workers.
+        validate_worker_progress(self.paths, state, latest)
+        validate_growth_authority(self.paths, state, latest)
+        _require(
+            state == self._retained_drain
+            and self.publication is not None
+            and self.publication.state == state
+            and self.current_model() == self.runtime_model,
+            "Retained drain no longer matches the accepted head or evaluator.",
+        )
+        self._retained_drain = None
+        self._begin_cycle(None)
+        return True
+
+    def _begin_cycle(self, model_bundle_path: str | Path | None) -> None:
+        """Reset attempt-local receipts without changing a retained native graph."""
         self.pending = None
         self._prepared_metadata = None
         self._prepared_result = None
@@ -423,6 +452,7 @@ class GrowthPatchReceiptSession:
 
     def discard_runtime(self) -> None:
         """Do not retain partial or uncommitted values across restore boundaries."""
+        self._retained_drain = None
         runner = self.runner
         if not supports_runtime_capability(runner, RuntimeDiscard):
             message = "Receipt mode requires a cold-runtime discard hook."
@@ -785,6 +815,17 @@ class GrowthPatchReceiptSession:
         if update.result.generation != update.source.generation:
             self._prepare_checkpoint(update.source, update.result)
 
+    def prepare_activation(
+        self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
+    ) -> None:
+        """Prepare a private drain/cutover; acceptance still revalidates ownership."""
+        _require(
+            state.cycle_index == previous.cycle_index
+            and state.generation == previous.generation + 1,
+            "Activation preparation must be one publication without Growth.",
+        )
+        self._prepare_checkpoint(previous, state)
+
     def _prepare_checkpoint(
         self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
     ) -> None:
@@ -870,12 +911,41 @@ class GrowthPatchReceiptSession:
             from .runtime_capabilities import (
                 ActionComparisonRuntime,
                 PredictionOriginRuntime,
+                RolloutOutcomeRuntime,
             )
 
             # Bind this attempt even when no new patch was applied. A cold
             # post-drain cutover inherits sealed origins, not a second receipt.
             self.publication.prediction_pending = self.pending
             self.publication.prediction_receipt = receipt
+            if supports_runtime_capability(self.runner, RolloutOutcomeRuntime):
+                policy = self.runner.rollout_outcome_policy()
+                if policy is not None:
+                    from .rollout_outcomes import stage_outcomes
+
+                    self.runner.require_rollout_finalization_time()
+                    outcomes = self.runner.rollout_outcome_batch()
+                    if outcomes is None:
+                        _require(
+                            state.cycle_index == previous.cycle_index,
+                            "Growth lacks its native outcome context.",
+                        )
+                        configure_growth_collection(
+                            self.runner, self.publication, previous, for_growth=False
+                        )
+                        outcomes = self.runner.rollout_outcome_batch()
+                    assert outcomes is not None and self.publication.staging is not None
+                    outcomes["accepted_patch_sha256"] = (
+                        None if receipt is None else receipt.content_sha256
+                    )
+                    self.publication.rollout_outcomes = stage_outcomes(
+                        self.publication.staging,
+                        outcomes,
+                        generation=state.generation,
+                        parent=publication_records(previous.metadata)[-1][
+                            "descriptor_sha256"
+                        ],
+                    )
             if supports_runtime_capability(self.runner, ActionComparisonRuntime):
                 policy = self.runner.action_comparison_policy()
                 if policy is not None:
@@ -1032,7 +1102,25 @@ class GrowthPatchReceiptSession:
             ),
             "Only an applied pre-switch drain may retain its pending proposal.",
         )
-        return self._commit_owned(previous, state, retain_pending=retain_pending)
+        runner = self.runner
+        warm = retain_pending and supports_runtime_capability(
+            runner, ActivationDrainRuntime
+        )
+        try:
+            accepted = self._commit_owned(
+                previous, state, retain_pending=retain_pending, retain_runtime=warm
+            )
+            if warm:
+                assert supports_runtime_capability(runner, ActivationDrainRuntime)
+                runner.accept_activation_drain(
+                    accepted.generation,
+                    accepted.metadata[RECEIPTS_METADATA_KEY]["checkpoint_sha256"],
+                )
+                self._retained_drain = accepted
+        except BaseException:
+            self.discard_runtime()
+            raise
+        return accepted
 
     def _commit_owned(
         self,
@@ -1040,6 +1128,7 @@ class GrowthPatchReceiptSession:
         state: MorpionBootstrapRunState,
         *,
         retain_pending: bool = False,
+        retain_runtime: bool = False,
     ) -> MorpionBootstrapRunState:
         """Sync dependencies, then commit checkpoint and receipt in one run-state replace."""
         persisted = load_bootstrap_run_state(self.paths.run_state_path)
@@ -1136,6 +1225,10 @@ class GrowthPatchReceiptSession:
             load_bootstrap_run_state(self.paths.run_state_path) == previous,
             "Run state changed outside the Growth ownership lock.",
         )
+        from .runtime_capabilities import RolloutOutcomeRuntime
+
+        if supports_runtime_capability(self.runner, RolloutOutcomeRuntime):
+            self.runner.require_rollout_finalization_time()
         # This durable replacement, not checkpoint creation, is the commit point.
         save_bootstrap_run_state(state, self.paths.run_state_path, durable=True)
         if self.publication is not None:
@@ -1146,7 +1239,8 @@ class GrowthPatchReceiptSession:
         # is computed privately. Recovery can acknowledge these exact bytes.
         if not retain_pending:
             self.acknowledge_pending(state)
-        self.discard_runtime()
+        if not retain_runtime:
+            self.discard_runtime()
         if self.publication is not None:
             self.publication.prune_uncommitted(state)
         return state

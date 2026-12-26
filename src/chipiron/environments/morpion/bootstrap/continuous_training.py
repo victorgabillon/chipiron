@@ -222,11 +222,11 @@ def admit_owned(
     """Consume the newest complete eligible Ready exactly once with current parents."""
     frame = publication.load_frame(paths, state)
     if frame.state.cohort is not None:
-        from .continuous_lifecycle import previous_admission, retry_owned
+        from .continuous_lifecycle import retry_owned
 
         previous = publication.read_record(paths, frame.state.cohort, frame.context)
         assert isinstance(previous, JobRecord)
-        original = previous_admission(paths, state, previous)
+        original = publication.previous_admission(paths, state, previous)
         state, retried = retry_owned(paths, state, previous, claim)
         return state, {
             **original,

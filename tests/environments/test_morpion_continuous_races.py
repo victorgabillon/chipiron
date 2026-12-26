@@ -329,6 +329,9 @@ def test_reserved_cold_cutover_faults(
     from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
         GrowthPatchReceiptSession,
     )
+    from chipiron.environments.morpion.bootstrap.pipeline_memory import (
+        managed_temporary_directory,
+    )
     from chipiron.environments.morpion.bootstrap.runtime import runner as runner_module
     from tests.environments.test_morpion_model_activation_edges import propose
 
@@ -336,6 +339,8 @@ def test_reserved_cold_cutover_faults(
     with monkeypatch.context() as initial:
         initial.setattr(runner_module, "initial_state", lambda: position)
         args, paths = fixture(tmp_path / "run", proof=True)
+    scratch = managed_temporary_directory()
+    assert scratch is not None
     generation = learn(args, paths)
     promotion.service(paths, args, ttl_seconds=60, owner=None)
     before = load_bootstrap_run_state(paths.run_state_path)
@@ -394,7 +399,7 @@ def test_reserved_cold_cutover_faults(
                 "scientific_identity"
             ]["producer"]["identity"]
             exported = control.export_closed_scientific_snapshot(
-                tmp_path / f"canonical-export-{len(references)}",
+                scratch / f"canonical-export-{len(references)}",
                 generation=head_state.generation + 1,
                 producer={**producer, "evaluator": artifact_digest(model_path)},
                 committed_source=paths.work_dir / head_state.latest_tree_snapshot_path,
@@ -402,7 +407,7 @@ def test_reserved_cold_cutover_faults(
             )
             with ShardedTrainingGenerationView(
                 exported,
-                cache_dir=tmp_path / f"canonical-index-{len(references)}",
+                cache_dir=scratch / f"canonical-index-{len(references)}",
                 allow_closed_snapshot=True,
             ) as view:
                 export_references.append(list(view.iter_nodes_in_export_order()))
@@ -472,7 +477,7 @@ def test_reserved_cold_cutover_faults(
         assert references and signature(restored) == references[-1]
         with ShardedTrainingGenerationView(
             paths.work_dir / after.latest_tree_snapshot_path,
-            cache_dir=tmp_path / "actual-index",
+            cache_dir=scratch / "actual-index",
             allow_closed_snapshot=True,
         ) as view:
             assert list(view.iter_nodes_in_export_order()) == export_references[-1]

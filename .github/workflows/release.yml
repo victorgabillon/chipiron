@@ -93,5 +93,5 @@ jobs:
         with:
           packages-dir: .release-output/dist/
 
-# Docker publication is explicitly deferred for 0.3.0. No image build, login,
+# Docker publication remains deferred for 0.4.0. No image build, login,
 # credentials or push is part of this workflow. See docs/releasing.md.

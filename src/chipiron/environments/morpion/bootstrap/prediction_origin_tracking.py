@@ -47,6 +47,30 @@ class GrowthPredictionOrigins:
     imported_source: dict[str, Any] | None = None
     source_values: dict[str, Any] = field(default_factory=dict)
 
+    def accept_checkpoint(self, generation: int, checkpoint_sha256: str) -> None:
+        """Start the next owned observation scope after the sealed state committed.
+
+        The receipt session verifies authority; sealing has already assigned every
+        write its authenticated origin. Keep those origins and native Value objects,
+        while dropping the previous attempt's patch so it cannot be applied twice.
+        """
+        require(
+            self.valid
+            and self.generation == generation
+            and self.saved == (checkpoint_sha256, self.revision),
+            "Retained observations differ from the accepted checkpoint.",
+        )
+        self.generation = generation + 1
+        self.parent_checkpoint = checkpoint_sha256
+        self.writes.clear()
+        self.patch = None
+        self.disposition = None
+        self.blend_evidence = None
+        self.blend_sha256 = None
+        self.repeated = ()
+        self.saved = None
+        self.operation = "growth_birth"
+
     def require_blend_config(self, alpha: float) -> None:
         """EMA is fixed at genesis; old tracked runs are not silently migrated."""
         require(

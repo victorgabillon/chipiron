@@ -40,6 +40,7 @@ from .generation_publication_io import (
     PUBLICATION_KEY,
     GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
+    capsule_lease,
     capsule_path,
     committed_evaluator,
     growth_receipt_ownership,
@@ -134,7 +135,8 @@ def _runner(
     validate_confidence_policy("selected_value_v2", config.dataset.family_target_policy)
     require(
         config.search.rollout.max_extra_steps is not None
-        or not config.search.rollout.enabled,
+        or not config.search.rollout.enabled
+        or config.search.rollout.evidence_mode == "value_only",
         "Activation admits bounded rollout only.",
     )
     effective = state.metadata.get(BOOTSTRAP_EFFECTIVE_RUNTIME_METADATA_KEY)
@@ -146,6 +148,7 @@ def _runner(
     return AnemoneMorpionSearchRunner(
         AnemoneMorpionSearchRunnerArgs(
             search_args=default_search_args(rollout=config.search.rollout),
+            rollout_evidence_mode=config.search.rollout.evidence_mode,
             runtime_checkpoint_format=config.runtime.runtime_checkpoint_format,
         )
     ), runtime_config
@@ -353,52 +356,56 @@ def _save(
     assert session.publication is not None
     model = session.publication.active_evaluator
     assert model is not None
-    with (
-        timing.phase(
-            f"{role}.commit",
-            parent=role,
-            output_generation=generation,
-            output_publication_id=output_id,
-        ),
-        growth_receipt_ownership(session.paths, wait=True),
-    ):
-        latest = _latest_activation_state(session.paths, state, request)
-        if role == "activation.save":
-            pending = observe_pending_patch(
-                session.paths.pipeline_reevaluation_patch_path
-            )
-            if pending is not None:
-                receipt = receipt_ledger(latest).get(pending.patch.patch_id)
-                if receipt is None:
-                    # No old-model patch may be applied to the refreshed M2 RAM,
-                    # dropped, or assigned a receipt/cursor without application.
-                    envelope = validate_proposal(
-                        latest, pending.patch, work_dir=session.paths.work_dir
-                    )
-                    require(
-                        envelope["model"] == request["previous_model"],
-                        "Late proposal belongs to another activation model.",
-                    )
-                    raise _LateReevaluationError(latest)
-                require(
-                    receipt.content_sha256 == pending.content_sha256,
-                    "Conflicting retained activation drain proposal.",
+    prepared = replace(
+        state,
+        generation=generation,
+        last_save_unix_s=time.time(),
+        tree_size_at_last_save=runner.current_tree_size(),
+        latest_runtime_checkpoint_path=session.paths.relative_to_work_dir(checkpoint),
+        latest_tree_snapshot_path=session.paths.relative_to_work_dir(science),
+        active_evaluator_name=model["name"],
+    )
+    with timing.phase(f"{role}.prepare", parent=role):
+        session.prepare_activation(state, prepared)
+    with timing.phase(f"{role}.commit", parent=role), ExitStack() as ownership:
+        with timing.phase(f"{role}.wait", parent=f"{role}.commit"):
+            ownership.enter_context(growth_receipt_ownership(session.paths, wait=True))
+        with timing.phase(f"{role}.revalidate", parent=f"{role}.commit"):
+            latest = _latest_activation_state(session.paths, state, request)
+            if role == "activation.save":
+                pending = observe_pending_patch(
+                    session.paths.pipeline_reevaluation_patch_path
                 )
-        return session.commit_activation(
-            latest,
-            replace(
+                if pending is not None:
+                    receipt = receipt_ledger(latest).get(pending.patch.patch_id)
+                    if receipt is None:
+                        # Never apply old-model work to M2 RAM or fabricate its receipt.
+                        envelope = validate_proposal(
+                            latest, pending.patch, work_dir=session.paths.work_dir
+                        )
+                        require(
+                            envelope["model"] == request["previous_model"],
+                            "Late proposal belongs to another activation model.",
+                        )
+                        raise _LateReevaluationError(latest)
+                    require(
+                        receipt.content_sha256 == pending.content_sha256,
+                        "Conflicting retained activation drain proposal.",
+                    )
+        with timing.phase(f"{role}.accept", parent=f"{role}.commit"):
+            return session.commit_activation(
                 latest,
-                generation=generation,
-                last_save_unix_s=time.time(),
-                tree_size_at_last_save=runner.current_tree_size(),
-                latest_runtime_checkpoint_path=session.paths.relative_to_work_dir(
-                    checkpoint
+                replace(
+                    latest,
+                    generation=prepared.generation,
+                    last_save_unix_s=prepared.last_save_unix_s,
+                    tree_size_at_last_save=prepared.tree_size_at_last_save,
+                    latest_runtime_checkpoint_path=prepared.latest_runtime_checkpoint_path,
+                    latest_tree_snapshot_path=prepared.latest_tree_snapshot_path,
+                    active_evaluator_name=prepared.active_evaluator_name,
                 ),
-                latest_tree_snapshot_path=session.paths.relative_to_work_dir(science),
-                active_evaluator_name=model["name"],
-            ),
-            retain_pending=role == "drain.save",
-        )
+                retain_pending=role == "drain.save",
+            )
 
 
 def activation_completion(
@@ -536,6 +543,7 @@ def activate_model(
         queue.producer_ownership(paths, enabled=queue.policy(captured) is not None),
         ExitStack() as tree_ownership,
         ExitStack() as ownership,
+        ExitStack() as runtime_pins,
     ):
         try:
             tree_ownership.enter_context(growth_tree_ownership(paths))
@@ -634,6 +642,15 @@ def activate_model(
                 with timing.phase("initial.begin"):
                     session.begin_cycle(None)
                 assert state.latest_runtime_checkpoint_path is not None
+                # The graph can keep lazy payloads from this original head after
+                # publication closes its own predecessor/attempt pins at a drain.
+                runtime_pins.enter_context(
+                    capsule_lease(
+                        paths.work_dir,
+                        state.metadata[PUBLICATION_KEY]["head_id"],
+                        version=publication.version,
+                    )
+                )
                 with timing.phase("initial.restore"), torch.random.fork_rng(devices=[]):
                     runner.load_or_create(
                         inside(paths.work_dir, state.latest_runtime_checkpoint_path),
@@ -670,20 +687,23 @@ def activate_model(
                         state.generation, state.metadata[PUBLICATION_KEY]["head_id"]
                     )
                     with timing.phase("post_drain.begin"):
-                        session.begin_cycle(None)
+                        retained = session.continue_activation_drain(state)
+                        if not retained:
+                            session.begin_cycle(None)
                     assert state.latest_runtime_checkpoint_path is not None
-                    with (
-                        timing.phase("post_drain.restore"),
-                        torch.random.fork_rng(devices=[]),
-                    ):
-                        runner.load_or_create(
-                            inside(
-                                paths.work_dir, state.latest_runtime_checkpoint_path
-                            ),
-                            session.runtime_model_path(None),
-                            effective,
-                        )
-                    # The model-only switch validates this restored tree itself,
+                    if not retained:
+                        with (
+                            timing.phase("post_drain.restore"),
+                            torch.random.fork_rng(devices=[]),
+                        ):
+                            runner.load_or_create(
+                                inside(
+                                    paths.work_dir, state.latest_runtime_checkpoint_path
+                                ),
+                                session.runtime_model_path(None),
+                                effective,
+                            )
+                    # The model-only switch validates this tree itself,
                     # before binding the evaluator. Full refresh needs this gate.
                     if request["policy"] != MODEL_ONLY_POLICY:
                         with timing.phase("post_drain.preflight"):

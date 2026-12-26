@@ -43,6 +43,7 @@ def initialize_scientific_v2_publication(
     model_only_activation: bool = False,
     action_comparison_data: bytes | None = None,
     action_comparison_policy: Mapping[str, Any] | None = None,
+    rollout_outcome_data: Mapping[str, Any] | None = None,
 ) -> MorpionBootstrapRunState:
     """Explicit genesis in a new workspace from a caller's quiescent v2/checkpoint pair.
 
@@ -82,6 +83,30 @@ def initialize_scientific_v2_publication(
     from .generation_publication import DurableGenerationPublication
     from .run_state import save_bootstrap_run_state
 
+    rollout = load_bootstrap_config(paths.bootstrap_config_path).search.rollout
+    require(
+        (rollout.evidence_mode == "value_only") == (rollout_outcome_data is not None),
+        "Value-only genesis requires actual native outcome context.",
+    )
+    require(
+        rollout_outcome_data is None
+        or (closed_scientific_snapshot and action_comparison_data is None),
+        "Value-only genesis requires closed publication without actor comparisons.",
+    )
+    if rollout_outcome_data is not None:
+        from .runtime.runner import AnemoneMorpionSearchRunnerArgs, default_search_args
+        from .runtime.selective_rollouts import selective_policy
+
+        expected_policy = selective_policy(
+            AnemoneMorpionSearchRunnerArgs(
+                search_args=default_search_args(rollout=rollout),
+                rollout_evidence_mode=rollout.evidence_mode,
+            )
+        )
+        require(
+            rollout_outcome_data.get("policy") == expected_policy,
+            "Genesis outcome policy differs from its configuration.",
+        )
     validated_actions = None
     if action_comparison_data is not None:
         require(
@@ -99,7 +124,7 @@ def initialize_scientific_v2_publication(
             ).search.rollout.allocation_count
             is not None
         )
-        == (action_comparison_data is not None),
+        == (action_comparison_data is not None or rollout_outcome_data is not None),
         "Selective genesis requires its actual native action evidence; adoption is refused.",
     )
 
@@ -250,6 +275,12 @@ def initialize_scientific_v2_publication(
         )
         publication.start(1)
         assert publication.staging is not None
+        if rollout_outcome_data is not None:
+            from .rollout_outcomes import stage_outcomes
+
+            publication.rollout_outcomes = stage_outcomes(
+                publication.staging, rollout_outcome_data, generation=1, parent=None
+            )
         if action_comparison_data is not None:
             assert (
                 action_comparison_policy is not None and validated_actions is not None
@@ -368,6 +399,10 @@ def initialize_scientific_experiment(
     """Create progressive genesis by default; explicit historical policies stay exact."""
     from .continuous_contract import Policy as ContinuousPolicy
 
+    require(
+        config.search.rollout.evidence_mode != "value_only" or initial_nodes == 1,
+        "Value-only genesis is root-only; natural search starts under the managed monitor.",
+    )
     model_only_activation = resolve_model_only_activation(args, model_only_activation)
     ema = args.reevaluation_blend_alpha < 1.0
     prediction_origin_tracking = (
@@ -512,12 +547,25 @@ def initialize_scientific_experiment(
                 if args.continual_learning is None
                 else args.continual_learning.max_tree_nodes,
                 search_args=default_search_args(rollout=config.search.rollout),
+                rollout_evidence_mode=config.search.rollout.evidence_mode,
             )
         )
         action_data = None
         action_policy = runner.action_comparison_policy()
         try:
             runner.load_or_create(None, bundle, effective)
+            if runner.rollout_outcome_policy() is not None:
+                import uuid
+
+                runner.configure_rollout_outcomes(
+                    run_id=uuid.uuid4().hex,
+                    source_identity={
+                        **producer,
+                        "initial_search_seed": "4",
+                        "source": "fresh_genesis",
+                    },
+                    generation=1,
+                )
             if action_policy is not None:
                 import uuid
 
@@ -546,6 +594,7 @@ def initialize_scientific_experiment(
                 encoding=ENCODING,
             )
             action_data = runner.action_comparison_chunk()
+            outcome_data = runner.rollout_outcome_batch()
             state = replace(
                 initialize_bootstrap_run_state(),
                 generation=1,
@@ -600,6 +649,7 @@ def initialize_scientific_experiment(
             model_only_activation=model_only_activation,
             action_comparison_data=action_data,
             action_comparison_policy=action_policy,
+            rollout_outcome_data=outcome_data,
         )
     finally:
         runner.discard_uncommitted_runtime()

@@ -26,6 +26,7 @@ from chipiron.environments.morpion.learning.actor_data import (
     ActorDataSelection,
     load_actor_dataset,
 )
+from chipiron.learning.torch_runtime import configure_torch_process_threads
 from tests.environments.test_morpion_actor_data import _chunk, _reader, _state
 from tests.environments.test_morpion_fork_contracts import (
     equal_state,
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 @pytest.fixture
 def parent(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
     """Use native managed genesis; no Growth, training or supervisor is launched."""
+    configure_torch_process_threads(intra_op=1, inter_op=1)
     root = tmp_path / "parent"
     initialize(root)
     # Fork preview probes an existing monitor lock without creating it.

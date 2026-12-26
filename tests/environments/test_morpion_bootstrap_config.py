@@ -1103,6 +1103,8 @@ def test_stage_owned_field_helpers_are_stable() -> None:
     )
     assert {
         "max_growth_steps_per_cycle",
+        "growth_batch_new_nodes",
+        "growth_batch_seconds",
         "tree_branch_limit",
         "reevaluation_blend_alpha",
         "min_available_ram_mb",
@@ -1116,6 +1118,8 @@ def test_stage_owned_field_helpers_are_stable() -> None:
     } == GROWTH_RUNTIME_MUTABLE_BOOTSTRAP_CONFIG_FIELDS
     assert {
         "max_growth_steps_per_cycle",
+        "growth_batch_new_nodes",
+        "growth_batch_seconds",
         "tree_branch_limit",
         "reevaluation_blend_alpha",
         "min_available_ram_mb",
@@ -1135,6 +1139,7 @@ def test_stage_owned_field_helpers_are_stable() -> None:
         "rollout_stop_on_existing_node",
         "rollout_allocation_count",
         "rollout_allocation_random_seed",
+        "rollout_evidence_mode",
     } == GROWTH_SEARCH_BOOTSTRAP_STAGE_VALUE_FIELDS
     assert {
         "search.rollout.enabled",
@@ -1144,6 +1149,7 @@ def test_stage_owned_field_helpers_are_stable() -> None:
         "search.rollout.stop_on_existing_node",
         "search.rollout.allocation_count",
         "search.rollout.allocation_random_seed",
+        "search.rollout.evidence_mode",
     } == GROWTH_SEARCH_BOOTSTRAP_CONFIG_DIFF_FIELDS
     assert STAGE_IRRELEVANT_BOOTSTRAP_CONFIG_FIELDS["dataset_worker"] == {
         *GROWTH_RUNTIME_MUTABLE_BOOTSTRAP_CONFIG_FIELDS,

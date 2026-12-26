@@ -1,6 +1,7 @@
 """Complete bounded managed transaction/entry matrix, prepared for installed validation."""
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -454,8 +455,17 @@ with (monitor/'owner.lock').open('a') as owner:
  for name,value in [('decision_123.json',decision),('session_123.json',receipt),('usage.json',usage)]:atomic_json(monitor/name,value)
  m.finalize_managed_session_owned(p,c,'123')
 """
+    scratch = root / "resource_monitor/scratch/fixture"
+    scratch.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
         [sys.executable, "-B", "-c", code, str(root)],
+        env=dict(
+            os.environ,
+            MORPION_WORK_DIR=str(root),
+            MORPION_SCRATCH_DIR=str(scratch),
+            TMPDIR=str(scratch),
+            SQLITE_TMPDIR=str(scratch),
+        ),
         capture_output=True,
         text=True,
         timeout=45,

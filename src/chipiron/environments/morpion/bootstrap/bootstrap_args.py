@@ -25,6 +25,7 @@ from .config import (
     MorpionGrowthStateEvictionPayloadMode,
     MorpionGrowthStateEvictionPolicy,
     MorpionRuntimeCheckpointFormat,
+    validate_growth_batch,
 )
 from .evaluator_config import MorpionEvaluatorsConfig, MorpionEvaluatorSpec
 from .evaluator_family import (
@@ -231,6 +232,8 @@ class MorpionBootstrapArgs:
 
     work_dir: str | Path
     max_growth_steps_per_cycle: int = 1000
+    growth_batch_new_nodes: int | None = None
+    growth_batch_seconds: float | None = None
     save_after_tree_growth_factor: float = 2.0
     save_after_seconds: float = 3600.0
     require_exact_or_terminal: bool = False
@@ -339,6 +342,13 @@ class MorpionBootstrapArgs:
             validate_sampling_policy,
         )
 
+        validate_growth_batch(self.growth_batch_new_nodes, self.growth_batch_seconds)
+        if (
+            self.growth_batch_new_nodes is not None
+            or self.growth_batch_seconds is not None
+        ) and self.pipeline_mode != "artifact_pipeline":
+            message = "Growth publication batching requires artifact_pipeline mode"
+            raise ValueError(message)
         validate_sampling_policy(self.dataset_sampling_policy)
         if self.dataset_sampling_policy is not None:
             scientific_targets_valid = (

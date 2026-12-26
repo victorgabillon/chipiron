@@ -231,7 +231,7 @@ chipiron-bootstrap dashboard --no-browser --port 8501
 
 The server binds to loopback. Core Chipiron does not require Streamlit; dashboard
 support uses the pinned, Python 3.14-validated `dashboard` extra. A packaged
-installation may use `pip install 'chipiron[dashboard]'` once this change is released.
+installation can use `python -m pip install 'chipiron[dashboard]'`.
 
 ## Advanced / internal launcher
 
@@ -1019,6 +1019,44 @@ The current launcher/configuration dispatch continues to reject this policy; no
 CLI, global guard change, new tree owner or continuous execution is provided.
 
 
+### Managed reader caches and temporary storage
+
+The native resource monitor creates each session below
+`<work_dir>/resource_monitor/scratch/` on the workspace filesystem. It sets
+`MORPION_SCRATCH_DIR`, `TMPDIR` and `SQLITE_TMPDIR` before spawning the supervisor
+and Python children. Managed readers reject missing routing, cached Python temp
+defaults elsewhere, SQLite directory overrides, symlink escapes and unwritable
+storage. Set placement through the managed launcher; changing environment variables
+after Python or SQLite initialization is insufficient.
+
+Scientific CLI invocations share one private reader-cache scope, including nested
+Growth, rolling-prefix and Dataset publication validation. Persistent workers keep
+their existing source/job scopes and close readers before retiring those scopes.
+An explicit `--reader-cache-dir` in a managed process must remain inside the
+workspace on its filesystem; the caller retains its lifecycle ownership. Independent
+unmanaged library callers retain their ordinary explicit/default cache behavior.
+Enabled evaluator-input, state-split and shared-preparation cache directory overrides
+must also remain inside the accounted workspace. This does not enable these caches.
+
+The native sampler counts named files (including builders and SQLite sidecars)
+and open unlinked files held by its already-owned processes. Physical allocation
+is deduplicated by device/inode. Native scratch, including retained interrupted
+sessions, is a subset of workspace usage: do not add it again to physical usage.
+Explicit publication-local validation caches count in their containing workspace;
+SQLite TEMP files use session scratch. Existing reservation accounting continues
+to reserve future output/preparation bytes, subtracting materialized data; native
+scratch reduces remaining preparation capacity. Reader build admission checks the
+filesystem free-space floor plus outstanding reservations and commit headroom.
+
+These are sampled limits and admission checks, not filesystem quotas. Concurrent
+allocation and short peaks can exceed the last observation. File-descriptor sampling
+runs only at the existing monitor cadence, not at graph or rollout decisions.
+Monitoring permission failures refuse rather than silently omit held files.
+Shutdown removes only the current native session after proving its processes dead;
+earlier sessions and caller-owned caches remain accounted and retained. An operator
+must review retained usage and remaining reservations before a new launch or resume;
+neither operation renews an allowance or authorizes historical cache cleanup.
+
 ### Accepted Dataset preparation (operational, opt-in)
 
 `CHIPIRON_SHARED_PREPARATION=1` now permits a monitored Dataset worker to prepare
@@ -1108,3 +1146,27 @@ do not add weight; the existing cursor still advances. Full refresh explicitly
 resets the estimate, while model-only activation preserves it. See
 [the EMA audit and validation protocol](../../../../../docs/research/tracked_ema/README.md)
 for authentication, retention limits, external checks and experiment gates.
+
+
+### Soft publication batches
+
+The artifact pipeline supports explicit `--growth-batch-new-nodes` and
+`--growth-batch-seconds`; both are disabled by default. Combined with the existing
+`--max-growth-steps-per-cycle`, they yield after the first complete-step boundary
+that reaches a target or requires earlier feedback. They never truncate an ordinary
+rollout; original hard resource limits remain separate. Completed batches use the
+existing durable publication path, including search work that creates no new nodes.
+
+See the [batching and recovery contract](../../../../../docs/research/morpion_activation_runtime_lifecycle.md#explicit-soft-growth-batches-local-implementation)
+for boundary evidence, deterministic alternatives and learning-cadence implications.
+The proposed B2 values are review parameters, not an activated scientific recipe.
+
+
+### Value-only natural rollout admission
+
+Fresh value-only rollout support is an explicit mode, separate from comparative
+action collection. See the [complete contract](../../../../../docs/research/selective_action_comparisons.md#explicit-value-only-natural-continuations)
+for complete initial admission, original managed resource limits, compact outcome
+provenance and passive K64 observations. Existing finite recipes and scientific
+defaults are unchanged. A new dependency release, installed acceptance and an
+explicit fresh launch approval are required before scientific use.

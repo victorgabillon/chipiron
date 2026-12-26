@@ -252,7 +252,7 @@ from .cursors import (
     training_lower_bound_details,
     training_rows_subset_path,
 )
-from .growth_budget import growth_budget_runtime_config
+from .growth_budget import growth_batch_feedback, growth_budget_runtime_config
 from .manifests import (
     MissingPipelineRowsFileError,
     MissingPipelineTreeSnapshotFileError,
@@ -1241,7 +1241,29 @@ def _run_one_pipeline_growth_cycle_impl(
         generation=run_state.generation,
     )
     growth_measurement = StageMeasurement()
-    runner.grow(args.max_growth_steps_per_cycle)
+    batch_enabled = (
+        args.growth_batch_new_nodes is not None or args.growth_batch_seconds is not None
+    )
+    if batch_enabled:
+        from chipiron.environments.morpion.bootstrap.runtime_capabilities import (
+            GrowthBatchRuntime,
+        )
+
+        batch_runner = runner
+        if not supports_runtime_capability(batch_runner, GrowthBatchRuntime):
+            message = "Configured Growth batching requires a coherent-step runtime"
+            raise TypeError(message)
+        batch_runner.configure_growth_batch(
+            args.growth_batch_new_nodes,
+            args.growth_batch_seconds,
+            growth_batch_feedback(paths, run_state, args.min_available_ram_mb),
+        )
+        try:
+            runner.grow(args.max_growth_steps_per_cycle)
+        finally:
+            batch_runner.configure_growth_batch(None, None)
+    else:
+        runner.grow(args.max_growth_steps_per_cycle)
     growth_observation = growth_measurement.finish()
     growth_duration_s = time.perf_counter() - growth_started_at
     current_tree_size = runner.current_tree_size()
@@ -1271,6 +1293,24 @@ def _run_one_pipeline_growth_cycle_impl(
         node_count=current_tree_size,
         branch_count=branch_count,
     )
+    batch_requires_save = (
+        batch_enabled or args.search.rollout.evidence_mode == "value_only"
+    ) and (getattr(runner, "last_growth_steps", 0) or 0) > 0
+    batch_observation = {
+        "new_node_target": args.growth_batch_new_nodes,
+        "expansion_seconds_target": args.growth_batch_seconds,
+        "selection_limit": args.max_growth_steps_per_cycle,
+        "selections": getattr(runner, "last_growth_steps", None),
+        "reason": getattr(runner, "last_growth_stop_reason", None),
+        "nodes_added": nodes_added,
+        "edges_added": branch_count - branch_count_before_growth
+        if isinstance(branch_count, int) and isinstance(branch_count_before_growth, int)
+        else None,
+        "expansion_seconds": getattr(runner, "last_growth_expansion_seconds", None),
+        "source_generation": run_state.generation,
+    }
+    if batch_enabled:
+        growth_budget_metadata["growth_batch"] = batch_observation
     tree_status = _resolve_tree_status(runner, current_tree_size=current_tree_size)
     frontier_status = resolve_frontier_status_for_cycle(
         snapshot=None,
@@ -1297,6 +1337,7 @@ def _run_one_pipeline_growth_cycle_impl(
             or args.growth_save_and_exit
             or force_save
             or receipt_requires_save
+            or batch_requires_save
         ),
         "growth",
         {
@@ -1307,6 +1348,7 @@ def _run_one_pipeline_growth_cycle_impl(
             "nodes_added": nodes_added,
             "branch_count_before": branch_count_before_growth,
             "branch_count_after": branch_count,
+            **({"growth_batch": batch_observation} if batch_enabled else {}),
             "growth_steps_requested": args.max_growth_steps_per_cycle,
             "growth_steps": getattr(runner, "last_growth_steps", None),
             "nodes_added_per_second": nodes_added / growth_duration_s
@@ -1322,6 +1364,9 @@ def _run_one_pipeline_growth_cycle_impl(
         save_after_tree_growth_factor=args.save_after_tree_growth_factor,
         save_after_seconds=args.save_after_seconds,
     )
+    if batch_requires_save:
+        save_triggered = True
+        save_reason = "growth_batch_boundary"
     if force_save:
         save_triggered = True
         save_reason = "derived_generation_barrier"
@@ -1392,6 +1437,7 @@ def _run_one_pipeline_growth_cycle_impl(
             tree_branch_limit=effective_runtime_config.tree_branch_limit,
         )
         and not reevaluation_patch_result.patch_applied
+        and not batch_requires_save
     ):
         assert branch_count is not None
         cycle_duration_s = time.perf_counter() - cycle_started_at
@@ -1443,12 +1489,13 @@ def _run_one_pipeline_growth_cycle_impl(
     has_no_growth = nodes_added <= 0
     did_not_expand_tree = current_tree_size <= run_state.tree_size_at_last_save
     has_no_reevaluation_patch = not reevaluation_patch_result.patch_applied
+    has_no_publication_boundary = node_budget_stop is None and not batch_requires_save
     if (
         is_after_initial_generation
         and has_no_growth
         and did_not_expand_tree
         and has_no_reevaluation_patch
-        and node_budget_stop is None
+        and has_no_publication_boundary
     ):
         cycle_duration_s = time.perf_counter() - cycle_started_at
         LOGGER.info(

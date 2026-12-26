@@ -27,7 +27,7 @@ from .lifecycle_metadata import Metadata, regular_files, source_identity
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from .config import MorpionBootstrapConfig
+    from .config import MorpionBootstrapConfig, MorpionBootstrapRolloutConfig
 
 CONTRACT = "scientific_recipe_transition_v1"
 PROOF = "genesis/fork/checkpoint-transition"
@@ -71,6 +71,14 @@ class RecipeChanges:
         return self.training_batch_size is not None or self.selective_rollouts
 
 
+def _rollout_description(rollout: MorpionBootstrapRolloutConfig) -> dict[str, Any]:
+    """Preserve pre-B2 recipe proofs and allocation seeds when mode is absent."""
+    result = asdict(rollout)
+    if rollout.evidence_mode is None:
+        del result["evidence_mode"]
+    return result
+
+
 def apply_recipe(
     config: MorpionBootstrapConfig, changes: RecipeChanges, parent: dict[str, Any]
 ) -> tuple[MorpionBootstrapConfig, dict[str, Any] | None]:
@@ -111,7 +119,7 @@ def apply_recipe(
                 for key in ("run_state_sha256", "config_sha256", "head")
             },
             "rollout": {
-                **asdict(selective_rollout),
+                **_rollout_description(selective_rollout),
                 "allocation_count": 2,
                 "allocation_random_seed": None,
             },
@@ -185,8 +193,8 @@ def describe_recipe(
         if changes.training_batch_size is not None
         else {},
         "rollout": {
-            "before": asdict(config.search.rollout),
-            "after": asdict(target.search.rollout),
+            "before": _rollout_description(config.search.rollout),
+            "after": _rollout_description(target.search.rollout),
         }
         if changes.selective_rollouts
         else None,

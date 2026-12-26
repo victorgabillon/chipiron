@@ -314,6 +314,7 @@ def _validate_rolling_prefix(
     trusted. Exact receipt retries use the original digest and need no old payload.
     """
     from .derived.provenance import inside
+    from .pipeline_memory import reader_cache_directory
     from .sharded_training_reader import ShardedTrainingGenerationView
 
     require(work_dir is not None, "Rolling prefix validation requires owned workspace.")
@@ -359,6 +360,7 @@ def _validate_rolling_prefix(
             view = resources.enter_context(
                 ShardedTrainingGenerationView(
                     source_path,
+                    cache_dir=reader_cache_directory(work_dir=work_dir),
                     allow_scientific_v2=True,
                     allow_closed_snapshot=True,
                 )

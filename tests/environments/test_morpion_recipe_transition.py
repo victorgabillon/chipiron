@@ -17,6 +17,9 @@ from chipiron.environments.morpion.bootstrap.config import (
     bootstrap_config_to_dict,
     save_bootstrap_config,
 )
+from chipiron.environments.morpion.bootstrap.control import (
+    MorpionBootstrapEffectiveRuntimeConfig,
+)
 from chipiron.environments.morpion.bootstrap.evaluator_family import (
     canonical_value_v1_morpion_evaluator_family_config,
 )
@@ -42,8 +45,13 @@ from chipiron.environments.morpion.bootstrap.runtime.runner import (
     AnemoneMorpionSearchRunnerArgs,
     default_search_args,
 )
-from tests.environments.test_morpion_committed_evaluator_restore import fingerprint
+from tests.environments.test_morpion_checkpoint_parity import _selection_signature
+from tests.environments.test_morpion_committed_evaluator_restore import (
+    fingerprint,
+    link_iteration_digest,
+)
 from tests.environments.test_morpion_selective_config import _next_rng_choices, _payload
+from tests.environments.test_morpion_unique_node_budget import payload
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -102,7 +110,7 @@ def test_independent_composable_patches(
         source, RecipeChanges(batch, selective, 41 if selective else None), cut()
     )
     assert len(target.evaluators.evaluators) == 9
-    expected = copy.deepcopy(before)
+    expected: dict[str, Any] = copy.deepcopy(before)
     if batch is not None:
         for spec in expected["evaluators"]["evaluators"].values():
             spec["batch_size"] = 8
@@ -144,6 +152,24 @@ def test_invalid_or_implicit_options_fail(kwargs: dict[str, Any]) -> None:
     """Missing seed material and malformed values cannot opt into a transition."""
     with pytest.raises(ValueError):
         RecipeChanges(**kwargs)
+
+
+def test_absent_evidence_mode_preserves_pre_b2_transition_identity(
+    tmp_path: Path,
+) -> None:
+    """The additive mode field cannot reseed an existing finite recipe contract."""
+    source = config(tmp_path)
+    target, allocation = apply_recipe(source, RecipeChanges(8, True, 41), cut())
+    assert allocation is not None
+    # Derived from the seven-field rollout at b6fd4316, before evidence_mode.
+    expected_digest = "acb47bbf32c10410d82052dc59427c3a1a86daabedf8eb23d57956426c53c62e"
+    assert allocation["sha256"] == expected_digest
+    assert allocation["seed"] == int(expected_digest, 16)
+    assert target.search.rollout.allocation_random_seed == int(expected_digest, 16)
+    assert "evidence_mode" not in allocation["material"]["rollout"]
+    description = describe_recipe(source, RecipeChanges(8, True, 41), cut())
+    assert "evidence_mode" not in description["rollout"]["before"]
+    assert "evidence_mode" not in description["rollout"]["after"]
 
 
 def _runner(configured: Any) -> AnemoneMorpionSearchRunner:
@@ -208,13 +234,14 @@ def test_exact_graph_and_rng_delta_and_restored_execution(
     source, target, head, origin, checkpoint = fixture(tmp_path, selective=selective)
     verify_transition(tmp_path, origin, head, checkpoint=checkpoint)
     old, live, restored = _runner(source), _runner(target), _runner(target)
+    runtime_config = MorpionBootstrapEffectiveRuntimeConfig(tree_branch_limit=4096)
     try:
         original = tmp_path / "genesis/fork/evidence/checkpoint"
-        old.load_or_create(original, None)
+        old.load_or_create(original, None, runtime_config)
         if selective:
             with pytest.raises(ValueError, match=r"(?i)(allocation|selective|policy)"):
-                live.load_or_create(original, None)
-        live.load_or_create(checkpoint, None)
+                live.load_or_create(original, None, runtime_config)
+        live.load_or_create(checkpoint, None, runtime_config)
         assert fingerprint(old) == fingerprint(live)
         before, after = asdict(_payload(old)), asdict(_payload(live))
         expected = copy.deepcopy(before)
@@ -227,22 +254,86 @@ def test_exact_graph_and_rng_delta_and_restored_execution(
         )
         # Consume the new allocation stream before a normal checkpoint restore.
         live.grow(1)
+        assert live.last_growth_steps == 1
         saved = tmp_path / "descendant-checkpoint"
         live.save_checkpoint(saved)
-        restored.load_or_create(saved, None)
+        restored.load_or_create(saved, None, runtime_config)
+        # The default 128-branch limit can already be spent by one rollout.
+        # Give this fixture room for real replay; never compare a stale report
+        # to a cold executor that has not performed any work.
+        assert restored._require_runtime().tree_manager.latest_rollout_report is None
         for _ in range(2):
+            assert payload(live) == payload(restored)
             assert fingerprint(live) == fingerprint(restored)
+            assert link_iteration_digest(live) == link_iteration_digest(restored)
             if selective:
                 assert _next_rng_choices(live) == _next_rng_choices(restored)
             live.grow(1)
             restored.grow(1)
+            assert live.last_growth_steps == restored.last_growth_steps == 1
+            assert live.last_growth_stop_reason == restored.last_growth_stop_reason
+            assert _selection_signature(live) == _selection_signature(restored)
+            assert payload(live) == payload(restored)
+            assert fingerprint(live) == fingerprint(restored)
+            assert link_iteration_digest(live) == link_iteration_digest(restored)
             assert (
-                live._runtime.tree_manager.latest_rollout_report
-                == restored._runtime.tree_manager.latest_rollout_report
+                live._require_runtime().tree_manager.latest_rollout_report is not None
+            )
+            assert (
+                live._require_runtime().tree_manager.latest_rollout_report
+                == restored._require_runtime().tree_manager.latest_rollout_report
             )
     finally:
         for runner in (old, live, restored):
             runner.discard_uncommitted_runtime()
+
+
+@pytest.mark.parametrize("selective", [False, True])
+@pytest.mark.parametrize("requested_steps", [0, 1])
+def test_stopped_restore_preserves_state_without_replaying_observations(
+    tmp_path: Path, selective: bool, requested_steps: int
+) -> None:
+    """No work consumes no RNG or graph state and does not invent a cold report."""
+    _, target, _, _, checkpoint = fixture(tmp_path, selective=selective)
+    live, restored = _runner(target), _runner(target)
+    try:
+        live.load_or_create(checkpoint, None)
+        live.grow(1)
+        assert live.last_growth_steps == 1
+        report = live._require_runtime().tree_manager.latest_rollout_report
+        assert report is not None
+        saved = tmp_path / "stopped-checkpoint"
+        live.save_checkpoint(saved)
+        # Bind the same exhausted criterion explicitly; do not rely on how many
+        # branches a particular seed happens to produce.
+        stopped = MorpionBootstrapEffectiveRuntimeConfig(
+            tree_branch_limit=live._require_runtime().tree.branch_count
+        )
+        live.apply_effective_runtime_config(stopped)
+        restored.load_or_create(saved, None, stopped)
+        before = payload(live)
+        assert payload(restored) == before
+        for _ in range(2):
+            live.grow(requested_steps)
+            restored.grow(requested_steps)
+            assert live.last_growth_steps == restored.last_growth_steps == 0
+            expected_reason = (
+                "stopping_criterion_reached" if requested_steps else "max_steps_reached"
+            )
+            assert live.last_growth_stop_reason == expected_reason
+            assert restored.last_growth_stop_reason == expected_reason
+            assert payload(live) == payload(restored) == before
+            assert fingerprint(live) == fingerprint(restored)
+            assert link_iteration_digest(live) == link_iteration_digest(restored)
+            if selective:
+                assert _next_rng_choices(live) == _next_rng_choices(restored)
+            assert live._require_runtime().tree_manager.latest_rollout_report is report
+            assert (
+                restored._require_runtime().tree_manager.latest_rollout_report is None
+            )
+    finally:
+        live.discard_uncommitted_runtime()
+        restored.discard_uncommitted_runtime()
 
 
 @pytest.mark.parametrize(

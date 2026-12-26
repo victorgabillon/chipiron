@@ -342,3 +342,34 @@ def test_old_or_malformed_stop_does_not_override_a_new_launch(
         has_progress=True,
     )
     assert status == "unknown"
+
+
+def test_readable_recipe_uses_native_parser(tmp_path: Path) -> None:
+    """One response file can change destination and science without Python or hashes."""
+    recipe = tmp_path / "experiment.args"
+    recipe.write_text(
+        'start\n--work-dir "a run with spaces" # new experiment\n'
+        "--cluster-script /qualified/supervisor.sh\n--\n"
+        "--training-device cpu\n--max-elapsed-seconds 30\n"
+    )
+    parsed = cli.build_parser().parse_args(["@" + str(recipe)])
+    assert parsed.command == "start"
+    assert parsed.work_dir == Path("a run with spaces")
+    assert parsed.cluster_script == Path("/qualified/supervisor.sh")
+    assert parsed.recipe == [
+        "--",
+        "--training-device",
+        "cpu",
+        "--max-elapsed-seconds",
+        "30",
+    ]
+
+
+@pytest.mark.parametrize("text", ["@recursive.args", '--work-dir "unterminated'])
+def test_recipe_refuses_nested_files_and_bad_quotes(tmp_path: Path, text: str) -> None:
+    """No recursive includes, shell execution or silent malformed quoting."""
+    recipe = tmp_path / "bad.args"
+    recipe.write_text(text)
+    with pytest.raises(SystemExit) as exc:
+        cli.build_parser().parse_args(["@" + str(recipe)])
+    assert exc.value.code == 2

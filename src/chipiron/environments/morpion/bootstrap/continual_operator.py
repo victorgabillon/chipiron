@@ -47,7 +47,14 @@ from .persistent_worker_state import (
     read_job_status,
     validate_shutdown_intent,
 )
-from .pipeline_memory import available_ram_mb, directory_disk_usage
+from .pipeline_memory import (
+    available_ram_mb,
+    contained_storage_directory,
+    directory_disk_usage,
+    native_scratch_root,
+    unlinked_disk_usage,
+    validate_managed_cache_overrides,
+)
 from .run_state import load_bootstrap_run_state
 
 if TYPE_CHECKING:
@@ -679,7 +686,11 @@ def _run_monitored(
     if recovery is not None:
         atomic_json(monitor / f"recovery_{identifier}.json", recovery)
     worker_max_seconds = None if recovery is not None else policy.worker_max_seconds
-    scratch = Path(tempfile.mkdtemp(prefix="morpion-continuous-"))
+    validate_managed_cache_overrides(paths.work_dir)
+    scratch_root = contained_storage_directory(
+        paths.work_dir, native_scratch_root(paths.work_dir)
+    )
+    scratch = Path(tempfile.mkdtemp(prefix="session-", dir=scratch_root))
     interrupted: list[str] = []
     old_handlers = {
         s: signal.signal(
@@ -704,6 +715,7 @@ def _run_monitored(
     readings: list[tuple[int, WorkerJobStatus]] = []
     worker_failures: list[tuple[int, str]] = []
     decision: dict[str, Any] | None = None
+    pause_request: dict[str, Any] | None = None
     supervisor_limit = max(
         1,
         min(
@@ -857,6 +869,7 @@ def _run_monitored(
             )[0]
         decision = {
             "reason": reason,
+            **({"pause_request": pause_request} if reason == "operator_pause" else {}),
             **({"managed_session": managed_link} if managed_link is not None else {}),
             "monotonic_s": now,
             "budget_elapsed_seconds": consumed + now - started,
@@ -953,13 +966,21 @@ def _run_monitored(
         ram = available_ram_mb()
         require(ram is not None, "Available RAM monitoring is unavailable.")
         assert ram is not None
+        held = unlinked_disk_usage(paths.work_dir, [child.pid for child in processes])
         current: dict[str, float] = {
             "group_rss_mb": rss / 2**20,
             "available_ram_mb": ram,
             "free_disk_mb": shutil.disk_usage(paths.work_dir).free / 2**20,
-            "workspace_mb": directory_disk_usage(paths.work_dir)["allocated_bytes"]
+            "workspace_mb": (
+                directory_disk_usage(paths.work_dir)["allocated_bytes"]
+                + held["workspace_bytes"]
+            )
             / 2**20,
-            "scratch_mb": directory_disk_usage(scratch)["allocated_bytes"] / 2**20,
+            "scratch_mb": (
+                directory_disk_usage(scratch_root)["allocated_bytes"]
+                + held["scratch_bytes"]
+            )
+            / 2**20,
             "longest_worker_seconds": longest,
         }
         # Read intent after status/disk reads: the supervisor may have published
@@ -1126,6 +1147,7 @@ def _run_monitored(
                 MORPION_CLUSTER_MAX_SECONDS=str(supervisor_limit),
                 MORPION_CLUSTER_STOP_GRACE_SECONDS=str(policy.shutdown_grace_seconds),
                 MORPION_WORK_DIR=str(paths.work_dir),
+                MORPION_SCRATCH_DIR=str(scratch),
                 MORPION_SEED_MODELS_FROM_WORK_DIR="",
                 MORPION_CLUSTER_OPEN_STATUS="0",
                 MORPION_CLUSTER_SHOW_RECAP="0",
@@ -1135,6 +1157,31 @@ def _run_monitored(
                 TMPDIR=str(scratch),
                 SQLITE_TMPDIR=str(scratch),
             )
+            if (
+                load_bootstrap_config(
+                    paths.bootstrap_config_path
+                ).search.rollout.evidence_mode
+                == "value_only"
+            ):
+                # Reuse the original aggregate allowance. Shutdown grace is
+                # reserved INSIDE it for finalization, never appended to search.
+                ceiling = (
+                    policy.max_elapsed_seconds
+                    if managed_ceiling is None
+                    else managed_ceiling
+                )
+                environment.pop("MORPION_GROWTH_JOB_DEADLINE", None)
+                environment.update(
+                    MORPION_GROWTH_HARD_DEADLINE=str(
+                        min(started + ceiling - consumed, started + supervisor_limit)
+                    ),
+                    MORPION_GROWTH_FINALIZATION_SECONDS=str(
+                        policy.shutdown_grace_seconds
+                    ),
+                    MORPION_GROWTH_JOB_MAX_SECONDS=""
+                    if worker_max_seconds is None
+                    else str(worker_max_seconds),
+                )
             with (monitor / f"session_{identifier}.log").open("w") as output:
                 launched = time.monotonic()
                 process = resources.enter_context(
@@ -1178,12 +1225,17 @@ def _run_monitored(
                     decisive_now = time.monotonic()
                     elapsed = consumed + decisive_now - started
                     resource_reason = limit_reason(current, decisive_now)
+                    if managed_link is not None:
+                        from .managed_sessions import pending_pause
+
+                        pause_request = pending_pause(paths, managed_link)
                     reason = (
                         "operator_" + interrupted[-1]
                         if interrupted
                         else termination["reason"]
                         if termination is not None
                         else resource_reason
+                        or ("operator_pause" if pause_request is not None else None)
                     ) or ""
                     atomic_json(
                         usage_path,
@@ -1352,6 +1404,7 @@ def _run_monitored(
                     "peaks": peaks,
                     "minimum": minimum,
                     "scratch": str(scratch),
+                    "scratch_root": str(scratch_root),
                     "supervisor_exit_code": None
                     if process is None
                     else process.returncode,

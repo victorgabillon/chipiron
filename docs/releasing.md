@@ -124,7 +124,7 @@ public release requires an explicit corrective-release or yanking decision.
 
 ## Installation and platform limits
 
-The new dependency contract is Coral 0.3.0 and Anemone 0.8.0 with native
+The new dependency contract is Coral 0.3.0 and Anemone 0.9.0 with native
 PyTorch >=2.16.0. Chipiron pins both library versions exactly; the scientific CPU
 qualification selects Torch 2.16.0+cpu and verifies actual package/source identities.
 Eager modules and restricted modern state dictionaries replace TorchScript and
@@ -157,7 +157,7 @@ checked against source; actual installed dashboard acceptance remains required.
 
 ## Docker deferral
 
-No Docker image is published for 0.3.0. `release.yml` contains no image job,
+Docker publication remains deferred for 0.4.0, as for 0.3.0. `release.yml` contains no image job,
 registry credentials or push. Existing images and the retained Dockerfile are
 historical development material, not release acceptance evidence.
 

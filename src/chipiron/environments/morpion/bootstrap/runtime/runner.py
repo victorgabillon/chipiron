@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from collections import deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclasses_replace
@@ -56,6 +56,7 @@ from anemone.training_export import (
     build_training_tree_snapshot,
     save_training_tree_snapshot,
 )
+from anemone.tree_manager import InitialExpansionRejectedError, OpeningExpansionBudget
 from anemone.value_updates import NodeValueUpdate
 from atomheart.games.morpion import initial_state
 
@@ -200,6 +201,9 @@ if TYPE_CHECKING:
     from chipiron.environments.morpion.bootstrap.prediction_lineage import (
         PatchDisposition,
     )
+    from chipiron.environments.morpion.bootstrap.rollout_outcomes import RolloutOutcomes
+
+    from .rollout_resources import RolloutResources
 
 LOGGER = logging.getLogger(__name__)
 
@@ -267,6 +271,7 @@ class AnemoneMorpionSearchRunnerArgs:
     random_seed: int = 0
     rollout_allocator: Any | None = None
     rollout_action_selector: Any | None = None
+    rollout_evidence_mode: str | None = None
     allocation_policy_identity: str = "uniform_without_replacement_v1"
     continuation_policy_identity: str | None = None
     prediction_origin_tracking: bool = False
@@ -311,6 +316,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             or self._args.continuation_policy_identity is not None,
             "An injected continuation selector requires an immutable policy identity.",
         )
+        self._rollout_outcomes: RolloutOutcomes | None = None
+        self._rollout_resources: RolloutResources | None = None
         self._action_comparisons: Any | None = None
         self._action_comparison_generation = 0
         self._action_comparison_step = 0
@@ -352,6 +359,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._linoo_selection_table_generation: int | None = None
         self._last_reevaluation_patch_apply_metrics: dict[str, object] | None = None
         self.last_growth_steps: int | None = None
+        self.last_growth_stop_reason: str | None = None
+        self.last_growth_expansion_seconds = 0.0
+        self._growth_batch_new_nodes: int | None = None
+        self._growth_batch_seconds: float | None = None
+        self._growth_batch_feedback: Callable[[], str | None] | None = None
         self.last_node_budget_stop_reason: str | None = None
         self._node_budget_resources = ExitStack()
         self._latest_checkpoint_metrics: dict[str, object] | None = None
@@ -650,17 +662,71 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         )
         self._args = dataclasses_replace(self._args, max_tree_nodes=maximum)
 
+    def rollout_outcome_policy(self) -> dict[str, Any] | None:
+        """Keep value-only policy distinct from actor comparison admission."""
+        return (
+            copy.deepcopy(self._selective_policy)
+            if self._args.rollout_evidence_mode == "value_only"
+            else None
+        )
+
+    def bind_rollout_resources(self, resources: RolloutResources) -> None:
+        """Bind original managed limits, without replacing them with batch targets."""
+        require(
+            self.rollout_outcome_policy() is not None,
+            "Resource binding requires value-only mode.",
+        )
+        self._rollout_resources = resources
+
+    def require_rollout_finalization_time(self) -> None:
+        """Check the original hard deadline at durable publication boundaries."""
+        if self._rollout_resources is not None:
+            self._rollout_resources.require_finalization_time()
+
+    def configure_rollout_outcomes(
+        self, *, run_id: str, source_identity: Mapping[str, str], generation: int
+    ) -> None:
+        """Bind one private observation batch, without allocating an actor collector."""
+        from chipiron.environments.morpion.bootstrap.rollout_outcomes import (
+            RolloutOutcomes,
+        )
+
+        policy = self.rollout_outcome_policy()
+        require(
+            policy is not None and self._rollout_outcomes is None,
+            "Outcome context missing or already bound.",
+        )
+        assert policy is not None
+        origins = self._prediction_origins
+        self._rollout_outcomes = RolloutOutcomes(
+            run_id=run_id,
+            source_identity=source_identity,
+            generation=generation,
+            policy=policy,
+            root_moves=self._require_runtime().tree.root_node.state.moves,
+            active_model_sha256=None if origins is None else origins.model_sha256,
+        )
+
+    def rollout_outcome_batch(self) -> dict[str, Any] | None:
+        """Expose this attempt's compact observations to the existing commit owner."""
+        return (
+            None
+            if self._rollout_outcomes is None
+            else self._rollout_outcomes.snapshot()
+        )
+
     def configure_action_comparisons(
         self, *, run_id: str, source_identity: Mapping[str, str], generation: int
     ) -> None:
         """Bind a fresh private Growth attempt to its accepted publication source."""
-        if self._selective_policy is None:
+        if self.action_comparison_policy() is None:
             return
         from chipiron.environments.morpion.bootstrap.action_comparisons import (
             ActionComparisonCollector,
         )
 
         require(self._action_comparisons is None, "Action collection is already bound.")
+        assert self._selective_policy is not None
         self._action_comparisons = ActionComparisonCollector(
             run_id=run_id,
             source_identity=source_identity,
@@ -672,11 +738,15 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
 
     def action_comparison_policy(self) -> dict[str, Any] | None:
         """Expose the admitted policy without leaking mutable collector state."""
-        return copy.deepcopy(self._selective_policy)
+        return (
+            None
+            if self._args.rollout_evidence_mode == "value_only"
+            else copy.deepcopy(self._selective_policy)
+        )
 
     def action_comparison_chunk(self) -> bytes | None:
         """Serialize only this attempt; authority belongs to the capsule commit."""
-        if self._selective_policy is None:
+        if self.action_comparison_policy() is None:
             return None
         return (
             None
@@ -736,9 +806,32 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._action_comparison_step += 1
         self._action_collection_seconds += perf_counter() - started
 
+    def configure_growth_batch(
+        self,
+        new_nodes: int | None,
+        seconds: float | None,
+        feedback: Callable[[], str | None] | None = None,
+    ) -> None:
+        """Configure soft publication thresholds; never truncate a native step."""
+        from chipiron.environments.morpion.bootstrap.config import validate_growth_batch
+
+        validate_growth_batch(new_nodes, seconds)
+        self._growth_batch_new_nodes = new_nodes
+        self._growth_batch_seconds = seconds
+        self._growth_batch_feedback = feedback
+
     def grow(self, max_growth_steps: int) -> None:
         """Advance the live runtime by up to ``max_growth_steps`` iterations."""
         runtime = self._require_runtime()
+        value_only = self._args.rollout_evidence_mode == "value_only"
+        resources = self._rollout_resources
+        if value_only:
+            require(
+                resources is not None
+                and self._args.max_tree_nodes is not None
+                and self._rollout_outcomes is not None,
+                "Value-only Growth requires managed resources, node capacity and committed outcome context.",
+            )
         initial_tree_size = _live_tree_node_count(runtime)
         LOGGER.info(
             "[growth] start max_steps=%s initial_tree_size=%s state_eviction_policy=%s state_eviction_recent_window=%s state_rematerialization_cache_size=%s state_eviction_scan_interval_steps=%s state_eviction_scan_node_limit=%s state_eviction_payload_mode=%s state_eviction_delta_chain_max_depth=%s",
@@ -756,6 +849,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         )
         self._clear_linoo_selection_table_artifact()
         steps_executed = 0
+        expansion_seconds = 0.0
         stop_reason = "max_steps_reached"
         self.last_node_budget_stop_reason = None
         budget_checkpoint: Path | None = None
@@ -765,7 +859,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         budget_comparison_step = 0
         for _step_index in range(max_growth_steps):
             node_limit = self._args.max_tree_nodes
-            if node_limit is not None:
+            if node_limit is not None and not value_only:
                 if _live_tree_node_count(runtime) >= node_limit:
                     stop_reason = "maximum_unique_nodes"
                     self.last_node_budget_stop_reason = stop_reason
@@ -825,7 +919,32 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             rematerialization_total_s_by_phase_before = dict(
                 self._state_eviction_metrics.rematerialization_total_s_by_phase
             )
-            step_report = runtime.step()
+            expansion_started = perf_counter()
+            if value_only:
+                assert resources is not None and node_limit is not None
+                try:
+                    with resources.cooperative_signals():
+                        step_report = runtime.step(
+                            expansion_budget=OpeningExpansionBudget(
+                                remaining_new_nodes=max(
+                                    0, node_limit - _live_tree_node_count(runtime)
+                                ),
+                                require_complete_initial_batch=True,
+                                resource_stop=resources.stop_reason,
+                                retain_continuation_edges=False,
+                                observe_k64=True,
+                            )
+                        )
+                except InitialExpansionRejectedError as exc:
+                    stop_reason = exc.reason
+                    if exc.reason == "complete_initial_node_capacity":
+                        self.last_node_budget_stop_reason = (
+                            "next_complete_expansion_exceeds_unique_node_budget"
+                        )
+                    break
+            else:
+                step_report = runtime.step()
+            expansion_seconds += perf_counter() - expansion_started
             steps_executed += 1
             current_tree_size = _live_tree_node_count(runtime)
             if node_limit is not None and current_tree_size > node_limit:
@@ -860,14 +979,27 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 # RNG checkpoint. The rejected expansion is never published.
                 configured_args = self._args
                 self._args = dataclasses_replace(self._args, max_tree_nodes=None)
+                batch = (
+                    self._growth_batch_new_nodes,
+                    self._growth_batch_seconds,
+                    self._growth_batch_feedback,
+                )
+                self.configure_growth_batch(None, None)
                 try:
                     self.grow(safe_steps)
+                    expansion_seconds += self.last_growth_expansion_seconds
                 finally:
                     self._args = configured_args
+                    self.configure_growth_batch(*batch)
                 steps_executed = budget_start_step + safe_steps
                 stop_reason = "next_complete_expansion_exceeds_unique_node_budget"
                 self.last_node_budget_stop_reason = stop_reason
                 break
+            if value_only:
+                assert self._rollout_outcomes is not None
+                self._rollout_outcomes.capture(
+                    runtime, step_report, self._prediction_origins
+                )
             self._capture_action_comparisons(runtime, step_report)
             tree = getattr(runtime, "tree", None)
             branch_count = getattr(tree, "branch_count", None)
@@ -1056,6 +1188,44 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 current_tree_size - initial_tree_size,
                 branch_count if isinstance(branch_count, int) else "unknown",
             )
+            # The native step includes its complete rollout, evaluation and backup.
+            # Time/node targets must never become continuation horizons.
+            if value_only:
+                reasons = [
+                    p.resource_stop_reason
+                    for p in runtime.tree_manager.latest_rollout_report.path_reports
+                    if p.resource_stop_reason is not None
+                ]
+                resource_reason = (
+                    reasons[0]
+                    if reasons
+                    else resources.stop_reason()
+                    if resources is not None
+                    else None
+                )
+                if resource_reason is not None:
+                    assert resources is not None
+                    stop_reason = resource_reason
+                    break
+            feedback = self._growth_batch_feedback
+            if feedback is not None and (reason := feedback()) is not None:
+                stop_reason = reason
+                break
+            if (
+                self._growth_batch_new_nodes is not None
+                and current_tree_size - initial_tree_size
+                >= self._growth_batch_new_nodes
+            ):
+                stop_reason = "batch_new_nodes"
+                break
+            if (
+                self._growth_batch_seconds is not None
+                and expansion_seconds >= self._growth_batch_seconds
+            ):
+                stop_reason = "batch_expansion_seconds"
+                break
+        self.last_growth_stop_reason = stop_reason
+        self.last_growth_expansion_seconds = expansion_seconds
         self.last_growth_steps = steps_executed
         final_tree_size = _live_tree_node_count(runtime)
         if (
@@ -1960,12 +2130,31 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._runtime = None
         self._prediction_origins = None
         self._action_comparisons = None
+        self._rollout_outcomes = None
+        self._rollout_resources = None
         self._action_comparison_step = 0
         self._current_evaluator_bundle_path = None
         self._last_reevaluation_patch_apply_metrics = None
         self._reset_growth_state_eviction_runtime()
         self._node_budget_resources.close()
         self._node_budget_resources = ExitStack()
+
+    def accept_activation_drain(self, generation: int, checkpoint_sha256: str) -> None:
+        """Keep the graph, lazy handles, evaluator, selector and RNGs after a drain.
+
+        Called only after the receipt session's durable acceptance. The owning
+        activation holds the original source pin until this runtime is discarded.
+        Certificate checks at the subsequent model switch remain complete.
+        """
+        self._require_runtime()
+        if self._prediction_origins is not None:
+            self._prediction_origins.accept_checkpoint(generation, checkpoint_sha256)
+        # A drain creates no rollout observations. Its sealed empty chunk belongs
+        # to that publication, not to the subsequent attempt's collector context.
+        self._action_comparisons = None
+        self._rollout_outcomes = None
+        self._rollout_resources = None
+        self._action_comparison_step = 0
 
     def apply_reevaluation_patch(self, patch: MorpionReevaluationPatch) -> int:
         """Apply one reevaluation patch to the live runtime tree."""
@@ -2118,6 +2307,12 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 and allocation.random_seed != self._args.random_seed
             ),
             "Allocation RNG seed must differ from the initial search seed.",
+        )
+        require(
+            self._args.rollout_evidence_mode != "value_only"
+            or search_args.opening_expansion.rollout.random_seed
+            != self._args.random_seed,
+            "Value-only continuation seed must differ from the initial search seed.",
         )
         evaluator = self._build_master_evaluator(model_bundle_path)
         return cast(
@@ -2513,7 +2708,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         return self._runtime
 
     def switch_model_evaluator(self, model_bundle_path: Path) -> None:
-        """Switch future predictions in an owned cold runtime with actual origins.
+        """Switch future predictions in an owned runtime with actual origins.
 
         Anemone set_evaluator changes only evaluator binding/version. Existing
         direct, backed-up and effective values are deliberately not refreshed.

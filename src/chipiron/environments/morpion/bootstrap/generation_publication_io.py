@@ -38,6 +38,10 @@ if TYPE_CHECKING:
     from .pipeline_artifacts import MorpionPipelineGenerationManifest
     from .run_state import MorpionBootstrapRunState
 
+ROLLOUT_OUTCOMES_KEY = "rollout_outcomes"
+ROLLOUT_OUTCOMES_CONTRACT = "morpion_value_only_outcomes_v1"
+ROLLOUT_OUTCOMES_PATH = "metrics/rollout_outcomes.json"
+
 PUBLICATION_KEY = "durable_generation_publication_v1"
 RETIRED_PAYLOAD_KEY = "retired_payload_v1"
 LOGGER = logging.getLogger(__name__)
@@ -602,6 +606,31 @@ def capsule_payload_files(descriptor: dict[str, Any]) -> set[str]:
     }
 
 
+def validate_rollout_reference(
+    descriptor: Mapping[str, Any], record: Mapping[str, Any]
+) -> None:
+    """Require the compact reference and existing seal inventory to agree."""
+    reference = descriptor.get(ROLLOUT_OUTCOMES_KEY)
+    require(
+        reference == record.get(ROLLOUT_OUTCOMES_KEY),
+        "Outcome reference differs from committed record.",
+    )
+    if reference is None:
+        return
+    entries = [
+        item for item in descriptor["files"] if item["path"] == ROLLOUT_OUTCOMES_PATH
+    ]
+    require(
+        reference["contract"] == ROLLOUT_OUTCOMES_CONTRACT
+        and reference["path"] == ROLLOUT_OUTCOMES_PATH
+        and reference["generation"] == record["generation"]
+        and len(entries) == 1
+        and entries[0]["size"] == reference["size"]
+        and entries[0]["sha256"] == reference["sha256"],
+        "Outcome metrics are not sealed by this capsule.",
+    )
+
+
 def validate_action_reference(
     descriptor: Mapping[str, Any], record: Mapping[str, Any]
 ) -> None:
@@ -733,6 +762,8 @@ def validate_capsule(
                 and inventory.get(reference[key]) == reference.get(digest_key),
                 "Prediction reference is not bound to the capsule inventory.",
             )
+    if ROLLOUT_OUTCOMES_KEY in descriptor or ROLLOUT_OUTCOMES_KEY in record:
+        validate_rollout_reference(descriptor, record)
     if "action_comparisons" in descriptor or "action_comparisons" in record:
         validate_action_reference(descriptor, record)
     return descriptor

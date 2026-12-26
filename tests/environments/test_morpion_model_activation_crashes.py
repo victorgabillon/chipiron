@@ -44,6 +44,7 @@ PRE = [
     "before_rename",
     "after_rename",
     "before_commit",
+    "private_prepared",
     "partial_commit",
 ]
 POST = ["after_commit", "commit_directory_fsync", "discovery", "projection"]
@@ -109,6 +110,15 @@ def crash_child(root: Path, phase: str) -> None:
     after(ComposedNodeSelector, "refresh_state_for_checkpoint", "selector")
     after(GrowthPatchReceiptSession, "publish_manifest", "discovery")
     after(GrowthPatchReceiptSession, "publish_manifest", "recovery")
+    after(GrowthPatchReceiptSession, "prepare_activation", "private_prepared")
+    accept_drain = runner_module.AnemoneMorpionSearchRunner.accept_activation_drain
+
+    def retained_drain(self: Any, *args: Any) -> None:
+        accept_drain(self, *args)
+        if phase == "drain_retained":
+            os._exit(73)
+
+    runner_module.AnemoneMorpionSearchRunner.accept_activation_drain = retained_drain
     # Exercise the actual streaming writer inside the existing private transaction.
     from anemone.checkpoints import sharded_encode
 
@@ -312,8 +322,13 @@ def test_process_death_is_one_complete_model(
 
 
 @pytest.mark.parametrize("automatic_renewal", [False, True])
+@pytest.mark.parametrize("phase", ["before_load", "drain_retained"])
 def test_death_after_m1_drain_requires_new_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, automatic_renewal: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    automatic_renewal: bool,
+    phase: str,
 ) -> None:
     """An accepted patch is not replayed and the original optimistic head is stale."""
     from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
@@ -330,7 +345,7 @@ def test_death_after_m1_drain_requires_new_request(
     (paths.work_dir / "request.json").write_text(json.dumps(request))
     assert propose(args).patch_written
     patch = load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
-    child = run_child(paths.work_dir, "before_load")
+    child = run_child(paths.work_dir, phase)
     assert child.returncode == 73, child.stderr
     drained = load_bootstrap_run_state(paths.run_state_path)
     assert drained.generation == 2

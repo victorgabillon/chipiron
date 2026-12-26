@@ -296,6 +296,7 @@ class DurableGenerationPublication:
         self.prediction_pending: PendingPatch | None = None
         self.prediction_receipt: CheckpointPatchReceipt | None = None
         self.action_comparisons: dict[str, Any] | None = None
+        self.rollout_outcomes: dict[str, Any] | None = None
 
     def start(self, generation: int) -> None:
         """Reserve a unique private attempt; incomplete attempts are never discovery."""
@@ -315,6 +316,7 @@ class DurableGenerationPublication:
         self.sharded_path = None
         self.closed_validation.clear()
         self.action_comparisons = None
+        self.rollout_outcomes = None
         atomic_json(
             self.staging / ATTEMPT_MARKER,
             {
@@ -598,6 +600,7 @@ class DurableGenerationPublication:
             state,
             self.activation,
             captured_frame=self._captured_frame,
+            private=True,
         )
         if (
             self.version == 1
@@ -746,6 +749,17 @@ class DurableGenerationPublication:
                 or self.prediction_origins is not None,
                 "Tracked publication cannot drop prediction evidence.",
             )
+            previous_outcomes = parent_descriptor.get("rollout_outcomes")
+            require(
+                (previous_outcomes is None and self.rollout_outcomes is None)
+                or (
+                    previous_outcomes is not None
+                    and self.rollout_outcomes is not None
+                    and previous_outcomes["run_id"] == self.rollout_outcomes["run_id"]
+                    and previous_outcomes["policy"] == self.rollout_outcomes["policy"]
+                ),
+                "Publication cannot adopt, drop or change value-only outcome evidence.",
+            )
             previous_actions = parent_descriptor.get("action_comparisons")
             require(
                 previous_actions is None
@@ -796,6 +810,12 @@ class DurableGenerationPublication:
             descriptor["activation_policy"] = dict(self.genesis_activation_policy)
         if prediction_reference is not None:
             descriptor["prediction_lineage"] = prediction_reference
+        require(
+            self.rollout_outcomes is None or self.action_comparisons is None,
+            "Value-only and comparative evidence cannot be mixed.",
+        )
+        if self.rollout_outcomes is not None:
+            descriptor["rollout_outcomes"] = self.rollout_outcomes
         if self.action_comparisons is not None:
             descriptor["action_comparisons"] = self.action_comparisons
         if continuous_source is not None:
@@ -867,6 +887,8 @@ class DurableGenerationPublication:
             )
         if prediction_reference is not None:
             record["prediction_lineage"] = prediction_reference
+        if self.rollout_outcomes is not None:
+            record["rollout_outcomes"] = self.rollout_outcomes
         if self.action_comparisons is not None:
             record["action_comparisons"] = self.action_comparisons
         if self.activation is not None:
@@ -895,18 +917,16 @@ class DurableGenerationPublication:
         from .continuous_publication import prepare_publication_owned
 
         if self._sealed is None:
-            state, continuous_source = self.prepare_capsule(
-                state, previous=previous, baseline=baseline
-            )
-        elif self._capsule_input == (previous, state):
-            # Activation still owns publication throughout. Reuse its one
-            # transition, never resolve a promotion twice while sealing.
+            self.prepare_capsule(state, previous=previous, baseline=baseline)
+        assert self._sealed is not None
+        if self.activation is None and self._capsule_input == (previous, state):
+            # The captured source is unchanged. Reuse its prepared transition;
+            # worker progress and every activation take owned revalidation below.
             state, _, continuous_source = self._sealed
         else:
             state, continuous_source = prepare_publication_owned(
                 self.paths, previous, state, self.activation
             )
-        assert self._sealed is not None
         sealed_state, record, captured_continuous_source = self._sealed
         if (
             artifact_stat_identity(

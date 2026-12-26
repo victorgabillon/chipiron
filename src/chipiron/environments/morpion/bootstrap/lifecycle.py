@@ -100,6 +100,7 @@ def _recipe(
         "rollout_stop_on_existing_node": "stop_on_existing_node",
         "rollout_allocation_count": "allocation_count",
         "rollout_allocation_random_seed": "allocation_random_seed",
+        "rollout_evidence_mode": "evidence_mode",
     }
     explicit = set()
     for token in tokens:
@@ -691,6 +692,14 @@ def execute_start(
                 configured.continual_policy,
                 managed_sessions=True,
             )
+        # Preserve the exact parser input as evidence; saved effective configuration
+        # remains the sole scientific authority on resume. Never reread the recipe file.
+        from .derived.provenance import atomic_json
+
+        atomic_json(
+            root.with_name(root.name + "-inputs") / "recipe_argv.json",
+            {"argv": list(recipe)},
+        )
         command = [
             sys.executable,
             "-I",

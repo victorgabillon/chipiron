@@ -22,6 +22,7 @@ from .generation_publication_io import (
 from .learning_worker import monitored_identity
 from .performance import StageMeasurement
 from .persistent_worker_state import STAGES, WorkerJobState
+from .pipeline_memory import reader_cache_directory
 from .process_control import (
     load_morpion_bootstrap_process_state,
     mark_current_launcher_process_stopped,
@@ -134,7 +135,7 @@ class _ReaderScope:
         if self.launcher.pipeline_stage == "dataset_worker" or source != self.source:
             self.close()
         if self.scope is None:
-            parent = self.launcher.reader_cache_dir
+            parent = reader_cache_directory(self.launcher.reader_cache_dir)
             if parent is not None:
                 parent.mkdir(parents=True, exist_ok=True)
             self.scope = Path(mkdtemp(prefix="persistent-reader-", dir=parent))
@@ -216,9 +217,24 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 job_id += 1
                 if reader_session is not None:
                     reader_session.produced = False
+                job_started = time.monotonic()
                 state.update(
-                    "running", job_id=job_id, job_started_monotonic_s=time.monotonic()
+                    "running", job_id=job_id, job_started_monotonic_s=job_started
                 )
+                # This job's native watchdog can be earlier than the aggregate
+                # deadline. It is not a new allowance for a resumed trajectory.
+                if (
+                    launcher.pipeline_stage == "growth"
+                    and launcher.bootstrap_args.search.rollout.evidence_mode
+                    == "value_only"
+                    and policy.limit_growth_job_runtime
+                    and os.environ.get("MORPION_GROWTH_JOB_MAX_SECONDS")
+                ):
+                    os.environ["MORPION_GROWTH_JOB_DEADLINE"] = str(
+                        job_started + int(os.environ["MORPION_GROWTH_JOB_MAX_SECONDS"])
+                    )
+                else:
+                    os.environ.pop("MORPION_GROWTH_JOB_DEADLINE", None)
                 # Re-read configuration and state through the ordinary launcher;
                 # neither admission nor permitted-source selection is duplicated.
                 try:

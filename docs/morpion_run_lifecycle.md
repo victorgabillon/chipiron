@@ -51,6 +51,68 @@ own entrypoints. An old-build workspace cannot resume merely because a new relea
 is installed.
 
 
+## A readable recipe and one native command
+
+Prepare and qualify the software runtime and supervisor once per version. Routine
+operation uses its absolute executable; no environment activation, AI session,
+Python adapter or hand-edited hash is needed. A recipe file contains ordinary CLI
+arguments, with one or more arguments per line, shell-style quotes and `#` comments:
+
+```text
+# experiment.args — choose a NEW destination for a new experiment
+start
+--work-dir /data/experiments/example
+--cluster-script /opt/chipiron/scripts/launch_morpion_gnome_cluster.sh
+--
+--training-device cpu
+--max-tree-nodes 1000
+--max-elapsed-seconds 60
+```
+
+Launch with one command:
+
+```bash
+/opt/chipiron/runtime/bin/chipiron-bootstrap @experiment.args
+```
+
+These are portable examples, not the approved B2 scientific recipe. The installed
+operator expands the file once through its existing argument parser; it does not
+execute shell substitutions or accept nested recipe includes. Preparation records
+the parsed input in the sibling `-inputs/recipe_argv.json` and seals the effective
+scientific configuration through the existing native mechanism. The file may
+include `--dry-run` before `--` for a read-only preview. Relative paths are relative
+to the invocation directory. A later fresh experiment changes the destination and
+supported parameters in this file. Ordinary resume inherits saved science and
+refuses conflicting explicit parameters; editing a file cannot migrate a run.
+
+Inspect, request a voluntary pause, and resume with the same qualified executable:
+
+```bash
+/opt/chipiron/runtime/bin/chipiron-bootstrap status --work-dir /data/experiments/example
+/opt/chipiron/runtime/bin/chipiron-bootstrap pause --work-dir /data/experiments/example
+/opt/chipiron/runtime/bin/chipiron-bootstrap start --mode resume --work-dir /data/experiments/example
+```
+
+`pause` submits an idempotent request for the exact active managed session; it does
+not signal guessed PIDs or claim shutdown is already complete. Inspect until the
+status is `paused` before resuming. The native monitor closes admission, stops and
+reaps its owned workers, preserves the accepted checkpoint and pending-work rules,
+and authenticates the final close. Cleanup time remains charged. Resume uses only
+remaining authorized credit and the recorded supervisor, source and recipe.
+A request racing an existing stop cannot affect the next session. Resource or
+scientific termination takes precedence over pause; cancellation signals retain
+their cancellation meaning. Failure, forced cleanup, changed evidence or uncertain
+closure refuse ordinary resume. A pause never grants time or retries an uncertain
+commit. Budget exhaustion still needs an explicit supported additional-time grant.
+
+The native monitor already supplies worker startup, resource checks, per-session
+logs under `resource_monitor/`, accounting and bounded shutdown. The one-time
+runtime setup must retain the qualified supervisor and reviewed operational
+settings; this interface does not install packages or alter historical runs.
+Remaining separate operational inputs (runtime location, supervisor location and
+version-specific resource controls) belong to that setup, not another launcher.
+
+
 ## Five-year architectural direction
 
 Preserve scientific knowledge and reproducibility over the long term, rather than

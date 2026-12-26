@@ -58,7 +58,11 @@ from chipiron.environments.morpion.bootstrap.runtime.runner import (
 )
 from chipiron.environments.morpion.bootstrap.worker_result_io import publication_record
 from tests.environments.morpion_activation_helpers import setup_activation
-from tests.environments.morpion_fenced_dataset_helpers import run_dataset, setup_fenced
+from tests.environments.morpion_fenced_dataset_helpers import (
+    local_leaderboard,
+    run_dataset,
+    setup_fenced,
+)
 from tests.environments.test_morpion_continual_publication import grow, setup_continual
 from tests.environments.test_morpion_continuous_runtime import candidate_family, fixture
 from tests.environments.test_morpion_continuous_runtime import (
@@ -422,12 +426,13 @@ def test_gate_change_cannot_hide_unversioned_scientific_work(
     assert paths.run_state_path.read_bytes() == before
 
 
-@pytest.mark.usefixtures("monitored")
 @pytest.mark.parametrize("model_only", [False, True])
 def test_changed_checkpoint_evaluator_refuses_and_fresh_growth_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, model_only: bool
 ) -> None:
     """Actual activation wins; stale M1 Growth cannot overwrite M2 or accepted Training."""
+    # This serial activation fixture has no continual policy or native monitor.
+    local_leaderboard(monkeypatch, tmp_path)
     args, paths, _ = setup_activation(
         tmp_path / "run", model_only_activation=model_only
     )

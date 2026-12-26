@@ -22,6 +22,9 @@ from chipiron.environments.morpion.bootstrap.learning_policy import (
     MorpionContinualLearningPolicy,
 )
 from tests.environments.test_morpion_persistent_shutdown import _owned_deadline
+from tests.environments.test_morpion_persistent_workers import (
+    _unmanaged_configuration,
+)
 
 
 @pytest.mark.fast
@@ -71,6 +74,8 @@ def test_supervisor_death_before_first_sample_reaps_registered_writers(
 import os,signal,sys,time
 from pathlib import Path
 if "-c" in sys.argv:
+    if "reevaluation_queue_v1" in sys.argv[sys.argv.index("-c")+1]:
+        os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
     if "latest_tree_snapshot_path" in sys.argv[-1]:print("fixture-source");sys.exit(0)
     sys.exit(1)
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import WorkerJobState
@@ -149,6 +154,7 @@ while True:
     )
     monitor = tmp_path / "resource_monitor"
     monitor.mkdir()
+    _unmanaged_configuration(tmp_path)
     try:
         with (
             ExitStack() as resources,
@@ -207,6 +213,8 @@ def test_actual_shell_dispatch_during_cleanup(
 import os,signal,sys,time
 from pathlib import Path
 if '-c' in sys.argv:
+ if 'reevaluation_queue_v1' in sys.argv[sys.argv.index('-c')+1]:
+  os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
  if 'latest_tree_snapshot_path' in sys.argv[-1]:print('fixture-source');sys.exit(0)
  sys.exit(1)
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import WorkerJobState
@@ -298,6 +306,7 @@ fi
     )
     monitor = tmp_path / "resource_monitor"
     monitor.mkdir()
+    _unmanaged_configuration(tmp_path)
     group_failed = False
     try:
         with ExitStack() as stack:

@@ -97,6 +97,7 @@ _ROLLOUT_CONFIG_CLI_PREFIXES = (
     "--rollout-random-seed",
     "--rollout-allocation-count",
     "--rollout-allocation-random-seed",
+    "--rollout-evidence-mode",
 )
 
 
@@ -512,7 +513,11 @@ def _scientific_args(
     )
     require(
         not config.search.rollout.enabled
-        or config.search.rollout.max_extra_steps is not None,
+        or config.search.rollout.max_extra_steps is not None
+        or (
+            config.search.rollout.evidence_mode == "value_only"
+            and args.continual_learning is not None
+        ),
         "Scientific activation requires bounded rollout.",
     )
     validate_confidence_policy("selected_value_v2", config.dataset.family_target_policy)
@@ -983,6 +988,7 @@ def _rollout_config_change_fragments(
         ("stop_on_existing_node", "search.rollout.stop_on_existing_node"),
         ("allocation_count", "search.rollout.allocation_count"),
         ("allocation_random_seed", "search.rollout.allocation_random_seed"),
+        ("evidence_mode", "search.rollout.evidence_mode"),
     )
     return tuple(
         f"{config_field}: {getattr(previous_rollout, attr)!r} -> {getattr(current_rollout, attr)!r}"
@@ -1010,6 +1016,8 @@ def _bootstrap_args_with_persisted_config(
         queued_reevaluation=queued,
         save_after_tree_growth_factor=persisted_config.runtime.save_after_tree_growth_factor,
         save_after_seconds=persisted_config.runtime.save_after_seconds,
+        growth_batch_new_nodes=persisted_config.runtime.growth_batch_new_nodes,
+        growth_batch_seconds=persisted_config.runtime.growth_batch_seconds,
         require_exact_or_terminal=persisted_config.dataset.require_exact_or_terminal,
         min_depth=persisted_config.dataset.min_depth,
         min_visit_count=persisted_config.dataset.min_visit_count,
@@ -1075,6 +1083,7 @@ def _build_launcher_runner(
             search_args=default_search_args(
                 rollout=startup_status.bootstrap_config.search.rollout
             ),
+            rollout_evidence_mode=startup_status.bootstrap_config.search.rollout.evidence_mode,
             restore_memory_profile=(
                 startup_status.resolved_bootstrap_args.growth_memory_profile
             ),
@@ -1430,6 +1439,8 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         print_dashboard_hint=True,
     )
     parser.add_argument("--max-growth-steps-per-cycle", type=int, default=1000)
+    parser.add_argument("--growth-batch-new-nodes", type=int, default=None)
+    parser.add_argument("--growth-batch-seconds", type=float, default=None)
     parser.add_argument("--save-after-seconds", type=float, default=3600.0)
     parser.add_argument(
         "--save-after-tree-growth-factor",
@@ -1851,6 +1862,12 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         ],
         default="random_legal_prefer_openable",
     )
+    parser.add_argument(
+        "--rollout-evidence-mode",
+        choices=["value_only"],
+        default=None,
+        help="Explicit compact value-only outcomes; managed resources required.",
+    )
     parser.add_argument("--rollout-random-seed", type=int, default=0)
     parser.add_argument(
         "--rollout-allocation-count",
@@ -2044,6 +2061,8 @@ def launcher_args_from_cli(
         evaluator_family_preset=parsed.evaluator_family,
         training_device=parsed.training_device,
         max_growth_steps_per_cycle=parsed.max_growth_steps_per_cycle,
+        growth_batch_new_nodes=parsed.growth_batch_new_nodes,
+        growth_batch_seconds=parsed.growth_batch_seconds,
         save_after_seconds=parsed.save_after_seconds,
         save_after_tree_growth_factor=parsed.save_after_tree_growth_factor,
         require_exact_or_terminal=parsed.require_exact_or_terminal,
@@ -2150,6 +2169,7 @@ def launcher_args_from_cli(
                 stop_on_existing_node=parsed.rollout_stop_on_existing_node,
                 allocation_count=parsed.rollout_allocation_count,
                 allocation_random_seed=parsed.rollout_allocation_random_seed,
+                evidence_mode=parsed.rollout_evidence_mode,
             )
         ),
     )
@@ -2203,6 +2223,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     launcher_args = launcher_args_from_cli(argv)
     from .execution_profile import launcher_execution
+    from .pipeline_memory import managed_temporary_directory
+
+    managed_temporary_directory()
 
     with launcher_execution(launcher_args, process_start=True) as configured:
         if configured.persistent_worker:
@@ -2216,6 +2239,17 @@ def _run_launcher_cli(
     launcher_args: MorpionBootstrapLauncherArgs, *, _job_id: int | None = None
 ) -> int:
     """Register/execute/finish under the already established process policy."""
+    from .continuous_resources import require_reader_disk_headroom
+    from .pipeline_memory import (
+        managed_temporary_directory,
+        reader_cache_directory,
+        reader_cache_scope,
+    )
+
+    managed_temporary_directory()
+    require_reader_disk_headroom()
+    if launcher_args.reader_cache_dir is not None:
+        reader_cache_directory(launcher_args.reader_cache_dir)
     _configure_anemone_checkpoint_logging(
         verbose_checkpoint_logs=launcher_args.verbose_checkpoint_logs
     )
@@ -2247,17 +2281,17 @@ def _run_launcher_cli(
         # A single CLI call owns its readers. The supervisor passes its explicit
         # source scope when repeated calls should reuse an index instead.
         with (
-            TemporaryDirectory(prefix="morpion-reader-")
-            if launcher_args.scientific
-            and launcher_args.reader_cache_dir is None
-            and launcher_args.pipeline_stage
-            in {"dataset", "dataset_worker", "reevaluation"}
+            TemporaryDirectory(
+                prefix="morpion-reader-", dir=managed_temporary_directory()
+            )
+            if launcher_args.scientific and launcher_args.reader_cache_dir is None
             else nullcontext(None)
         ) as directory:
             if directory is not None:
                 launcher_args = replace(launcher_args, reader_cache_dir=Path(directory))
                 LOGGER.info("[reader-cache] private invocation scope=%s", directory)
-            run_morpion_bootstrap_experiment(launcher_args)
+            with reader_cache_scope(launcher_args.reader_cache_dir):
+                run_morpion_bootstrap_experiment(launcher_args)
     except BaseException:
         exit_code = 1
         raise

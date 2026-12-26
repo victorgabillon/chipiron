@@ -55,6 +55,31 @@ KEY = "continuous_pipeline_v1"
 MAX_RECORD_BYTES = 2**20
 
 
+def previous_admission(
+    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState, job: JobRecord
+) -> dict[str, Any]:
+    """Resolve the last immutable attempt belonging to this exact job claim."""
+    for ref in reversed(
+        publication_record(state, job.payload.source.generation).get(
+            "continuous_admissions", []
+        )
+    ):
+        value = read_ref(paths, Ref.from_metadata(ref))
+        if value.get("continuous_admission") == record_ref(job).to_metadata():
+            return value
+        original = read_record(
+            paths, Ref.from_metadata(value["continuous_admission"]), job.context
+        )
+        # Suspension changes only the status and hence the envelope digest.
+        if (
+            isinstance(original, JobRecord)
+            and replace(original.payload, status=job.payload.status) == job.payload
+        ):
+            return value
+    message = "Missing original immutable continuous admission."
+    raise ValueError(message)
+
+
 def cycle(state: MorpionBootstrapRunState) -> int:
     """Translate the native zero-based cycle index; fresh genesis is index -1."""
     require(
@@ -194,11 +219,12 @@ def prepare_publication_owned(
     activation: dict[str, Any] | None,
     *,
     captured_frame: transitions.Frame | None = None,
+    private: bool = False,
 ) -> tuple[MorpionBootstrapRunState, dict[str, int] | None]:
     """Bind source clocks using owned authority or its captured ordinary frame.
 
-    Only ordinary private preparation may use the captured frame. Acceptance
-    rechecks current authority; activation and genesis remain entirely owned.
+    Private activation projects the existing pure transition without accepting it.
+    Publication rechecks and applies that transition against current owned state.
     """
     require(
         captured_frame is None or (previous is not None and activation is None),
@@ -274,12 +300,36 @@ def prepare_publication_owned(
             )
         if activation is not None:
             # Deferred runtime import: both modules are initialized before this call.
-            from .promotion import resolve_owned  # pylint: disable=cyclic-import
+            from .promotion import resolution, resolve_owned  # pylint: disable=cyclic-import
 
-            proposed = resolve_owned(
-                paths, proposed, promoted=True, request=activation["request"]
-            )
-            frame = load_frame(paths, proposed)
+            if private:
+                projected = transitions.transition(
+                    frame,
+                    transitions.Boundary(
+                        frame.context, frame.state.revision, cycle(proposed)
+                    ),
+                    resolution(
+                        paths, proposed, promoted=True, request=activation["request"]
+                    ),
+                    slot_records(paths, frame),
+                )
+                require(
+                    isinstance(projected, transitions.Change)
+                    and not projected.records
+                    and projected.displacement is None,
+                    "Activation projection must only change continuous state.",
+                )
+                assert isinstance(projected, transitions.Change)
+                frame = projected.frame
+                proposed = replace(
+                    proposed,
+                    metadata={**proposed.metadata, KEY: frame.state.to_metadata()},
+                )
+            else:
+                proposed = resolve_owned(
+                    paths, proposed, promoted=True, request=activation["request"]
+                )
+                frame = load_frame(paths, proposed)
     return proposed, {
         "cycle": cycle(proposed),
         "incumbent_epoch": frame.state.incumbent_epoch,

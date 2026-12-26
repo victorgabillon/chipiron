@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,26 @@ def window(state: Any) -> dict[str, Any]:
     return result
 
 
+def monitored_storage_environment(root: Path) -> dict[str, str]:
+    """Route a prepared fixture's new child before interpreter/SQLite startup."""
+    scratch = root / "resource_monitor/scratch/fixture"
+    scratch.mkdir(parents=True, exist_ok=True)
+    return {
+        "MORPION_WORK_DIR": str(root),
+        "MORPION_SCRATCH_DIR": str(scratch),
+        "TMPDIR": str(scratch),
+        "SQLITE_TMPDIR": str(scratch),
+    }
+
+
+def bind_monitored_storage(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Emulate the post-genesis monitor for synchronous ownership fixtures only."""
+    environment = monitored_storage_environment(root)
+    for key, value in environment.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(tempfile, "tempdir", environment["TMPDIR"])
+
+
 @pytest.fixture
 def monitored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Use this actual fixture process as the small test's resource supervisor."""
@@ -62,6 +83,21 @@ def monitored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("MORPION_RESOURCE_MONITOR_PID", str(os.getpid()))
     monkeypatch.setenv("MORPION_RESOURCE_MONITOR_START_TICKS", ticks)
     monkeypatch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")
+    from tests.environments import test_morpion_continual_publication as fixtures
+
+    initialize = fixtures.initialize_scientific_experiment
+
+    def initialize_then_monitor(*args: Any, **kwargs: Any) -> Any:
+        # Production initializes the source before launching a managed session.
+        with monkeypatch.context() as genesis:
+            genesis.delenv("MORPION_RESOURCE_MONITOR_PID")
+            result = initialize(*args, **kwargs)
+        bind_monitored_storage(Path(args[0].work_dir), monkeypatch)
+        return result
+
+    monkeypatch.setattr(
+        fixtures, "initialize_scientific_experiment", initialize_then_monitor
+    )
     # The production scientific launcher replaces this process-wide default.
     # Register it here so fixture teardown restores the worker's original scope.
     monkeypatch.setenv("MORPION_LEADERBOARD_PATH", str(tmp_path / "leaderboard.jsonl"))

@@ -119,11 +119,11 @@ def admit_owned(
     frame = publication.load_frame(paths, state)
     if frame.state.dataset_job is not None:
         # Deferred runtime import: both modules are initialized before this call.
-        from .continuous_lifecycle import previous_admission, retry_owned  # pylint: disable=cyclic-import
+        from .continuous_lifecycle import retry_owned  # pylint: disable=cyclic-import
 
         old = publication.read_record(paths, frame.state.dataset_job, frame.context)
         assert isinstance(old, JobRecord) and old.payload.stage == "EXTRACT"
-        original = previous_admission(paths, state, old)
+        original = publication.previous_admission(paths, state, old)
         state, job = retry_owned(paths, state, old, claim)
         return state, {
             **original,
