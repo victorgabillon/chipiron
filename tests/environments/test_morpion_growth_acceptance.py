@@ -68,6 +68,7 @@ from tests.environments.test_morpion_continuous_runtime import candidate_family,
 from tests.environments.test_morpion_continuous_runtime import (
     continuous as continuous,
 )
+from tests.environments.test_morpion_learning_schedule import monitored as monitored
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
