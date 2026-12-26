@@ -18,6 +18,9 @@ remain separate gates. It does not launch or migrate an experiment.
   Larger batches can change learning-feedback timing and require an explicit recipe.
 - Managed native reader and SQLite temporary storage, contained beneath the
   workspace, with reservation and open-file accounting and confirmed-death cleanup.
+- Readable `@recipe.args` input through the native operator parser and voluntary
+  managed pause. Authenticated clean closure preserves remaining time for ordinary
+  resume; cancellation, failure and budget exhaustion retain distinct meanings.
 
 ### Changed
 

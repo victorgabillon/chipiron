@@ -117,11 +117,27 @@ def prepared_launcher_command(work_dir: Path) -> tuple[str, ...]:
     return ("bash", str(launcher))
 
 
+class _RecipeParser(argparse.ArgumentParser):
+    """Use argparse response files as readable native recipes, not another schema."""
+
+    def convert_arg_line_to_args(self, arg_line: str) -> list[str]:
+        """Accept quoted native options and comments; reject recursive includes."""
+        try:
+            tokens = shlex.split(arg_line, comments=True)
+        except ValueError as exc:
+            raise argparse.ArgumentError(None, str(exc)) from exc
+        if any(token.startswith("@") for token in tokens):
+            message = "Nested recipe files are unsupported."
+            raise argparse.ArgumentError(None, message)
+        return tokens
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Expose the common operator actions."""
-    shared = argparse.ArgumentParser(add_help=False)
+    shared = _RecipeParser(add_help=False)
     shared.add_argument("--work-dir", type=Path, default=argparse.SUPPRESS)
-    parser = argparse.ArgumentParser(
+    parser = _RecipeParser(
+        fromfile_prefix_chars="@",
         prog="chipiron-bootstrap",
         description="Open your current Morpion dashboard (the default), inspect or launch a prepared run.",
         parents=[shared],
@@ -135,6 +151,11 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.add_argument("--no-browser", action="store_true")
     commands.add_parser(
         "status", parents=[shared], help="Print a quick read-only summary"
+    )
+    commands.add_parser(
+        "pause",
+        parents=[shared],
+        help="Request clean managed shutdown, retaining remaining time for resume",
     )
     commands.add_parser("current", parents=[shared], help="Print the selected run path")
     use = commands.add_parser("use", help="Select a run once")
@@ -303,6 +324,17 @@ def main(argv: list[str] | None = None) -> int:
             except (ValueError, KeyError, TypeError) as exc:
                 print(f"Recovery refused: {exc}", file=sys.stderr)
                 return 2
+        if args.command == "pause":
+            from .bootstrap_paths import MorpionBootstrapPaths
+            from .managed_sessions import request_pause
+
+            print(
+                json.dumps(
+                    request_pause(MorpionBootstrapPaths.from_work_dir(work_dir)),
+                    indent=2,
+                )
+            )
+            return 0
         if args.command == "current":
             print(work_dir)
             return 0
@@ -336,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Dashboard: http://127.0.0.1:{port}\nRun: {work_dir.name}", flush=True)
         return os.execv(sys.executable, command)
-    except (BootstrapOperatorError, OSError) as exc:
+    except (ValueError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 

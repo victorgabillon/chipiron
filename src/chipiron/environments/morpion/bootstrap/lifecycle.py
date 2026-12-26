@@ -692,6 +692,14 @@ def execute_start(
                 configured.continual_policy,
                 managed_sessions=True,
             )
+        # Preserve the exact parser input as evidence; saved effective configuration
+        # remains the sole scientific authority on resume. Never reread the recipe file.
+        from .derived.provenance import atomic_json
+
+        atomic_json(
+            root.with_name(root.name + "-inputs") / "recipe_argv.json",
+            {"argv": list(recipe)},
+        )
         command = [
             sys.executable,
             "-I",

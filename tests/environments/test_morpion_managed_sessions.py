@@ -408,3 +408,34 @@ def test_growth_config_reconstruction_keeps_enrollment_identity(
             config,
             replace(reconstructed, validation_seed=config.validation_seed + 1),
         )
+
+
+def test_pause_request_is_launch_specific_and_idempotent(
+    fresh: MorpionBootstrapPaths,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request never grants credit, commits a close or signals a process."""
+    import time
+
+    config, state = snapshot(fresh)
+    link = managed.begin_owned(fresh, config, "987", time.monotonic(), 2)
+    before = fresh.run_state_path.read_bytes()
+    first = managed.request_pause(fresh)
+    assert first == managed.request_pause(fresh)
+    assert first["status"] == "pause-requested"
+    assert managed.pending_pause(fresh, link) == first["request"]
+    assert fresh.run_state_path.read_bytes() == before
+    assert managed.inspect(fresh, *snapshot(fresh))["status"] == "running"
+    other = {**link, "launch": {"id": "launch-988", "sha256": "0" * 64}}
+    assert managed.pending_pause(fresh, other) is None
+    monkeypatch.setattr(managed, "_owner_running", lambda _owner: False)
+    with pytest.raises(ValueError, match="not alive"):
+        managed.request_pause(fresh)
+    assert fresh.run_state_path.read_bytes() == before
+    request = (
+        fresh.work_dir / "resource_monitor/managed_v1/objects/pause-987/record.json"
+    )
+    request.write_text('{"operation":"cancel"}')
+    with pytest.raises(ValueError, match="descriptor changed"):
+        managed.pending_pause(fresh, link)
+    assert state.metadata[managed.KEY]["consumed_seconds"] == 0

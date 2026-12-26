@@ -715,6 +715,7 @@ def _run_monitored(
     readings: list[tuple[int, WorkerJobStatus]] = []
     worker_failures: list[tuple[int, str]] = []
     decision: dict[str, Any] | None = None
+    pause_request: dict[str, Any] | None = None
     supervisor_limit = max(
         1,
         min(
@@ -868,6 +869,7 @@ def _run_monitored(
             )[0]
         decision = {
             "reason": reason,
+            **({"pause_request": pause_request} if reason == "operator_pause" else {}),
             **({"managed_session": managed_link} if managed_link is not None else {}),
             "monotonic_s": now,
             "budget_elapsed_seconds": consumed + now - started,
@@ -1223,12 +1225,17 @@ def _run_monitored(
                     decisive_now = time.monotonic()
                     elapsed = consumed + decisive_now - started
                     resource_reason = limit_reason(current, decisive_now)
+                    if managed_link is not None:
+                        from .managed_sessions import pending_pause
+
+                        pause_request = pending_pause(paths, managed_link)
                     reason = (
                         "operator_" + interrupted[-1]
                         if interrupted
                         else termination["reason"]
                         if termination is not None
                         else resource_reason
+                        or ("operator_pause" if pause_request is not None else None)
                     ) or ""
                     atomic_json(
                         usage_path,

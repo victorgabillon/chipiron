@@ -145,7 +145,7 @@ def _record_path(paths: MorpionBootstrapPaths, identifier: str) -> Path:
     require(
         bool(
             re.fullmatch(
-                r"(?:grant-[a-f0-9]{64}|(?:launch|close)-[0-9]{1,32})", identifier
+                r"(?:grant-[a-f0-9]{64}|(?:launch|close|pause)-[0-9]{1,32})", identifier
             )
         ),
         "Invalid managed object identity.",
@@ -183,7 +183,7 @@ def _put(
         return ref
     from .lifecycle_metadata import entries as _entries
 
-    maximum_objects = MAX_GRANTS + 2 * MAX_SESSIONS
+    maximum_objects = MAX_GRANTS + 3 * MAX_SESSIONS
     if path.parent.parent.exists():
         _entries(path.parent.parent, maximum_objects)
         require(
@@ -444,6 +444,89 @@ def _same_scope(identity: dict[str, Any], *, closed: bool = False) -> bool:
     return same_boot
 
 
+def _owner_running(identity: dict[str, Any]) -> bool:
+    """Recognize the enrolled local monitor without signaling or trusting a reused PID."""
+    _same_scope(identity)
+    try:
+        fields = (
+            Path(f"/proc/{identity['pid']}/stat")
+            .read_text(encoding="utf-8")
+            .rsplit(") ", 1)[1]
+            .split()
+        )
+    except FileNotFoundError:
+        return False
+    return fields[19] == identity["start_ticks"] and fields[0] not in {"Z", "X"}
+
+
+def pending_pause(
+    paths: MorpionBootstrapPaths,
+    link: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Read an immutable request bound to this exact managed launch, never its successor."""
+    launch = link["launch"]
+    identifier = "pause-" + launch["id"].removeprefix("launch-")
+    if not _record_path(paths, identifier).exists():
+        return None
+    reader = _reader()
+    owner = _read(paths, launch, reader)
+    require(
+        owner.get("pause_supported") is True
+        and owner["enrollment_id"] == link["enrollment_id"]
+        and owner["authorized_seconds"] == link["authorized_seconds"],
+        "Pause is unsupported or belongs to a different managed launch.",
+    )
+    value = {"operation": "pause", "managed_session": link}
+    ref = {"id": identifier, "sha256": object_digest(value)}
+    require(_read(paths, ref, reader) == value, "Pause request changed.")
+    return ref
+
+
+def request_pause(paths: MorpionBootstrapPaths) -> dict[str, Any]:
+    """Request existing monitor shutdown; this is not a completion receipt or time grant."""
+    from .config import load_bootstrap_config
+
+    config = load_bootstrap_config(paths.bootstrap_config_path)
+    state = load_bootstrap_run_state(paths.run_state_path)
+    data = validate(paths, config, state)
+    require(data is not None, "Pause requires an enrolled managed run.")
+    assert data is not None
+    if data["active"] is None:
+        summary = inspect(paths, config, state)
+        require(
+            summary is not None and summary["status"] == "paused",
+            "No active managed run to pause.",
+        )
+        return {"status": "already-paused", "work_dir": str(paths.work_dir)}
+    launch = _read(paths, data["active"], _reader())
+    require(
+        launch.get("pause_supported") is True,
+        "This monitor does not support voluntary pause.",
+    )
+    require(
+        _owner_running(launch["owner"]),
+        "Managed monitor is not alive; inspect recovery evidence.",
+    )
+    link = {
+        "enrollment_id": data["enrollment_id"],
+        "launch": data["active"],
+        "authorized_seconds": data["authorized_seconds"],
+    }
+    # No Growth lease: the monitor must be interruptible while publication owns it.
+    # A close racing this write can only leave an inert request for the old session.
+    ref = _put(
+        paths,
+        "pause-" + launch["native_session"],
+        {"operation": "pause", "managed_session": link},
+    )
+    return {
+        "status": "pause-requested",
+        "work_dir": str(paths.work_dir),
+        "request": ref,
+        "completion": "Use status to verify authenticated paused closure before resuming.",
+    }
+
+
 def _clean_shutdown(receipt: dict[str, Any]) -> bool:
     """Only a durable, positive native close can outlive its boot's process IDs."""
     decision = receipt.get("decision", {})
@@ -558,6 +641,14 @@ def _native(
         == link,
         "Native managed execution binding differs.",
     )
+    if close["reason"] == "operator_pause":
+        require(
+            decision.get("pause_request") is not None
+            and decision["pause_request"] == pending_pause(paths, link)
+            and _clean_shutdown(receipt)
+            and receipt.get("admission_closed") is True,
+            "Pause lacks an authenticated request and clean shutdown.",
+        )
     return receipt, decision
 
 
@@ -586,7 +677,7 @@ def inspect(
         }
     if data["active"] is not None:
         launch = _read(paths, data["active"], reader)
-        status = "blocked/uncertain"
+        status = "running" if _owner_running(launch["owner"]) else "blocked/uncertain"
         close_path = _record_path(paths, "close-" + launch["native_session"])
         if close_path.exists():
             close = reader.read(close_path)
@@ -647,9 +738,15 @@ def inspect(
     if (
         status != "scientific-terminal"
         and endpoint is not None
-        and endpoint["reason"] not in TIME_ENDS | {"supervisor_exit"}
+        and endpoint["reason"] not in TIME_ENDS | {"supervisor_exit", "operator_pause"}
     ):
         status = "blocked/uncertain"
+    if (
+        status == "ready"
+        and endpoint is not None
+        and endpoint["reason"] == "operator_pause"
+    ):
+        status = "paused"
     if (
         status not in {"blocked/uncertain", "scientific-terminal"}
         and data["grants"]
@@ -826,6 +923,7 @@ def begin_owned(
             "enrollment_id": data["enrollment_id"],
             "native_session": identifier,
             "owner": _local_identity(),
+            "pause_supported": True,
             "started_monotonic_s": started,
             "authorized_seconds": data["authorized_seconds"],
             "consumed_seconds": data["consumed_seconds"],
@@ -884,6 +982,18 @@ def finalize_managed_session_owned(
             and decision["control_failure"] is None,
             "Managed native completion is not clean.",
         )
+        if decision["reason"] == "operator_pause":
+            link = {
+                "enrollment_id": data["enrollment_id"],
+                "launch": data["active"],
+                "authorized_seconds": data["authorized_seconds"],
+            }
+            require(
+                decision.get("pause_request") is not None
+                and decision["pause_request"] == pending_pause(paths, link)
+                and receipt.get("admission_closed") is True,
+                "Pause lacks its authenticated managed request.",
+            )
         _quiescent(launch, receipt, closing=True)
         from .prepared_dataset_storage import settle_owned
 
