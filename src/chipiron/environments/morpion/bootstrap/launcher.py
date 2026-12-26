@@ -2203,6 +2203,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     launcher_args = launcher_args_from_cli(argv)
     from .execution_profile import launcher_execution
+    from .pipeline_memory import managed_temporary_directory
+
+    managed_temporary_directory()
 
     with launcher_execution(launcher_args, process_start=True) as configured:
         if configured.persistent_worker:
@@ -2216,6 +2219,17 @@ def _run_launcher_cli(
     launcher_args: MorpionBootstrapLauncherArgs, *, _job_id: int | None = None
 ) -> int:
     """Register/execute/finish under the already established process policy."""
+    from .continuous_resources import require_reader_disk_headroom
+    from .pipeline_memory import (
+        managed_temporary_directory,
+        reader_cache_directory,
+        reader_cache_scope,
+    )
+
+    managed_temporary_directory()
+    require_reader_disk_headroom()
+    if launcher_args.reader_cache_dir is not None:
+        reader_cache_directory(launcher_args.reader_cache_dir)
     _configure_anemone_checkpoint_logging(
         verbose_checkpoint_logs=launcher_args.verbose_checkpoint_logs
     )
@@ -2247,17 +2261,17 @@ def _run_launcher_cli(
         # A single CLI call owns its readers. The supervisor passes its explicit
         # source scope when repeated calls should reuse an index instead.
         with (
-            TemporaryDirectory(prefix="morpion-reader-")
-            if launcher_args.scientific
-            and launcher_args.reader_cache_dir is None
-            and launcher_args.pipeline_stage
-            in {"dataset", "dataset_worker", "reevaluation"}
+            TemporaryDirectory(
+                prefix="morpion-reader-", dir=managed_temporary_directory()
+            )
+            if launcher_args.scientific and launcher_args.reader_cache_dir is None
             else nullcontext(None)
         ) as directory:
             if directory is not None:
                 launcher_args = replace(launcher_args, reader_cache_dir=Path(directory))
                 LOGGER.info("[reader-cache] private invocation scope=%s", directory)
-            run_morpion_bootstrap_experiment(launcher_args)
+            with reader_cache_scope(launcher_args.reader_cache_dir):
+                run_morpion_bootstrap_experiment(launcher_args)
     except BaseException:
         exit_code = 1
         raise

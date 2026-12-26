@@ -214,6 +214,7 @@ def _validate_mixed_rows(
     )
     if not mixed:
         return
+    from .pipeline_memory import reader_cache_directory
     from .sharded_training_reader import ShardedTrainingGenerationView
 
     state = load_bootstrap_run_state(paths.run_state_path)
@@ -227,7 +228,9 @@ def _validate_mixed_rows(
         "Mixed Dataset admission no longer matches its source.",
     )
     with ShardedTrainingGenerationView(
-        inside(paths.work_dir, record["tree_snapshot_path"]), allow_closed_snapshot=True
+        inside(paths.work_dir, record["tree_snapshot_path"]),
+        cache_dir=reader_cache_directory(work_dir=paths.work_dir),
+        allow_closed_snapshot=True,
     ) as view:
         require(
             view.mixed_source is not None

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from . import continuous_publication as publication
 from . import prepared_dataset_storage as storage
 from .continuous_contract import Budget, ControlRecord, JobRecord, Reservation, require
-from .pipeline_memory import directory_disk_usage
+from .pipeline_memory import directory_disk_usage, native_scratch_root
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,6 +31,40 @@ def _capacity(condition: bool, message: str) -> None:
 def logical_bytes(path: Path) -> int:
     """Count existing payloads by stat only, including unaccepted private history."""
     return int(directory_disk_usage(path)["logical_bytes"]) if path.exists() else 0
+
+
+def require_reader_disk_headroom() -> None:
+    """Check the existing floor and outstanding reservations before a managed build.
+
+    The native sampler owns aggregate ongoing limits, including concurrent builds
+    and SQLite spills. This admission check is not a new reservation or a quota.
+    """
+    import os
+    from pathlib import Path
+
+    from .bootstrap_paths import MorpionBootstrapPaths
+    from .config import load_bootstrap_config
+    from .learning_policy import policy_from_metadata
+    from .pipeline_memory import managed_temporary_directory
+    from .run_state import load_bootstrap_run_state
+
+    if managed_temporary_directory() is None:
+        return
+    paths = MorpionBootstrapPaths.from_work_dir(Path(os.environ["MORPION_WORK_DIR"]))
+    policy = policy_from_metadata(
+        load_bootstrap_config(paths.bootstrap_config_path).metadata
+    )
+    require(policy is not None, "Managed reader requires the native disk policy.")
+    assert policy is not None
+    state = load_bootstrap_run_state(paths.run_state_path)
+    output, scratch = (
+        outstanding(paths, state) if publication.enabled(state) else (0, 0)
+    )
+    _capacity(
+        shutil.disk_usage(paths.work_dir).free
+        >= policy.min_free_disk_mb * 2**20 + output + scratch + COMMIT_HEADROOM,
+        "Managed reader disk floor and existing reservations cannot fit.",
+    )
 
 
 def outstanding(
@@ -115,7 +149,16 @@ def reserve(
     )
     scratch_cap = min(limits.scratch_bytes, policy.max_scratch_mb * 2**20)
     new_scratch = (
-        max(0, scratch_cap - prior - prepared_reserved - scratch) if dataset else 0
+        max(
+            0,
+            scratch_cap
+            - prior
+            - prepared_reserved
+            - scratch
+            - logical_bytes(native_scratch_root(paths.work_dir)),
+        )
+        if dataset
+        else 0
     )
     free = (
         policy.max_workspace_mb * 2**20
@@ -252,7 +295,8 @@ def reserve_recovery(
         min(limits.scratch_bytes, policy.max_scratch_mb * 2**20)
         - prior
         - other_roots
-        - other_scratch,
+        - other_scratch
+        - logical_bytes(native_scratch_root(paths.work_dir)),
         policy.max_workspace_mb * 2**20
         - logical_bytes(paths.work_dir)
         + materialized

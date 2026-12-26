@@ -18,6 +18,7 @@ from chipiron.learning.torch_runtime import torch_execution_profile_info
 
 from .candidate_job import CandidateJob, prepare_candidate_cache, run_candidate
 from .candidate_resources import available_memory_mb
+from .pipeline_memory import managed_temporary_directory
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -57,9 +58,10 @@ def _worker(
     with tempfile.TemporaryDirectory(
         prefix="candidate-", dir=result.parent
     ) as temporary:
-        tempfile.tempdir = temporary
-        os.environ["TMPDIR"] = temporary
-        os.environ["SQLITE_TMPDIR"] = temporary
+        if managed_temporary_directory() is None:
+            tempfile.tempdir = temporary
+            os.environ["TMPDIR"] = temporary
+            os.environ["SQLITE_TMPDIR"] = temporary
         measurement = StageMeasurement(cuda_device="cpu")
         model, metrics = run_candidate(job)
         del model

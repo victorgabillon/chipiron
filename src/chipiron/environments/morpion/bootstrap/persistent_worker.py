@@ -22,6 +22,7 @@ from .generation_publication_io import (
 from .learning_worker import monitored_identity
 from .performance import StageMeasurement
 from .persistent_worker_state import STAGES, WorkerJobState
+from .pipeline_memory import reader_cache_directory
 from .process_control import (
     load_morpion_bootstrap_process_state,
     mark_current_launcher_process_stopped,
@@ -134,7 +135,7 @@ class _ReaderScope:
         if self.launcher.pipeline_stage == "dataset_worker" or source != self.source:
             self.close()
         if self.scope is None:
-            parent = self.launcher.reader_cache_dir
+            parent = reader_cache_directory(self.launcher.reader_cache_dir)
             if parent is not None:
                 parent.mkdir(parents=True, exist_ok=True)
             self.scope = Path(mkdtemp(prefix="persistent-reader-", dir=parent))

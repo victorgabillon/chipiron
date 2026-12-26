@@ -159,6 +159,10 @@ def run_sample(
     supervisor = Supervisor()
 
     def launch(*_args: Any, **kwargs: Any) -> Supervisor:
+        environment = kwargs["env"]
+        scratch = Path(environment["MORPION_SCRATCH_DIR"])
+        assert scratch.is_dir() and scratch.is_relative_to(tmp_path)
+        assert environment["TMPDIR"] == environment["SQLITE_TMPDIR"] == str(scratch)
         supervisor.limit_seconds = int(kwargs["env"]["MORPION_CLUSTER_MAX_SECONDS"])
         return supervisor
 
