@@ -428,34 +428,6 @@ def remember_admission(
     )
 
 
-def previous_admission(
-    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState, job: JobRecord
-) -> dict[str, Any]:
-    """Resolve the last immutable attempt belonging to this exact job claim."""
-    from .continuous_contract import Ref
-    from .worker_result_io import publication_record
-
-    for ref in reversed(
-        publication_record(state, job.payload.source.generation).get(
-            "continuous_admissions", []
-        )
-    ):
-        value = publication.read_ref(paths, Ref.from_metadata(ref))
-        if value.get("continuous_admission") == record_ref(job).to_metadata():
-            return value
-        original = publication.read_record(
-            paths, Ref.from_metadata(value["continuous_admission"]), job.context
-        )
-        # Suspension changes only the status and hence the envelope digest.
-        if (
-            isinstance(original, JobRecord)
-            and replace(original.payload, status=job.payload.status) == job.payload
-        ):
-            return value
-    message = "Missing original immutable continuous admission."
-    raise ValueError(message)
-
-
 def release_dead_claim(paths: MorpionBootstrapPaths, job: JobRecord) -> None:
     """Release only the exact proven-dead claim, even if its TTL has not expired."""
     from .pipeline_claims import release_owned_pipeline_stage_claim

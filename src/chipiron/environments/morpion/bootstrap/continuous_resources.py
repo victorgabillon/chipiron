@@ -94,10 +94,8 @@ def outstanding(
             control.payload, Budget
         )
         budget = control.payload
-        from .continuous_lifecycle import previous_admission
-
         if job.payload.stage in {"TRAIN", "EXTRACT"}:
-            admission = previous_admission(paths, state, job)
+            admission = publication.previous_admission(paths, state, job)
             namespace = (
                 "training_publications_v1"
                 if job.payload.stage == "TRAIN"

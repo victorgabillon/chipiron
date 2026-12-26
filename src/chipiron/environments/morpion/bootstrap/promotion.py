@@ -454,14 +454,14 @@ def request_bindings(
     }
 
 
-def resolve_owned(
+def resolution(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
     *,
     promoted: bool,
     request: dict[str, Any] | None = None,
-) -> MorpionBootstrapRunState:
-    """Join retention or the cold publication's epoch increment to one durable save."""
+) -> transitions.ResolvePromotion:
+    """Authenticate the immutable reservation and construct its pure transition."""
     record = reservation(paths, state)
     assert record is not None and isinstance(record.payload, Reservation)
     value = record.payload
@@ -484,9 +484,22 @@ def resolve_owned(
             == committed_evaluator(paths.work_dir, state)[0],
             "Retention comparison needs revalidation.",
         )
-    updated = _apply(
-        paths, state, transitions.ResolvePromotion(record, comparison, promoted)
-    )
+    return transitions.ResolvePromotion(record, comparison, promoted)
+
+
+def resolve_owned(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    *,
+    promoted: bool,
+    request: dict[str, Any] | None = None,
+) -> MorpionBootstrapRunState:
+    """Join retention or the cold publication's epoch increment to one durable save."""
+    action = resolution(paths, state, promoted=promoted, request=request)
+    value = action.reservation.payload
+    assert isinstance(value, Reservation)
+
+    updated = _apply(paths, state, action)
     if not promoted:
         updated = publication.attach_disposition(
             paths, updated, Disposition(value.opportunity, "retained", None, None)

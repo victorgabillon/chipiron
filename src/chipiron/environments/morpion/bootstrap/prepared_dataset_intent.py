@@ -121,14 +121,13 @@ def intent_owned(
     # Charge the shared prior store once at its configured upper bound. Its own
     # builder additionally checks actual prior/new coexistence within this budget.
     prior_reservation = _limit() if requested() else 0
-    from .continuous_resources import logical_bytes
-    from .pipeline_memory import native_scratch_root
+    from .pipeline_memory import directory_disk_usage, native_scratch_root
 
     remaining = (
         aggregate_cap
         - prior_reservation
         - sum(r["reserved_bytes"] for r in data.values())
-        - logical_bytes(native_scratch_root(paths.work_dir))
+        - directory_disk_usage(native_scratch_root(paths.work_dir))["logical_bytes"]
     )
     from .continuous_contract import Budget, ControlRecord, JobRecord
 

@@ -600,6 +600,7 @@ class DurableGenerationPublication:
             state,
             self.activation,
             captured_frame=self._captured_frame,
+            private=True,
         )
         if (
             self.version == 1
@@ -916,18 +917,16 @@ class DurableGenerationPublication:
         from .continuous_publication import prepare_publication_owned
 
         if self._sealed is None:
-            state, continuous_source = self.prepare_capsule(
-                state, previous=previous, baseline=baseline
-            )
-        elif self._capsule_input == (previous, state):
+            self.prepare_capsule(state, previous=previous, baseline=baseline)
+        assert self._sealed is not None
+        if self.activation is None and self._capsule_input == (previous, state):
             # The captured source is unchanged. Reuse its prepared transition;
-            # worker progress instead takes the owned revalidation path below.
+            # worker progress and every activation take owned revalidation below.
             state, _, continuous_source = self._sealed
         else:
             state, continuous_source = prepare_publication_owned(
                 self.paths, previous, state, self.activation
             )
-        assert self._sealed is not None
         sealed_state, record, captured_continuous_source = self._sealed
         if (
             artifact_stat_identity(
