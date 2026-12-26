@@ -1797,3 +1797,50 @@ def test_launcher_main_registers_and_marks_process_state(
         f"register:{tmp_path.resolve()}",
         f"mark:{tmp_path.resolve()}:0:launcher_exit",
     ]
+
+
+@pytest.mark.parametrize("failure", ["deadline", "publication", "dataset"])
+def test_only_growth_precommit_deadline_is_a_normal_worker_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Keep unrelated publication/stage failures fatal and authority unchanged."""
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        GenerationPublicationError,
+    )
+    from chipiron.environments.morpion.bootstrap.runtime.rollout_resources import (
+        GrowthFinalizationDeadlineError,
+    )
+
+    authority = tmp_path / "run_state.json"
+    authority.write_bytes(b'{"generation": 7}')
+    before = authority.read_bytes()
+    args = replace(
+        _make_launcher_args(tmp_path),
+        scientific=True,
+        pipeline_stage="dataset_worker" if failure == "dataset" else "growth",
+    )
+    error = (
+        GenerationPublicationError("uncertain publication")
+        if failure == "publication"
+        else GrowthFinalizationDeadlineError("Managed hard deadline expired.")
+    )
+    exits: list[int | None] = []
+
+    def reject(_: MorpionBootstrapLauncherArgs) -> MorpionBootstrapRunState:
+        raise error
+
+    def stopped(_: MorpionBootstrapPaths, *, exit_code: int | None = None) -> None:
+        exits.append(exit_code)
+
+    monkeypatch.setattr(launcher_module, "run_morpion_bootstrap_experiment", reject)
+    monkeypatch.setattr(
+        launcher_module, "mark_current_launcher_process_stopped", stopped
+    )
+    if failure == "deadline":
+        assert launcher_module._run_launcher_cli(args) == 0
+        assert exits == [0]
+    else:
+        with pytest.raises(type(error), match=str(error)):
+            launcher_module._run_launcher_cli(args)
+        assert exits == [1]
+    assert authority.read_bytes() == before

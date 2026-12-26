@@ -71,6 +71,7 @@ from .reevaluation_worker import (
     run_morpion_reevaluation_worker_once,
 )
 from .run_state import MorpionBootstrapRunState, load_bootstrap_run_state
+from .runtime.rollout_resources import GrowthFinalizationDeadlineError
 from .runtime.runner import (
     AnemoneMorpionSearchRunner,
     AnemoneMorpionSearchRunnerArgs,
@@ -2292,6 +2293,14 @@ def _run_launcher_cli(
                 LOGGER.info("[reader-cache] private invocation scope=%s", directory)
             with reader_cache_scope(launcher_args.reader_cache_dir):
                 run_morpion_bootstrap_experiment(launcher_args)
+    except GrowthFinalizationDeadlineError:
+        if not launcher_args.scientific or launcher_args.pipeline_stage != "growth":
+            exit_code = 1
+            raise
+        # Both deadline guards precede the sole authoritative replacement.
+        # Preserve its refusal; the native monitor still decides run closure.
+        LOGGER.info("[growth] original deadline expired; private attempt not committed")
+        return 0
     except BaseException:
         exit_code = 1
         raise

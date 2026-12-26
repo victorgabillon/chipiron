@@ -133,6 +133,55 @@ def test_cluster_rejects_horizon_over_twelve_hours(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("*.json"))
 
 
+@pytest.mark.parametrize("worker_exit", [0, 1])
+def test_growth_reserve_stops_restarts_without_hiding_failure(
+    tmp_path: Path, worker_exit: int
+) -> None:
+    """The actual shell stops a successful Growth poll, never a failing one."""
+    import sys
+
+    stub = tmp_path / "python_stub"
+    stub.write_text(
+        f"#!{sys.executable}\n"
+        "import os,sys\n"
+        "from pathlib import Path\n"
+        "if '-c' in sys.argv:\n"
+        "    code=sys.argv[2]; sys.argv=sys.argv[2:]; exec(code); sys.exit(0)\n"
+        "if '--pipeline-stage' not in sys.argv: sys.exit(0)\n"
+        "with Path(os.environ['MORPION_WORK_DIR'],'calls').open('a') as f:\n"
+        "    f.write('growth\\n')\n"
+        f"sys.exit({worker_exit})\n"
+    )
+    stub.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(_SCRIPT)],
+        env=dict(
+            os.environ,
+            MORPION_WORK_DIR=str(tmp_path),
+            PYTHON_BIN=str(stub),
+            MORPION_SCIENTIFIC="0",
+            MORPION_PERSISTENT_WORKERS="0",
+            MORPION_CLUSTER_HEADLESS="1",
+            MORPION_CLUSTER_MAX_SECONDS="10",
+            MORPION_CLUSTER_STOP_GRACE_SECONDS="1",
+            MORPION_CLUSTER_OPEN_STATUS="0",
+            MORPION_CLUSTER_SHOW_RECAP="0",
+            MORPION_GROWTH_SHOW_RECAP="0",
+            MORPION_CLUSTER_WORKERS="growth",
+            MORPION_SEED_MODELS_FROM_WORK_DIR="",
+            MORPION_GROWTH_HARD_DEADLINE=str(time.monotonic() + 10),
+            MORPION_GROWTH_FINALIZATION_SECONDS="30",
+        ),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == worker_exit, result.stdout + result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == ["growth"]
+    assert ("not restarting" in result.stdout) == (worker_exit == 0)
+    assert "all worker groups stopped" in result.stdout
+
+
 def test_scientific_cache_cleanup_follows_group_quiescence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
