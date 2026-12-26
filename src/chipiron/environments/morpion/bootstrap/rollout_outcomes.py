@@ -6,12 +6,16 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from .generation_publication_io import (
+    ROLLOUT_OUTCOMES_CONTRACT,
+    ROLLOUT_OUTCOMES_KEY,
+    ROLLOUT_OUTCOMES_PATH,
     capsule_path,
     file_digest,
     object_digest,
     publication_records,
     read_committed_descriptor,
     require,
+    validate_rollout_reference,
 )
 
 if TYPE_CHECKING:
@@ -20,9 +24,11 @@ if TYPE_CHECKING:
 
     from .prediction_origin_tracking import GrowthPredictionOrigins
 
-KEY = "rollout_outcomes"
-CONTRACT = "morpion_value_only_outcomes_v1"
-PATH = "metrics/rollout_outcomes.json"
+
+KEY = ROLLOUT_OUTCOMES_KEY
+CONTRACT = ROLLOUT_OUTCOMES_CONTRACT
+PATH = ROLLOUT_OUTCOMES_PATH
+validate_reference = validate_rollout_reference
 
 
 def _integer(value: object, minimum: int = 0) -> bool:
@@ -140,7 +146,8 @@ class RolloutOutcomes:
 
     def snapshot(self) -> dict[str, Any]:
         """Return JSON-shaped values isolated from the live private attempt."""
-        return json.loads(json.dumps(self.payload, allow_nan=False))
+        result: dict[str, Any] = json.loads(json.dumps(self.payload, allow_nan=False))
+        return result
 
 
 def validate_outcomes(payload: Mapping[str, Any]) -> None:
@@ -322,28 +329,6 @@ def stage_outcomes(
         "policy": payload["policy"],
         "selections": len(payload["selections"]),
     }
-
-
-def validate_reference(
-    descriptor: Mapping[str, Any], record: Mapping[str, Any]
-) -> None:
-    """Require the compact reference and existing seal inventory to agree."""
-    reference = descriptor.get(KEY)
-    require(
-        reference == record.get(KEY), "Outcome reference differs from committed record."
-    )
-    if reference is None:
-        return
-    entries = [item for item in descriptor["files"] if item["path"] == PATH]
-    require(
-        reference["contract"] == CONTRACT
-        and reference["path"] == PATH
-        and reference["generation"] == record["generation"]
-        and len(entries) == 1
-        and entries[0]["size"] == reference["size"]
-        and entries[0]["sha256"] == reference["sha256"],
-        "Outcome metrics are not sealed by this capsule.",
-    )
 
 
 def iter_committed_rollout_outcomes(

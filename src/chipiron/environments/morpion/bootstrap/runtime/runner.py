@@ -1196,11 +1196,16 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                     for p in runtime.tree_manager.latest_rollout_report.path_reports
                     if p.resource_stop_reason is not None
                 ]
-                if reasons or (
-                    resources is not None and resources.stop_reason() is not None
-                ):
+                resource_reason = (
+                    reasons[0]
+                    if reasons
+                    else resources.stop_reason()
+                    if resources is not None
+                    else None
+                )
+                if resource_reason is not None:
                     assert resources is not None
-                    stop_reason = reasons[0] if reasons else resources.stop_reason()
+                    stop_reason = resource_reason
                     break
             feedback = self._growth_batch_feedback
             if feedback is not None and (reason := feedback()) is not None:

@@ -71,11 +71,13 @@ def _empty_metadata() -> dict[str, object]:
 
 def validate_growth_batch(new_nodes: int | None, seconds: float | None) -> None:
     """Soft publication targets never limit an individual rollout."""
-    if new_nodes is not None and (type(new_nodes) is not int or new_nodes <= 0):
+    # Exact JSON numeric types exclude booleans and custom numeric subclasses.
+    node_type, seconds_type = type(new_nodes), type(seconds)
+    if new_nodes is not None and (node_type is not int or new_nodes <= 0):
         message = "growth_batch_new_nodes must be a positive integer or None"
         raise ValueError(message)
     if seconds is not None and (
-        type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+        seconds_type not in (int, float) or not math.isfinite(seconds) or seconds <= 0
     ):
         message = "growth_batch_seconds must be finite and positive or None"
         raise ValueError(message)

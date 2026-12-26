@@ -192,10 +192,12 @@ def directory_disk_usage(root: Path) -> dict[str, int]:
     for path in root.rglob("*"):
         try:
             if path.is_file():
-                stat = path.stat()
+                stat_result = path.stat()
                 files += 1
-                logical += stat.st_size
-                allocation[stat.st_dev, stat.st_ino] = stat.st_blocks * 512
+                logical += stat_result.st_size
+                allocation[stat_result.st_dev, stat_result.st_ino] = (
+                    stat_result.st_blocks * 512
+                )
         except FileNotFoundError:
             continue  # Publication can atomically rename a sampled staging file.
     return {

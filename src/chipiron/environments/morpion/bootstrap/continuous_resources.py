@@ -270,11 +270,13 @@ def reserve_recovery(
     )
 
     from .continuous_contract import Ref
-    from .dataset_publication import _proposal
+    from .worker_result_io import DATASET_NAMESPACE, read_proposal
 
     data = storage.entries(state)
     record = data[key]
-    admission = _proposal(paths, record["accepted"])["admission"]
+    admission = read_proposal(paths, record["accepted"], namespace=DATASET_NAMESPACE)[
+        "admission"
+    ]
     context = publication.context(paths, state)
     producer = publication.read_record(
         paths, Ref.from_metadata(admission["continuous_admission"]), context

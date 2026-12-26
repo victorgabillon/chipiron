@@ -1489,13 +1489,13 @@ def _run_one_pipeline_growth_cycle_impl(
     has_no_growth = nodes_added <= 0
     did_not_expand_tree = current_tree_size <= run_state.tree_size_at_last_save
     has_no_reevaluation_patch = not reevaluation_patch_result.patch_applied
+    has_no_publication_boundary = node_budget_stop is None and not batch_requires_save
     if (
         is_after_initial_generation
         and has_no_growth
         and did_not_expand_tree
         and has_no_reevaluation_patch
-        and node_budget_stop is None
-        and not batch_requires_save
+        and has_no_publication_boundary
     ):
         cycle_duration_s = time.perf_counter() - cycle_started_at
         LOGGER.info(
