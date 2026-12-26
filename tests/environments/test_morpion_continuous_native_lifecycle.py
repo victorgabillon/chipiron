@@ -1,5 +1,6 @@
 """Actual native stop/resume and settled continuous fork; no synthetic close receipts."""
 
+import os
 import shlex
 import sys
 from dataclasses import replace
@@ -28,11 +29,16 @@ from tests.environments.test_morpion_fork import cli
 from tests.environments.test_morpion_learning_schedule import monitored as monitored
 
 
-@pytest.mark.usefixtures("continuous")
-def test_actual_native_resume_and_settled_fork(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Close children before suspension, preserve both own lineages and fork at epoch zero."""
+@pytest.fixture
+def native_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Any:
+    """Prepare the real native parent before any monitored worker starts."""
+    request.getfixturevalue("continuous")
+    # This pytest process initializes/inspects the parent outside the native
+    # worker tree. Each invoke below establishes its own actual monitor.
+    monkeypatch.delenv("MORPION_RESOURCE_MONITOR_PID")
+    monkeypatch.delenv("MORPION_RESOURCE_MONITOR_START_TICKS")
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
     monkeypatch.delenv("CHIPIRON_SHARED_PREPARATION_REUSE", raising=False)
     original = native.prepare_continual_experiment
@@ -50,7 +56,24 @@ def test_actual_native_resume_and_settled_fork(
 
     with monkeypatch.context() as setup:
         setup.setattr(native, "prepare_continual_experiment", prepare)
-        args = native.initialize(tmp_path / "parent")
+        return native.initialize(tmp_path / "parent")
+
+
+def test_native_parent_genesis_is_outside_worker_monitor(native_parent: Any) -> None:
+    """Native genesis must precede the monitor, which owns child scratch routing."""
+    assert "MORPION_RESOURCE_MONITOR_PID" not in os.environ
+    paths = MorpionBootstrapPaths.from_work_dir(native_parent.work_dir)
+    state = load_bootstrap_run_state(paths.run_state_path)
+    assert state.metadata[managed_sessions.KEY]["active"] is None
+    assert state.latest_runtime_checkpoint_path is not None
+    assert (paths.work_dir / state.latest_runtime_checkpoint_path).exists()
+
+
+def test_actual_native_resume_and_settled_fork(
+    tmp_path: Path, native_parent: Any
+) -> None:
+    """Close children before suspension, preserve both own lineages and fork at epoch zero."""
+    args = native_parent
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     script = tmp_path / "supervisor.sh"
     script.write_text(
