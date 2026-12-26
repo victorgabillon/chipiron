@@ -3,12 +3,185 @@
 import logging
 import os
 import resource
+import stat
 import sys
+import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 LOGGER = logging.getLogger(__name__)
+_READER_CACHE: ContextVar[Path | None] = ContextVar(
+    "managed_reader_cache", default=None
+)
+
+
+def contained_storage_directory(
+    root: Path, directory: Path, *, create: bool = True
+) -> Path:
+    """Create only nonsymlinked directories on the accounted workspace device.
+
+    As with native publication, parents must remain owned and stable while in use.
+    This is operational placement, not a second storage or retention authority.
+    """
+    root = root.absolute()
+    directory = directory.absolute()
+    if not directory.is_relative_to(root) or ".." in directory.parts:
+        message = "Managed storage must remain inside its workspace"
+        raise ValueError(message)
+    for path in (directory, *directory.parents):
+        if path.is_symlink():
+            message = "Managed storage cannot traverse symlinks"
+            raise ValueError(message)
+    device = root.stat().st_dev
+    ancestor = directory
+    while ancestor != root:
+        if ancestor.exists() and ancestor.stat().st_dev != device:
+            message = "Managed storage must use the workspace filesystem"
+            raise ValueError(message)
+        ancestor = ancestor.parent
+    if create:
+        directory.mkdir(parents=True, exist_ok=True)
+    existing = directory
+    while not existing.exists():
+        existing = existing.parent
+    if existing.stat().st_dev != device or not os.access(existing, os.W_OK | os.X_OK):
+        message = (
+            "Managed storage directory is not writable on the workspace filesystem"
+        )
+        raise ValueError(message)
+    return directory
+
+
+def native_scratch_root(work_dir: Path) -> Path:
+    """Return the native scratch namespace, including retained interrupted sessions."""
+    return work_dir / "resource_monitor" / "scratch"
+
+
+def validate_managed_cache_overrides(work_dir: Path) -> None:
+    """Keep optional native cache overrides inside the same accounted workspace."""
+    for setting in (
+        "CHIPIRON_EVALUATOR_INPUT_CACHE",
+        "CHIPIRON_SHARED_PREPARATION_REUSE",
+    ):
+        raw = os.environ.get(setting + "_DIR")
+        if os.environ.get(setting) == "1" and raw is not None:
+            if not raw.strip():
+                message = "Managed cache override must name an accounted directory"
+                raise ValueError(message)
+            contained_storage_directory(work_dir, Path(raw), create=False)
+    split = os.environ.get("CHIPIRON_STATE_SPLIT_CACHE_DIR")
+    if split is not None:
+        if not split.strip():
+            message = "Managed state-split cache must name an accounted directory"
+            raise ValueError(message)
+        contained_storage_directory(work_dir, Path(split), create=False)
+
+
+def managed_temporary_directory() -> Path | None:
+    """Verify child routing established by the monitor before interpreter startup."""
+    if "MORPION_RESOURCE_MONITOR_PID" not in os.environ:
+        return None
+    work = os.environ.get("MORPION_WORK_DIR")
+    scratch = os.environ.get("MORPION_SCRATCH_DIR")
+    if not work or not scratch:
+        message = "Managed scientific storage requires explicit workspace and scratch"
+        raise ValueError(message)
+    root = Path(work)
+    directory = Path(scratch)
+    if (
+        not root.is_absolute()
+        or not directory.is_absolute()
+        or not directory.is_relative_to(native_scratch_root(root))
+        or not directory.is_dir()
+    ):
+        message = "Managed temporary directory escaped native scratch"
+        raise ValueError(message)
+    if (
+        os.environ.get("TMPDIR") != scratch
+        or os.environ.get("SQLITE_TMPDIR") != scratch
+        or Path(tempfile.gettempdir()) != directory
+    ):
+        message = (
+            "Managed TMPDIR/SQLite routing must be set before process initialization"
+        )
+        raise ValueError(message)
+    validate_managed_cache_overrides(root)
+    return contained_storage_directory(root, directory, create=False)
+
+
+def reader_cache_directory(
+    cache_dir: str | Path | None = None, *, work_dir: Path | None = None
+) -> Path | None:
+    """Resolve existing cache_dir; independent library consumers keep their default."""
+    if cache_dir is None:
+        cache_dir = _READER_CACHE.get()
+    scratch = managed_temporary_directory()
+    if scratch is not None:
+        root = Path(os.environ["MORPION_WORK_DIR"])
+        if work_dir is not None and work_dir.resolve() != root.resolve():
+            message = "Reader workspace differs from its managed process"
+            raise ValueError(message)
+        return contained_storage_directory(
+            root,
+            scratch / "readers" if cache_dir is None else Path(cache_dir),
+            create=False,
+        )
+    if cache_dir is not None:
+        return Path(cache_dir)
+    if work_dir is not None:
+        return contained_storage_directory(
+            work_dir, native_scratch_root(work_dir) / "readers", create=False
+        )
+    return None
+
+
+@contextmanager
+def reader_cache_scope(directory: Path | None) -> Iterator[None]:
+    """Propagate the launcher's existing invocation cache to nested validators."""
+    token = _READER_CACHE.set(directory)
+    try:
+        yield
+    finally:
+        _READER_CACHE.reset(token)
+
+
+def unlinked_disk_usage(root: Path, process_ids: list[int]) -> dict[str, int]:
+    """Count held regular files once per inode, only for already-owned processes.
+
+    SQLite spills and atomically replaced indices can have no directory entry.
+    Named files belong exclusively to directory_disk_usage. This sampler is called
+    at the native monitor cadence, never during graph/rollout decisions.
+    """
+    root = root.resolve()
+    scratch = native_scratch_root(root)
+    files: dict[tuple[int, int], tuple[int, bool]] = {}
+    for pid in process_ids:
+        try:
+            for descriptor in Path(f"/proc/{pid}/fd").iterdir():
+                try:
+                    info = descriptor.stat()
+                    if info.st_nlink or not stat.S_ISREG(info.st_mode):
+                        continue
+                    target = Path(os.readlink(descriptor).removesuffix(" (deleted)"))
+                    if target.is_relative_to(root):
+                        files[info.st_dev, info.st_ino] = (
+                            info.st_blocks * 512,
+                            target.is_relative_to(scratch),
+                        )
+                except FileNotFoundError, ProcessLookupError:
+                    continue
+        except FileNotFoundError, ProcessLookupError:
+            continue
+    return {
+        "workspace_bytes": sum(size for size, _ in files.values()),
+        "scratch_bytes": sum(size for size, inside in files.values() if inside),
+    }
 
 
 def directory_disk_usage(root: Path) -> dict[str, int]:

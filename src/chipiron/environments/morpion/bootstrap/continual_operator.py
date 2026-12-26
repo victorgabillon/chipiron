@@ -47,7 +47,14 @@ from .persistent_worker_state import (
     read_job_status,
     validate_shutdown_intent,
 )
-from .pipeline_memory import available_ram_mb, directory_disk_usage
+from .pipeline_memory import (
+    available_ram_mb,
+    contained_storage_directory,
+    directory_disk_usage,
+    native_scratch_root,
+    unlinked_disk_usage,
+    validate_managed_cache_overrides,
+)
 from .run_state import load_bootstrap_run_state
 
 if TYPE_CHECKING:
@@ -679,7 +686,11 @@ def _run_monitored(
     if recovery is not None:
         atomic_json(monitor / f"recovery_{identifier}.json", recovery)
     worker_max_seconds = None if recovery is not None else policy.worker_max_seconds
-    scratch = Path(tempfile.mkdtemp(prefix="morpion-continuous-"))
+    validate_managed_cache_overrides(paths.work_dir)
+    scratch_root = contained_storage_directory(
+        paths.work_dir, native_scratch_root(paths.work_dir)
+    )
+    scratch = Path(tempfile.mkdtemp(prefix="session-", dir=scratch_root))
     interrupted: list[str] = []
     old_handlers = {
         s: signal.signal(
@@ -953,13 +964,21 @@ def _run_monitored(
         ram = available_ram_mb()
         require(ram is not None, "Available RAM monitoring is unavailable.")
         assert ram is not None
+        held = unlinked_disk_usage(paths.work_dir, [child.pid for child in processes])
         current: dict[str, float] = {
             "group_rss_mb": rss / 2**20,
             "available_ram_mb": ram,
             "free_disk_mb": shutil.disk_usage(paths.work_dir).free / 2**20,
-            "workspace_mb": directory_disk_usage(paths.work_dir)["allocated_bytes"]
+            "workspace_mb": (
+                directory_disk_usage(paths.work_dir)["allocated_bytes"]
+                + held["workspace_bytes"]
+            )
             / 2**20,
-            "scratch_mb": directory_disk_usage(scratch)["allocated_bytes"] / 2**20,
+            "scratch_mb": (
+                directory_disk_usage(scratch_root)["allocated_bytes"]
+                + held["scratch_bytes"]
+            )
+            / 2**20,
             "longest_worker_seconds": longest,
         }
         # Read intent after status/disk reads: the supervisor may have published
@@ -1126,6 +1145,7 @@ def _run_monitored(
                 MORPION_CLUSTER_MAX_SECONDS=str(supervisor_limit),
                 MORPION_CLUSTER_STOP_GRACE_SECONDS=str(policy.shutdown_grace_seconds),
                 MORPION_WORK_DIR=str(paths.work_dir),
+                MORPION_SCRATCH_DIR=str(scratch),
                 MORPION_SEED_MODELS_FROM_WORK_DIR="",
                 MORPION_CLUSTER_OPEN_STATUS="0",
                 MORPION_CLUSTER_SHOW_RECAP="0",
@@ -1377,6 +1397,7 @@ def _run_monitored(
                     "peaks": peaks,
                     "minimum": minimum,
                     "scratch": str(scratch),
+                    "scratch_root": str(scratch_root),
                     "supervisor_exit_code": None
                     if process is None
                     else process.returncode,

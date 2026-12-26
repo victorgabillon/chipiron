@@ -1019,6 +1019,44 @@ The current launcher/configuration dispatch continues to reject this policy; no
 CLI, global guard change, new tree owner or continuous execution is provided.
 
 
+### Managed reader caches and temporary storage
+
+The native resource monitor creates each session below
+`<work_dir>/resource_monitor/scratch/` on the workspace filesystem. It sets
+`MORPION_SCRATCH_DIR`, `TMPDIR` and `SQLITE_TMPDIR` before spawning the supervisor
+and Python children. Managed readers reject missing routing, cached Python temp
+defaults elsewhere, SQLite directory overrides, symlink escapes and unwritable
+storage. Set placement through the managed launcher; changing environment variables
+after Python or SQLite initialization is insufficient.
+
+Scientific CLI invocations share one private reader-cache scope, including nested
+Growth, rolling-prefix and Dataset publication validation. Persistent workers keep
+their existing source/job scopes and close readers before retiring those scopes.
+An explicit `--reader-cache-dir` in a managed process must remain inside the
+workspace on its filesystem; the caller retains its lifecycle ownership. Independent
+unmanaged library callers retain their ordinary explicit/default cache behavior.
+Enabled evaluator-input, state-split and shared-preparation cache directory overrides
+must also remain inside the accounted workspace. This does not enable these caches.
+
+The native sampler counts named files (including builders and SQLite sidecars)
+and open unlinked files held by its already-owned processes. Physical allocation
+is deduplicated by device/inode. Native scratch, including retained interrupted
+sessions, is a subset of workspace usage: do not add it again to physical usage.
+Explicit publication-local validation caches count in their containing workspace;
+SQLite TEMP files use session scratch. Existing reservation accounting continues
+to reserve future output/preparation bytes, subtracting materialized data; native
+scratch reduces remaining preparation capacity. Reader build admission checks the
+filesystem free-space floor plus outstanding reservations and commit headroom.
+
+These are sampled limits and admission checks, not filesystem quotas. Concurrent
+allocation and short peaks can exceed the last observation. File-descriptor sampling
+runs only at the existing monitor cadence, not at graph or rollout decisions.
+Monitoring permission failures refuse rather than silently omit held files.
+Shutdown removes only the current native session after proving its processes dead;
+earlier sessions and caller-owned caches remain accounted and retained. An operator
+must review retained usage and remaining reservations before a new launch or resume;
+neither operation renews an allowance or authorizes historical cache cleanup.
+
 ### Accepted Dataset preparation (operational, opt-in)
 
 `CHIPIRON_SHARED_PREPARATION=1` now permits a monitored Dataset worker to prepare

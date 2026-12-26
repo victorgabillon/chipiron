@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,32 @@ def monitored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("MORPION_RESOURCE_MONITOR_PID", str(os.getpid()))
     monkeypatch.setenv("MORPION_RESOURCE_MONITOR_START_TICKS", ticks)
     monkeypatch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")
+    from tests.environments import test_morpion_continual_publication as fixtures
+
+    initialize = fixtures.initialize_scientific_experiment
+
+    def initialize_then_monitor(*args: Any, **kwargs: Any) -> Any:
+        # Production initializes the source before launching a managed session.
+        with monkeypatch.context() as genesis:
+            genesis.delenv("MORPION_RESOURCE_MONITOR_PID")
+            result = initialize(*args, **kwargs)
+        root = Path(args[0].work_dir)
+        scratch = root / "resource_monitor/scratch/fixture"
+        scratch.mkdir(parents=True, exist_ok=True)
+        for key, value in {
+            "MORPION_WORK_DIR": str(root),
+            "MORPION_SCRATCH_DIR": str(scratch),
+            "TMPDIR": str(scratch),
+            "SQLITE_TMPDIR": str(scratch),
+        }.items():
+            monkeypatch.setenv(key, value)
+        # This fixture is in-process; real child tests supply env before Popen.
+        monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+        return result
+
+    monkeypatch.setattr(
+        fixtures, "initialize_scientific_experiment", initialize_then_monitor
+    )
     # The production scientific launcher replaces this process-wide default.
     # Register it here so fixture teardown restores the worker's original scope.
     monkeypatch.setenv("MORPION_LEADERBOARD_PATH", str(tmp_path / "leaderboard.jsonl"))

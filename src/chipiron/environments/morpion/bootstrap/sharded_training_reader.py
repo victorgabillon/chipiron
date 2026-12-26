@@ -496,6 +496,12 @@ def require_scientific_opt_in(allowed: bool) -> None:
 
 def _configure_connection(connection: sqlite3.Connection) -> None:
     """Bound page cache and sorting RAM; never mmap the whole index."""
+    from .pipeline_memory import managed_temporary_directory
+
+    scratch = managed_temporary_directory()
+    override = connection.execute("PRAGMA temp_store_directory").fetchone()
+    if scratch is not None and override is not None and Path(override[0]) != scratch:
+        raise ValueError("SQLite TEMP override differs from managed process scratch")
     connection.execute(f"PRAGMA cache_size=-{SQLITE_CACHE_KIB}")
     connection.execute("PRAGMA mmap_size=0")
     connection.execute("PRAGMA temp_store=FILE")
@@ -534,6 +540,9 @@ class ShardedTrainingGenerationView:
         allow_closed_snapshot: bool = False,
     ) -> None:
         """Initialize/reuse an index without constructing training snapshots."""
+        from .pipeline_memory import reader_cache_directory
+
+        cache_dir = reader_cache_directory(cache_dir)
         self.index_build_peak_disk_bytes = 0
         # Format preparation runs inside the pin's exception-safe initializer.
         # Declare the fields populated by those format-specific helpers here.
@@ -651,6 +660,11 @@ class ShardedTrainingGenerationView:
         directory.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(self.identity.encode("utf-8")).hexdigest()
         self.index_path = directory / f"v{INDEX_SCHEMA_VERSION}-{digest}.sqlite3"
+        if (
+            "MORPION_RESOURCE_MONITOR_PID" in os.environ
+            and self.index_path.is_symlink()
+        ):
+            raise ValueError("Managed reader index cannot be a symlink")
         index_measurement = StageMeasurement()
         self.index_reused = self._valid_index()
         if not self.index_reused:
@@ -982,6 +996,9 @@ class ShardedTrainingGenerationView:
 
     def _build_index(self) -> None:
         """Stream records in bounded transactions and atomically publish a cache."""
+        from .continuous_resources import require_reader_disk_headroom
+
+        require_reader_disk_headroom()
         descriptor, name = tempfile.mkstemp(
             prefix=".building-", suffix=".sqlite3", dir=self.index_path.parent
         )
