@@ -8,11 +8,17 @@ import pytest
 
 from chipiron.environments.morpion.bootstrap import model_activation as activation
 from chipiron.environments.morpion.bootstrap import performance
+from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
+    GrowthPatchReceiptSession,
+)
 from chipiron.environments.morpion.bootstrap.dashboard.performance_view import (
     load_performance_summary,
 )
 from chipiron.environments.morpion.bootstrap.generation_publication import (
     DurableGenerationPublication,
+)
+from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+    growth_receipt_ownership,
 )
 from tests.environments.morpion_activation_helpers import setup_activation
 from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
@@ -34,7 +40,22 @@ def test_real_phase_hierarchy_and_retry(
     request = activation.prepare_model_activation_request(paths, training_generation=1)
     if pending:
         assert propose(args).patch_written
+    prepare = GrowthPatchReceiptSession.prepare_activation
+    prepared_generations = []
+
+    def private_prepare(self: Any, source: Any, result: Any) -> None:
+        # A separate open file description must acquire the real nonblocking lock.
+        # This fails if expensive sealing is still inside publication ownership.
+        with growth_receipt_ownership(paths):
+            assert source.generation + 1 == result.generation
+        prepare(self, source, result)
+        prepared_generations.append(result.generation)
+
+    monkeypatch.setattr(
+        GrowthPatchReceiptSession, "prepare_activation", private_prepare
+    )
     after = activation.activate_model(paths, request)
+    assert prepared_generations == ([2, 3] if pending else [2])
     [path] = sidecars(paths.work_dir)
     assert path.stat().st_size <= 65536
     data = json.loads(path.read_text())
@@ -46,7 +67,11 @@ def test_real_phase_hierarchy_and_retry(
     for role in ["activation.save", *(["drain.save"] if pending else [])]:
         assert all(
             phases[role + "." + child]["parent_phase"] == role
-            for child in ("checkpoint", "export", "commit")
+            for child in ("checkpoint", "export", "prepare", "commit")
+        )
+        assert all(
+            phases[role + "." + child]["parent_phase"] == role + ".commit"
+            for child in ("wait", "revalidate", "accept")
         )
     summary = load_performance_summary(paths.work_dir)
     rows = [r for r in summary.timeline if r["Generation"] == after.generation]

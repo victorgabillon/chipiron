@@ -785,6 +785,17 @@ class GrowthPatchReceiptSession:
         if update.result.generation != update.source.generation:
             self._prepare_checkpoint(update.source, update.result)
 
+    def prepare_activation(
+        self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
+    ) -> None:
+        """Prepare a private drain/cutover; acceptance still revalidates ownership."""
+        _require(
+            state.cycle_index == previous.cycle_index
+            and state.generation == previous.generation + 1,
+            "Activation preparation must be one publication without Growth.",
+        )
+        self._prepare_checkpoint(previous, state)
+
     def _prepare_checkpoint(
         self, previous: MorpionBootstrapRunState, state: MorpionBootstrapRunState
     ) -> None:
