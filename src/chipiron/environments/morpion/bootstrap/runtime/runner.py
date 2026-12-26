@@ -1967,6 +1967,21 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._node_budget_resources.close()
         self._node_budget_resources = ExitStack()
 
+    def accept_activation_drain(self, generation: int, checkpoint_sha256: str) -> None:
+        """Keep the graph, lazy handles, evaluator, selector and RNGs after a drain.
+
+        Called only after the receipt session's durable acceptance. The owning
+        activation holds the original source pin until this runtime is discarded.
+        Certificate checks at the subsequent model switch remain complete.
+        """
+        self._require_runtime()
+        if self._prediction_origins is not None:
+            self._prediction_origins.accept_checkpoint(generation, checkpoint_sha256)
+        # A drain creates no rollout observations. Its sealed empty chunk belongs
+        # to that publication, not to the subsequent attempt's collector context.
+        self._action_comparisons = None
+        self._action_comparison_step = 0
+
     def apply_reevaluation_patch(self, patch: MorpionReevaluationPatch) -> int:
         """Apply one reevaluation patch to the live runtime tree."""
         runtime = self._runtime
@@ -2513,7 +2528,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         return self._runtime
 
     def switch_model_evaluator(self, model_bundle_path: Path) -> None:
-        """Switch future predictions in an owned cold runtime with actual origins.
+        """Switch future predictions in an owned runtime with actual origins.
 
         Anemone set_evaluator changes only evaluator binding/version. Existing
         direct, backed-up and effective values are deliberately not refreshed.

@@ -40,6 +40,7 @@ from .generation_publication_io import (
     PUBLICATION_KEY,
     GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
+    capsule_lease,
     capsule_path,
     committed_evaluator,
     growth_receipt_ownership,
@@ -540,6 +541,7 @@ def activate_model(
         queue.producer_ownership(paths, enabled=queue.policy(captured) is not None),
         ExitStack() as tree_ownership,
         ExitStack() as ownership,
+        ExitStack() as runtime_pins,
     ):
         try:
             tree_ownership.enter_context(growth_tree_ownership(paths))
@@ -638,6 +640,15 @@ def activate_model(
                 with timing.phase("initial.begin"):
                     session.begin_cycle(None)
                 assert state.latest_runtime_checkpoint_path is not None
+                # The graph can keep lazy payloads from this original head after
+                # publication closes its own predecessor/attempt pins at a drain.
+                runtime_pins.enter_context(
+                    capsule_lease(
+                        paths.work_dir,
+                        state.metadata[PUBLICATION_KEY]["head_id"],
+                        version=publication.version,
+                    )
+                )
                 with timing.phase("initial.restore"), torch.random.fork_rng(devices=[]):
                     runner.load_or_create(
                         inside(paths.work_dir, state.latest_runtime_checkpoint_path),
@@ -674,20 +685,23 @@ def activate_model(
                         state.generation, state.metadata[PUBLICATION_KEY]["head_id"]
                     )
                     with timing.phase("post_drain.begin"):
-                        session.begin_cycle(None)
+                        retained = session.continue_activation_drain(state)
+                        if not retained:
+                            session.begin_cycle(None)
                     assert state.latest_runtime_checkpoint_path is not None
-                    with (
-                        timing.phase("post_drain.restore"),
-                        torch.random.fork_rng(devices=[]),
-                    ):
-                        runner.load_or_create(
-                            inside(
-                                paths.work_dir, state.latest_runtime_checkpoint_path
-                            ),
-                            session.runtime_model_path(None),
-                            effective,
-                        )
-                    # The model-only switch validates this restored tree itself,
+                    if not retained:
+                        with (
+                            timing.phase("post_drain.restore"),
+                            torch.random.fork_rng(devices=[]),
+                        ):
+                            runner.load_or_create(
+                                inside(
+                                    paths.work_dir, state.latest_runtime_checkpoint_path
+                                ),
+                                session.runtime_model_path(None),
+                                effective,
+                            )
+                    # The model-only switch validates this tree itself,
                     # before binding the evaluator. Full refresh needs this gate.
                     if request["policy"] != MODEL_ONLY_POLICY:
                         with timing.phase("post_drain.preflight"):

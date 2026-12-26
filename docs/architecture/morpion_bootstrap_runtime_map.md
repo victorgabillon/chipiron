@@ -28,6 +28,7 @@ experiment, start with the recorded producer and saved recipe.
   [the stage](../../src/chipiron/environments/morpion/bootstrap/pipeline/stages.py).
   Prepared Growth may wait within the configured budget. It still has to revalidate
   the source. See [contention and stale-source tests](../../tests/environments/test_morpion_growth_publication_wait.py).
+- **Activation lifetime.** See the [transaction and warm-runtime contract](../research/morpion_activation_runtime_lifecycle.md) for private preparation, retained accepted drains and the distinction from future cross-job graph reuse.
 - **Queued Reevaluation.** [The queue](../../src/chipiron/environments/morpion/bootstrap/reevaluation_queue.py)
   can hold several chunks. Growth commits progress through the receipt.
   Distinguish pending files from accepted updates.

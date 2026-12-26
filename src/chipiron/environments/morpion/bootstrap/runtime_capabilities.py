@@ -84,6 +84,15 @@ class RuntimeDiscard(Protocol):
 
 
 @runtime_checkable
+class ActivationDrainRuntime(Protocol):
+    """Retain an already committed graph within the same owned activation."""
+
+    def accept_activation_drain(self, generation: int, checkpoint_sha256: str) -> None:
+        """Advance only volatile observation scope after verified drain acceptance."""
+        ...
+
+
+@runtime_checkable
 class ReevaluationPatchRuntime(Protocol):
     """Apply a previously validated patch under Growth ownership."""
 

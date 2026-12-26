@@ -1,4 +1,4 @@
-"""Validate the last restored tree once without weakening direct switch calls."""
+"""Validate retained or restored graphs without weakening direct switch calls."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -85,12 +85,10 @@ def test_certificate_gate_follows_last_restore(
     monkeypatch.setattr(AnemoneMorpionSearchRunner, "switch_model_evaluator", switched)
     after = activation.activate_model(paths, request)
     expected = [("restore", 1), ("preflight", 1)]
-    if pending:
-        expected.append(("restore", 2))
-        if not model_only:
-            expected.append(("preflight", 2))
+    if pending and not model_only:
+        expected.append(("preflight", 1))
     if model_only:
-        last = 2 if pending else 1
+        last = 1
         expected.extend([
             ("origins", last),
             ("switch.certificates", last),
@@ -102,13 +100,14 @@ def test_certificate_gate_follows_last_restore(
 
 
 @pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("warm", [False, True])
 def test_bad_restored_drain_certificate_refuses_before_binding(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct: bool, warm: bool
 ) -> None:
     """A coherent but false terminal assertion cannot pass the remaining gate.
 
-    Damage the private G17 runtime after the native restore, not its archived
-    bytes. Match the origin tracker's object identity so it is the real
+    Damage the private runtime after drain acceptance or cold restore, not its
+    archived bytes. Match the origin tracker's object identity so it is the real
     certificate validator, rather than the earlier mutation audit, that refuses.
     Neither validator nor origin audit is bypassed.
     """
@@ -120,6 +119,7 @@ def test_bad_restored_drain_certificate_refuses_before_binding(
     assert propose(args).patch_written
     patch_bytes = paths.pipeline_reevaluation_patch_path.read_bytes()
     load = AnemoneMorpionSearchRunner.load_or_create
+    accept = AnemoneMorpionSearchRunner.accept_activation_drain
     bind = AnemoneMorpionSearchRunner._set_runtime_evaluator_from_bundle
     origins = AnemoneMorpionSearchRunner.prediction_origins
     loads = 0
@@ -127,26 +127,32 @@ def test_bad_restored_drain_certificate_refuses_before_binding(
     audits = 0
 
     def loaded(self: AnemoneMorpionSearchRunner, *args: Any, **kwargs: Any) -> None:
-        nonlocal loads, corrupted
+        nonlocal loads
         load(self, *args, **kwargs)
         loads += 1
         if loads == 2:
-            assert load_bootstrap_run_state(paths.run_state_path).generation == (
-                before.generation + 1
-            )
-            node = self._require_runtime().tree.root_node
-            assert not node.state.is_game_over()
-            invalid = make_terminal_value(
-                score=999, over_event=OverEvent(outcome=Outcome.DRAW)
-            )
-            node.tree_evaluation.direct_value = invalid
-            assert self._prediction_origins is not None
-            self._prediction_origins.expected_values[str(node.id)] = invalid
-            corrupted = True
-            if direct:
-                self.switch_model_evaluator(
-                    paths.work_dir / request["candidate"]["path"]
-                )
+            corrupt(self)
+
+    def accepted(self: AnemoneMorpionSearchRunner, *args: Any) -> None:
+        accept(self, *args)
+        corrupt(self)
+
+    def corrupt(self: AnemoneMorpionSearchRunner) -> None:
+        nonlocal corrupted
+        assert load_bootstrap_run_state(paths.run_state_path).generation == (
+            before.generation + 1
+        )
+        node = self._require_runtime().tree.root_node
+        assert not node.state.is_game_over()
+        invalid = make_terminal_value(
+            score=999, over_event=OverEvent(outcome=Outcome.DRAW)
+        )
+        node.tree_evaluation.direct_value = invalid
+        assert self._prediction_origins is not None
+        self._prediction_origins.expected_values[str(node.id)] = invalid
+        corrupted = True
+        if direct:
+            self.switch_model_evaluator(paths.work_dir / request["candidate"]["path"])
 
     def bound(self: AnemoneMorpionSearchRunner, *args: Any, **kwargs: Any) -> None:
         assert not corrupted, "A false G17 terminal certificate reached model binding"
@@ -161,12 +167,17 @@ def test_bad_restored_drain_certificate_refuses_before_binding(
 
     monkeypatch.setattr(AnemoneMorpionSearchRunner, "load_or_create", loaded)
     monkeypatch.setattr(
+        AnemoneMorpionSearchRunner,
+        "accept_activation_drain",
+        accepted if warm else None,
+    )
+    monkeypatch.setattr(
         AnemoneMorpionSearchRunner, "_set_runtime_evaluator_from_bundle", bound
     )
     monkeypatch.setattr(AnemoneMorpionSearchRunner, "prediction_origins", audited)
     with pytest.raises(ValueError, match="Terminal certificate disagrees"):
         activation.activate_model(paths, request)
-    assert loads == 2 and corrupted and audits == 1
+    assert loads == (1 if warm else 2) and corrupted and audits == 1
     survived = load_bootstrap_run_state(paths.run_state_path)
     assert survived.generation == before.generation + 1
     assert len(publication_records(survived.metadata)) == (

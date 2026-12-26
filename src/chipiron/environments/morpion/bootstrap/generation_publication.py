@@ -899,8 +899,8 @@ class DurableGenerationPublication:
                 state, previous=previous, baseline=baseline
             )
         elif self._capsule_input == (previous, state):
-            # Activation still owns publication throughout. Reuse its one
-            # transition, never resolve a promotion twice while sealing.
+            # The captured source is unchanged. Reuse its prepared transition;
+            # worker progress instead takes the owned revalidation path below.
             state, _, continuous_source = self._sealed
         else:
             state, continuous_source = prepare_publication_owned(
