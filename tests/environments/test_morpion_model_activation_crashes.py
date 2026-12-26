@@ -2,10 +2,12 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -23,6 +25,9 @@ from chipiron.environments.morpion.bootstrap.model_activation import (
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_activation_helpers import setup_activation
 from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 PRE = [
     "before_load",
@@ -48,6 +53,54 @@ PRE = [
     "partial_commit",
 ]
 POST = ["after_commit", "commit_directory_fsync", "discovery", "projection"]
+
+
+@pytest.fixture(scope="module")
+def prepared_activations(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[str | None], Path]:
+    """Earn each encoding's candidate once; never activate the shared source.
+
+    These non-continuous fixtures use relative artifacts and workspace/epoch
+    identities. Each crash still owns an independent copy and a fresh request,
+    as in the activation-completion and payload-retirement tests.
+    """
+
+    @cache
+    def prepare(encoding: str | None) -> Path:
+        root = tmp_path_factory.mktemp("activation-preparation")
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            local_leaderboard(monkeypatch, root)
+            setup_activation(root / "workspace", encoding=encoding)
+        return root / "workspace"
+
+    return prepare
+
+
+def test_activation_preparation_has_private_mutable_copies(
+    prepared_activations: Callable[[str | None], Path], tmp_path: Path
+) -> None:
+    """Copies preserve accepted bytes without sharing mutable artifact inodes."""
+    source = prepared_activations(None)
+    first = shutil.copytree(source, tmp_path / "first")
+    second = shutil.copytree(source, tmp_path / "second")
+    for path in source.rglob("*"):
+        if path.is_file():
+            copies = [root / path.relative_to(source) for root in (first, second)]
+            assert all(copy.read_bytes() == path.read_bytes() for copy in copies)
+            assert (
+                len({(p.stat().st_dev, p.stat().st_ino) for p in [path, *copies]}) == 3
+            )
+    paths = MorpionBootstrapPaths.from_work_dir(second)
+    request = prepare_model_activation_request(paths, training_generation=1)
+    assert request == prepare_model_activation_request(
+        MorpionBootstrapPaths.from_work_dir(source), training_generation=1
+    )
+    before = paths.run_state_path.read_bytes()
+    (first / "run_state.json").write_text("damaged private trial")
+    assert paths.run_state_path.read_bytes() == before
+    assert (source / "run_state.json").read_bytes() == before
+    assert prepared_activations(None) == source
 
 
 def crash_child(root: Path, phase: str) -> None:
@@ -293,11 +346,18 @@ def run_child(root: Path, phase: str) -> subprocess.CompletedProcess[str]:
     ],
 )
 def test_process_death_is_one_complete_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, encoding: str | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+    encoding: str | None,
+    prepared_activations: Callable[[str | None], Path],
 ) -> None:
     """Every boundary restores M1 or M2, then exact retry completes/repairs once."""
+    source = prepared_activations(encoding)
     local_leaderboard(monkeypatch, tmp_path)
-    _, paths, _ = setup_activation(tmp_path / "workspace", encoding=encoding)
+    paths = MorpionBootstrapPaths.from_work_dir(
+        shutil.copytree(source, tmp_path / "workspace")
+    )
     request = prepare_model_activation_request(paths, training_generation=1)
     (paths.work_dir / "request.json").write_text(json.dumps(request))
     before = paths.run_state_path.read_bytes()
