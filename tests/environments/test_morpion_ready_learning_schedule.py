@@ -3,8 +3,7 @@
 import copy
 from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -44,6 +43,7 @@ from tests.environments.test_morpion_continual_publication import grow, setup_co
 from tests.environments.test_morpion_learning_schedule import (
     finish_blocked,
     learn,
+    monitored_storage_environment,
     run_growth_cli,
     start_blocked,
     window,
@@ -51,6 +51,9 @@ from tests.environments.test_morpion_learning_schedule import (
 from tests.environments.test_morpion_learning_schedule import (
     monitored as monitored,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.mark.parametrize("value", [0, -1, True, False, 1.5, None])
@@ -453,6 +456,9 @@ def persistent_ready_worker(root: str) -> None:
     """Run two bounded real worker jobs in a supervised CPU fixture session."""
     import json
 
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
     from chipiron.environments.morpion.bootstrap.launcher import main
     from chipiron.learning.torch_runtime import (
         configure_torch_process_threads,
@@ -461,15 +467,8 @@ def persistent_ready_worker(root: str) -> None:
 
     configure_torch_process_threads(intra_op=1, inter_op=1)
     with torch_execution_profile("strict_math"):
-        args, paths = setup_continual(
-            Path(root),
-            automatic=True,
-            memory_floor_mb=1,
-            strict_execution=True,
-            learning_schedule=ReadyBoundedGrowthWindow(1),
-        )
-        source = grow(args)
-        learn(args, source.generation)
+        paths = MorpionBootstrapPaths.from_work_dir(root)
+        source = load_bootstrap_run_state(paths.run_state_path)
         assert (
             main([
                 "--work-dir",
@@ -498,13 +497,33 @@ def persistent_ready_worker(root: str) -> None:
 @pytest.mark.usefixtures("monitored")
 def test_persistent_jobs_reconstruct_ready_policy(tmp_path: Path) -> None:
     """The real persistent launcher rereads v2 authority and stops exactly at H."""
+    import os
     import subprocess
     import sys
 
+    from chipiron.learning.torch_runtime import (
+        configure_torch_process_threads,
+        torch_execution_profile,
+    )
+
+    # Use the monitored fixture's genesis boundary, then start the persistent
+    # worker with complete temp bindings before its interpreter/SQLite startup.
+    configure_torch_process_threads(intra_op=1, inter_op=1)
+    with torch_execution_profile("strict_math"):
+        args, paths = setup_continual(
+            tmp_path / "run",
+            automatic=True,
+            memory_floor_mb=1,
+            strict_execution=True,
+            learning_schedule=ReadyBoundedGrowthWindow(1),
+        )
+        source = grow(args)
+        learn(args, source.generation)
     code = "from tests.environments.test_morpion_ready_learning_schedule import persistent_ready_worker; import sys; persistent_ready_worker(sys.argv[1])"
     with (tmp_path / "persistent.log").open("w") as log:
         child = subprocess.run(
-            [sys.executable, "-c", code, str(tmp_path / "run")],
+            [sys.executable, "-c", code, str(paths.work_dir)],
+            env=os.environ | monitored_storage_environment(paths.work_dir),
             stdout=log,
             stderr=subprocess.STDOUT,
             timeout=60,

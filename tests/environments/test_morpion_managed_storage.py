@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import subprocess
 import sys
 import tempfile
@@ -474,3 +475,76 @@ def test_fd_permission_race_requires_positive_process_death(
             "workspace_bytes": 0,
             "scratch_bytes": 0,
         }
+
+
+@pytest.mark.parametrize("transient", [False, True])
+def test_restricted_live_process_never_loses_sqlite_spill_accounting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transient: bool
+) -> None:
+    """Real Linux ptrace restrictions either recover a full sample or fail closed."""
+    from pathlib import Path
+
+    scratch = storage.native_scratch_root(tmp_path) / "restricted-child"
+    scratch.mkdir(parents=True)
+    script = """
+import ctypes, os, sqlite3, sys
+from pathlib import Path
+scratch = Path(os.environ["SQLITE_TMPDIR"])
+connection = sqlite3.connect(scratch / "named.sqlite3")
+connection.executescript("PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-64; CREATE TEMP TABLE t(v BLOB);")
+connection.executemany("INSERT INTO t VALUES (zeroblob(4096))", [()] * 512)
+libc = ctypes.CDLL(None, use_errno=True)
+assert libc.prctl(4, 0, 0, 0, 0) == 0  # PR_SET_DUMPABLE: deny parent fd inspection.
+print("restricted", flush=True)
+assert sys.stdin.readline() == "release\\n"
+assert libc.prctl(4, 1, 0, 0, 0) == 0
+print("readable", flush=True)
+assert sys.stdin.readline() == "close\\n"
+connection.close()
+"""
+    with subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", script],
+        env=os.environ | {"TMPDIR": str(scratch), "SQLITE_TMPDIR": str(scratch)},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as child:
+        assert child.stdin is not None and child.stdout is not None
+        real_sleep = storage.time.sleep
+
+        def acknowledgement(expected: str) -> None:
+            assert select.select([child.stdout], [], [], 5)[0]
+            assert child.stdout.readline().strip() == expected
+
+        def release(_seconds: float = 0) -> None:
+            monkeypatch.setattr(storage.time, "sleep", real_sleep)
+            child.stdin.write("release\n")
+            child.stdin.flush()
+            acknowledgement("readable")
+
+        try:
+            acknowledgement("restricted")
+            with pytest.raises(PermissionError):
+                list(Path(f"/proc/{child.pid}/fd").iterdir())
+            if transient:
+                monkeypatch.setattr(storage.time, "sleep", release)
+            else:
+                with pytest.raises(PermissionError):
+                    storage.unlinked_disk_usage(tmp_path, [child.pid])
+                release()
+            held = storage.unlinked_disk_usage(tmp_path, [child.pid, child.pid])
+            assert held["scratch_bytes"] > 1024 * 1024
+            assert held["workspace_bytes"] == held["scratch_bytes"]
+            assert held == storage.unlinked_disk_usage(tmp_path, [child.pid])
+            child.stdin.write("close\n")
+            child.stdin.flush()
+            assert child.wait(timeout=5) == 0
+            assert storage.unlinked_disk_usage(tmp_path, [child.pid]) == {
+                "workspace_bytes": 0,
+                "scratch_bytes": 0,
+            }
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=5)

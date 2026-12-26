@@ -68,6 +68,8 @@ def test_native_contention_closes_and_finalizes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The real monitor stops a lock-owning child before closing context4 and charging time."""
+    # This parent launches the real monitor; it is not itself a managed worker.
+    monkeypatch.delenv("MORPION_RESOURCE_MONITOR_PID")
     root = tmp_path / "native"
     args = MorpionBootstrapArgs(
         work_dir=root,

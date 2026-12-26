@@ -22,6 +22,9 @@ from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
 from chipiron.environments.morpion.bootstrap.learning_policy import (
     MorpionContinualLearningPolicy,
 )
+from tests.environments.test_morpion_persistent_workers import (
+    _unmanaged_configuration,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -51,6 +54,7 @@ def _owned_deadline(
     clock = [base]
     monitor = tmp_path / "resource_monitor"
     monitor.mkdir()
+    _unmanaged_configuration(tmp_path)
     supervisor = tmp_path / "supervisor.sh"
     # An inert process supplies real worker birth/session/ancestry. No launcher,
     # Training, Growth, neural inference or scientific checkpoint is invoked.
@@ -665,6 +669,8 @@ import json,os,signal,sys,time
 from pathlib import Path
 if "-c" in sys.argv:
     code=sys.argv[sys.argv.index("-c")+1]
+    if "reevaluation_queue_v1" in code:
+        os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
     if "control.recv" in code:
         if os.environ["TEST_LATE"]=="1":
             work=Path(os.environ["MORPION_WORK_DIR"])
@@ -723,6 +729,7 @@ while True:state.update("idle");time.sleep(.05)
     monkeypatch.setattr(operator, "publication_records", lambda _meta: [])
     monitor = tmp_path / "resource_monitor"
     monitor.mkdir()
+    _unmanaged_configuration(tmp_path)
     real_sleep = time.sleep
     if early:
         (monitor / "usage.json").write_text('{"elapsed_seconds":7196.1}')

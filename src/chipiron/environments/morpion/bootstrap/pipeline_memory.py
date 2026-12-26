@@ -6,6 +6,7 @@ import resource
 import stat
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -161,38 +162,54 @@ def unlinked_disk_usage(root: Path, process_ids: list[int]) -> dict[str, int]:
     root = root.resolve()
     scratch = native_scratch_root(root)
     files: dict[tuple[int, int], tuple[int, bool]] = {}
+    retry_deadline: float | None = None
+    retries = 10
     for pid in process_ids:
-        try:
-            for descriptor in Path(f"/proc/{pid}/fd").iterdir():
-                try:
-                    info = descriptor.stat()
-                    if info.st_nlink or not stat.S_ISREG(info.st_mode):
-                        continue
-                    target = Path(os.readlink(descriptor).removesuffix(" (deleted)"))
-                    if target.is_relative_to(root):
-                        files[info.st_dev, info.st_ino] = (
-                            info.st_blocks * 512,
-                            target.is_relative_to(scratch),
-                        )
-                except FileNotFoundError, ProcessLookupError:
-                    continue
-        except FileNotFoundError, ProcessLookupError:
-            continue
-        except PermissionError:
-            # Exiting processes can lose procfs FD access before they are reaped.
-            # Only positive death evidence permits omission; unreadable live owners
-            # must not silently disappear from the workspace accounting.
+        while True:
             try:
-                state = (
-                    Path(f"/proc/{pid}/stat")
-                    .read_text(encoding="utf-8")
-                    .rsplit(") ", 1)[1]
-                    .split()[0]
-                )
+                process_files: dict[tuple[int, int], tuple[int, bool]] = {}
+                for descriptor in Path(f"/proc/{pid}/fd").iterdir():
+                    try:
+                        info = descriptor.stat()
+                        if info.st_nlink or not stat.S_ISREG(info.st_mode):
+                            continue
+                        target = Path(
+                            os.readlink(descriptor).removesuffix(" (deleted)")
+                        )
+                        if target.is_relative_to(root):
+                            process_files[info.st_dev, info.st_ino] = (
+                                info.st_blocks * 512,
+                                target.is_relative_to(scratch),
+                            )
+                    except FileNotFoundError, ProcessLookupError:
+                        continue
+                files.update(process_files)
+                break
             except FileNotFoundError, ProcessLookupError:
-                continue
-            if state not in {"Z", "X"}:
-                raise
+                break
+            except PermissionError:
+                # exec/exit can temporarily remove procfs access on restricted
+                # Linux. Retry the whole process inventory, never accept a partial
+                # sample. One shared 50 ms budget bounds all retries in this sample.
+                # An unreadable live owner still fails closed at that deadline.
+                try:
+                    state = (
+                        Path(f"/proc/{pid}/stat")
+                        .read_text(encoding="utf-8")
+                        .rsplit(") ", 1)[1]
+                        .split()[0]
+                    )
+                except FileNotFoundError, ProcessLookupError:
+                    break
+                if state in {"Z", "X"}:
+                    break
+                now = time.monotonic()
+                if retry_deadline is None:
+                    retry_deadline = now + 0.05
+                if now >= retry_deadline or retries == 0:
+                    raise
+                retries -= 1
+                time.sleep(min(0.005, retry_deadline - now))
     return {
         "workspace_bytes": sum(size for size, _ in files.values()),
         "scratch_bytes": sum(size for size, inside in files.values() if inside),

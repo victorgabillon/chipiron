@@ -166,6 +166,8 @@ def test_native_terminal_four_workers_finalize(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Actual shell, four installed workers, Growth terminal commit and managed close."""
+    # Preparation precedes the real native monitor and its child environment.
+    monkeypatch.delenv("MORPION_RESOURCE_MONITOR_PID")
     root = tmp_path / "native"
     policy = MorpionContinualLearningPolicy(
         automatic_activation=True,
