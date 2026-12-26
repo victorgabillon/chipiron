@@ -168,8 +168,8 @@ make init
 
 #### Docker
 
-Docker publication is **deferred for 0.3.0**. Existing Docker Hub images are
-historical and must not be interpreted as the qualified 0.3.0 package. The release
+Docker publication remains **deferred for 0.4.0**, as for 0.3.0. Existing Docker Hub
+images are historical and must not be interpreted as a qualified package. The release
 workflow has no Docker build, registry credentials or image push. The retained
 Dockerfile is a development starting point requiring separate dependency, asset,
 platform and installed-wheel acceptance before future publication.

@@ -1,6 +1,42 @@
 # Changelog
 
-## 0.3.0 — Unreleased
+## 0.4.0 — Unreleased
+
+This candidate prepares resource-bounded Morpion search and publication. Source
+integration, installed qualification, package release and scientific activation
+remain separate gates. It does not launch or migrate an experiment.
+
+### Added
+
+- Explicit value-only rollout allocation with complete initial-opening admission,
+  independently recorded allocation RNG and natural continuations. Original
+  managed deadlines and cancellation bound execution; interrupted prefixes keep
+  normal evaluation and backup semantics. Compact outcome evidence is committed
+  exactly once without enabling actor training or comparison collection.
+- Optional Growth publication batches governed by soft node/time targets and a
+  selection ceiling. A native step remains coherent; resource limits remain hard.
+  Larger batches can change learning-feedback timing and require an explicit recipe.
+- Managed native reader and SQLite temporary storage, contained beneath the
+  workspace, with reservation and open-file accounting and confirmed-death cleanup.
+
+### Changed
+
+- Model activation prepares private checkpoint data before final publication
+  ownership and retains the accepted drain runtime through evaluator switching.
+  Source revalidation, prediction-origin authentication, lazy pins and cold
+  recovery remain required.
+- Research, operator and contributor entrypoints are reconciled with the current
+  implementation. Historical scientific artifacts and environments remain intact.
+
+### Release gates
+
+- Public Anemone 0.9.0 adoption and its exact artifact verification must complete
+  before the final installed qualification. Preserve the existing Coral 0.3.0 and
+  CPU Torch 2.16 baseline; candidate-source checks are not installed acceptance.
+- Existing experiment recipes remain unchanged. No historical migration, live
+  actor activation or Docker publication is included.
+
+## 0.3.0 — 2026-12-25
 
 Chipiron 0.3.0 develops the Morpion scientific search and learning pipeline while
 retaining its chess, checkers and integer-reduction adapters. It is a substantial

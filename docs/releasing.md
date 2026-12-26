@@ -157,7 +157,7 @@ checked against source; actual installed dashboard acceptance remains required.
 
 ## Docker deferral
 
-No Docker image is published for 0.3.0. `release.yml` contains no image job,
+Docker publication remains deferred for 0.4.0, as for 0.3.0. `release.yml` contains no image job,
 registry credentials or push. Existing images and the retained Dockerfile are
 historical development material, not release acceptance evidence.
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chipiron"
-version = "0.3.0"
+version = "0.4.0"
 description = "chipiron plays games"
 keywords = ["games", "AI", "torch"]
 classifiers = [
