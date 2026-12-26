@@ -178,6 +178,21 @@ def unlinked_disk_usage(root: Path, process_ids: list[int]) -> dict[str, int]:
                     continue
         except FileNotFoundError, ProcessLookupError:
             continue
+        except PermissionError:
+            # Exiting processes can lose procfs FD access before they are reaped.
+            # Only positive death evidence permits omission; unreadable live owners
+            # must not silently disappear from the workspace accounting.
+            try:
+                state = (
+                    Path(f"/proc/{pid}/stat")
+                    .read_text(encoding="utf-8")
+                    .rsplit(") ", 1)[1]
+                    .split()[0]
+                )
+            except FileNotFoundError, ProcessLookupError:
+                continue
+            if state not in {"Z", "X"}:
+                raise
     return {
         "workspace_bytes": sum(size for size, _ in files.values()),
         "scratch_bytes": sum(size for size, inside in files.values() if inside),

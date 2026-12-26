@@ -438,3 +438,39 @@ def test_growth_launcher_owns_nested_reader_scope(
     assert len(scopes) == 1 and not scopes[0].exists()
     assert storage.reader_cache_directory() == scratch / "readers"
     assert historical.read_bytes() == b"retained"
+
+
+@pytest.mark.parametrize("state", ["Z", "X", "gone", "R", "S"])
+def test_fd_permission_race_requires_positive_process_death(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """An inaccessible live process still fails closed; only exited FDs are absent."""
+    from pathlib import Path
+
+    original_iter = Path.iterdir
+    original_read = Path.read_text
+
+    def entries(path: Path) -> Any:
+        if str(path) == "/proc/123456789/fd":
+            raise PermissionError
+        return original_iter(path)
+
+    def read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if str(path) == "/proc/123456789/stat":
+            if state == "gone":
+                raise FileNotFoundError
+            return "123456789 (exiting worker) " + state + " 1 1"
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "iterdir", entries)
+    monkeypatch.setattr(Path, "read_text", read)
+    if state in {"R", "S"}:
+        with pytest.raises(PermissionError):
+            storage.unlinked_disk_usage(tmp_path, [123456789])
+    else:
+        assert storage.unlinked_disk_usage(tmp_path, [123456789]) == {
+            "workspace_bytes": 0,
+            "scratch_bytes": 0,
+        }
