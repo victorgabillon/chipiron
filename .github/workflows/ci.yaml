@@ -352,7 +352,7 @@ jobs:
 
   full-evidence:
     needs: [scope, pytest]
-    if: needs.scope.outputs.mode == 'full'
+    if: always() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -370,6 +370,14 @@ jobs:
         with:
           pattern: ci-validation-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-inputs
+      - name: Observe risk selection against existing broad evidence
+        continue-on-error: true
+        env:
+          SHADOW_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: >-
+          python -m scripts.ci_validation shadow --base "$SHADOW_BASE" --candidate "$GITHUB_SHA"
+          --reference .ci-inputs/ci-validation-full-0-*/full-reference-tests.json
+          --metrics .ci-inputs/ci-validation-full-*/full-tests.json
       - name: Require exact profile selection and complete installed scientific evidence
         env:
           GH_TOKEN: ${{ github.token }}

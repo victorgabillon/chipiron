@@ -683,6 +683,160 @@ def test_documentation_policy_checks_content_paths_modes_and_nonempty_diff(
         run("add", ".")
         run("commit", "-qm", "stronger")
         assert not gate.documentation_only(base, "HEAD")
+    # Exercise the actual CLI on this real multi-risk diff, including its symlink.
+    monkeypatch.setattr(gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {}})
+    reference = {
+        "profile": "pedantic",
+        "pedantic_ids": [],
+        "collect_only": True,
+        "exit_code": 0,
+        "reports": [],
+        "shard": None,
+        "selected_ids": ["test_contract.py::test_pass"],
+        "deselected_ids": [],
+    }
+    gate.write_json(tmp_path / "reference.json", reference)
+    route_path = tmp_path / ".ci-reports/validation-route.json"
+    gate.write_json(route_path, {"mode": "full", "reason": "Authoritative route"})
+    prior_route = route_path.read_bytes()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ci_validation",
+            "shadow",
+            "--base",
+            base,
+            "--reference",
+            str(tmp_path / "reference.json"),
+        ],
+    )
+    gate.main()
+    result = gate.read_json(tmp_path / ".ci-reports/risk-selection-shadow.json")
+    assert result["authority"] == "shadow_only"
+    assert result["proposed_selected_ids"] == reference["selected_ids"]
+    assert result["base"] == base and result["candidate"] == run("rev-parse", "HEAD")
+    assert result["tree"] == run("rev-parse", "HEAD^{tree}")
+    assert ["T", "docs/testing.md"] in result["changes"]
+    assert route_path.read_bytes() == prior_route
+
+
+@pytest.mark.parametrize(
+    ("status", "path", "category"),
+    [
+        (
+            "M",
+            "src/chipiron/environments/morpion/bootstrap/continuous_resources.py",
+            "shared_science_persistence",
+        ),
+        (
+            "M",
+            "tests/environments/test_morpion_lifecycle_continuation.py",
+            "shared_science_persistence",
+        ),
+        (
+            "M",
+            "tests/environments/test_morpion_managed_storage.py",
+            "shared_science_persistence",
+        ),
+        ("M", ".github/workflows/ci.yaml", "dependency_build_runtime"),
+        ("M", "pyproject.toml", "dependency_build_runtime"),
+        ("M", "scripts/ci_validation.py", "dependency_build_runtime"),
+        ("M", "src/chipiron/new_component.py", "unknown"),
+        ("M", "docs/unknown.md", "unknown"),
+        ("D", "docs/testing.md", "unknown"),
+        ("T", "docs/testing.md", "unknown"),
+        ("A", "src/chipiron/displays/integer_reduction_svg_adapter.py", "unknown"),
+    ],
+)
+def test_shadow_broad_risks_retain_historical_failure_witnesses(
+    evidence: dict[str, Any],
+    status: str,
+    path: str,
+    category: str,
+) -> None:
+    """PR188 storage/shutdown and native lifecycle failures cannot be narrowed away."""
+    reference = evidence["q"]["reference"]
+    reference["selected_ids"] = [
+        "tests/environments/test_morpion_managed_storage.py::test_fd_permission_race_requires_positive_process_death",
+        "tests/environments/test_morpion_monitor_shutdown_edges.py::test_cleanup_discovery_exception_reaps_owned_processes_and_restores_handlers",
+        "tests/environments/test_morpion_lifecycle_continuation.py::test_native_pause_resume_lifecycle",
+    ]
+    data = execution(reference["selected_ids"])
+    data["reports"][1]["outcome"] = "failed"
+    data["exit_code"] = 1
+    result = gate.shadow_selection([(status, path)], reference, [data])
+    assert result["authority"] == "shadow_only"
+    assert result["categories"] == [category]
+    assert result["broad_fallback"]
+    assert result["proposed_selected_ids"] == reference["selected_ids"]
+    assert result["full_comparison_complete"]
+    assert result["observed_failed_ids"] == [reference["selected_ids"][0]]
+    assert result["missed_observed_failures"] == []
+
+
+@pytest.mark.parametrize("component", list(gate.SHADOW_COMPONENTS))
+def test_shadow_component_selection_exposes_missed_failures_and_missing_inventory(
+    evidence: dict[str, Any],
+    component: str,
+) -> None:
+    """A shadow miss remains visible; missing mapped files force complete selection."""
+    category, files = gate.SHADOW_COMPONENTS[component]
+    reference = evidence["q"]["reference"]
+    expected = [f"{name}::test_contract[p]" for name in files]
+    other = "tests/other.py::test_unexpected_consumer"
+    reference["selected_ids"] = [*expected, other]
+    data = execution(reference["selected_ids"])
+    data["reports"][-2]["outcome"] = "failed"
+    data["exit_code"] = 1
+    result = gate.shadow_selection([("M", component)], reference, [data])
+    assert result["categories"] == [category]
+    assert result["proposed_selected_ids"] == expected
+    assert result["omitted_ids"] == [other]
+    assert result["missed_observed_failures"] == [other]
+    assert result["full_comparison_complete"]
+    assert result["proposed_observed_phase_seconds"] < result["observed_phase_seconds"]
+    mixed = gate.shadow_selection(
+        [("M", component), ("M", "unknown.py")], reference, [data]
+    )
+    assert mixed["broad_fallback"]
+    assert mixed["proposed_selected_ids"] == reference["selected_ids"]
+    assert mixed["missed_observed_failures"] == []
+    reference["selected_ids"] = [other]
+    missing = gate.shadow_selection([("M", component)], reference, [])
+    assert missing["broad_fallback"]
+    assert missing["unresolved_test_files"] == sorted(files)
+    assert missing["proposed_selected_ids"] == [other]
+    assert missing["observed_phase_seconds"] is None
+    assert not missing["full_comparison_complete"]
+
+
+def test_shadow_prose_release_unknown_and_incomplete_evidence(
+    evidence: dict[str, Any],
+) -> None:
+    """Prose requires existing verification; release and ambiguity stay complete."""
+    reference = evidence["q"]["reference"]
+    changes = [("M", "docs/testing.md")]
+    for options in ({}, {"release": True, "verified_prose": True}):
+        result = gate.shadow_selection(changes, reference, [], **options)
+        assert result["proposed_selected_ids"] == reference["selected_ids"]
+    assert gate.shadow_selection([], reference, [])["broad_fallback"]
+    data = execution(reference["selected_ids"])
+    data["reports"].pop()
+    result = gate.shadow_selection(changes, reference, [data], verified_prose=True)
+    assert result["categories"] == ["documentation"]
+    assert result["proposed_selected_ids"] == []
+    assert result["observation_errors"]
+    assert not result["full_comparison_complete"]
+    with pytest.raises(ValueError, match="outside FULL"):
+        gate.shadow_selection(changes, reference, [execution(["unknown.py::test_new"])])
+    duplicate = copy.deepcopy(reference)
+    duplicate["selected_ids"].append(duplicate["selected_ids"][0])
+    with pytest.raises(ValueError, match="reference identities"):
+        gate.shadow_selection(changes, duplicate, [])
+    data["reports"][0]["duration"] = float("nan")
+    with pytest.raises(ValueError, match="outcome or duration"):
+        gate.shadow_selection(changes, reference, [data])
 
 
 def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts() -> (
@@ -754,6 +908,24 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         if step.get("name") == "Collect unchanged unsharded FULL reference"
     )
     assert "--ci-profile=pedantic" in collect["run"]
+    aggregate = jobs["full-evidence"]
+    assert aggregate["if"] == "always() && needs.scope.outputs.mode == 'full'"
+    shadow = next(
+        step
+        for step in aggregate["steps"]
+        if step.get("name") == "Observe risk selection against existing broad evidence"
+    )
+    assert shadow["continue-on-error"] == "true"
+    assert (
+        "--reference .ci-inputs/ci-validation-full-0-*/full-reference-tests.json"
+        in shadow["run"]
+    )
+    assert "--metrics .ci-inputs/ci-validation-full-*/full-tests.json" in shadow["run"]
+    assert aggregate["steps"].index(shadow) < next(
+        index
+        for index, step in enumerate(aggregate["steps"])
+        if "ci_validation assemble" in step.get("run", "")
+    )
     assert workflow["permissions"] == {"contents": "read"}
     assert "pull_request_target" not in workflow["on"]
     assert jobs["scope"]["permissions"] == {

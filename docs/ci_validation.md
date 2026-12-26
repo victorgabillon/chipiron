@@ -209,3 +209,22 @@ observed verdict/runner seconds with fixed-cost 4/6/8-shard replays. `--write-pl
 requires successful complete evidence for both profiles. Review drift using ordinary
 required runs; do not launch a separate benchmark campaign merely to refresh costs.
 Six shards are the first candidate; eight is a later measured latency/cost decision.
+
+## Risk selection stays observational
+
+The existing `scripts.ci_validation shadow` command classifies changed paths as
+prose, isolated non-scientific, local algorithm, shared science/persistence,
+dependency/build/runtime, release or unknown. Only two audited literal component
+maps propose narrower test sets initially. Missing test modules, unknown changes,
+renames/additions/deletions and shared contracts conservatively propose the entire
+reference. This is intentionally a small reviewed map, not an inferred dependency
+framework. The independent reference and broad results supply exact IDs, detected
+failures, omitted failures and observed phase costs. Incomplete comparison stays
+explicit; NORMAL results cannot establish execution of excluded pedantic tests.
+
+The aggregate runs even after a failed test job so the advisory comparison can
+inspect retained failures. Missing evidence is reported, not treated as zero cost.
+The ordinary qualification still rejects failed or missing work. Shadow failure
+cannot authorize skipping anything or change the final required `test` check.
+Authoritative reduced selection and coverage/branch-protection changes require
+explicit review after comparison evidence; none is enabled by this implementation.
