@@ -1103,6 +1103,8 @@ def test_stage_owned_field_helpers_are_stable() -> None:
     )
     assert {
         "max_growth_steps_per_cycle",
+        "growth_batch_new_nodes",
+        "growth_batch_seconds",
         "tree_branch_limit",
         "reevaluation_blend_alpha",
         "min_available_ram_mb",
@@ -1116,6 +1118,8 @@ def test_stage_owned_field_helpers_are_stable() -> None:
     } == GROWTH_RUNTIME_MUTABLE_BOOTSTRAP_CONFIG_FIELDS
     assert {
         "max_growth_steps_per_cycle",
+        "growth_batch_new_nodes",
+        "growth_batch_seconds",
         "tree_branch_limit",
         "reevaluation_blend_alpha",
         "min_available_ram_mb",

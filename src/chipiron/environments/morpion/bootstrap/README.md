@@ -1108,3 +1108,17 @@ do not add weight; the existing cursor still advances. Full refresh explicitly
 resets the estimate, while model-only activation preserves it. See
 [the EMA audit and validation protocol](../../../../../docs/research/tracked_ema/README.md)
 for authentication, retention limits, external checks and experiment gates.
+
+
+### Soft publication batches
+
+The artifact pipeline supports explicit `--growth-batch-new-nodes` and
+`--growth-batch-seconds`; both are disabled by default. Combined with the existing
+`--max-growth-steps-per-cycle`, they yield after the first complete-step boundary
+that reaches a target or requires earlier feedback. They never truncate an ordinary
+rollout; original hard resource limits remain separate. Completed batches use the
+existing durable publication path, including search work that creates no new nodes.
+
+See the [batching and recovery contract](../../../../../docs/research/morpion_activation_runtime_lifecycle.md#explicit-soft-growth-batches-local-implementation)
+for boundary evidence, deterministic alternatives and learning-cadence implications.
+The proposed B2 values are review parameters, not an activated scientific recipe.

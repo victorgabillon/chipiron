@@ -27,6 +27,20 @@ if TYPE_CHECKING:
 
 
 @runtime_checkable
+class GrowthBatchRuntime(Protocol):
+    """Optional coherent-step publication batching, separate from hard limits."""
+
+    def configure_growth_batch(
+        self,
+        new_nodes: int | None,
+        seconds: float | None,
+        feedback: Callable[[], str | None] | None = None,
+    ) -> None:
+        """Install soft thresholds and a passive feedback probe for one grow call."""
+        ...
+
+
+@runtime_checkable
 class ActionComparisonRuntime(Protocol):
     """Expose private action evidence to the existing Growth publication owner."""
 

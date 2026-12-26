@@ -1010,6 +1010,8 @@ def _bootstrap_args_with_persisted_config(
         queued_reevaluation=queued,
         save_after_tree_growth_factor=persisted_config.runtime.save_after_tree_growth_factor,
         save_after_seconds=persisted_config.runtime.save_after_seconds,
+        growth_batch_new_nodes=persisted_config.runtime.growth_batch_new_nodes,
+        growth_batch_seconds=persisted_config.runtime.growth_batch_seconds,
         require_exact_or_terminal=persisted_config.dataset.require_exact_or_terminal,
         min_depth=persisted_config.dataset.min_depth,
         min_visit_count=persisted_config.dataset.min_visit_count,
@@ -1430,6 +1432,8 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         print_dashboard_hint=True,
     )
     parser.add_argument("--max-growth-steps-per-cycle", type=int, default=1000)
+    parser.add_argument("--growth-batch-new-nodes", type=int, default=None)
+    parser.add_argument("--growth-batch-seconds", type=float, default=None)
     parser.add_argument("--save-after-seconds", type=float, default=3600.0)
     parser.add_argument(
         "--save-after-tree-growth-factor",
@@ -2044,6 +2048,8 @@ def launcher_args_from_cli(
         evaluator_family_preset=parsed.evaluator_family,
         training_device=parsed.training_device,
         max_growth_steps_per_cycle=parsed.max_growth_steps_per_cycle,
+        growth_batch_new_nodes=parsed.growth_batch_new_nodes,
+        growth_batch_seconds=parsed.growth_batch_seconds,
         save_after_seconds=parsed.save_after_seconds,
         save_after_tree_growth_factor=parsed.save_after_tree_growth_factor,
         require_exact_or_terminal=parsed.require_exact_or_terminal,

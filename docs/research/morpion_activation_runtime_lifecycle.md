@@ -132,27 +132,58 @@ all initial openings and distinguish selected paths from newly inserted nodes.
 Removing the path horizon changes path length, transpositions and later parent
 selection, so dividing node production by the old average path count is not a forecast.
 
-Recommended minimal B2 extension for review: bound one existing `grow` invocation
-by useful work and cooperative elapsed time, with an explicit selection ceiling.
-A preliminary recipe target is about 5,000 new nodes, at most 128 selections and
-about 30 seconds of expansion, yielding earlier for an admitted promotion,
-reevaluation integration, cancellation or resource boundary. These numbers roughly
-match B1's mean useful work/expansion duration per publication; they are not defaults
-and have not been qualified or scientifically activated.
+## Explicit soft Growth batches (local implementation)
 
-The node target is soft at coherent step boundaries, whereas the global node cap
-is hard. D's per-decision interruptible continuation is needed to enforce time and
-resource responsiveness when a natural-terminal path is long. Readiness checks must
-reuse current admission state and final verification, not create another scheduler.
-Reserve time/RAM/disk for finalization and publication inside the original allowance.
-A hard stop recovers the last accepted checkpoint; it cannot promise uncommitted work.
+The artifact pipeline accepts optional `--growth-batch-new-nodes` and
+`--growth-batch-seconds`. Both default to disabled and are omitted from historical
+configuration serialization when inactive. The existing
+`--max-growth-steps-per-cycle` remains the selection ceiling. Persisted batching
+settings are restored for stage execution; changing them is an explicit recipe
+choice, not an ordinary recovery repair. The legacy single-process pipeline rejects
+these options rather than silently ignoring them.
 
-Implement any new work/time limits as explicit recipe fields in the current runner
-and config, preserving selection count, RNG order and coherent per-step evaluation.
-Do not emulate batching by repeatedly invoking `grow(1)` without reviewing its
-per-call diagnostics, node-budget snapshots and reset behavior. Do not silently
-rescale the continuous debt clocks. A/D must approve how changed publication cadence
-alters learning feedback before B2 is sealed.
+The proposed B2 values remain **5,000 new unique nodes / 30 seconds of native
+expansion / 128 selections**, pending the owner's final recipe decision. The first
+applicable boundary ends the batch. Node/time checks occur only after a complete
+native step, including its continuation, evaluation and backup. A 31-second rollout
+crosses the 30-second batching target and finishes normally. These thresholds never
+feed the native hard-resource callback and never become rollout horizons.
+
+Expansion time is accumulated around native `runtime.step`, excluding publication,
+logging and eviction bookkeeping. Real hard limits, cancellation and D's original
+managed deadline/finalization contract remain authoritative. A full initial batch
+may cross the soft node target; the global unique-node ceiling cannot be crossed.
+The selection ceiling bounds selected parents, not the length of one continuation.
+
+At complete-step boundaries, the pipeline can yield early when new reevaluation
+proposals arrive, the existing learning gate changes to waiting/ready, source
+ownership changes, or the existing RAM guard refuses more expansion. These are
+passive hints, not permission to accept a proposal. Existing final source/receipt/
+reservation and resource checks still decide acceptance. No model or patch is
+applied mid-step. Configuration and capsule identities remain strict.
+
+Every completed configured batch requests the ordinary checkpoint/export/publication
+path, even when only existing edges or selector/RNG state changed and no new node
+was created. A failed or uncertain publication never becomes a durable boundary.
+Existing performance observations and accepted cycle metadata record the actual
+selection count, new nodes/edges, expansion duration, source generation, targets and
+stop reason. Join them to accepted publication identities and publication timings;
+discarded attempts are not scientific publications.
+
+For deterministic publication boundaries under a frozen evaluator and fixed
+observations, prefer **node/selection thresholds with the time target disabled**
+when practical. A wall-clock target makes boundaries machine/load dependent, even
+though batching alone preserves native search/RNG order. With asynchronous learning,
+boundary differences affect Dataset offers, training opportunities, queued-value
+integration and model feedback: the experiment may diverge. Recording boundaries
+makes this observable, not bitwise replayable by time alone. No automatic replay
+of recorded boundaries or rescaling of cycle-based learning debt is implemented.
+
+The maximum uncommitted work is a complete batch, including overshoot by its final
+native step. Neither soft time nor soft nodes bounds that overshoot; original hard
+resources and D's coherent interruption contract provide the real limit. Crash
+recovery returns to the last accepted checkpoint and does not promise private work.
+No B2 recipe has been sealed, installed or launched by these source changes.
 
 With frozen model/values and no external patch, batching can preserve native search
 semantics and RNG order. With asynchronous learning it changes when new models and

@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from collections import deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclasses_replace
@@ -352,6 +352,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._linoo_selection_table_generation: int | None = None
         self._last_reevaluation_patch_apply_metrics: dict[str, object] | None = None
         self.last_growth_steps: int | None = None
+        self.last_growth_stop_reason: str | None = None
+        self.last_growth_expansion_seconds = 0.0
+        self._growth_batch_new_nodes: int | None = None
+        self._growth_batch_seconds: float | None = None
+        self._growth_batch_feedback: Callable[[], str | None] | None = None
         self.last_node_budget_stop_reason: str | None = None
         self._node_budget_resources = ExitStack()
         self._latest_checkpoint_metrics: dict[str, object] | None = None
@@ -736,6 +741,20 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._action_comparison_step += 1
         self._action_collection_seconds += perf_counter() - started
 
+    def configure_growth_batch(
+        self,
+        new_nodes: int | None,
+        seconds: float | None,
+        feedback: Callable[[], str | None] | None = None,
+    ) -> None:
+        """Configure soft publication thresholds; never truncate a native step."""
+        from chipiron.environments.morpion.bootstrap.config import validate_growth_batch
+
+        validate_growth_batch(new_nodes, seconds)
+        self._growth_batch_new_nodes = new_nodes
+        self._growth_batch_seconds = seconds
+        self._growth_batch_feedback = feedback
+
     def grow(self, max_growth_steps: int) -> None:
         """Advance the live runtime by up to ``max_growth_steps`` iterations."""
         runtime = self._require_runtime()
@@ -756,6 +775,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         )
         self._clear_linoo_selection_table_artifact()
         steps_executed = 0
+        expansion_seconds = 0.0
         stop_reason = "max_steps_reached"
         self.last_node_budget_stop_reason = None
         budget_checkpoint: Path | None = None
@@ -825,7 +845,9 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             rematerialization_total_s_by_phase_before = dict(
                 self._state_eviction_metrics.rematerialization_total_s_by_phase
             )
+            expansion_started = perf_counter()
             step_report = runtime.step()
+            expansion_seconds += perf_counter() - expansion_started
             steps_executed += 1
             current_tree_size = _live_tree_node_count(runtime)
             if node_limit is not None and current_tree_size > node_limit:
@@ -860,10 +882,18 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 # RNG checkpoint. The rejected expansion is never published.
                 configured_args = self._args
                 self._args = dataclasses_replace(self._args, max_tree_nodes=None)
+                batch = (
+                    self._growth_batch_new_nodes,
+                    self._growth_batch_seconds,
+                    self._growth_batch_feedback,
+                )
+                self.configure_growth_batch(None, None)
                 try:
                     self.grow(safe_steps)
+                    expansion_seconds += self.last_growth_expansion_seconds
                 finally:
                     self._args = configured_args
+                    self.configure_growth_batch(*batch)
                 steps_executed = budget_start_step + safe_steps
                 stop_reason = "next_complete_expansion_exceeds_unique_node_budget"
                 self.last_node_budget_stop_reason = stop_reason
@@ -1056,6 +1086,27 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 current_tree_size - initial_tree_size,
                 branch_count if isinstance(branch_count, int) else "unknown",
             )
+            # The native step includes its complete rollout, evaluation and backup.
+            # Time/node targets must never become continuation horizons.
+            feedback = self._growth_batch_feedback
+            if feedback is not None and (reason := feedback()) is not None:
+                stop_reason = reason
+                break
+            if (
+                self._growth_batch_new_nodes is not None
+                and current_tree_size - initial_tree_size
+                >= self._growth_batch_new_nodes
+            ):
+                stop_reason = "batch_new_nodes"
+                break
+            if (
+                self._growth_batch_seconds is not None
+                and expansion_seconds >= self._growth_batch_seconds
+            ):
+                stop_reason = "batch_expansion_seconds"
+                break
+        self.last_growth_stop_reason = stop_reason
+        self.last_growth_expansion_seconds = expansion_seconds
         self.last_growth_steps = steps_executed
         final_tree_size = _live_tree_node_count(runtime)
         if (

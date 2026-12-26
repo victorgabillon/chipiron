@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -68,6 +69,18 @@ def _empty_metadata() -> dict[str, object]:
     return {}
 
 
+def validate_growth_batch(new_nodes: int | None, seconds: float | None) -> None:
+    """Soft publication targets never limit an individual rollout."""
+    if new_nodes is not None and (type(new_nodes) is not int or new_nodes <= 0):
+        message = "growth_batch_new_nodes must be a positive integer or None"
+        raise ValueError(message)
+    if seconds is not None and (
+        type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+    ):
+        message = "growth_batch_seconds must be finite and positive or None"
+        raise ValueError(message)
+
+
 @dataclass(frozen=True, slots=True)
 class MorpionBootstrapRuntimeConfig:
     """Runtime controls for one persistent Morpion bootstrap run."""
@@ -76,6 +89,8 @@ class MorpionBootstrapRuntimeConfig:
     save_after_seconds: float
     max_growth_steps_per_cycle: int
     tree_branch_limit: int
+    growth_batch_new_nodes: int | None = None
+    growth_batch_seconds: float | None = None
     reevaluation_blend_alpha: float = 1.0
     min_available_ram_mb: int | None = None
     candidate_checkpoint_load_headroom_factor: float = 60.0
@@ -94,6 +109,7 @@ class MorpionBootstrapRuntimeConfig:
 
     def __post_init__(self) -> None:
         """Validate runtime scalar controls."""
+        validate_growth_batch(self.growth_batch_new_nodes, self.growth_batch_seconds)
         if isinstance(self.reevaluation_blend_alpha, bool) or not (
             0.0 <= self.reevaluation_blend_alpha <= 1.0
         ):
@@ -482,6 +498,8 @@ class IncompatibleStageBootstrapConfigError(ValueError):
 # protocol used by dataset/training/reevaluation.
 GROWTH_RUNTIME_MUTABLE_BOOTSTRAP_CONFIG_FIELDS = frozenset({
     "max_growth_steps_per_cycle",
+    "growth_batch_new_nodes",
+    "growth_batch_seconds",
     "tree_branch_limit",
     "reevaluation_blend_alpha",
     "min_available_ram_mb",
@@ -549,6 +567,8 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
             save_after_tree_growth_factor=args.save_after_tree_growth_factor,
             save_after_seconds=args.save_after_seconds,
             max_growth_steps_per_cycle=args.max_growth_steps_per_cycle,
+            growth_batch_new_nodes=args.growth_batch_new_nodes,
+            growth_batch_seconds=args.growth_batch_seconds,
             tree_branch_limit=args.tree_branch_limit,
             reevaluation_blend_alpha=args.reevaluation_blend_alpha,
             min_available_ram_mb=args.min_available_ram_mb,
@@ -639,6 +659,11 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
             "save_after_tree_growth_factor": config.runtime.save_after_tree_growth_factor,
             "save_after_seconds": config.runtime.save_after_seconds,
             "max_growth_steps_per_cycle": config.runtime.max_growth_steps_per_cycle,
+            **{
+                name: value
+                for name in ("growth_batch_new_nodes", "growth_batch_seconds")
+                if (value := getattr(config.runtime, name)) is not None
+            },
             "tree_branch_limit": config.runtime.tree_branch_limit,
             "reevaluation_blend_alpha": config.runtime.reevaluation_blend_alpha,
             "min_available_ram_mb": config.runtime.min_available_ram_mb,
@@ -789,6 +814,12 @@ def bootstrap_config_from_dict(data: object) -> MorpionBootstrapConfig:
             max_growth_steps_per_cycle=_coerce_int(
                 runtime.get("max_growth_steps_per_cycle"),
                 field_name="runtime.max_growth_steps_per_cycle",
+            ),
+            growth_batch_new_nodes=cast(
+                "int | None", runtime.get("growth_batch_new_nodes")
+            ),
+            growth_batch_seconds=cast(
+                "float | None", runtime.get("growth_batch_seconds")
             ),
             tree_branch_limit=_coerce_int(
                 runtime.get(
@@ -1206,6 +1237,8 @@ def growth_stage_owned_bootstrap_fields() -> tuple[str, ...]:
     """Return bootstrap-args fields owned by growth/runtime workers."""
     return (
         "max_growth_steps_per_cycle",
+        "growth_batch_new_nodes",
+        "growth_batch_seconds",
         "save_after_tree_growth_factor",
         "save_after_seconds",
         "tree_branch_limit",
@@ -1345,6 +1378,8 @@ def _stage_bootstrap_config_field_values(
         "experiment.initial_pattern": config.experiment.initial_pattern,
         "experiment.initial_point_count": config.experiment.initial_point_count,
         "max_growth_steps_per_cycle": config.runtime.max_growth_steps_per_cycle,
+        "growth_batch_new_nodes": config.runtime.growth_batch_new_nodes,
+        "growth_batch_seconds": config.runtime.growth_batch_seconds,
         "save_after_tree_growth_factor": config.runtime.save_after_tree_growth_factor,
         "save_after_seconds": config.runtime.save_after_seconds,
         "tree_branch_limit": config.runtime.tree_branch_limit,
