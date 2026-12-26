@@ -31,7 +31,6 @@ spec = importlib.util.spec_from_file_location(
 assert spec is not None and spec.loader is not None
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
 PARTITION, SHARD_COUNT = gate.PARTITION, gate.SHARD_COUNT
 pytestmark = pytest.mark.fast
 
@@ -839,6 +838,39 @@ def test_shadow_prose_release_unknown_and_incomplete_evidence(
         gate.shadow_selection(changes, reference, [data])
 
 
+def test_early_workflow_checks_without_coverage() -> None:
+    """Run the actual lightweight step without the installed coverage dependency."""
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
+    )
+    step = next(
+        s
+        for s in workflow["jobs"]["quality"]["steps"]
+        if s.get("name") == "Check orchestration contracts before runtime setup"
+    )
+    command = shlex.split(step["run"])
+    assert command[:3] == ["python", "-m", "pytest"]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; sys.modules['coverage'] = None; "
+                "sys.modules['pytest_cov'] = None; "
+                "import pytest; raise SystemExit(pytest.main(sys.argv[1:]))"
+            ),
+            *command[3:],
+        ],
+        cwd=ROOT,
+        env={**os.environ, **step["env"]},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts() -> (
     None
 ):
@@ -994,6 +1026,7 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Use actual SQLite coverage files, not a fabricated coverage success flag."""
+    coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
     monkeypatch.chdir(tmp_path)
     source = tmp_path / "sample"
     source.mkdir()
@@ -1264,6 +1297,7 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     """Reproduce the seven asymmetric installed/checkout paths with real raw DBs."""
     from coverage import Coverage, CoverageData
 
+    coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
     monkeypatch.chdir(tmp_path)
     installed = tmp_path / "site/chipiron"
     checkout = tmp_path / "src/chipiron"
