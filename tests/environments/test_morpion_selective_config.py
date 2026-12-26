@@ -163,6 +163,7 @@ def test_selective_recipe_requires_bounded_reproducible_controls(
         replace(_recipe(), allocation_count=3),
         replace(_recipe(), allocation_random_seed=31),
         replace(_recipe(), random_seed=13),
+        replace(_recipe(), evidence_mode="value_only"),
         replace(_recipe(), max_extra_steps=64),
         replace(_recipe(), stop_on_existing_node=True),
         replace(_recipe(), action_selector_kind="first_openable"),
