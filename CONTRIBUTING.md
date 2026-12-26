@@ -21,3 +21,15 @@ data and engines. Most focused checks can use existing local dependencies.
 For Morpion changes, start with the [operator guide](src/chipiron/environments/morpion/bootstrap/README.md)
 and [runtime map](docs/architecture/morpion_bootstrap_runtime_map.md).
 Check the active code path before relying on a dated example.
+
+Use one accountable maintainer for a task. A small bug fix needs a reproducing
+behavioral check, its implementation and a concise result; it does not need a
+separate design document, audit directory or multi-agent handoff. Split larger
+work into independently verifiable behaviors, not separate test and implementation
+projects. Ask about scientific meaning or a consequential public contract when it
+is unresolved; reuse decisions and authorization already supplied for the task.
+
+Local focused checks are development feedback. Use the approved CI selection and
+evidence contract for integration, and reserve scientific execution and publication
+for their explicit authorization. Do not silently add FULL or whole-workspace
+cleanup as a new gate. Record a pending required gate without claiming completion.
