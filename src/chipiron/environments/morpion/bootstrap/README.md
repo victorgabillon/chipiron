@@ -231,7 +231,7 @@ chipiron-bootstrap dashboard --no-browser --port 8501
 
 The server binds to loopback. Core Chipiron does not require Streamlit; dashboard
 support uses the pinned, Python 3.14-validated `dashboard` extra. A packaged
-installation may use `pip install 'chipiron[dashboard]'` once this change is released.
+installation can use `python -m pip install 'chipiron[dashboard]'`.
 
 ## Advanced / internal launcher
 

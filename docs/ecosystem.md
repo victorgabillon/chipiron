@@ -12,6 +12,10 @@ defines the Morpion scientific vocabulary once.
 - [Valanga](https://github.com/victorgabillon/valanga): dependency-free game and evaluation protocols.
 - [Parsley](https://github.com/victorgabillon/parsley): configuration composition and dataclass construction.
 
-Existing hosted projects: [Chipiron](https://chipiron.readthedocs.io/en/latest/)
-and [Anemone](https://algorhino-anemone.readthedocs.io/en/latest/). Other hosted
-URLs must be confirmed by the owner before advertising them as available.
+Development documentation is available for [Chipiron](https://chipiron.readthedocs.io/en/latest/),
+[Anemone](https://algorhino-anemone.readthedocs.io/en/latest/),
+[Coral](https://algorhino-coral.readthedocs.io/en/latest/),
+[Atomheart](https://atomheart.readthedocs.io/en/latest/),
+[Valanga](https://valanga.readthedocs.io/en/latest/) and
+[Parsley Coco](https://parsley-coco.readthedocs.io/en/latest/).
+Check the selected documentation version against the package you use.
