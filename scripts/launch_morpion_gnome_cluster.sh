@@ -535,8 +535,15 @@ while true; do
   fi
   ${extra_prefix}"$PYTHON_BIN" -m chipiron.environments.morpion.bootstrap.launcher --work-dir "$MORPION_WORK_DIR" --pipeline-mode artifact_pipeline --training-export-mode "$TRAINING_EXPORT_MODE" ${launcher_args} ${cache_args} 2>&1 | tee -a "$LOG_DIR/$log_name"
   status=\${PIPESTATUS[0]}
-  if [[ "$worker_name" == "GROWTH" && "\$status" -eq 0 ]] && "$PYTHON_BIN" -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); sys.exit(0 if p.is_file() and json.loads(p.read_text(encoding="utf-8")).get("metadata", {}).get("growth_status") == "growth_budget_already_exhausted" else 1)' "$MORPION_WORK_DIR/run_state.json"; then
-    echo "[$worker_name] worker exited with status \$status; growth_budget_already_exhausted; not restarting"
+  if [[ "$worker_name" == "GROWTH" && "\$status" -eq 0 ]] && "$PYTHON_BIN" -c '
+import json, os, pathlib, sys, time
+p = pathlib.Path(sys.argv[1])
+deadline = os.environ.get("MORPION_GROWTH_HARD_DEADLINE")
+reserved = deadline is not None and time.monotonic() >= float(deadline) - float(os.environ["MORPION_GROWTH_FINALIZATION_SECONDS"])
+exhausted = p.is_file() and json.loads(p.read_text(encoding="utf-8")).get("metadata", {}).get("growth_status") == "growth_budget_already_exhausted"
+sys.exit(0 if reserved or exhausted else 1)
+' "$MORPION_WORK_DIR/run_state.json"; then
+    echo "[$worker_name] worker exited with status \$status; growth_budget_already_exhausted or managed finalization reserve; not restarting"
     break
   fi
   if [[ "\$status" -ne 0 ]]; then

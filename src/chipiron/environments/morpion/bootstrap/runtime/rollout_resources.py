@@ -9,10 +9,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from chipiron.environments.morpion.bootstrap.generation_publication_io import require
+from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+    GenerationPublicationError,
+    require,
+)
 
 if TYPE_CHECKING:
     from types import FrameType
+
+
+class GrowthFinalizationDeadlineError(GenerationPublicationError):
+    """The original deadline rejected Growth before its authoritative commit."""
 
 
 @dataclass(slots=True)
@@ -47,7 +54,9 @@ class RolloutResources:
 
     def require_finalization_time(self) -> None:
         """Never accept new scientific authority after this original hard deadline."""
-        require(self.clock() < self.hard_deadline, "Managed hard deadline expired.")
+        if not self.clock() < self.hard_deadline:
+            message = "Managed hard deadline expired."
+            raise GrowthFinalizationDeadlineError(message)
 
     @contextmanager
     def cooperative_signals(self) -> Iterator[None]:

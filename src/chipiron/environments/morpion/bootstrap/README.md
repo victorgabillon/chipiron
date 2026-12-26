@@ -962,6 +962,13 @@ invalid, stale idle and stopped records still use conservative process lifetime,
 measured from Linux start ticks and BOOTTIME rather than adjustable Unix time.
 These operational checks do not change job/run budgets or scientific authority.
 
+Value-only Growth stops polling for another job once the original finalization
+reserve is reached. If finalization itself crosses the hard deadline, its typed
+pre-commit rejection leaves the previous authority intact; the Growth CLI exits
+normally and the native monitor still authenticates the actual endpoint. Other
+publication errors remain failures. No deadline is extended and no uncertain
+commit is retried.
+
 ### Exact feature candidate enumeration
 
 Handcrafted feature candidate lines are enumerated from occupied integer points,
