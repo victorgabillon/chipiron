@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .control import MorpionBootstrapEffectiveRuntimeConfig
     from .pipeline_artifacts import MorpionReevaluationPatch
     from .prediction_origin_tracking import GrowthPredictionOrigins
+    from .runtime.rollout_resources import RolloutResources
 
 
 @runtime_checkable
@@ -37,6 +38,33 @@ class GrowthBatchRuntime(Protocol):
         feedback: Callable[[], str | None] | None = None,
     ) -> None:
         """Install soft thresholds and a passive feedback probe for one grow call."""
+        ...
+
+
+@runtime_checkable
+class RolloutOutcomeRuntime(Protocol):
+    """Value-only observations and original resource binding, separate from actor pairs."""
+
+    def rollout_outcome_policy(self) -> dict[str, Any] | None:
+        """Return the immutable value-only policy, if explicitly admitted."""
+        ...
+
+    def configure_rollout_outcomes(
+        self, *, run_id: str, source_identity: Mapping[str, str], generation: int
+    ) -> None:
+        """Bind the next private batch to its authoritative source."""
+        ...
+
+    def rollout_outcome_batch(self) -> dict[str, Any] | None:
+        """Return compact pending scalar observations."""
+        ...
+
+    def bind_rollout_resources(self, resources: RolloutResources) -> None:
+        """Bind the original managed hard resources."""
+        ...
+
+    def require_rollout_finalization_time(self) -> None:
+        """Reject publication beyond the original hard deadline."""
         ...
 
 

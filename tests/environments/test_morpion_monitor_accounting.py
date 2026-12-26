@@ -12,8 +12,15 @@ import pytest
 
 from chipiron.environments.morpion.bootstrap import continual_operator as operator
 from chipiron.environments.morpion.bootstrap import persistent_worker_state as status
+from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
+)
+from chipiron.environments.morpion.bootstrap.config import (
+    MorpionBootstrapRolloutConfig,
+    MorpionBootstrapSearchConfig,
+    bootstrap_config_from_args,
+    save_bootstrap_config,
 )
 from chipiron.environments.morpion.bootstrap.learning_policy import (
     MorpionContinualLearningPolicy,
@@ -47,6 +54,7 @@ def run_sample(
     additional_worker: str | None = None,
     interrupt_signal: signal.Signals = signal.SIGINT,
     recovery: dict[str, Any] | None = None,
+    value_only: bool = False,
 ) -> dict[str, Any]:
     """Drive the actual monitor loop; sampling/cleanup advance controlled clocks."""
     clock = [1000.0]
@@ -55,6 +63,25 @@ def run_sample(
     if consumed:
         (monitor / "usage.json").write_text(json.dumps({"elapsed_seconds": consumed}))
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    rollout = (
+        MorpionBootstrapRolloutConfig(
+            enabled=True,
+            allocation_count=1,
+            allocation_random_seed=29,
+            random_seed=11,
+            evidence_mode="value_only",
+        )
+        if value_only
+        else MorpionBootstrapRolloutConfig()
+    )
+    save_bootstrap_config(
+        bootstrap_config_from_args(
+            MorpionBootstrapArgs(
+                work_dir=tmp_path, search=MorpionBootstrapSearchConfig(rollout=rollout)
+            )
+        ),
+        paths.bootstrap_config_path,
+    )
     monkeypatch.setattr(status, "monitored_identity", _identity)
     monkeypatch.setattr(operator.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(operator.time, "time", lambda: 10000.0 + wall_jump)
@@ -68,7 +95,7 @@ def run_sample(
         job_started_monotonic_s=job_start,
         exit_code=143 if phase == "stopped" else None,
     )
-    record = state.record | {"heartbeat_monotonic_s": before}
+    record: dict[str, Any] = state.record | {"heartbeat_monotonic_s": before}
     if status_damage == "start_ticks":
         record["identity"]["start_ticks"] = "0"
     elif status_damage == "monitor_ticks":
@@ -158,7 +185,10 @@ def run_sample(
 
     supervisor = Supervisor()
 
+    launched_environment: dict[str, str] = {}
+
     def launch(*_args: Any, **kwargs: Any) -> Supervisor:
+        launched_environment.update(kwargs["env"])
         supervisor.limit_seconds = int(kwargs["env"]["MORPION_CLUSTER_MAX_SECONDS"])
         return supervisor
 
@@ -267,6 +297,7 @@ def run_sample(
     receipt["forced_signals"] = signals
     receipt["supervisor_started"] = supervisor.started
     receipt["supervisor_limit_seconds"] = supervisor.limit_seconds
+    receipt["launch_environment"] = launched_environment
     assert receipt["shutdown_confirmed"]
     assert not Path(receipt["scratch"]).exists()
     return receipt
@@ -498,3 +529,18 @@ def test_cleanup_remains_bounded_after_accounting_stop(
     result = run_sample(tmp_path, monkeypatch, fail_shutdown=True)
     assert result["reason"] == "maximum_elapsed_time"
     assert result["forced_signals"] == [(os.getpgid(os.getpid()), signal.SIGKILL)]
+
+
+@pytest.mark.fast
+def test_value_only_monitor_exports_consumed_original_allowance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The actual monitor exports an earlier stop reserve within remaining time."""
+    result = run_sample(
+        tmp_path, monkeypatch, consumed=123.0, initial_delay=0.25, value_only=True
+    )
+    environment = result["launch_environment"]
+    assert float(environment["MORPION_GROWTH_HARD_DEADLINE"]) == 2077.0
+    assert float(environment["MORPION_GROWTH_FINALIZATION_SECONDS"]) == 1.0
+    assert environment["MORPION_GROWTH_JOB_MAX_SECONDS"] == "900"
+    assert result["supervisor_limit_seconds"] == 1077

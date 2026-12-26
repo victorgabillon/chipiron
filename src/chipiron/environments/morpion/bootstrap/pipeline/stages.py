@@ -1294,8 +1294,8 @@ def _run_one_pipeline_growth_cycle_impl(
         branch_count=branch_count,
     )
     batch_requires_save = (
-        batch_enabled and (getattr(runner, "last_growth_steps", 0) or 0) > 0
-    )
+        batch_enabled or args.search.rollout.evidence_mode == "value_only"
+    ) and (getattr(runner, "last_growth_steps", 0) or 0) > 0
     batch_observation = {
         "new_node_target": args.growth_batch_new_nodes,
         "expansion_seconds_target": args.growth_batch_seconds,

@@ -1122,3 +1122,13 @@ existing durable publication path, including search work that creates no new nod
 See the [batching and recovery contract](../../../../../docs/research/morpion_activation_runtime_lifecycle.md#explicit-soft-growth-batches-local-implementation)
 for boundary evidence, deterministic alternatives and learning-cadence implications.
 The proposed B2 values are review parameters, not an activated scientific recipe.
+
+
+### Value-only natural rollout admission
+
+Fresh value-only rollout support is an explicit mode, separate from comparative
+action collection. See the [complete contract](../../../../../docs/research/selective_action_comparisons.md#explicit-value-only-natural-continuations)
+for complete initial admission, original managed resource limits, compact outcome
+provenance and passive K64 observations. Existing finite recipes and scientific
+defaults are unchanged. A new dependency release, installed acceptance and an
+explicit fresh launch approval are required before scientific use.

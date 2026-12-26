@@ -100,6 +100,7 @@ def _recipe(
         "rollout_stop_on_existing_node": "stop_on_existing_node",
         "rollout_allocation_count": "allocation_count",
         "rollout_allocation_random_seed": "allocation_random_seed",
+        "rollout_evidence_mode": "evidence_mode",
     }
     explicit = set()
     for token in tokens:

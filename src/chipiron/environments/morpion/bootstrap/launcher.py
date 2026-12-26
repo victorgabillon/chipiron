@@ -97,6 +97,7 @@ _ROLLOUT_CONFIG_CLI_PREFIXES = (
     "--rollout-random-seed",
     "--rollout-allocation-count",
     "--rollout-allocation-random-seed",
+    "--rollout-evidence-mode",
 )
 
 
@@ -512,7 +513,11 @@ def _scientific_args(
     )
     require(
         not config.search.rollout.enabled
-        or config.search.rollout.max_extra_steps is not None,
+        or config.search.rollout.max_extra_steps is not None
+        or (
+            config.search.rollout.evidence_mode == "value_only"
+            and args.continual_learning is not None
+        ),
         "Scientific activation requires bounded rollout.",
     )
     validate_confidence_policy("selected_value_v2", config.dataset.family_target_policy)
@@ -983,6 +988,7 @@ def _rollout_config_change_fragments(
         ("stop_on_existing_node", "search.rollout.stop_on_existing_node"),
         ("allocation_count", "search.rollout.allocation_count"),
         ("allocation_random_seed", "search.rollout.allocation_random_seed"),
+        ("evidence_mode", "search.rollout.evidence_mode"),
     )
     return tuple(
         f"{config_field}: {getattr(previous_rollout, attr)!r} -> {getattr(current_rollout, attr)!r}"
@@ -1077,6 +1083,7 @@ def _build_launcher_runner(
             search_args=default_search_args(
                 rollout=startup_status.bootstrap_config.search.rollout
             ),
+            rollout_evidence_mode=startup_status.bootstrap_config.search.rollout.evidence_mode,
             restore_memory_profile=(
                 startup_status.resolved_bootstrap_args.growth_memory_profile
             ),
@@ -1855,6 +1862,12 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         ],
         default="random_legal_prefer_openable",
     )
+    parser.add_argument(
+        "--rollout-evidence-mode",
+        choices=["value_only"],
+        default=None,
+        help="Explicit compact value-only outcomes; managed resources required.",
+    )
     parser.add_argument("--rollout-random-seed", type=int, default=0)
     parser.add_argument(
         "--rollout-allocation-count",
@@ -2156,6 +2169,7 @@ def launcher_args_from_cli(
                 stop_on_existing_node=parsed.rollout_stop_on_existing_node,
                 allocation_count=parsed.rollout_allocation_count,
                 allocation_random_seed=parsed.rollout_allocation_random_seed,
+                evidence_mode=parsed.rollout_evidence_mode,
             )
         ),
     )

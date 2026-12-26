@@ -261,7 +261,8 @@ class MorpionBootstrapRolloutConfig:
     Disabled by default to preserve old Python launcher behavior.
     ``max_extra_steps=None`` means Anemone rollout continues until a normal stop
     condition. An explicit ``allocation_count`` opts into uniform selective
-    allocation and requires bounded rollout and a separate allocation seed.
+    allocation and requires a separate allocation seed. Value-only mode admits
+    natural continuations only with a separately bound managed resource context.
     Selective settings are fixed for the lifetime of a persisted run.
     """
 
@@ -272,10 +273,17 @@ class MorpionBootstrapRolloutConfig:
     stop_on_existing_node: bool = False
     allocation_count: int | None = None
     allocation_random_seed: int | None = None
+    evidence_mode: str | None = None
 
     def __post_init__(self) -> None:
         """Validate rollout scalar controls."""
-        if isinstance(self.max_extra_steps, bool):
+        if self.evidence_mode not in (None, "value_only"):
+            message = "Unsupported rollout evidence mode."
+            raise MalformedMorpionBootstrapConfigError(message)
+        if isinstance(self.max_extra_steps, bool) or (
+            self.max_extra_steps is not None
+            and not isinstance(cast("object", self.max_extra_steps), int)
+        ):
             raise MalformedMorpionBootstrapConfigError.invalid_int(
                 "search.rollout.max_extra_steps"
             )
@@ -283,12 +291,18 @@ class MorpionBootstrapRolloutConfig:
             raise MalformedMorpionBootstrapConfigError.invalid_int(
                 "search.rollout.max_extra_steps"
             )
-        if isinstance(self.random_seed, bool):
+        if isinstance(self.random_seed, bool) or (
+            self.random_seed is not None
+            and not isinstance(cast("object", self.random_seed), int)
+        ):
             raise MalformedMorpionBootstrapConfigError.invalid_int(
                 "search.rollout.random_seed"
             )
         if self.allocation_count is None:
-            if self.allocation_random_seed is not None:
+            if (
+                self.allocation_random_seed is not None
+                or self.evidence_mode is not None
+            ):
                 message = "An allocation seed requires an explicit allocation count."
                 raise MalformedMorpionBootstrapConfigError(message)
             return
@@ -306,8 +320,16 @@ class MorpionBootstrapRolloutConfig:
             raise MalformedMorpionBootstrapConfigError.invalid_int(
                 "search.rollout.allocation_random_seed"
             )
-        if not self.enabled or self.max_extra_steps is None:
+        if not self.enabled or (
+            self.max_extra_steps is None and self.evidence_mode != "value_only"
+        ):
             message = "Selective allocation requires enabled, bounded rollouts."
+            raise MalformedMorpionBootstrapConfigError(message)
+        if self.evidence_mode == "value_only" and (
+            self.stop_on_existing_node
+            or self.action_selector_kind != "random_legal_prefer_openable"
+        ):
+            message = "Value-only rollout requires native prefer-openable continuation without existing-node stops."
             raise MalformedMorpionBootstrapConfigError(message)
         if self.random_seed is None or self.random_seed == self.allocation_random_seed:
             message = "Selective allocation requires distinct explicit continuation and allocation seeds."
@@ -520,6 +542,7 @@ GROWTH_SEARCH_BOOTSTRAP_STAGE_VALUE_FIELDS = frozenset({
     "rollout_stop_on_existing_node",
     "rollout_allocation_count",
     "rollout_allocation_random_seed",
+    "rollout_evidence_mode",
 })
 
 GROWTH_SEARCH_BOOTSTRAP_CONFIG_DIFF_FIELDS = frozenset({
@@ -530,6 +553,7 @@ GROWTH_SEARCH_BOOTSTRAP_CONFIG_DIFF_FIELDS = frozenset({
     "search.rollout.stop_on_existing_node",
     "search.rollout.allocation_count",
     "search.rollout.allocation_random_seed",
+    "search.rollout.evidence_mode",
 })
 
 STAGE_IRRELEVANT_BOOTSTRAP_CONFIG_FIELDS: dict[str, frozenset[str]] = {
@@ -732,6 +756,11 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
                 "action_selector_kind": config.search.rollout.action_selector_kind,
                 "random_seed": config.search.rollout.random_seed,
                 "stop_on_existing_node": config.search.rollout.stop_on_existing_node,
+                **(
+                    {"evidence_mode": config.search.rollout.evidence_mode}
+                    if config.search.rollout.evidence_mode is not None
+                    else {}
+                ),
                 **(
                     {
                         "allocation_count": config.search.rollout.allocation_count,
@@ -1266,6 +1295,7 @@ def growth_stage_owned_bootstrap_fields() -> tuple[str, ...]:
         "rollout_stop_on_existing_node",
         "rollout_allocation_count",
         "rollout_allocation_random_seed",
+        "rollout_evidence_mode",
         "evaluator_update_policy",
         "training_export_mode",
     )
@@ -1422,6 +1452,7 @@ def _stage_bootstrap_config_field_values(
         "rollout_stop_on_existing_node": config.search.rollout.stop_on_existing_node,
         "rollout_allocation_count": config.search.rollout.allocation_count,
         "rollout_allocation_random_seed": config.search.rollout.allocation_random_seed,
+        "rollout_evidence_mode": config.search.rollout.evidence_mode,
         "require_exact_or_terminal": config.dataset.require_exact_or_terminal,
         "min_depth": config.dataset.min_depth,
         "min_visit_count": config.dataset.min_visit_count,
@@ -1503,6 +1534,9 @@ def _search_config_from_payload(value: object) -> MorpionBootstrapSearchConfig:
             stop_on_existing_node=_required_bool(
                 rollout.get("stop_on_existing_node"),
                 field_name="search.rollout.stop_on_existing_node",
+            ),
+            evidence_mode=_optional_str(
+                rollout.get("evidence_mode"), field_name="search.rollout.evidence_mode"
             ),
             allocation_count=_optional_int(
                 rollout.get("allocation_count"),

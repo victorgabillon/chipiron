@@ -733,6 +733,10 @@ def validate_capsule(
                 and inventory.get(reference[key]) == reference.get(digest_key),
                 "Prediction reference is not bound to the capsule inventory.",
             )
+    if "rollout_outcomes" in descriptor or "rollout_outcomes" in record:
+        from .rollout_outcomes import validate_reference
+
+        validate_reference(descriptor, record)
     if "action_comparisons" in descriptor or "action_comparisons" in record:
         validate_action_reference(descriptor, record)
     return descriptor

@@ -1135,6 +1135,31 @@ def _run_monitored(
                 TMPDIR=str(scratch),
                 SQLITE_TMPDIR=str(scratch),
             )
+            if (
+                load_bootstrap_config(
+                    paths.bootstrap_config_path
+                ).search.rollout.evidence_mode
+                == "value_only"
+            ):
+                # Reuse the original aggregate allowance. Shutdown grace is
+                # reserved INSIDE it for finalization, never appended to search.
+                ceiling = (
+                    policy.max_elapsed_seconds
+                    if managed_ceiling is None
+                    else managed_ceiling
+                )
+                environment.pop("MORPION_GROWTH_JOB_DEADLINE", None)
+                environment.update(
+                    MORPION_GROWTH_HARD_DEADLINE=str(
+                        min(started + ceiling - consumed, started + supervisor_limit)
+                    ),
+                    MORPION_GROWTH_FINALIZATION_SECONDS=str(
+                        policy.shutdown_grace_seconds
+                    ),
+                    MORPION_GROWTH_JOB_MAX_SECONDS=""
+                    if worker_max_seconds is None
+                    else str(worker_max_seconds),
+                )
             with (monitor / f"session_{identifier}.log").open("w") as output:
                 launched = time.monotonic()
                 process = resources.enter_context(

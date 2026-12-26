@@ -26,14 +26,17 @@ def selective_policy(args: Any) -> dict[str, Any] | None:
     """Describe all checkpoint-sensitive settings; legacy has no new envelope."""
     expansion = args.search_args.opening_expansion
     rollout = expansion.rollout
+    mode = args.rollout_evidence_mode
+    require(mode in (None, "value_only"), "Unsupported rollout evidence mode.")
     if rollout.allocation is None:
+        require(mode is None, "Value-only evidence requires selective allocation.")
         return None
     require(
         str(expansion.kind.value) == "rollout",
         "Selective allocation requires rollout expansion.",
     )
     require(
-        rollout.max_extra_steps is not None,
+        rollout.max_extra_steps is not None or mode == "value_only",
         "Selective Morpion requires bounded rollouts.",
     )
     require(
@@ -52,8 +55,27 @@ def selective_policy(args: Any) -> dict[str, Any] | None:
         and args.search_args.opening_type == OpeningType.ALL_CHILDREN,
         "Selective Morpion admits only no-priority Linoo with ALL_CHILDREN.",
     )
+    if mode == "value_only":
+        require(
+            str(rollout.action_selector_kind.value) == "random_legal_prefer_openable"
+            and not rollout.stop_on_existing_node
+            and args.rollout_allocator is None
+            and args.rollout_action_selector is None,
+            "Value-only mode requires the native uniform/prefer-openable policies.",
+        )
     return {
-        "contract": POLICY_CONTRACT,
+        "contract": POLICY_CONTRACT
+        if mode is None
+        else "morpion_value_only_rollouts_v1",
+        **(
+            {
+                "evidence_mode": mode,
+                "complete_initial_admission": True,
+                "k64_observation": True,
+            }
+            if mode is not None
+            else {}
+        ),
         "search": asdict(selector),
         "opening_type": str(args.search_args.opening_type.value),
         "rollout": asdict(rollout),

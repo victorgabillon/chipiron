@@ -135,7 +135,8 @@ def _runner(
     validate_confidence_policy("selected_value_v2", config.dataset.family_target_policy)
     require(
         config.search.rollout.max_extra_steps is not None
-        or not config.search.rollout.enabled,
+        or not config.search.rollout.enabled
+        or config.search.rollout.evidence_mode == "value_only",
         "Activation admits bounded rollout only.",
     )
     effective = state.metadata.get(BOOTSTRAP_EFFECTIVE_RUNTIME_METADATA_KEY)
@@ -147,6 +148,7 @@ def _runner(
     return AnemoneMorpionSearchRunner(
         AnemoneMorpionSearchRunnerArgs(
             search_args=default_search_args(rollout=config.search.rollout),
+            rollout_evidence_mode=config.search.rollout.evidence_mode,
             runtime_checkpoint_format=config.runtime.runtime_checkpoint_format,
         )
     ), runtime_config

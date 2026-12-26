@@ -911,12 +911,41 @@ class GrowthPatchReceiptSession:
             from .runtime_capabilities import (
                 ActionComparisonRuntime,
                 PredictionOriginRuntime,
+                RolloutOutcomeRuntime,
             )
 
             # Bind this attempt even when no new patch was applied. A cold
             # post-drain cutover inherits sealed origins, not a second receipt.
             self.publication.prediction_pending = self.pending
             self.publication.prediction_receipt = receipt
+            if supports_runtime_capability(self.runner, RolloutOutcomeRuntime):
+                policy = self.runner.rollout_outcome_policy()
+                if policy is not None:
+                    from .rollout_outcomes import stage_outcomes
+
+                    self.runner.require_rollout_finalization_time()
+                    outcomes = self.runner.rollout_outcome_batch()
+                    if outcomes is None:
+                        _require(
+                            state.cycle_index == previous.cycle_index,
+                            "Growth lacks its native outcome context.",
+                        )
+                        configure_growth_collection(
+                            self.runner, self.publication, previous, for_growth=False
+                        )
+                        outcomes = self.runner.rollout_outcome_batch()
+                    assert outcomes is not None and self.publication.staging is not None
+                    outcomes["accepted_patch_sha256"] = (
+                        None if receipt is None else receipt.content_sha256
+                    )
+                    self.publication.rollout_outcomes = stage_outcomes(
+                        self.publication.staging,
+                        outcomes,
+                        generation=state.generation,
+                        parent=publication_records(previous.metadata)[-1][
+                            "descriptor_sha256"
+                        ],
+                    )
             if supports_runtime_capability(self.runner, ActionComparisonRuntime):
                 policy = self.runner.action_comparison_policy()
                 if policy is not None:
@@ -1196,6 +1225,10 @@ class GrowthPatchReceiptSession:
             load_bootstrap_run_state(self.paths.run_state_path) == previous,
             "Run state changed outside the Growth ownership lock.",
         )
+        from .runtime_capabilities import RolloutOutcomeRuntime
+
+        if supports_runtime_capability(self.runner, RolloutOutcomeRuntime):
+            self.runner.require_rollout_finalization_time()
         # This durable replacement, not checkpoint creation, is the commit point.
         save_bootstrap_run_state(state, self.paths.run_state_path, durable=True)
         if self.publication is not None:

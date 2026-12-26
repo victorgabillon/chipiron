@@ -25,8 +25,46 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def configure_growth_collection(runner: object, publication: Any, source: Any) -> None:
+def configure_growth_collection(
+    runner: object, publication: Any, source: Any, *, for_growth: bool = True
+) -> None:
     """Use the committed head as context; no historical tree or dataset scan."""
+    from .runtime_capabilities import RolloutOutcomeRuntime
+
+    if supports_runtime_capability(runner, RolloutOutcomeRuntime):
+        policy = runner.rollout_outcome_policy()
+        if policy is not None:
+            from .rollout_outcomes import KEY as OUTCOMES
+            from .runtime.rollout_resources import managed_rollout_resources
+
+            require(
+                publication is not None and publication.version == 3,
+                "Value-only Growth requires closed publication.",
+            )
+            assert publication is not None
+            head = publication_records(source.metadata)[-1]
+            reference = read_committed_descriptor(publication.paths.work_dir, head).get(
+                OUTCOMES
+            )
+            require(
+                isinstance(reference, dict) and reference["policy"] == policy,
+                "Value-only policy must be admitted at fresh genesis.",
+            )
+            assert isinstance(reference, dict)
+            runner.configure_rollout_outcomes(
+                run_id=reference["run_id"],
+                source_identity={
+                    **publication.producer,
+                    "parent_descriptor_sha256": head["descriptor_sha256"],
+                    "checkpoint_sha256": source.metadata[
+                        "checkpoint_bound_reevaluation_v1"
+                    ]["checkpoint_sha256"],
+                },
+                generation=source.generation + 1,
+            )
+            if for_growth:
+                runner.bind_rollout_resources(managed_rollout_resources())
+            return
     if not supports_runtime_capability(runner, ActionComparisonRuntime):
         return
     policy = runner.action_comparison_policy()

@@ -216,9 +216,24 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 job_id += 1
                 if reader_session is not None:
                     reader_session.produced = False
+                job_started = time.monotonic()
                 state.update(
-                    "running", job_id=job_id, job_started_monotonic_s=time.monotonic()
+                    "running", job_id=job_id, job_started_monotonic_s=job_started
                 )
+                # This job's native watchdog can be earlier than the aggregate
+                # deadline. It is not a new allowance for a resumed trajectory.
+                if (
+                    launcher.pipeline_stage == "growth"
+                    and launcher.bootstrap_args.search.rollout.evidence_mode
+                    == "value_only"
+                    and policy.limit_growth_job_runtime
+                    and os.environ.get("MORPION_GROWTH_JOB_MAX_SECONDS")
+                ):
+                    os.environ["MORPION_GROWTH_JOB_DEADLINE"] = str(
+                        job_started + int(os.environ["MORPION_GROWTH_JOB_MAX_SECONDS"])
+                    )
+                else:
+                    os.environ.pop("MORPION_GROWTH_JOB_DEADLINE", None)
                 # Re-read configuration and state through the ordinary launcher;
                 # neither admission nor permitted-source selection is duplicated.
                 try:
