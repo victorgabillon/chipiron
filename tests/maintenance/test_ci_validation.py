@@ -900,6 +900,20 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         s for s in steps if s.get("name") == "Build installed test environment"
     )
     assert "--installpkg .ci-dist/*.whl --notest" in setup["run"]
+    shared = next(
+        s
+        for s in jobs["quality"]["steps"]
+        if s.get("name") == "Share immutable candidate distributions"
+    )["with"]
+    # upload-artifact excludes hidden directories unless explicitly enabled.
+    assert shared["include-hidden-files"] == "true"
+    assert shared["path"].splitlines() == [".ci-dist/*.whl", ".ci-dist/*.tar.gz"]
+    assert shared["if-no-files-found"] == "error"
+    download = next(
+        s for s in steps if s.get("name") == "Reuse candidate distributions"
+    )["with"]
+    assert download["name"] == shared["name"]
+    assert download["path"] == ".ci-dist"
     assert (
         sum("python -m build" in s.get("run", "") for s in jobs["quality"]["steps"])
         == 1

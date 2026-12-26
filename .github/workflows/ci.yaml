@@ -105,7 +105,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ci-distributions-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .ci-dist/*
+          path: |
+            .ci-dist/*.whl
+            .ci-dist/*.tar.gz
+          include-hidden-files: true
           if-no-files-found: error
 
   pytest:
