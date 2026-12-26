@@ -253,7 +253,7 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     require(
         bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
     )
-    assignments = assign_shards(full, SHARD_COUNT)
+    assignments = assign_shards(full, SHARD_COUNT, profile=profile)
     observed: list[str] = []
     common_identity = None
     common_dependencies = None
@@ -356,7 +356,7 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
                 },
                 "FULL collection mismatch",
             )
-            expected = select_shard(full, index, SHARD_COUNT)
+            expected = select_shard(full, index, SHARD_COUNT, profile=profile)
             require(metrics["selected_ids"] == expected, "Wrong shard assignment")
             require(
                 Counter(metrics["deselected_ids"])

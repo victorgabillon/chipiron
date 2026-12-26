@@ -28,30 +28,26 @@ run_check() {
   return "$status"
 }
 
-# No setup/install step. Tox must match the project pin even for config parsing.
+# No setup/install step; pytest commands are read directly from the workflow.
 # Focused checks require Ruff 0.17.8, matching the hosted toolchain.
 # These checks do not qualify the hosted toolchain.
 run_check environment "$CI_PYTHON" - <<'PY'
 import importlib.metadata as m
-import importlib.util
 import json
 import os
 import sys
 from pathlib import Path
 
-from packaging.requirements import Requirement
-
 from scripts.check_toolchain_versions import pinned_versions
 
 print(sys.executable, sys.version)
 print('PYTHONPATH:', os.environ.get('PYTHONPATH', ''))
-print('Tox module:', importlib.util.find_spec('tox'))
 print(json.dumps(sorted((d.metadata['Name'], d.version) for d in m.distributions()), indent=2))
 assert sys.version_info[:3] == (3, 14, 10)
 # Current preflight follows the same exact baseline as hosted CI, rather than
 # silently retaining old test-tool pins after a coherent dependency refresh.
 pins = pinned_versions(Path('.github/ci-cpu-constraints.txt').read_text().splitlines())
-for name in ('pytest', 'pytest-xdist', 'pytest-cov', 'coverage', 'pyyaml', 'ruff', 'tox'):
+for name in ('pytest', 'pytest-xdist', 'pytest-cov', 'coverage', 'pyyaml', 'ruff'):
     actual = m.version(name)
     if actual != pins[name]:
         raise SystemExit(
@@ -59,21 +55,16 @@ for name in ('pytest', 'pytest-xdist', 'pytest-cov', 'coverage', 'pyyaml', 'ruff
             'No installation attempted. See docs/ci_validation.md; '
             'do not upgrade the scientific environment.'
         )
-for raw in m.requires('tox') or []:
-    requirement = Requirement(raw)
-    if requirement.marker is None or requirement.marker.evaluate({'extra': ''}):
-        actual = m.version(requirement.name)
-        if actual not in requirement.specifier:
-            raise SystemExit(f'Tox requires {requirement}; installed {actual}. No installation attempted.')
+
 PY
 
 files=(.github/scripts/ci_evidence.py scripts/ci_test_metrics.py scripts/ci_validation.py scripts/ci_latency.py
-  tests/maintenance/test_ci_test_metrics.py tests/maintenance/test_ci_validation.py)
+  tests/maintenance/test_ci_test_metrics.py tests/maintenance/test_ci_validation.py tests/maintenance/test_ci_latency.py)
 run_check format "$CI_PYTHON" -m ruff format --check "${files[@]}"
 run_check lint "$CI_PYTHON" -m ruff check "${files[@]}"
 run_check pytest "$CI_PYTHON" -m pytest --no-cov -n 2 --dist=loadfile \
   --confcutdir=tests/maintenance \
-  tests/maintenance/test_ci_test_metrics.py tests/maintenance/test_ci_validation.py \
+  tests/maintenance/test_ci_test_metrics.py tests/maintenance/test_ci_validation.py tests/maintenance/test_ci_latency.py \
   -k 'not parser_contract_restores_shared_capture_before_metrics_warning' \
   --basetemp="$report_dir/pytest-tmp" -o "cache_dir=$report_dir/pytest-cache" \
   --junitxml="$report_dir/pytest.xml"

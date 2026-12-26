@@ -274,7 +274,10 @@ def test_duration_partition_keeps_every_current_id_and_splits_real_g100(
     assignment = metrics.assign_shards(ids, 4)
     assert assignment == metrics.assign_shards(list(reversed(ids)), 4)
     assert assignment[split[0]] != assignment[split[1]]
-    assert assignment[ids[2]] == assignment[ids[3]]
+    assert (
+        assignment["tests/new.py::test_new[one]"]
+        == assignment["tests/new.py::test_new[two]"]
+    )
     assert set(assignment) == set(ids)
     selections = [metrics.select_shard(ids, index, 4) for index in range(4)]
     assert Counter(n for selected in selections for n in selected) == Counter(ids)
@@ -288,7 +291,7 @@ def test_expensive_file_starts_first_without_reordering_its_cases(
     monkeypatch.setattr(
         metrics,
         "duration_plan",
-        lambda: {
+        lambda profile="pedantic": {
             "split_nodeids": [],
             "seconds_by_unit": {"slow.py": 100, "fast.py": 1, "stale.py": 500},
         },
@@ -527,3 +530,40 @@ def test_failure_detail_arrives_before_unrelated_work_finishes(
     assert metrics["exit_code"] == 1
     assert metrics["execution_errors"] == []
     assert len(metrics["selected_ids"]) == 2
+
+
+@pytest.mark.fast
+def test_unknown_cost_drift_is_observed_without_changing_selection(
+    metrics: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unknown timing remains visible and cannot remove a selected test."""
+    monkeypatch.setattr(
+        metrics,
+        "duration_plan",
+        lambda profile="pedantic": {
+            "split_nodeids": [],
+            "seconds_by_unit": {"known.py": 3.0},
+        },
+    )
+    recorder = metrics.TestMetrics()
+    recorder.selected = ["known.py::test_a", "new.py::test_b"]
+    recorder.reports = [
+        {"nodeid": node, "phase": phase, "outcome": "passed", "duration": duration}
+        for node, duration in zip(recorder.selected, [1.0, 2.0], strict=True)
+        for phase in ("setup", "call", "teardown")
+    ]
+    output = tmp_path / "metrics.json"
+    assert metrics.write_report(recorder, 0, time.monotonic(), output) == 0
+    data = json.loads(output.read_text())
+    assert data["selected_ids"] == recorder.selected
+    assert data["duration_drift"] == {
+        "unknown_units": ["new.py"],
+        "unknown_phase_seconds": 6.0,
+        "unknown_cost_share": 2 / 3,
+    }
+    recorder.collect_only = True
+    recorder.reports = []
+    assert metrics.write_report(recorder, 0, time.monotonic(), output) == 0
+    assert (
+        json.loads(output.read_text())["duration_drift"]["unknown_cost_share"] is None
+    )

@@ -61,6 +61,7 @@ jobs:
           if-no-files-found: error
 
   quality:
+    needs: [scope]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -80,10 +81,32 @@ jobs:
       - name: Install pinned quality tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install tox==4.71.1 build==1.6.1
+          python -m pip install tox==4.71.1 build==1.6.1 pytest==9.2.0 pytest-xdist==3.9.0 PyYAML==6.0.5
       - name: Verify toolchain and formatting
         timeout-minutes: 15
         run: python -m tox -e tooling,ruff
+      - name: Check orchestration contracts before runtime setup
+        if: needs.scope.outputs.mode == 'full'
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          PYTEST_PLUGINS: xdist.plugin
+        run: >-
+          python -m pytest -c /dev/null --noconftest -p no:cacheprovider -o markers=fast
+          -q -x tests/maintenance/test_ci_test_metrics.py::test_failure_detail_arrives_before_unrelated_work_finishes
+          tests/maintenance/test_ci_test_metrics.py::test_duration_partition_keeps_every_current_id_and_splits_real_g100
+          tests/maintenance/test_ci_validation.py::test_workflow_preserves_resource_selection_identity_and_aggregate_contracts
+      - name: Build candidate distributions once
+        if: needs.scope.outputs.mode == 'full'
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/.github/ci-cpu-constraints.txt
+        run: python -m build --sdist --wheel --outdir .ci-dist
+      - name: Share immutable candidate distributions
+        if: needs.scope.outputs.mode == 'full'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-distributions-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .ci-dist/*
+          if-no-files-found: error
 
   pytest:
     needs: [scope, quality]
@@ -97,6 +120,8 @@ jobs:
           - {lane: full-1, shard: 1}
           - {lane: full-2, shard: 2}
           - {lane: full-3, shard: 3}
+          - {lane: full-4, shard: 4}
+          - {lane: full-5, shard: 5}
           - {lane: fast}
           - {lane: dashboard}
           - {lane: integration}
@@ -134,8 +159,22 @@ jobs:
           python -m pip install tox==4.71.1 build==1.6.1
       - name: Prepare exact scientific dependency source
         run: python .github/scripts/scientific_ci.py prepare
+      - name: Reuse candidate distributions
+        uses: actions/download-artifact@v8
+        with:
+          name: ci-distributions-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .ci-dist
       - name: Build installed test environment
-        run: python -m tox -e py314 --notest
+        run: |
+          python -m tox -e py314 --installpkg .ci-dist/*.whl --notest
+          mkdir -p .tox/py314/tmp/dist
+          cp .ci-dist/* .tox/py314/tmp/dist/
+      - name: Prepare immutable chess test inputs
+        run: |
+          if [ -d tests/data/trees ]; then
+            mkdir -p external_data
+            cp -r tests/data/trees external_data/
+          fi
       - name: Verify exact installed scientific source
         run: .tox/py314/bin/python .github/scripts/scientific_ci.py verify-candidate "$GITHUB_SHA"
       - name: Preserve candidate identity before tests
@@ -147,12 +186,12 @@ jobs:
         if: matrix.lane == 'full-0'
         timeout-minutes: 60
         run: |
-          python -m tox -e py314 -- --ci-profile=pedantic --collect-only -n 0 --no-cov --basetemp=${{ runner.temp }}/chipiron-full-reference
+          .tox/py314/bin/python scripts/ci_test_metrics.py -n 2 --dist=loadfile --durations=100 --durations-min=0 --cov-report=json:.ci-reports/coverage.json --junitxml=.ci-reports/pytest.xml -m "not integration and not external_data" --ci-profile=pedantic --collect-only -n 0 --no-cov --basetemp=${{ runner.temp }}/chipiron-full-reference
           cp .ci-reports/tests.json .ci-reports/full-reference-tests.json
       - name: Test installed package
         if: startsWith(matrix.lane, 'full-')
         timeout-minutes: 60
-        run: python -m tox -e py314 -- --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=4 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder
+        run: .tox/py314/bin/python scripts/ci_test_metrics.py -n 2 --dist=loadfile --durations=100 --durations-min=0 --cov-report=json:.ci-reports/coverage.json --junitxml=.ci-reports/pytest.xml -m "not integration and not external_data" --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=6 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder
       - name: Preserve FULL evidence
         if: always() && startsWith(matrix.lane, 'full-')
         run: |

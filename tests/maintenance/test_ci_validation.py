@@ -5,9 +5,9 @@ import importlib
 import importlib.util
 import os
 import shlex
-import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -229,7 +229,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 "full_selected_ids": ids,
                 "full_deselected_ids": [],
             }
-            selected = gate.select_shard(ids, index, SHARD_COUNT)
+            selected = gate.select_shard(ids, index, SHARD_COUNT, profile=q["profile"])
         metrics = execution(selected, shard)
         if lane == "dashboard":
             metrics["worker_collections"] = {}
@@ -507,7 +507,7 @@ def test_artifact_redirect_strips_github_credential() -> None:
 def test_real_four_shard_xdist_selection_matches_unsharded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
 ) -> None:
-    """Resolve the actual workflow through Tox, then execute its real pytest argv."""
+    """Execute hosted pytest argv with real workers and retain local Tox semantics."""
     monkeypatch.setenv("CHIPIRON_CI_PROFILE", profile)
     for name in {n.split("::")[0] for n in full_ids()}:
         (tmp_path / name).write_text(
@@ -534,8 +534,17 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
     steps = workflow["jobs"]["pytest"]["steps"]
-    # Hosted Tox lives outside the installed application test environment.
-    tox = shutil.which("tox") or str(Path(sys.executable).with_name("tox"))
+    tox = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["tox"]
+    local_command = next(
+        command
+        for command in tox["env"]["py314"]["commands"]
+        if command[:2] == ["python", "scripts/ci_test_metrics.py"]
+    )
+    required_args = [
+        arg.replace("{env:CHIPIRON_TEST_WORKERS:2}", "2")
+        for arg in local_command[2:]
+        if isinstance(arg, str) and not arg.startswith("--basetemp=")
+    ]
 
     def run(index: int | None) -> dict[str, Any]:
         name = (
@@ -546,41 +555,21 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         shell = next(s["run"] for s in steps if s.get("name") == name)
         shell = shell.splitlines()[0].replace("${{ runner.temp }}", str(tmp_path))
         shell = shell.replace("${{ matrix.shard }}", str(index))
-        invocation = shlex.split(shell)
-        assert invocation[:3] == ["python", "-m", "tox"]
-        configured = subprocess.run(
-            [
-                tox,
-                "c",
-                "--no-provision",
-                "--workdir",
-                str(tmp_path / "tox"),
-                "-k",
-                "commands",
-                *invocation[3:],
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        assert configured.returncode == 0, configured.stdout + configured.stderr
-        command = next(
-            shlex.split(line.strip())
-            for line in configured.stdout.splitlines()
-            if line.strip().startswith("python scripts/ci_test_metrics.py ")
-        )
-        forwarded = invocation[invocation.index("--") + 1 :]
-        assert command[-len(forwarded) :] == forwarded
+        command = shlex.split(shell)
+        assert command[:2] == [".tox/py314/bin/python", "scripts/ci_test_metrics.py"]
+        assert command[2 : 2 + len(required_args)] == required_args
         command[:2] = [sys.executable, str(ROOT / "scripts/ci_test_metrics.py")]
         result = subprocess.run(
             command,
             cwd=tmp_path,
             env={
-                key: value
-                for key, value in os.environ.items()
-                if key != "CI_TEST_METRICS_OUTPUT"
+                **{
+                    key: value
+                    for key, value in os.environ.items()
+                    if key != "CI_TEST_METRICS_OUTPUT"
+                },
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                "PYTEST_PLUGINS": "xdist.plugin,pytest_cov.plugin",
             },
             capture_output=True,
             text=True,
@@ -711,10 +700,25 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     full = next(s for s in steps if s.get("name") == "Test installed package")
     assert full["timeout-minutes"] == "60"
     assert (
-        "--ci-shard-count=4" in full["run"]
+        f"--ci-shard-count={SHARD_COUNT}" in full["run"]
         and "--no-loadscope-reorder" in full["run"]
-        and "-m " not in full["run"].split(" -- ", 1)[1]
     )
+    command = shlex.split(
+        full["run"]
+        .replace("${{ runner.temp }}", "/tmp")
+        .replace("${{ matrix.shard }}", "0")
+    )
+    assert command[:2] == [".tox/py314/bin/python", "scripts/ci_test_metrics.py"]
+    assert command[command.index("-m") + 1] == "not integration and not external_data"
+    setup = next(
+        s for s in steps if s.get("name") == "Build installed test environment"
+    )
+    assert "--installpkg .ci-dist/*.whl --notest" in setup["run"]
+    assert (
+        sum("python -m build" in s.get("run", "") for s in jobs["quality"]["steps"])
+        == 1
+    )
+    assert not any("python -m build" in s.get("run", "") for s in steps)
     assert not any("make test-pr" in step.get("run", "") for step in steps)
     dashboard = next(
         step
@@ -1274,6 +1278,40 @@ def test_qualification_checks_profile_without_claiming_normal_is_full(
     q["full_qualification"] = not q["full_qualification"]
     with pytest.raises(ValueError, match="cannot claim FULL"):
         gate.check_qualification(q, q["source"])
+
+
+def test_profile_costs_cannot_relabel_shard_evidence(
+    evidence: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Different profile costs require their own placement, even with identical IDs."""
+    planner = sys.modules[gate.TestMetrics.__module__]
+    files = sorted({node.split("::", 1)[0] for node in full_ids()})
+    monkeypatch.setattr(
+        planner,
+        "duration_plan",
+        lambda profile="pedantic": {
+            "split_nodeids": [],
+            "seconds_by_unit": {
+                name: index + 1 if profile == "normal" else 2
+                for index, name in enumerate(files)
+            },
+        },
+    )
+    q = evidence["q"]
+    for profile in ("pedantic", "normal"):
+        q["profile"] = profile
+        q["full_qualification"] = profile == "pedantic"
+        for lane in q["lanes"].values():
+            lane["candidate"]["profile"] = profile
+            lane["metrics"]["profile"] = profile
+            for worker in lane["metrics"]["worker_collections"].values():
+                worker["profile"] = profile
+        if profile == "pedantic":
+            gate.check_qualification(q, q["source"])
+        else:
+            with pytest.raises(ValueError, match="Wrong shard assignment"):
+                gate.check_qualification(q, q["source"])
 
 
 @pytest.mark.parametrize(

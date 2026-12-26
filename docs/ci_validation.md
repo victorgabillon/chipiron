@@ -14,8 +14,7 @@ ordinary coverage checks retained. See [the local policy](testing.md#routine-ins
 The reviewed individual-case list is `.github/ci-pedantic-tests.json`; its source
 identity is authenticated with all other CI inputs. The metrics plugin marks
 these cases before marker selection and excludes pedantic cases before normal
-sharding. FAST, dashboard and integration respect the same profile. No assertions
-or tests are deleted. No shard cost or placement algorithm is changed.
+sharding. FAST, dashboard and integration respect the same profile. No scientific assertions or required tests are removed. Profile costs affect placement only.
 
 The independent unsharded reference always uses the pedantic profile for
 collection only. The shared `pedantic_reference_ids` verifier requires every
@@ -40,27 +39,26 @@ Pedantic is an explicit manual option, with a separate concurrency group so it
 does not cancel normal feedback. Its final check is named `pedantic`, leaving the
 required normal `test` check separate. Default manual and scheduled runs stay normal.
 
-## Four validation shards and early feedback
+## Six validation shards and early feedback
 
-Hosted `tox -e py314` retains the original exclusions, coverage, two xdist workers,
+Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions, coverage, two xdist workers,
 `--dist=loadfile`, timeouts and thread limits. Local invocations can explicitly set
 `CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
 The hosted aggregate still requires exactly two workers per distributed lane and
 zero for dashboard; a local override cannot weaken that check. The metrics plugin
-partitions the **already filtered** collection using reviewed median phase durations
-in `.github/ci-test-durations.json`. Costs place units longest-first across eight
+partitions the **already filtered** collection using reviewed profile-specific phase durations
+in `.github/ci-test-durations.json`. Costs place units longest-first across twelve
 virtual worker slots (two per runner); lexical and slot ties are deterministic.
 Unknown files cost one second per collected case. Shard-placement costs never select, skip or recreate tests. The separate pedantic
 classification controls the explicitly requested profile. The duration plan is part of the authenticated source inputs.
 
-Files remain intact except the two G100 publication-order parameters, each of which
-already creates its own real G1–G100 history under its own `tmp_path`. Each shard
+Files remain intact except the two G100 publication-order parameters and three expensive EMA parameters. Each split case already prepares its own independent history. Cases sharing a file within one shard retain `loadfile` worker locality. Each shard
 starts its expensive files first, preserving the original order within each file.
-`--no-loadscope-reorder` prevents xdist 3.8 from replacing that order with test-count
+`--no-loadscope-reorder` prevents xdist 3.9 from replacing that order with test-count
 order. The independent unsharded reference retains the original collection order;
 the verifier recomputes placement and execution order from that reference.
 
-`full-0` first collects the original unsharded selection independently. All four
+`full-0` first collects the original unsharded selection independently. All six
 jobs retain their complete pre-partition collections, selected/deselected IDs,
 worker agreement and setup/call/teardown outcomes. `full-evidence` rejects missing,
 extra or repeated test identities and incomplete phases. Parameterizations and
@@ -69,7 +67,7 @@ against the current candidate, without freezing a historical test count.
 
 Each shard retains original line/branch/subprocess coverage and its raw database.
 The aggregate installs the tested wheel at the original environment path and
-combines the four databases. It checks identical source and statement/branch
+combines the six databases. It checks identical source and statement/branch
 universes, exclusions, and the exact union of executed lines and branches. Coverage is complete only for its declared profile; normal coverage is not FULL. Every runtime lane preserves its original
 before/after installed scientific verification, origin check and `pip check`.
 Every runtime shard also retains strict distribution checks.
@@ -87,8 +85,7 @@ integration: identical IDs do not imply identical timing or process-global state
 It is not a proof that the removed execution could never expose another defect.
 
 The first failed test phase is written immediately to `first-failure.json` with
-node ID, phase, UTC observation time and full failure representation; GitHub also
-gets an immediate error annotation. Recording happens in the controller, avoiding
+node ID, phase, UTC observation time and full failure representation. The cause is flushed immediately to the controller log, including setup/call/teardown failures; GitHub also gets an immediate error annotation. Recording happens in the controller, avoiding
 worker races and inherited xdist environment confusion in nested pytest processes.
 The normal JUnit, phase receipts, logs, always-run uploads and required `test` gate
 remain. Jobs keep collecting full failure evidence (`fail-fast: false`).
@@ -171,209 +168,44 @@ candidate before merge. If main advances, the actual merged parents/tree must ha
 qualifying evidence or the main push executes its requested profile. Owners must still check the latest
 integration candidate when pre-merge freshness is required.
 
-## December 8, 2026 latency candidate
+## Review performance using ordinary CI evidence
 
-This branch starts at main `c180a2cc0527452cfb4a3875de820d322fa61397`, independently
-of PRs #158 and #159. Application sources, scientific dependencies, marker selection,
-G100 assertions and coverage configuration are unchanged. Only CI orchestration,
-its tests, duration evidence and this documentation change.
+Measure run creation to final verdict and summed job start-to-completion seconds
+(runner usage, not rounded billing minutes). Keep queue/setup/collection/coverage
+costs distinct from pytest phase durations. Compare exact selected IDs and outcomes,
+source/dependency identities and execution modes before claiming a speedup.
 
-All 21 downloaded runtime ZIPs matched their GitHub SHA-256 digests (45,437,350
-compressed bytes in total). Completed receipts were analyzed, not re-executed:
+The retained December 26 baseline measured about 25 minutes for NORMAL and
+40.5 minutes for an unsuccessful exhaustive run. Historical sharding simulations
+are projections, not measured improvements or successful qualification. New fixture
+costs and shared-build savings must be measured by the ordinary required PR run;
+do not start a duplicate FULL or benchmark campaign solely for a timing claim.
 
-| Historical run | FULL IDs | PR IDs, all in FULL | Observed verdict | Remove PR only, simulated | Balanced candidate, simulated | Runner minutes observed → simulated |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [main, 47813000825](https://github.com/victorgabillon/chipiron/actions/runs/47813000825) | 4,989 | 4,765 | 60.52 min | 30.35 min | 21.90 min | 161.38 → 96.45 |
-| [#158, 47885107056](https://github.com/victorgabillon/chipiron/actions/runs/47885107056) | 5,000 | 4,776 | 61.55 min | 34.22 min | 21.03 min | 158.33 → 94.67 |
-| [#159, 48008796433](https://github.com/victorgabillon/chipiron/actions/runs/48008796433) | 5,015 | 4,791 | 52.32 min | 39.33 min | 22.12 min | 155.38 → 104.25 |
+For a focused orchestration check, use existing compatible tools and the explicit
+maintenance node IDs relevant to the change. The optional existing
+`scripts/validate_ci_latency.sh` remains available for a broader external check;
+it installs nothing and no longer requires Tox merely to parse pytest arguments.
+The December 8 migration commands, old tool pins and machine-specific setup advice
+are retained in Git history, not active installation instructions.
 
-Times run from GitHub run creation to completion of required `test`, including
-observed queue/setup and aggregate overhead. They do not measure push-to-run latency.
-Runner minutes sum actual job intervals, not billed rounding. The main row is the
-comparison on this patch's unchanged application tree
-`b77312c118aca246291f5a5ab6976e964c1921e6`; other rows replay their own application
-trees without claiming they are the same tree. No patched GitHub run has executed.
+## Build reuse and cost drift
 
-Quality already finishes in 0.33–0.95 minutes. The first completed installed test
-job currently arrives in 4.40–5.38 minutes, and FAST in 9.42–11.23 minutes. The new
-dashboard job is projected at 3.02–4.00 minutes, before the small added CI probes
-(their new execution cost is not measured). This gives early installed-package,
-dashboard and CI-patch feedback. It does not implement a general mapping from
-arbitrary application changes to affected tests; the five-minute target for those
-changes still requires measurement and, if useful, a separate focused selector.
+The quality job runs inexpensive tooling/style checks first, then builds one wheel
+and sdist for runtime validation. Each runtime downloads only that candidate/run/
+attempt artifact and installs its wheel through Tox's `--installpkg --notest` path.
+Candidate source and dependency checks still run before and after tests. The
+reference and covered execution call the same installed reporter directly with
+Tox's test arguments; they do not rebuild or reinstall the application. Standalone
+local Tox build behavior is unchanged. The full-0 artifact retains the tested wheel
+and sdist for existing qualification/release consumers; strict metadata checks remain.
 
-FULL retains coverage, two workers and loadfile grouping; PR and FAST used the same
-installed environment with coverage disabled. FAST selected 1,075/1,086 IDs and
-integration 29 IDs, all included in these FULL references. Integration nevertheless
-keeps its explicit chess/scientific invocation. Dashboard's 22 IDs also overlap
-FULL, but its explicit imports and serial uncovered execution remain distinct.
-On failed run [47923202101](https://github.com/victorgabillon/chipiron/actions/runs/47923202101),
-FULL-2 and PR reported the same three failures (admission closure and both current
-admission-gate refusal cases). Earlier failed run
-[47883140486](https://github.com/victorgabillon/chipiron/actions/runs/47883140486)
-also failed FAST. These observations support removing repetition; they cannot
-establish that every possible uncovered/order-dependent failure is redundant.
-
-The simulation models xdist 3.8's actual file queue and refill threshold, retaining
-each observed runner's baseline residual (setup, collection, coverage, IPC, uploads)
-and the aggregate tail. Phase costs and runner start times are assumed unchanged.
-The plan uses medians of these same three runs: these are in-sample estimates, not
-an independent prediction or benchmark. A two-run exploratory plan without the
-new progressive-default file underestimated #159 significantly. Unknown files and
-future cost changes remain a risk; update costs explicitly from completed evidence.
-The verifier still requires every newly collected case regardless of its cost.
-
-For #159, G100's two cases consumed 824.42 and 820.43 phase-seconds. Independent
-parallel execution has a fixed-cost lower bound of 824.42 seconds versus 1,644.86
-serial seconds. The candidate runs each authentic history independently. Common
-G100 preparation was not timed separately; its theoretical saved worker time is
-at most 820.43 seconds, not a measured saving. Sharing it would require proving
-copy isolation of durable paths, ownership/session state, locks and candidate/Adam
-state, then preserving both publication orders. It is deferred from this patch.
-
-### Reproduce the analysis without network or test execution
-
-The evidence directory contains raw ZIPs, artifact metadata, extracted JSON/JUnit,
-five completed run/job metadata sets, four failure logs and `comparison.json`.
-Keep it alongside the review worktree; it is not an environment or a scientific run.
-
-```bash
-cd /home/pompote/oldata/victor/chipiron-ci-latency-20261208
-/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python \
-  -m scripts.ci_latency /home/pompote/oldata/victor/ci-evidence/latency-20261208 \
-  --runs 47813000825 47885107056 48008796433 \
-  --output /home/pompote/oldata/victor/ci-evidence/latency-20261208/comparison-replayed.json \
-  --write-plan /home/pompote/oldata/victor/ci-evidence/latency-20261208/plan-replayed.json
-cmp .github/ci-test-durations.json \
-  /home/pompote/oldata/victor/ci-evidence/latency-20261208/plan-replayed.json
-```
-
-### Owner validation gate
-
-Completed during implementation: source/workflow inspection, ZIP digest checks,
-historical receipt/phase/selection analysis, deterministic replay, exact regeneration
-of the checked-in plan, Python/YAML/JSON/shell syntax checks and `git diff --check`.
-No pytest, lint suite, package build, experiment or patched GitHub qualification
-was executed. Formatting used an existing local Ruff installation.
-
-The following December 8 preparation record is historical; inspect and reuse
-existing tools before considering any setup. By December 24, the separate local
-Tox 4.67.16 installation below is available. Do not repeat its download or installation.
-Run the existing focused script from the current clean, committed policy checkout,
-with that tool directory on `PYTHONPATH`; it installs nothing. Required hosted CI
-remains separate. No additional local scientific FULL is required for this CI change.
-
-The original preparation used Python 3.14.10 and Tox 4.67.16. The
-script installs nothing, disables package downloads, avoids writing to that
-environment and stores each log/exit code, installed versions, source commit/tree
-and JUnit in a fresh `focused.*` directory outside the checkout:
-
-The named local environment currently needs the separate Tox setup below; this
-command alone stops at preflight until a compatible Tox is supplied.
-
-```bash
-cd /home/pompote/oldata/victor/chipiron-ci-latency-20261208
-CI_PYTHON=/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python \
-CI_REPORT_ROOT=/home/pompote/oldata/victor/ci-evidence/latency-20261208 \
-  bash scripts/validate_ci_latency.sh
-```
-
-This local environment has pytest 9.2.0, xdist 3.8.0, coverage 7.17.0, pytest-cov
-7.1.0 and PyYAML 6.0.3. Its Tox 4.67.4 is too old: even `tox c` attempts provisioning
-when the project requires 4.67.16. The preflight now rejects it, and the subprocess
-uses `--no-provision`, retaining stdout/stderr on failure. It keeps the runner's
-Tox executable: hosted Tox lives outside the installed application environment.
-Ruff 0.17.3 is permitted for focused feedback only; hosted qualification retains
-Ruff 0.17.6. A missing/incompatible dependency stops the script; do not install or
-upgrade the scientific environment to work around it.
-
-The completed owner run `focused.VGY9VJ` at commit `2836b7d6` passed formatting,
-lint and 89 tests. The remaining test stopped during Tox configuration, before
-executing its four-shard comparison. Offline settings prevented its attempted
-Tox upgrade. This is partial validation, not a successful focused suite.
-
-No Tox 4.67.16 wheel or installation was found in the inspected local environments,
-pip/uv caches or wheelhouse. The smallest proposed setup is that wheel alone
-(estimated 0.25 MB from the cached 4.67.4 wheel; allow 1 MB pending actual metadata).
-Downloading it requires owner authorization. These commands are preparation only:
-
-```bash
-# Only after authorization; downloads Tox alone, without dependency resolution.
-(
-set -eu
-CI_TOOL_ROOT=/home/pompote/oldata/victor/ci-tools/tox-4.67.16
-CI_PYTHON=/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python
-mkdir -p "$CI_TOOL_ROOT/wheels"
-trap 'status=$?; printf "%s\n" "$status" > "$CI_TOOL_ROOT/download.exit-code.txt"' EXIT
-"$CI_PYTHON" -m pip --isolated download --no-deps --only-binary=:all: \
-  --index-url https://pypi.org/simple --retries 0 --disable-pip-version-check \
-  --dest "$CI_TOOL_ROOT/wheels" 'tox==4.67.16' > "$CI_TOOL_ROOT/download.log" 2>&1
-sha256sum "$CI_TOOL_ROOT/wheels/tox-4.67.16-py3-none-any.whl" > "$CI_TOOL_ROOT/wheel.sha256"
-)
-```
-
-Once that exact wheel is available, this separate offline step adds only Tox to
-a new tool directory. It reuses dependencies from the existing Python environment;
-the validation preflight checks Tox's declared requirements and records its path.
-Stop if additional dependencies are missing; do not resolve/download them implicitly.
-
-```bash
-# Run only after the download above succeeds; preserve any existing tool directory.
-(
-set -eu
-CI_TOOL_ROOT=/home/pompote/oldata/victor/ci-tools/tox-4.67.16
-CI_PYTHON=/home/pompote/oldata/victor/python314-chipiron-20261028/venv/bin/python
-test ! -e "$CI_TOOL_ROOT/site-packages"
-trap 'status=$?; printf "%s\n" "$status" > "$CI_TOOL_ROOT/setup-and-validation.exit-code.txt"' EXIT
-sha256sum --check "$CI_TOOL_ROOT/wheel.sha256"
-"$CI_PYTHON" -m pip --isolated install --no-index --no-deps --no-compile \
-  --target "$CI_TOOL_ROOT/site-packages" \
-  "$CI_TOOL_ROOT/wheels/tox-4.67.16-py3-none-any.whl" \
-  > "$CI_TOOL_ROOT/install.log" 2>&1
-PYTHONPATH="$CI_TOOL_ROOT/site-packages" CI_PYTHON="$CI_PYTHON" \
-CI_REPORT_ROOT=/home/pompote/oldata/victor/ci-evidence/latency-20261208 \
-  bash /home/pompote/oldata/victor/chipiron-ci-latency-20261208/scripts/validate_ci_latency.sh
-)
-```
-
-One existing application-level capture regression is excluded from this focused
-dependency-only command and remains mandatory in installed NORMAL/FULL.
-
-After the owner authorizes publishing the branch, use one normal PR qualification
-on the final integrated candidate. Do not launch an additional workflow merely to
-repeat the same tree. Require all current jobs, exact declared-profile union/phase agreement,
-aggregated raw coverage, installed wheel/dependency provenance and final `test`.
-Inspect the first-failure artifact if it fails; send completed evidence rather than
-polling or streaming the run. Check the duration plan and dashboard job are bound
-in qualification evidence and preserved by same-tree post-merge reuse.
-
-After that run completes, capture its times once (these metadata requests are small):
-
-```bash
-CI_RUN_ID=REPLACE_WITH_COMPLETED_RUN_ID
-CI_RESULT_DIR=$(mktemp -d /home/pompote/oldata/victor/ci-evidence/latency-20261208/github.XXXXXX)
-gh api "repos/victorgabillon/chipiron/actions/runs/$CI_RUN_ID" > "$CI_RESULT_DIR/run.json"
-gh api "repos/victorgabillon/chipiron/actions/runs/$CI_RUN_ID/jobs?per_page=100" > "$CI_RESULT_DIR/jobs.json"
-gh run download "$CI_RUN_ID" --repo victorgabillon/chipiron \
-  --pattern 'ci-qualification-*' --dir "$CI_RESULT_DIR/qualification"
-```
-
-The aggregate artifact was about 3.4 MB in the baseline runs. Before calling the
-result a same-application comparison, compare its `source.git_objects` entries for
-`src/chipiron`, dependency contracts, constraints and `pyproject.toml` to the chosen
-baseline. If integration changes those inputs, report that limitation or obtain
-an authorized baseline on the same inputs; do not silently compare different
-scientific candidates. Review measured first feedback, verdict and runner minutes
-against the initial five-minute and 20–25-minute targets before deciding on shared
-G100 preparation or a broader affected-test selector.
-
-### Subsequent toolchain maintenance boundary
-
-The preparation records above retain their historical versions and receipts.
-The subsequent toolchain candidate requires Ruff 0.17.8 and Tox 4.71.1 for new
-focused checks; it does not reuse the older Tox overlay as equivalent evidence.
-Hosted pins, project constraints, Tox requirements and focused preflight must
-remain aligned. Preserve frozen scientific environments and the exact identities
-of completed qualifications; only new candidates use the new declared toolchain.
-Use existing compatible local caches when available, otherwise prefer authorized
-hosted validation; no automatic local download or environment recreation.
+The committed schema-2 duration plan has separate `normal` and `pedantic` costs.
+Its provenance identifies retained runs and artifact digests; the failed early native
+case uses its prior successful cost, explicitly as scheduling data only. Unknown
+units remain selected. Every metrics file records their identities and observed
+phase-cost share in `duration_drift`, including null when no cost was measured.
+`python -m scripts.ci_latency EVIDENCE --runs RUN_IDS --output REPORT` compares
+observed verdict/runner seconds with fixed-cost 4/6/8-shard replays. `--write-plan`
+requires successful complete evidence for both profiles. Review drift using ordinary
+required runs; do not launch a separate benchmark campaign merely to refresh costs.
+Six shards are the first candidate; eight is a later measured latency/cost decision.
