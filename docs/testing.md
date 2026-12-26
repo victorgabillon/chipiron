@@ -32,13 +32,37 @@ make test-pedantic             # complete FULL selection, with coverage
 Set `PYTHON=/path/to/venv/bin/python` when needed. These commands use the existing
 test-identity reporter and `--dist=loadfile`. `CHIPIRON_TEST_WORKERS` configures the
 explicit local process count in both Make and Tox. Its portable compatibility
-default remains two; select the measured local recommendation explicitly. Hosted
-GitHub counts and sharding remain unchanged.
+default remains two; select the measured local recommendation explicitly. Hosted GitHub uses six shards with two workers each; local worker counts are independent.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
 They do not start production pipeline workers. `TEST_COMMON` can override pytest
 concurrency; use `TEST_COMMON='-n 0 --strict-markers'` for serial experiments.
 `TEST_ARGS` passes ordinary pytest arguments, including explicit files and node IDs.
+
+## Everyday focused development
+
+Start with the caller and one regression that distinguishes the intended behavior.
+Use an existing compatible environment; these commands do not install packages:
+
+```bash
+make test-full PYTHON=/path/to/existing/env/bin/python \
+  TEST_COMMON='-n 0 --strict-markers --no-cov' \
+  TEST_ARGS='tests/path/test_component.py::test_regression -q -x'
+```
+
+An explicit node keeps this loop small without silently excluding an expensive
+case that matters to the change. Run affected-path pinned Ruff lint/format, then
+broaden to the affected component when its risk warrants it. FAST remains a
+representative integration selection, not a promise of sub-30-second feedback.
+No separate plan, audit packet or owner relay is required for a routine fix.
+Scientific execution, installed qualification and publication retain their own
+scope and source requirements.
+
+Activation crash tests share only earned, immutable preparation within one worker;
+every crash uses a private copy and its original real child/recovery sequence.
+Changing a preparation helper requires its isolation test and representative crash
+boundaries. EMA numerical tests authenticate an unchanged committed origin map
+once per generation; every arithmetic and recovery assertion remains.
 
 ## Local validation parallelism
 
@@ -206,7 +230,7 @@ its declared reduced selection, including quality,
 static and installed scientific gates. Complete qualification requires the explicit
 pedantic profile on the intended candidate.
 
-GitHub runs four file-preserving test shards, independent FAST and dashboard lanes,
+GitHub runs six mostly file-preserving test shards, independent FAST and dashboard lanes,
 and integration. Each shard uses the original base tox exclusions and coverage
 configuration with two workers, filtered by the declared profile. An independent unsharded collection
 and the aggregate evidence gate require exactly the same selected identities,
@@ -347,7 +371,7 @@ sum of setup/call/teardown from the retained covered bee248a3 FULL and G100
 follow-up run. The latter completed tests but failed qualification because of an
 unrelated Git-history launcher error; it is timing evidence only. Evidence hashes
 and commits are retained in the plan. Sub-minute siblings stay in normal CI.
-The shard duration plan and placement algorithm are unchanged.
+Profile-specific duration costs affect placement only; they never add pedantic exclusions.
 
 This is historical classification, not a 60-second timeout or a guarantee about
 future host speed. Metrics retain `over_minute_cases` for newly slow cases, whose
