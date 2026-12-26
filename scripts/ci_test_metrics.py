@@ -164,6 +164,7 @@ def record_first_failure(report: TestReport) -> None:
         return
     message = f"First failing test: {report.nodeid} ({report.when})"
     print(message, flush=True)
+    print(str(report.longrepr), flush=True)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::error::{escaped}", flush=True)
