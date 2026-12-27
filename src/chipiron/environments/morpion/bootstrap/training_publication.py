@@ -1079,7 +1079,10 @@ def accept_training_owned(
     from .managed_sessions import require_managed_execution
 
     require_managed_execution(paths, state)
-    receipt_ledger(state)
+    # An accepted live cursor need not yet have a durable checkpoint receipt.
+    # _validate authenticates the current source, transaction and result instead.
+    if not dataset.is_live(state):
+        receipt_ledger(state)
     proposal = _proposal(paths, reference)
     admission = proposal["admission"]
     generation = admission["generation"]

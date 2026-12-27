@@ -701,7 +701,10 @@ def accept_dataset_owned(
     from .managed_sessions import require_managed_execution
 
     require_managed_execution(paths, state)
-    receipt_ledger(state)
+    # Live cursor progress precedes the next recovery cut. Source/transaction
+    # validation below uses that current authority, not the old checkpoint ledger.
+    if not is_live(state):
+        receipt_ledger(state)
     proposal = _proposal(paths, reference)
     admission = proposal["admission"]
     generation = admission["generation"]

@@ -6,6 +6,7 @@ claim, proposal, numerical computation or acceptance lookup is mocked here.
 """
 
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -21,11 +22,23 @@ from chipiron.environments.morpion.bootstrap import (
     run_state,
     training_publication,
 )
+from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
+    CheckpointPatchReceiptError,
+    receipt_ledger,
+)
 from chipiron.environments.morpion.bootstrap.derived.provenance import atomic_json
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     growth_receipt_ownership,
 )
+from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
+    MorpionReevaluationCursor,
+    reevaluation_cursor_to_dict,
+)
+from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
+    TRANSACTION_KEY,
+)
 from chipiron.environments.morpion.bootstrap.worker_result_io import publication_record
+from tests.environments.test_morpion_live_consumer_authority import _commit
 from tests.environments.test_morpion_live_consumer_authority import consumer as consumer
 from tests.environments.test_morpion_live_consumer_authority import (
     live_fixture as live_fixture,
@@ -50,11 +63,41 @@ def _running(fixture: SimpleNamespace, role: str) -> None:
     )
 
 
+@pytest.mark.parametrize("cursor_ahead_of_cut", [False, True])
 def test_live_dispatch_prepares_trains_and_accepts_without_recovery(
-    consumer: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    consumer: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    cursor_ahead_of_cut: bool,
 ) -> None:
     """Exercise both actual entrypoints, native preparation and real model results."""
     f = consumer
+    if cursor_ahead_of_cut:
+        # A routing fixture, not a numerical EMA witness: install a complete
+        # accepted cursor through its existing owner while recovery stays old.
+        cursor = MorpionReevaluationCursor(
+            evaluator_generation=1,
+            evaluator_name="fixture",
+            model_bundle_path="model",
+            next_node_cursor=None,
+            updated_at_utc="2026-12-27T00:00:00Z",
+            tree_generation=2,
+            completed_full_pass_count=1,
+            last_patch_id="live-patch",
+        )
+        proposed = replace(
+            f.state,
+            metadata={
+                **f.state.metadata,
+                TRANSACTION_KEY: {
+                    **f.state.metadata[TRANSACTION_KEY],
+                    "accepted_cursor": reevaluation_cursor_to_dict(cursor),
+                },
+            },
+        )
+        with growth_receipt_ownership(f.paths):
+            f.state = _commit(f, proposed, role="growth")
+        with pytest.raises(CheckpointPatchReceiptError, match="accepted cursor"):
+            receipt_ledger(f.state)
 
     def no_recovery(*_args: Any, **_kwargs: Any) -> Any:
         pytest.fail("Live dispatch read the recovery head")

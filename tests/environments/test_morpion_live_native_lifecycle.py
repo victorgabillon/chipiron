@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     import pytest
 
 MODULE = "chipiron.environments.morpion.bootstrap.operator_cli"
-TOTAL_SECONDS = 60
+TOTAL_SECONDS = 120
 CHECKPOINT_RESERVE_SECONDS = 10
 
 
@@ -101,6 +101,7 @@ def _initialize(root: Path) -> MorpionBootstrapPaths:
         validation_fraction=0.25,
         validation_seed=17,
         value_supervision_policy="D",
+        dataset_confidence_policy="selected_value_v2",
         dataset_target_source="effective",
         use_backed_up_value=None,
         search=MorpionBootstrapSearchConfig(
@@ -132,6 +133,7 @@ def _live_progress(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
     if not path.exists():
         return None
     root = json.loads(path.read_text())
+    assert root["phase"] != "FAILED", root.get("failure")
     state = root["state"]
     sources = state["metadata"].get(live_state.KEY, {}).get("sources", [])
     continuous = state["metadata"].get(CONTINUOUS_KEY, {})
@@ -184,7 +186,9 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             first = subprocess.Popen(
                 command, env=environment, stdout=log, stderr=subprocess.STDOUT
             )
-            end = time.monotonic() + 30
+            # Four real independently polling workers must finish comparison and
+            # activation, then leave credit for a second cold process incarnation.
+            end = time.monotonic() + 60
             observed = None
             while time.monotonic() < end and first.poll() is None:
                 observed = _live_progress(paths)
