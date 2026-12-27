@@ -216,6 +216,27 @@ def test_all_four_participants_must_park_and_cannot_redispatch(
     assert live.root_path(paths).read_bytes() == before
 
 
+def test_observed_worker_loss_fences_every_role_before_acceptance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An absent participant cannot be replaced by an old idle heartbeat."""
+    paths, workers, value, _clock = _context(tmp_path, monkeypatch)
+    incarnation = value["incarnation"]
+    live.admit_owned(paths, incarnation, "growth", workers["growth"], "G1")
+    durable = paths.run_state_path.read_bytes()
+
+    def missing(_workers: object) -> None:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(live, "require_live_participants", missing)
+    with pytest.raises(FileNotFoundError):
+        live.read_owned(paths, incarnation)
+    for role in live.ROLES:
+        with pytest.raises(ValueError, match="failed"):
+            live.admit_owned(paths, incarnation, role, workers[role], "retry")
+    assert paths.run_state_path.read_bytes() == durable
+
+
 def test_failure_fences_every_role_without_touching_the_recovery_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

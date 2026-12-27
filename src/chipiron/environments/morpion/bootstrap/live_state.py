@@ -59,6 +59,14 @@ def read_owned(paths: MorpionBootstrapPaths, incarnation: str) -> dict[str, Any]
         and set(value.get("workers", {})) == ROLES,
         "Live authority missing, failed or belongs to another incarnation.",
     )
+    if value["phase"] != "PAUSED":
+        try:
+            require_live_participants({
+                role: worker["identity"] for role, worker in value["workers"].items()
+            })
+        except OSError, ValueError:
+            fail_owned(paths, incarnation, "registered scientific participant lost")
+            raise
     return value
 
 
@@ -417,12 +425,15 @@ def commit_cut_owned(
         prepared = prepare(frozen)
         # A storage boundary cannot change science or the accepted logical clock.
         require(
-            prepared.generation == frozen.generation
-            and prepared.cycle_index == frozen.cycle_index
-            and prepared.latest_model_bundle_paths == frozen.latest_model_bundle_paths
-            and prepared.active_evaluator_name == frozen.active_evaluator_name
-            and prepared.latest_record_status == frozen.latest_record_status
-            and prepared.latest_frontier_status == frozen.latest_frontier_status,
+            replace(
+                prepared,
+                latest_runtime_checkpoint_path=frozen.latest_runtime_checkpoint_path,
+                latest_tree_snapshot_path=frozen.latest_tree_snapshot_path,
+                tree_size_at_last_save=frozen.tree_size_at_last_save,
+                last_save_unix_s=frozen.last_save_unix_s,
+                metadata=frozen.metadata,
+            )
+            == frozen,
             "Checkpoint construction changed accepted science.",
         )
         old_metadata, new_metadata = dict(frozen.metadata), dict(prepared.metadata)

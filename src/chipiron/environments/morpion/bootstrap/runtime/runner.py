@@ -2140,6 +2140,28 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._node_budget_resources.close()
         self._node_budget_resources = ExitStack()
 
+    @contextmanager
+    def observe_node_creation(self, callback: Callable[[Any], None]) -> Iterator[None]:
+        """Observe registered new states synchronously before further search work.
+
+        Use the existing native per-tree registration boundary, never a global
+        patch or a later batch maximum. Existing transposition states have already
+        been observed at creation. A callback error is fatal after mutation and
+        must escape to the owner; it is not a pre-mutation resource refusal.
+        """
+        descendants = self._require_runtime().tree.descendants
+        original = descendants.register_descendant
+
+        def registered(node: Any) -> None:
+            original(node)
+            callback(node)
+
+        descendants.register_descendant = registered
+        try:
+            yield
+        finally:
+            descendants.register_descendant = original
+
     def accept_activation_drain(
         self,
         generation: int,
@@ -2166,8 +2188,16 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                     "Accepted model differs from the live evaluator.",
                 )
             self._current_evaluator_bundle_path = model_bundle_path
-        # Sealed observations belong only to that publication. Do not retain
-        # attempt resource handles or callbacks closing over the previous source.
+        self.finish_accepted_job()
+
+    def finish_accepted_job(self) -> None:
+        """Release job resources after positive acceptance, retaining scientific RAM.
+
+        The caller owns acceptance. This does not seal observations, acknowledge
+        patches, bind a checkpoint or make any progress crash recoverable.
+        """
+        self._require_runtime()
+        # Do not retain callbacks closing over the previous source or budget.
         self._action_comparisons = None
         self._rollout_outcomes = None
         self._rollout_resources = None
