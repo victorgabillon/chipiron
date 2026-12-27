@@ -98,6 +98,54 @@ export-source verification and both model-switch certificate boundaries retain
 their existing checks. Avoid inferring a wall-time speedup from the reduced call
 count alone: the remaining complete scans and the identity checks still cost work.
 
+## Accepted-runtime cost comparison
+
+After the small correctness cases pass, the owner can run
+`scripts/measure_accepted_growth_runtime.py` from a clean, committed checkout with
+an existing compatible offline CPU Python. It creates a new synthetic native graph
+and reuses the repository's tiny linear-evaluator fixtures; it accepts no historical
+checkpoint or existing experiment as input. The large measurement is not a quick
+test and is not launched as part of implementation checks.
+
+```bash
+"$runtime_python" -I -B scripts/measure_accepted_growth_runtime.py \
+  --python "$runtime_python" --output-root "$scratch_root" \
+  --nodes 100000 --max-seconds 2700 --memory-mib 16384 --disk-mib 8192
+```
+
+Set the two paths to an existing compatible interpreter and scratch directory.
+No activation, installation or download is needed. The command prints its fresh
+`accepted-runtime-*` result directory; `RESULT.json`, per-step JSON and child logs
+remain there, including on failure. Bounds cover preparation and all four arms:
+45 minutes, 16 GiB sampled process-group RSS, 8 GiB allocated output blocks and a
+20 GiB minimum free-space floor. The guard checks every half-second and terminates
+only its own child group, allowing five seconds for teardown. These sampled limits
+can overshoot between observations; reaching any guard is an incomplete result.
+
+The fixed sequence is two Growth publications, a queued old-model patch and
+activation (drain plus cutover), then further Growth. The arms are fresh Python
+per job, persistent Python/cold graph, accepted graph, and accepted graph plus
+transaction-local reuse. The first three add back P2a's removed validation but
+retain its cheap file-identity fences: they are conservative cost controls, not
+execution of a historical revision. Each arm uses a private copy of the same
+prepared source, identical dependencies, deterministic work and single-thread math.
+
+Results separate preparation, process wall/CPU, fixed-step wall/CPU, restoration,
+origin reconstruction, authentication, certificates, checkpoint/export,
+preparation/acceptance and boundary GC. Instrumented operations include call counts
+and nested/exclusive time; do not sum overlapping inclusive costs. Process totals
+also include imports, copy and independent recovery-oracle work outside step timing.
+RSS and disk are observed at boundaries; source leases are checked while idle and
+after cache disposal. A cold reader must match the accepted graph and the next
+actual expansion across all arms. The fixture has little historical evidence and
+a small model, so it cannot establish Transformer activation/training throughput,
+long-run memory stability or a live experiment's learning-feedback timing.
+
+P1 removes reconstruction of unchanged graph state after acceptance, not full
+checkpoint/export or certificate work. P2a eliminates only one identical capsule
+validation within a call. Measure the remaining costs before proposing incremental
+certificates or persistence; neither is implemented by this comparison.
+
 ## Queued reevaluation throughput
 
 New queue configurations use 2,048 rows per chunk. Existing recorded chunk sizes
