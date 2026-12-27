@@ -45,24 +45,45 @@ Start with the caller and one regression that distinguishes the intended behavio
 Use an existing compatible environment; these commands do not install packages:
 
 ```bash
-make test-full PYTHON=/path/to/existing/env/bin/python \
-  TEST_COMMON='-n 0 --strict-markers --no-cov' \
-  TEST_ARGS='tests/path/test_component.py::test_regression -q -x'
+/path/to/existing/env/bin/python -m pytest \
+  tests/path/test_component.py::test_regression -q -x --no-cov
 ```
 
-An explicit node keeps this loop small without silently excluding an expensive
-case that matters to the change. Run affected-path pinned Ruff lint/format, then
+This uses the normal development dependencies, including pytest-cov, and runs
+serially. Unlike the named Make profiles, plain pytest adds no marker exclusion
+to the explicit node; check the case's resource requirements before running it.
+Run affected-path pinned Ruff lint/format, then
 broaden to the affected component when its risk warrants it. FAST remains a
 representative integration selection, not a promise of sub-30-second feedback.
 No separate plan, audit packet or owner relay is required for a routine fix.
 Scientific execution, installed qualification and publication retain their own
 scope and source requirements.
 
+Use pytest's existing controls within the same explicit file or node scope:
+
+- `--collect-only -q --no-cov` checks which cases would run without executing them.
+- `--lf --lfnf=none` reruns cached failures; an empty selection means no recorded
+  failures, not a passing regression check. Keep pytest's local cache enabled.
+- `--ff -x` runs cached failures first, then the rest of the selected cases.
+- `--durations=10` identifies expensive setup, call and teardown phases in the
+  focused run before changing fixtures or adding workers.
+
+Failure caches only prioritize local feedback. They do not prove that changed
+code passed, and never replace the exact regression selection or CI evidence.
+Keep small contracts beside their component; use shared preparation only when
+its inputs are identical and every mutable trial remains independent. Retain the
+real end-to-end witness for behavior that crosses processes or package boundaries.
+
 Activation crash tests share only earned, immutable preparation within one worker;
 every crash uses a private copy and its original real child/recovery sequence.
 Changing a preparation helper requires its isolation test and representative crash
 boundaries. EMA numerical tests authenticate an unchanged committed origin map
 once per generation; every arithmetic and recovery assertion remains.
+EMA refusal cases similarly copy one real accepted model and pending packet,
+then restore a fresh runner for each mutation. Their undamaged control must still
+save successfully. The receipt fsync matrix copies one pristine synthetic baseline
+before each transaction, retaining every fault position and cold recovery; this
+tests fsync exceptions, not power-loss durability of the copied preparation.
 
 ## Local validation parallelism
 

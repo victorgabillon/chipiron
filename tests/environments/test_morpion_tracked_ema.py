@@ -3,12 +3,16 @@
 import copy
 import io
 import json
+import shutil
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from chipiron.environments.morpion.bootstrap import run_pipeline_training_stage
+from chipiron.environments.morpion.bootstrap import (
+    MorpionBootstrapPaths,
+    run_pipeline_training_stage,
+)
 from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     receipt_ledger,
 )
@@ -582,16 +586,76 @@ def test_inference_identity_includes_weights_and_inference_configuration(
     )
 
 
+@pytest.fixture(scope="module")
+def prepared_ema_patch(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Earn a real second-model packet once; trials own independent cold copies."""
+    root = tmp_path_factory.mktemp("ema-patch-preparation")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        args, paths, _ = setup(root / "work", monkeypatch)
+        activate_model(
+            paths, prepare_model_activation_request(paths, training_generation=1)
+        )
+        assert propose(args, 1000).patch_written
+    return paths.work_dir
+
+
+@pytest.fixture
+def private_ema_patch(
+    prepared_ema_patch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> MorpionBootstrapPaths:
+    """Copy relative artifacts without shared mutable inodes or live runners."""
+    local_leaderboard(monkeypatch, tmp_path)
+    return MorpionBootstrapPaths.from_work_dir(
+        shutil.copytree(prepared_ema_patch, tmp_path / "work")
+    )
+
+
+def test_ema_preparation_is_isolated_and_valid(
+    prepared_ema_patch: Path, private_ema_patch: MorpionBootstrapPaths, tmp_path: Path
+) -> None:
+    """An undamaged private packet saves; writes cannot contaminate the template."""
+    paths = private_ema_patch
+    original = {
+        path.relative_to(prepared_ema_patch): path.read_bytes()
+        for path in prepared_ema_patch.rglob("*")
+        if path.is_file()
+    }
+    for relative, contents in original.items():
+        source, target = prepared_ema_patch / relative, paths.work_dir / relative
+        assert target.read_bytes() == contents
+        assert (source.stat().st_dev, source.stat().st_ino) != (
+            target.stat().st_dev,
+            target.stat().st_ino,
+        )
+    state = load_bootstrap_run_state(paths.run_state_path)
+    runner, effective = _runner(paths, state)
+    _, model = committed_evaluator(paths.work_dir, state)
+    try:
+        runner.load_or_create(
+            paths.work_dir / state.latest_runtime_checkpoint_path, model, effective
+        )
+        runner.apply_reevaluation_patch(
+            load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
+        )
+        runner.save_checkpoint(tmp_path / "valid")
+    finally:
+        runner.discard_uncommitted_runtime()
+    paths.run_state_path.write_text("damaged private trial")
+    assert {
+        path.relative_to(prepared_ema_patch): path.read_bytes()
+        for path in prepared_ema_patch.rglob("*")
+        if path.is_file()
+    } == original
+
+
 @pytest.mark.parametrize("damage", ["value", "evidence", "model", "depth", "alpha"])
 def test_refuses_unobserved_or_inconsistent_inputs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+    tmp_path: Path, private_ema_patch: MorpionBootstrapPaths, damage: str
 ) -> None:
     """Keep the accepted state intact when private inputs or writes are invalid."""
-    args, paths, _ = setup(tmp_path / "work", monkeypatch)
-    activate_model(
-        paths, prepare_model_activation_request(paths, training_generation=1)
-    )
-    assert propose(args, 1000).patch_written
+    paths = private_ema_patch
     packet = load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
     state = load_bootstrap_run_state(paths.run_state_path)
     authority = paths.run_state_path.read_bytes()

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -15,6 +16,7 @@ import chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts as rece
 import chipiron.environments.morpion.bootstrap.derived.provenance as provenance
 import chipiron.environments.morpion.bootstrap.pipeline.stages as stages
 from chipiron.environments.morpion.bootstrap import (
+    MorpionBootstrapPaths,
     load_bootstrap_run_state,
     load_pipeline_active_model,
     load_pipeline_manifest,
@@ -39,7 +41,7 @@ from tests.environments.morpion_patch_receipt_helpers import (
 
 if TYPE_CHECKING:
     from chipiron.environments.morpion.bootstrap import (
-        MorpionBootstrapPaths,
+        MorpionBootstrapArgs,
         MorpionBootstrapRunState,
     )
 
@@ -375,8 +377,15 @@ def test_all_fsync_failures_preserve_recoverable_head(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fail each sync in a complete transaction, including post-unlink uncertainty."""
-    args, paths = setup_receipt_baseline(tmp_path / "trace")
-    publish_fixture_patch(paths)
+    _, baseline = setup_receipt_baseline(tmp_path / "baseline")
+    publish_fixture_patch(baseline)
+
+    def trial(name: str) -> tuple[MorpionBootstrapArgs, MorpionBootstrapPaths]:
+        """Reuse earned preparation, never a faulted or committed trial's files."""
+        root = shutil.copytree(baseline.work_dir, tmp_path / name)
+        return receipt_args(root), MorpionBootstrapPaths.from_work_dir(root)
+
+    args, paths = trial("trace")
     actual_fsync = os.fsync
     sync_count = 0
 
@@ -392,8 +401,7 @@ def test_all_fsync_failures_preserve_recoverable_head(
         )
     assert sync_count > 10
     for fail_at in range(1, sync_count + 1):
-        args, paths = setup_receipt_baseline(tmp_path / str(fail_at))
-        publish_fixture_patch(paths)
+        args, paths = trial(str(fail_at))
         cursor_before = paths.pipeline_reevaluation_cursor_path.read_bytes()
         calls = 0
 
@@ -420,6 +428,12 @@ def test_all_fsync_failures_preserve_recoverable_head(
         assert restarted.apply_calls == int(observed.generation == 1)
         assert paths.pipeline_reevaluation_cursor_path.read_bytes() == cursor_before
         _assert_committed(paths)
+
+    # Faults and mailbox unlinking in private copies must leave preparation intact.
+    state = load_bootstrap_run_state(baseline.run_state_path)
+    assert state.generation == 1 and _checkpoint_values(baseline, state) == BASELINE
+    assert receipts.receipt_ledger(state) == {}
+    assert baseline.pipeline_reevaluation_patch_path.exists()
 
 
 def test_partial_application_never_commits_and_same_runner_cold_reloads(
