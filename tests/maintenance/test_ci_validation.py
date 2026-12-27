@@ -902,6 +902,11 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
     jobs = workflow["jobs"]
+    assert "needs" not in jobs["quality"]
+    assert set(jobs["pytest"]["needs"]) == {"scope", "quality"}
+    assert all(
+        "needs.scope" not in step.get("if", "") for step in jobs["quality"]["steps"]
+    )
     job = jobs["pytest"]
     assert [x["lane"] for x in job["strategy"]["matrix"]["include"]] == list(gate.LANES)
     assert job["strategy"]["fail-fast"] == "false" and job["timeout-minutes"] == "120"
@@ -1136,6 +1141,11 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
     )
     parallel["meta"]["timestamp"] = final["meta"]["timestamp"]
     assert parallel == final
+    fresh = coverage_gate.verify_union(
+        parts, data, None, source, tmp_path / "src", workers=2
+    )
+    fresh["meta"]["timestamp"] = final["meta"]["timestamp"]
+    assert fresh == final
     for workers in (0, 3):
         with pytest.raises(ValueError, match="workers must be 1 or 2"):
             coverage_gate.verify_union(
@@ -1637,12 +1647,12 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     combined = tmp_path / "combined.json"
     cov.json_report(outfile=str(combined))
 
-    def verify(*, workers: int = 1) -> dict[str, Any]:
+    def verify(*, workers: int = 1, fresh: bool = False) -> dict[str, Any]:
         return dict(
             coverage_gate.verify_union(
                 parts,
                 tmp_path / ".coverage",
-                combined,
+                None if fresh else combined,
                 installed,
                 checkout,
                 workers=workers,
@@ -1653,6 +1663,9 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     parallel = verify(workers=2)
     parallel["meta"]["timestamp"] = final["meta"]["timestamp"]
     assert parallel == final
+    fresh = verify(fresh=True)
+    fresh["meta"]["timestamp"] = final["meta"]["timestamp"]
+    assert fresh == final
     sets = [set(gate.read_json(p / "full-coverage.json")["files"]) for p in parts]
     assert len(set.union(*sets) - set.intersection(*sets)) == 7
     never = final["files"]["site/chipiron/never_imported.py"]
@@ -1687,6 +1700,8 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
         gate.write_json(fragment, broken)
         with pytest.raises(ValueError):
             verify()
+        with pytest.raises(ValueError):
+            verify(fresh=True)
         fragment.write_bytes(saved)
     # Raw mutation cannot be hidden behind unchanged percentages/reports.
     raw_path = parts[0] / ".coverage"
@@ -1697,6 +1712,8 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     data.write()
     with pytest.raises(ValueError):
         verify()
+    with pytest.raises(ValueError):
+        verify(fresh=True)
     raw_path.write_bytes(saved_raw)
     # A self-consistent rewrite of raw data and JSON is still unauthenticated:
     # the aggregate must compare the seal with the GitHub-authenticated manifest.

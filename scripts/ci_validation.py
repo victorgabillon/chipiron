@@ -737,7 +737,7 @@ def check_coverage(inputs: Path, combined: Path) -> None:
     final = verify_union(
         parts,
         Path(".coverage"),
-        combined,
+        None,
         installed,
         Path("src/chipiron").resolve(),
         workers=2,
