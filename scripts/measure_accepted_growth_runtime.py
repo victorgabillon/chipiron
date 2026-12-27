@@ -5,7 +5,9 @@ The cold baseline adds back P2a's removed validation but retains its cheap fence
 """
 
 import argparse
+import ast
 import gc
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -306,6 +308,92 @@ def retained_bytes(root: Path) -> int:
     return total
 
 
+def reuse_inputs(previous: Path) -> dict[str, str]:
+    """Fingerprint only inputs reused from a previous, preserved diagnostic attempt."""
+    files = [previous / "RESULT.json", previous / "source.json"]
+    files += sorted((previous / "seed").rglob("*"))
+    for mode in MODES[:2]:
+        files += sorted((previous / mode).glob("*.json"))
+    digests = {}
+    for path in files:
+        if path.is_file():
+            with path.open("rb") as stream:
+                digests[str(path.relative_to(previous))] = hashlib.file_digest(
+                    stream, "sha256"
+                ).hexdigest()
+    return digests
+
+
+def reusable_results(
+    previous: Path, before: dict[str, Any], nodes: int, python: Path
+) -> Any:
+    """Reuse a synthetic seed and two complete controls, never an interrupted arm."""
+    receipt = json.loads((previous / "RESULT.json").read_text())
+    assert receipt["source"] == json.loads((previous / "source.json").read_text())
+    assert receipt["status"] == "FAIL" and not receipt.get("reused_from")
+    assert receipt["bounds"]["nodes"] == nodes
+    assert not receipt["source"]["status"]
+    old_commit, old_tree = receipt["source"]["commit_tree"]
+    assert (
+        subprocess.check_output(
+            ["git", "rev-parse", f"{old_commit}^{{tree}}"], cwd=SOURCE, text=True
+        ).strip()
+        == old_tree
+    )
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", old_commit, before["commit_tree"][0]],
+        cwd=SOURCE,
+        text=True,
+    ).splitlines()
+    script = Path(__file__).resolve().relative_to(SOURCE).as_posix()
+    assert set(changed) <= {
+        script,
+        "tests/environments/test_morpion_accepted_runtime_probe.py",
+        "docs/persistent_worker_jobs.md",
+    }, "Production, fixture or dependency source changed; cannot reuse controls"
+    old_script = subprocess.check_output(
+        ["git", "show", f"{old_commit}:{script}"], cwd=SOURCE, text=True
+    )
+    # Changes to owner accounting are allowed; timed work and its oracle are not.
+    functions = [
+        {
+            node.name: ast.dump(node, include_attributes=False)
+            for node in ast.parse(source).body
+            if isinstance(node, ast.FunctionDef)
+            and node.name in {"child", "measured", "source_pins", "retained_bytes"}
+        }
+        for source in (old_script, Path(__file__).read_text(encoding="utf-8"))
+    ]
+    assert functions[0] == functions[1], "Measured work changed"
+    runtime = json.loads((previous / "seed" / "runtime.json").read_text())
+    assert runtime == receipt["runtime"]
+    assert runtime["python"] == str(python) == sys.executable
+    assert runtime["source"] == str(SOURCE / "src/chipiron/__init__.py")
+    assert runtime["dependencies"] == {
+        name: importlib.metadata.version(name) for name in runtime["dependencies"]
+    }, "Installed dependency identity changed"
+    for mode in MODES[:2]:
+        case = previous / mode
+        assert len(receipt["processes"][mode]) == (4 if mode == "cold_process" else 1)
+        assert json.loads((case / "runtime.json").read_text()) == runtime
+        assert not json.loads((case / "shutdown.json").read_text())[
+            "retained_source_pins"
+        ]
+        assert [
+            json.loads((case / f"{step}.json").read_text())["generation"]
+            for step in STEPS
+        ] == [2, 3, 5, 6]
+        assert json.loads((case / "oracle.json").read_text())["final_generation"] == 6
+    oracles = [
+        json.loads((previous / mode / "oracle.json").read_text()) for mode in MODES[:2]
+    ]
+    assert all(
+        oracles[0][key] == oracles[1][key]
+        for key in ("accepted_graph", "next_selection_graph")
+    ), "Completed cold controls disagree"
+    return {key: receipt["processes"][key] for key in ("preparation", *MODES[:2])}
+
+
 def bounded(
     command: list[str],
     root: Path,
@@ -320,6 +408,8 @@ def bounded(
     started = time.monotonic()
     cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     peak = 0
+    sample: dict[str, Any] = {}
+    roots = (root,) if args.reuse_from is None else (root, args.reuse_from)
     with (
         log.open("w") as output,
         subprocess.Popen(
@@ -342,19 +432,32 @@ def bounded(
                     with suppress(psutil.NoSuchProcess):
                         rss += item.memory_info().rss
                 peak = max(peak, rss)
-                if (
-                    time.monotonic() >= deadline
-                    or rss > args.memory_mib * 2**20
-                    or retained_bytes(root) > args.disk_mib * 2**20
-                    or shutil.disk_usage(root).free < 20 * 2**30
-                ):
-                    message = "Probe reached its time, memory, disk or free-space guard"
+                sample = {
+                    "remaining_seconds": deadline - time.monotonic(),
+                    "rss_bytes": rss,
+                    "retained_disk_bytes": sum(retained_bytes(p) for p in roots),
+                    "free_bytes": shutil.disk_usage(root).free,
+                }
+                guards = [
+                    name
+                    for name, exceeded in (
+                        ("time", sample["remaining_seconds"] <= 0),
+                        ("memory", rss > args.memory_mib * 2**20),
+                        ("disk", sample["retained_disk_bytes"] > args.disk_mib * 2**20),
+                        ("free-space", sample["free_bytes"] < 20 * 2**30),
+                    )
+                    if exceeded
+                ]
+                if guards:
+                    message = f"Probe reached guard(s): {', '.join(guards)}; {sample}"
                     raise RuntimeError(message)
                 time.sleep(0.5)
             if process.returncode:
                 message = f"Native fixture failed; inspect {log}"
                 raise RuntimeError(message)
         finally:
+            error = sys.exception()
+            failure = f"{type(error).__name__}: {error}" if error is not None else None
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGTERM)
             try:
@@ -363,18 +466,23 @@ def bounded(
                 with suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-    cpu_after = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return {
-        "process_cpu_s": (
-            cpu_after.ru_utime
-            + cpu_after.ru_stime
-            - cpu_before.ru_utime
-            - cpu_before.ru_stime
-        ),
-        "process_wall_s": time.monotonic() - started,
-        "sampled_peak_rss_bytes": peak,
-        "retained_disk_bytes": retained_bytes(root),
-    }
+            cpu_after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            observation = {
+                "process_cpu_s": (
+                    cpu_after.ru_utime
+                    + cpu_after.ru_stime
+                    - cpu_before.ru_utime
+                    - cpu_before.ru_stime
+                ),
+                "process_wall_s": time.monotonic() - started,
+                "sampled_peak_rss_bytes": peak,
+                "retained_disk_bytes": sum(retained_bytes(p) for p in roots),
+                "last_sample": sample,
+                "error": failure,
+                "returncode": process.returncode,
+            }
+            write(log.with_suffix(".resources.json"), observation)
+    return observation
 
 
 def owner(args: argparse.Namespace) -> None:
@@ -414,6 +522,7 @@ def owner(args: argparse.Namespace) -> None:
     )
     deadline = time.monotonic() + args.max_seconds
     results: dict[str, Any] = {}
+    reused: dict[str, str] | None = None
 
     def invoke(kind: str, fixture: Path, mode: str, step: str | None = None) -> Any:
         command = [
@@ -437,12 +546,23 @@ def owner(args: argparse.Namespace) -> None:
         )
 
     status = "FAIL"
+    failure = None
+    seed = root / "seed"
+    cases = {mode: root / mode for mode in MODES}
     try:
-        seed = root / "seed"
-        seed.mkdir()
-        results["preparation"] = invoke("prepare", seed, MODES[0])
-        for mode in MODES:
-            case = root / mode
+        if args.reuse_from is None:
+            seed.mkdir()
+            results["preparation"] = invoke("prepare", seed, MODES[0])
+        else:
+            previous = args.reuse_from.resolve()
+            assert not root.is_relative_to(previous), "Keep attempts independent"
+            results = reusable_results(previous, before, args.nodes, args.python)
+            reused = reuse_inputs(previous)
+            seed.symlink_to(previous / "seed", target_is_directory=True)
+            cases.update({mode: previous / mode for mode in MODES[:2]})
+            write(root / "reused-inputs.json", reused)
+        for mode in MODES if reused is None else MODES[2:]:
+            case = cases[mode]
             case.mkdir()
             print(f"Comparing {mode}", flush=True)
             results[mode] = (
@@ -451,7 +571,7 @@ def owner(args: argparse.Namespace) -> None:
                 else [invoke("case", case, mode)]
             )
         oracles = [
-            json.loads((root / mode / "oracle.json").read_text()) for mode in MODES
+            json.loads((cases[mode] / "oracle.json").read_text()) for mode in MODES
         ]
         assert (
             len({v["accepted_graph"] for v in oracles})
@@ -460,16 +580,23 @@ def owner(args: argparse.Namespace) -> None:
         )
         runtime = json.loads((seed / "runtime.json").read_text())
         assert all(
-            json.loads((root / mode / "runtime.json").read_text()) == runtime
+            json.loads((cases[mode] / "runtime.json").read_text()) == runtime
             for mode in MODES
         ), "Runtime identity differs between arms"
+        if reused is not None:
+            assert reuse_inputs(args.reuse_from) == reused, "Reused evidence changed"
         assert identity() == before, "Source changed during comparison"
         status = "PASS"
+    except BaseException as error:
+        failure = str(error)
+        raise
     finally:
         write(
             root / "RESULT.json",
             {
                 "status": status,
+                "error": failure,
+                "reused_from": str(args.reuse_from) if reused is not None else None,
                 "bounds": {
                     k: vars(args)[k]
                     for k in ("max_seconds", "memory_mib", "disk_mib", "nodes")
@@ -490,6 +617,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", type=Path)
     parser.add_argument("--output-root", type=Path)
+    parser.add_argument(
+        "--reuse-from",
+        type=Path,
+        help="Preserve a failed probe, reuse its seed and complete cold arms only; additional owner time allowance required",
+    )
     parser.add_argument("--nodes", type=int, default=100000)
     parser.add_argument("--max-seconds", type=int, default=2700)
     parser.add_argument("--memory-mib", type=int, default=16384)

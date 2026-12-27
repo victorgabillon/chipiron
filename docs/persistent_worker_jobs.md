@@ -127,6 +127,29 @@ remain there, including on failure. Bounds cover preparation and all four arms:
 20 GiB minimum free-space floor. The guard checks every half-second and terminates
 only its own child group, allowing five seconds for teardown. These sampled limits
 can overshoot between observations; reaching any guard is an incomplete result.
+Each child also retains a `*.resources.json` observation on failure, naming the
+triggered guard and recording elapsed time, CPU, peak RSS, disk, free space and
+exit status. The overall time allowance includes synthetic graph preparation;
+45 minutes is a ceiling, not a promise that 100,000 nodes will complete all arms.
+
+If preparation and both cold controls completed before a later timeout, a separate
+owner-approved additional allowance can reuse them:
+
+```bash
+"$runtime_python" -I -B scripts/measure_accepted_growth_runtime.py \
+  --python "$runtime_python" --output-root "$scratch_root" \
+  --reuse-from "$previous_probe" \
+  --nodes 100000 --max-seconds 1500 --memory-mib 16384 --disk-mib 8192
+```
+
+This creates fresh private copies for both warm arms, never continues an uncertain
+publication, and leaves the original failure intact. Only a previous synthetic
+probe with complete cold observations and unchanged production, fixture, measured
+work and dependency identities is eligible. Reused seed and receipt bytes are
+fingerprinted and checked again at completion; all four cold-recovery oracles must
+still agree. The new receipt identifies the previous evidence explicitly. Its time
+limit is additional; retained output from **both attempts**, including the unfinished
+arm, shares the original disk cap. No allowance increases automatically.
 
 The fixed sequence is two Growth publications, a queued old-model patch and
 activation (drain plus cutover), then further Growth. The arms are fresh Python
