@@ -38,8 +38,11 @@ def test_real_activation_refusals(
     """Reuse exact historical corruption gates without changing their assertions."""
     from tests.environments import test_morpion_model_activation_edges as edges
 
-    monkeypatch.setattr(edges, "setup_activation", model_only_factory)
-    edges.test_corruption_and_unsupported_proposals_block(tmp_path, monkeypatch, damage)
+    edges.local_leaderboard(monkeypatch, tmp_path)
+    prepared = model_only_factory(tmp_path / "workspace")
+    edges.test_corruption_and_unsupported_proposals_block(
+        tmp_path, monkeypatch, damage, prepared
+    )
 
 
 @pytest.mark.parametrize("damage", ["missing", "changed", "uncommitted"])
