@@ -244,10 +244,14 @@ requires successful complete evidence for both profiles by default. To refresh o
 NORMAL, add `--write-plan .github/ci-test-durations.json --profile normal` and supply
 only successful complete NORMAL runs. This preserves the committed pedantic costs,
 their provenance and the reviewed split cases; mixed-profile receipts are rejected.
-The NORMAL costs now use retained run `52013438265`, with its exact candidate and
-artifact identities in the plan. Placement changes neither selected tests nor the
-six-shard coverage and installed-source checks. A replay fitted to that same run is
-an in-sample scheduling estimate, not a measured improvement. Review drift using ordinary
+The NORMAL costs use median observations from retained runs `52013438265`,
+`52072241776` and `52085358596`, with exact candidate and artifact identities in
+the plan. Pedantic costs and reviewed split cases are unchanged. Placement changes
+neither selected tests nor the six-shard coverage and installed-source checks.
+On held-out PR194, this plan reduces maximum replayed worker work from 777.15s
+to 654.78s, preserving all 6,058 IDs and fixture groups. That 122.37s projection
+omits runner/setup variation; it is not measured hosted latency or runner savings.
+A replay fitted to its own training run is an in-sample estimate. Review drift using ordinary
 required runs; do not launch a separate benchmark campaign merely to refresh costs.
 Six shards are the first candidate; eight is a later measured latency/cost decision.
 
