@@ -246,7 +246,7 @@ def test_deferred_input_requires_exact_regular_file(
     "role,name",
     [("dataset_worker", "dataset_rows"), ("reevaluation", "reevaluation_nodes")],
 )
-def test_input_request_is_idempotent_and_requires_matching_growth_acknowledgement(
+def test_input_request_is_idempotent_and_ends_only_at_consumer_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, name: str
 ) -> None:
     """Operational demand changes neither scientific state nor its original clocks."""
@@ -303,44 +303,29 @@ def test_input_request_is_idempotent_and_requires_matching_growth_acknowledgemen
         == requested
     )
     assert live_state.root_path(paths).read_bytes() == before
-    live_state.admit_owned(paths, incarnation, "growth", workers["growth"], "input-job")
-    # A consumer retry can see a newer eligible source while Growth prepares the
-    # captured request outside publication ownership. It cannot replace that hint.
-    before = live_state.root_path(paths).read_bytes()
-    live_state.request_input_owned(
-        paths, incarnation, role, workers[role], next_source, name
-    )
-    assert live_state.root_path(paths).read_bytes() == before
-    with pytest.raises(ValueError, match="request changed"):
-        live_state.clear_input_request_owned(
-            paths,
-            incarnation,
-            role,
-            workers[role],
-            replace(source, publication_id="other"),
-            name,
-            growth_identity=workers["growth"],
-        )
-    cleared = live_state.clear_input_request_owned(
-        paths,
-        incarnation,
-        role,
-        workers[role],
-        source,
-        name,
-        growth_identity=workers["growth"],
-    )
-    assert cleared["state"] == scientific
-    assert cleared["workers"][role].get("input_request") is None
-    live_state.finish_job_owned(
-        paths, incarnation, "growth", workers["growth"], "input-job"
-    )
+    # Newer eligible sources can coalesce before admission, but preparation alone
+    # cannot clear demand and make the worker sleep through the handoff.
     renewed = live_state.request_input_owned(
         paths, incarnation, role, workers[role], next_source, name
     )
     assert (
         renewed["workers"][role]["input_request"]["source"] == next_source.to_metadata()
     )
+    with pytest.raises(ValueError, match="identity differs"):
+        live_state.request_input_owned(
+            paths,
+            incarnation,
+            role,
+            workers[role],
+            replace(next_source, publication_id="other"),
+            name,
+        )
+    admitted = live_state.admit_owned(
+        paths, incarnation, role, workers[role], "consumer-job"
+    )
+    assert admitted["state"] == scientific
+    assert admitted["workers"][role].get("input_request") is None
+    live_state.finish_job_owned(paths, incarnation, role, workers[role], "consumer-job")
     live_state.request_barrier_owned(paths, incarnation, reason="periodic")
     before = live_state.root_path(paths).read_bytes()
     with pytest.raises(ValueError, match="request is closed"):

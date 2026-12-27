@@ -229,52 +229,9 @@ def request_input_owned(
     )
     live_source.read_source(paths, scientific_state(value), source)
     request = {"source": source.to_metadata(), "name": name}
-    # Growth can be preparing a captured hint outside publication ownership.
-    # Keep it stable until acknowledgement; its owner rechecks eligibility.
-    if (
-        worker.get("input_request") is not None
-        and value["workers"]["growth"]["job"] is not None
-    ):
-        return value
     if worker.get("input_request") != request:
         worker["input_request"] = request
         _write(paths, value)
-    return value
-
-
-def clear_input_request_owned(
-    paths: MorpionBootstrapPaths,
-    incarnation: str,
-    role: str,
-    identity: dict[str, Any],
-    source: Source,
-    name: str,
-    *,
-    growth_identity: dict[str, Any],
-) -> dict[str, Any]:
-    """Clear only the exact request serviced by the admitted Growth owner."""
-    require(
-        (role, name)
-        in {("dataset_worker", "dataset_rows"), ("reevaluation", "reevaluation_nodes")},
-        "Input request belongs to another scientific role.",
-    )
-    value = read_owned(paths, incarnation)
-    growth = _worker(value, "growth", growth_identity)
-    worker = _worker(value, role, identity)
-    require(
-        value["phase"] in {"RUNNING", "DRAINING"}
-        and time.monotonic() < acceptance_deadline(value)
-        and growth["job"] is not None
-        and growth["parked"] is None,
-        "Input request clearing requires the admitted Growth owner.",
-    )
-    request = {"source": source.to_metadata(), "name": name}
-    current = worker.get("input_request")
-    if current is None:
-        return value
-    require(current == request, "Input request changed before Growth acknowledgement.")
-    worker.pop("input_request")
-    _write(paths, value)
     return value
 
 
@@ -310,6 +267,9 @@ def admit_owned(
         _validate_proposal(previous, proposed, role)
         value["state"] = asdict(proposed)
     worker["job"] = job_id
+    # Input demand remains pending until this actual consumer admission, not
+    # merely until Growth finishes preparing a payload that may be coalesced.
+    worker.pop("input_request", None)
     _write(paths, value)
     return value
 

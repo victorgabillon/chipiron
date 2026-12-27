@@ -135,6 +135,9 @@ the cadence or learning gate will retain are prepared before their graph changes
 Model-only activation does not prepare a new Dataset or inference inventory merely
 because the model changes. Input requests close with ordinary checkpoint admission;
 preparation cannot extend the original resource credit or completion deadline.
+Demand remains pending until actual consumer admission. The existing worker uses
+a short interruptible poll during this handoff, then returns to its ordinary idle
+interval; preparation alone cannot make it sleep through an available input.
 
 At a global checkpoint, admission closes, admitted work finishes, all four roles
 park, and Growth synchronously saves and verifies the graph and complete consumer

@@ -367,7 +367,7 @@ def prepare_requested_inputs(
                             "Unprepared retained Dataset source is older than RAM.",
                         )
                         names.add("dataset_rows")
-            if not names and not requests:
+            if not names:
                 return False
             job = uuid.uuid4().hex
             admitted = live_state.admit_owned(
@@ -444,16 +444,6 @@ def prepare_requested_inputs(
                     proposed,
                     finish=False,
                 )
-                for role, (consumer, request) in requests.items():
-                    live_state.clear_input_request_owned(
-                        paths,
-                        incarnation,
-                        role,
-                        consumer,
-                        Source.from_metadata(request["source"]),
-                        request["name"],
-                        growth_identity=identity,
-                    )
                 finished = live_state.finish_job_owned(
                     paths, incarnation, "growth", identity, job
                 )

@@ -46,6 +46,7 @@ class LiveWorker:
         self.identity = monitored_identity()
         self.incarnation: str | None = None
         self.paused = False
+        self.waiting_for_input = False
         self.deadline = float(os.environ["MORPION_LIVE_DEADLINE"])
         self.started = float(os.environ["MORPION_LIVE_STARTED"])
         require(
@@ -350,6 +351,9 @@ class LiveWorker:
             require(
                 root["workers"][self.role]["job"] is None,
                 "Live service left an unfinished admitted job.",
+            )
+            self.waiting_for_input = (
+                root["workers"][self.role].get("input_request") is not None
             )
         return progressed
 

@@ -376,7 +376,14 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 waiting = StageMeasurement()
                 completed_wait = False
                 try:
-                    deadline = time.monotonic() + launcher.worker_poll_seconds
+                    # A requested immutable input is an in-flight handoff, not
+                    # ordinary idle work. Reuse this interruptible native wait.
+                    poll_seconds = (
+                        min(0.1, launcher.worker_poll_seconds)
+                        if live is not None and live.waiting_for_input
+                        else launcher.worker_poll_seconds
+                    )
+                    deadline = time.monotonic() + poll_seconds
                     while time.monotonic() < deadline:
                         state.update("idle")
                         time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
