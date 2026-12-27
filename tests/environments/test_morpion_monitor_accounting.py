@@ -254,7 +254,7 @@ def run_sample(
         return authority
 
     monkeypatch.setattr(operator, "load_bootstrap_run_state", load_state)
-    monkeypatch.setattr(operator, "publication_records", lambda _meta: [])
+    monkeypatch.setattr(operator, "scientific_records", lambda _state: [])
     usages: list[dict[str, Any]] = []
     original_atomic = operator.atomic_json
 

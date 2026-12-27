@@ -872,7 +872,10 @@ def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
 def retire(paths: MorpionBootstrapPaths, key: str) -> bool:
     """Record retirement then remove only reconstructible payloads under exclusive leases."""
     read_current, _ = _state_access(paths, None, None)
-    _read_unowned(paths, read_current)
+    # The ordinary recovery root is atomically replaced. This guard grants no
+    # mutation authority and may run under publication ownership; do not recurse
+    # into that lock before the nonblocking cache lease. Live roots still refuse.
+    read_current()
     try:
         with storage.lease(paths, key) as root:
             return _retire_leased(paths, key, root)
