@@ -112,6 +112,44 @@ settings; this interface does not install packages or alter historical runs.
 Remaining separate operational inputs (runtime location, supervisor location and
 version-specific resource controls) belong to that setup, not another launcher.
 
+## Explicit live execution and global recovery checkpoints
+
+A **fresh** managed continual recipe can opt into live execution with
+`--live-checkpoint-seconds 3600 --live-checkpoint-reserve-seconds 300`.
+The existing operator, supervisor and four persistent workers remain the entrypoint.
+The option requires the supported continuous, model-only, queued-reevaluation,
+value-only rollout and bounded canonical Dataset recipe; incompatible options
+refuse rather than being silently replaced. Ordinary saved recipes are unchanged.
+
+Growth owns the one live native graph. Dataset, Training and Reevaluation consume
+immutable compact inputs identified by accepted logical sources. Growth accepts
+eligible patches and model activations without serializing or restoring the graph
+at each interaction. Candidate-specific weights and Adam histories, prediction
+origins, EMA, RNGs and queue cursors keep their existing scientific contracts.
+
+At a global checkpoint, admission closes, admitted work finishes, all four roles
+park, and Growth synchronously saves and verifies the graph and complete consumer
+closure before replacing `run_state.json`. That file alone selects crash recovery;
+the live coordination file is never a substitute recovery root. Failed or uncertain
+work fences the whole incarnation. Restoring one worker into an otherwise live
+incarnation is not supported.
+
+The interval is a **completion target**, including drain, construction, validation
+and synchronization. The reserve starts that work early; it is not evidence of a
+hard hourly guarantee. A missed deadline or resource limit fails closed. Unexpected
+failure can roll ordinary progress and observations back to the last complete cut.
+Independently certified improved legal records survive that rollback. A successful
+voluntary pause or normal termination first saves all accepted progress in a complete
+cut. Resume keeps the original recipe and remaining computational credit; neither
+a checkpoint nor a restart renews the allowance.
+
+A crash with uncertain managed-session accounting still requires the existing
+explicit recovery decision. Restoring a valid scientific cut does not manufacture
+a successful shutdown receipt or grant a new time allowance.
+
+Use the same `status`, `pause` and `start --mode resume` commands above. This option
+does not migrate historical workspaces, install a runtime or authorize an experiment.
+
 
 ## Five-year architectural direction
 

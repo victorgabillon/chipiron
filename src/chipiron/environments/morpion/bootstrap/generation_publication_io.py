@@ -146,7 +146,7 @@ class GrowthOwnershipBlockingIOError(BlockingIOError):
 
 
 class GrowthAdmissionContendedError(GrowthOwnershipBlockingIOError):
-    """Initial Growth/activation ownership was unavailable; no owned work began."""
+    """Initial scientific admission lease was unavailable; no owned work began."""
 
 
 @contextmanager
@@ -178,6 +178,7 @@ def growth_receipt_ownership(
     create: bool = True,
     wait: bool = False,
     wait_until: float | None = None,
+    admission: bool = False,
 ) -> Iterator[None]:
     """Keep the stable kernel lock; optionally wait a bounded time for publication.
 
@@ -202,6 +203,7 @@ def growth_receipt_ownership(
         or (wait and math.isfinite(wait_until) and not isinstance(wait_until, bool)),
         "Invalid ownership wait deadline.",
     )
+    require(not admission or not wait, "Initial admission must remain nonblocking.")
     if create:
         paths.pipeline_dir.mkdir(parents=True, exist_ok=True)
     path = paths.pipeline_dir / ".growth_patch_consumer.lock"
@@ -237,7 +239,12 @@ def growth_receipt_ownership(
                             finished=time.monotonic(),
                             outcome="contention_timeout",
                         )
-                    raise GrowthOwnershipBlockingIOError(*exc.args) from exc
+                    refusal = (
+                        GrowthAdmissionContendedError
+                        if admission
+                        else GrowthOwnershipBlockingIOError
+                    )
+                    raise refusal(*exc.args) from exc
                 time.sleep(min(0.05, remaining))
         acquired = time.monotonic()
         LOGGER.info("[ownership] acquired wait_seconds=%.6f", acquired - started)
@@ -451,6 +458,27 @@ def committed_evaluator(
     only the sealed physical bundle is used for restoration. No model transition
     is inferred from a Training result or active_model.json.
     """
+    # Explicit live sources carry the same model identity and an immutable
+    # physical donor binding. A recovery capsule never selects a live incumbent.
+    from . import live_source
+    from .bootstrap_paths import MorpionBootstrapPaths
+    from .continuous_contract import Ref, Source
+    from .worker_result_io import read_ref
+
+    if "sources" in state.metadata.get("live_checkpoint_v1", {}):
+        paths = MorpionBootstrapPaths.from_work_dir(work_dir)
+        record = live_source.record_at(state, state.generation)
+        descriptor = live_source.read_source(
+            paths, state, Source.from_metadata(record["source"])
+        )
+        model = descriptor["model"]
+        donor = read_ref(paths, Ref.from_metadata(descriptor["inputs"]["model_bundle"]))
+        bundle = inside(work_dir, donor["path"])
+        require(
+            donor["sha256"] == model["sha256"] == artifact_digest(bundle),
+            "Accepted live evaluator donor changed.",
+        )
+        return model, bundle
     head = publication_records(state.metadata)[-1]
     return _committed_evaluator_from_descriptor(
         work_dir, state, validate_capsule(work_dir, head)

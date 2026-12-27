@@ -29,6 +29,13 @@ experiment, start with the recorded producer and saved recipe.
   Prepared Growth may wait within the configured budget. It still has to revalidate
   the source. See [contention and stale-source tests](../../tests/environments/test_morpion_growth_publication_wait.py).
 - **Activation lifetime.** See the [transaction and warm-runtime contract](../research/morpion_activation_runtime_lifecycle.md) for private preparation, retained accepted drains and the distinction from future cross-job graph reuse.
+- **Opt-in live authority.** See [live execution and global recovery](../morpion_run_lifecycle.md#explicit-live-execution-and-global-recovery-checkpoints).
+  [`live_worker.py`](../../src/chipiron/environments/morpion/bootstrap/live_worker.py)
+  composes the existing four-role loop, while
+  [`live_growth.py`](../../src/chipiron/environments/morpion/bootstrap/live_growth.py)
+  retains Growth's native graph and accepts logical interactions.
+  [`live_recovery.py`](../../src/chipiron/environments/morpion/bootstrap/live_recovery.py)
+  prepares and restores complete cuts; the ordinary durable mode remains separate.
 - **Queued Reevaluation.** [The queue](../../src/chipiron/environments/morpion/bootstrap/reevaluation_queue.py)
   can hold several chunks. Growth commits progress through the receipt.
   Distinguish pending files from accepted updates.
@@ -125,9 +132,11 @@ chipiron-bootstrap start / lifecycle
 The four roles may run in different processes. **Computing an evaluation
 asynchronously is already implemented.** Concurrent mutation of a single
 authoritative live tree is **not** implemented or desirable: Growth applies
-reevaluation results at its owned boundary. A persistent Python worker can
-retain interpreter imports between jobs, but does not retain a live Growth tree,
-Dataset reader, training optimizer or model across jobs as shared authority.
+reevaluation results at its owned boundary. Persistent workers reuse Python;
+the accepted-runtime owner can also retain Growth's graph. In explicit fresh
+live mode, that graph advances across scientific interactions and the four roles
+park together for a complete recovery checkpoint. Dataset and Training still
+consume immutable inputs; they never share mutation authority over the graph.
 
 ## Which entrypoint is which?
 
@@ -136,7 +145,7 @@ Dataset reader, training optimizer or model across jobs as shared authority.
 | [`operator_cli.py`](../../src/chipiron/environments/morpion/bootstrap/operator_cli.py), [`lifecycle.py`](../../src/chipiron/environments/morpion/bootstrap/lifecycle.py) | Operator `start`, current-run selection, preview and controlled native resume | Does not recreate scientific configuration, train or maintain another coordinator |
 | [`launcher.py`](../../src/chipiron/environments/morpion/bootstrap/launcher.py) | Routes `--scientific` stages and explicit prepare/run/activation operations | Does not authorize a stage by the CLI flag alone |
 | [`continual_operator.py`](../../src/chipiron/environments/morpion/bootstrap/continual_operator.py) | Owns monitored four-worker supervisor/resources | Scientific work scheduling is elsewhere |
-| [`persistent_worker.py`](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py) | Optionally reuses the Python process for bounded jobs | Does not keep one mutable live tree or neural model between jobs |
+| [`persistent_worker.py`](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py) | Reuses Python and delegates accepted graph retention or explicit live boundaries to the existing Growth owner | Does not grant another worker graph mutation authority |
 | [`pipeline/stages.py`](../../src/chipiron/environments/morpion/bootstrap/pipeline/stages.py), [`pipeline_orchestrator.py`](../../src/chipiron/environments/morpion/bootstrap/pipeline_orchestrator.py) | Actual stage entrypoints and per-generation artifact dispatch | The local sequential `loop` path is not a replacement for four scientific workers |
 | [`runtime/runner.py`](../../src/chipiron/environments/morpion/bootstrap/runtime/runner.py) | Adapts the Morpion game to one Anemone search runtime; Growth, checkpoint, export and patch APIs | Does not own a second generic search-value/backup implementation |
 | [`generation_publication.py`](../../src/chipiron/environments/morpion/bootstrap/generation_publication.py), [`generation_publication_io.py`](../../src/chipiron/environments/morpion/bootstrap/generation_publication_io.py) | Closed capsule, model binding, read pins, Growth ownership and immutable publication | Discovery files do not supersede committed `run_state.json` |

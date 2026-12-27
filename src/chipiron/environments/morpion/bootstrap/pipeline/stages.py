@@ -254,7 +254,11 @@ from .cursors import (
     training_lower_bound_details,
     training_rows_subset_path,
 )
-from .growth_budget import growth_batch_feedback, growth_budget_runtime_config
+from .growth_budget import (
+    grow_runtime_batch,
+    growth_batch_feedback,
+    growth_budget_runtime_config,
+)
 from .manifests import (
     MissingPipelineRowsFileError,
     MissingPipelineTreeSnapshotFileError,
@@ -1263,15 +1267,11 @@ def _run_one_pipeline_growth_cycle_impl(
         if not supports_runtime_capability(batch_runner, GrowthBatchRuntime):
             message = "Configured Growth batching requires a coherent-step runtime"
             raise TypeError(message)
-        batch_runner.configure_growth_batch(
-            args.growth_batch_new_nodes,
-            args.growth_batch_seconds,
+        grow_runtime_batch(
+            cast("AnemoneMorpionSearchRunner", runner),
+            args,
             growth_batch_feedback(paths, run_state, args.min_available_ram_mb),
         )
-        try:
-            runner.grow(args.max_growth_steps_per_cycle)
-        finally:
-            batch_runner.configure_growth_batch(None, None)
     else:
         runner.grow(args.max_growth_steps_per_cycle)
     growth_observation = growth_measurement.finish()

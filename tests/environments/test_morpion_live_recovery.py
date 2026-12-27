@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from chipiron.environments.morpion.bootstrap import live_recovery as recovery
+from chipiron.environments.morpion.bootstrap import managed_sessions
 from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
@@ -63,7 +64,7 @@ def cut(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MorpionBootstrapPath
     )
     save_bootstrap_run_state(state, paths.run_state_path, durable=True)
     monkeypatch.setattr(
-        recovery.managed_sessions,
+        managed_sessions,
         "inspect",
         lambda *_: {
             "status": "paused",
@@ -78,7 +79,7 @@ def load(
     paths: MorpionBootstrapPaths, **kwargs: Any
 ) -> tuple[MorpionBootstrapRunState, float]:
     """Invoke the declared-closure helper with a visible test-only semantic validator."""
-    return recovery.load_recovery_owned(
+    return managed_sessions.load_recovery_owned(
         paths,
         bootstrap_config_from_args(MorpionBootstrapArgs(work_dir=paths.work_dir)),
         validate_scientific=kwargs.pop("validate_scientific", lambda _: None),
@@ -171,7 +172,7 @@ def test_uncertain_or_unusable_credit_never_repaired(
     """Recovery cannot silently invent a valid close, refund time or add a grant."""
     before = cut.run_state_path.read_bytes()
     monkeypatch.setattr(
-        recovery.managed_sessions,
+        managed_sessions,
         "inspect",
         lambda *_: (
             None
@@ -194,7 +195,7 @@ def test_invalid_or_exhausted_remaining_credit_refused(
 ) -> None:
     """A readiness label never overrides malformed/exhausted original accounting."""
     monkeypatch.setattr(
-        recovery.managed_sessions,
+        managed_sessions,
         "inspect",
         lambda *_: {
             "status": "ready",
@@ -274,7 +275,7 @@ def test_precommit_does_not_require_inactive_managed_session(
     def unexpected(*_: Any) -> None:
         pytest.fail("Precommit must not require cold-recovery accounting")
 
-    monkeypatch.setattr(recovery.managed_sessions, "inspect", unexpected)
+    monkeypatch.setattr(managed_sessions, "inspect", unexpected)
     seen = []
     state = load_bootstrap_run_state(cut.run_state_path)
     recovery.validate_recovery_closure(cut, state, validate_scientific=seen.append)

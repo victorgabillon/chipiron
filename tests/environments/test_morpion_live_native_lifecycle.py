@@ -1,0 +1,279 @@
+"""Installed native four-worker live acceptance; intentionally owner-run and bounded.
+
+Uses the existing operator CLI and cluster script, not a fixture supervisor. The
+actual learned candidate must win its actual common-population comparison before
+this witness pauses; no inference, loss, activation or process identity is mocked.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from chipiron.environments.morpion.bootstrap import live_state, managed_sessions
+from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
+from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+    MorpionBootstrapPaths,
+)
+from chipiron.environments.morpion.bootstrap.config import (
+    MorpionBootstrapRolloutConfig,
+    MorpionBootstrapSearchConfig,
+    load_bootstrap_config,
+)
+from chipiron.environments.morpion.bootstrap.continual_operator import (
+    prepare_continual_experiment,
+)
+from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
+from chipiron.environments.morpion.bootstrap.continuous_publication import (
+    KEY as CONTINUOUS_KEY,
+)
+from chipiron.environments.morpion.bootstrap.evaluator_config import (
+    MorpionEvaluatorsConfig,
+    MorpionEvaluatorSpec,
+)
+from chipiron.environments.morpion.bootstrap.execution_profile import (
+    bootstrap_execution,
+)
+from chipiron.environments.morpion.bootstrap.learning_policy import (
+    MorpionContinualLearningPolicy,
+)
+from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
+    TRANSACTION_KEY,
+)
+from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
+from tests.environments.test_morpion_representative_sampling import (
+    policy as sampling_policy,
+)
+
+if TYPE_CHECKING:
+    import pytest
+
+MODULE = "chipiron.environments.morpion.bootstrap.operator_cli"
+TOTAL_SECONDS = 60
+CHECKPOINT_RESERVE_SECONDS = 10
+
+
+def _command(paths: MorpionBootstrapPaths, action: str) -> list[str]:
+    """Use exactly the installed public command from a fresh process."""
+    return [
+        sys.executable,
+        "-I",
+        "-B",
+        "-m",
+        MODULE,
+        action,
+        "--work-dir",
+        str(paths.work_dir),
+    ]
+
+
+def _initialize(root: Path) -> MorpionBootstrapPaths:
+    """Prepare genuine tiny native science once; routine launch needs no activation."""
+    policy = MorpionContinualLearningPolicy(
+        automatic_activation=True,
+        max_elapsed_seconds=TOTAL_SECONDS,
+        max_tree_nodes=100_000,
+        min_available_ram_mb=1,
+        min_free_disk_mb=1,
+        max_workspace_mb=2048,
+        max_scratch_mb=256,
+        shutdown_grace_seconds=30,
+    )
+    args = MorpionBootstrapArgs(
+        work_dir=root,
+        training_device="cpu",
+        execution_profile="strict_math",
+        torch_intra_op_threads=1,
+        torch_inter_op_threads=1,
+        continual_learning=policy,
+        learning_schedule=Policy(),
+        live_checkpoint_seconds=120,
+        live_checkpoint_reserve_seconds=CHECKPOINT_RESERVE_SECONDS,
+        queued_reevaluation=True,
+        reevaluation_blend_alpha=0.1,
+        max_growth_steps_per_cycle=2,
+        max_rows=128,
+        training_max_rows=None,
+        dataset_sampling_policy=sampling_policy(),
+        validation_fraction=0.25,
+        validation_seed=17,
+        value_supervision_policy="D",
+        dataset_target_source="effective",
+        use_backed_up_value=None,
+        search=MorpionBootstrapSearchConfig(
+            rollout=MorpionBootstrapRolloutConfig(
+                enabled=True,
+                allocation_count=1,
+                allocation_random_seed=29,
+                random_seed=19,
+                evidence_mode="value_only",
+            )
+        ),
+        evaluators_config=MorpionEvaluatorsConfig(
+            evaluators={
+                name: MorpionEvaluatorSpec(name, "linear", None, 3, 4, rate)
+                for name, rate in (("linear_a", 0.01), ("linear_b", 0.03))
+            }
+        ),
+    )
+    with bootstrap_execution(args, process_start=True):
+        prepare_continual_experiment(
+            args, policy, managed_sessions=True, model_only_activation=True
+        )
+    return MorpionBootstrapPaths.from_work_dir(root)
+
+
+def _live_progress(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
+    """Observe an atomic advisory snapshot; this reader grants no write authority."""
+    path = live_state.root_path(paths)
+    if not path.exists():
+        return None
+    root = json.loads(path.read_text())
+    state = root["state"]
+    sources = state["metadata"].get(live_state.KEY, {}).get("sources", [])
+    continuous = state["metadata"].get(CONTINUOUS_KEY, {})
+    if (
+        root["phase"] == "RUNNING"
+        and any("accepted_dataset" in record for record in sources)
+        and any("accepted_training" in record for record in sources)
+        and state["metadata"][TRANSACTION_KEY]["accepted_cursor"] is not None
+        and continuous.get("incumbent_epoch", 0) > 0
+    ):
+        return root
+    return None
+
+
+def _summary(paths: MorpionBootstrapPaths) -> dict[str, Any]:
+    state = load_bootstrap_run_state(paths.run_state_path)
+    result = managed_sessions.inspect(
+        paths, load_bootstrap_config(paths.bootstrap_config_path), state
+    )
+    assert result is not None
+    return result
+
+
+def test_installed_live_four_worker_start_pause_resume_clean_termination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real accepted Growth, Ready, cohort, rolling patch and promotion survive pause."""
+    for key in (
+        "MORPION_RESOURCE_MONITOR_PID",
+        "MORPION_RESOURCE_MONITOR_START_TICKS",
+        "MORPION_RESOURCE_MONITOR_SESSION",
+        "CHIPIRON_SHARED_PREPARATION_REUSE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
+    monkeypatch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")
+    paths = _initialize(tmp_path / "native-live")
+    script = (
+        Path(__file__).resolve().parents[2] / "scripts/launch_morpion_gnome_cluster.sh"
+    )
+    assert script.is_file()
+    command = [*_command(paths, "start"), "--cluster-script", str(script)]
+    environment = dict(os.environ)
+    environment.pop("PYTHONPATH", None)
+    log_path = tmp_path / "native-live.log"
+    first = None
+    second = None
+    with log_path.open("w") as log:
+        try:
+            first = subprocess.Popen(
+                command, env=environment, stdout=log, stderr=subprocess.STDOUT
+            )
+            end = time.monotonic() + 30
+            observed = None
+            while time.monotonic() < end and first.poll() is None:
+                observed = _live_progress(paths)
+                if observed is not None:
+                    break
+                time.sleep(0.1)
+            assert observed is not None, log_path.read_text()
+            identities = {
+                role: worker["identity"] for role, worker in observed["workers"].items()
+            }
+            assert set(identities) == live_state.ROLES
+            assert len({identity["pid"] for identity in identities.values()}) == 4
+            for identity in identities.values():
+                assert Path(f"/proc/{identity['pid']}").exists()
+            status = subprocess.run(
+                _command(paths, "status"),
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert status.returncode == 0 and status.stdout, (
+                status.stdout + status.stderr
+            )
+            paused = subprocess.run(
+                _command(paths, "pause"),
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert paused.returncode == 0, paused.stdout + paused.stderr
+            assert json.loads(paused.stdout)["status"] == "pause-requested"
+            assert first.wait(timeout=60) == 0, log_path.read_text()
+            summary = _summary(paths)
+            assert summary["status"] == "paused"
+            assert (
+                0
+                < summary["consumed_seconds"]
+                < summary["authorized_seconds"]
+                == TOTAL_SECONDS
+            )
+            assert not summary["grants"]
+            assert (
+                TOTAL_SECONDS - summary["consumed_seconds"] > CHECKPOINT_RESERVE_SECONDS
+            )
+            first_incarnation = observed["incarnation"]
+            saved = load_bootstrap_run_state(paths.run_state_path)
+            assert saved.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
+            accepted_generation = saved.generation
+            assert saved.metadata[live_state.KEY]["closure"]
+            second = subprocess.Popen(
+                command, env=environment, stdout=log, stderr=subprocess.STDOUT
+            )
+            end = time.monotonic() + 45
+            resumed = None
+            while time.monotonic() < end and second.poll() is None:
+                path = live_state.root_path(paths)
+                if path.exists():
+                    value = json.loads(path.read_text())
+                    if (
+                        value["incarnation"] != first_incarnation
+                        and value["phase"] == "RUNNING"
+                    ):
+                        resumed = value
+                        break
+                time.sleep(0.1)
+            assert resumed is not None, log_path.read_text()
+            assert resumed["state"]["generation"] >= accepted_generation
+            assert (
+                resumed["deadline"] - time.monotonic()
+                <= TOTAL_SECONDS - summary["consumed_seconds"]
+            )
+            assert second.wait(timeout=TOTAL_SECONDS + 60) == 0, log_path.read_text()
+            final = _summary(paths)
+            assert final["status"] == "clean-time-ended"
+            assert final["active"] is None and len(final["sessions"]) == 2
+            assert final["authorized_seconds"] == TOTAL_SECONDS and not final["grants"]
+            assert max(0, TOTAL_SECONDS - final["consumed_seconds"]) < 1
+            endpoint = final["last_endpoint"]
+            assert endpoint["reason"] in managed_sessions.TIME_ENDS
+            if endpoint["reason"] == "maximum_elapsed_time":
+                assert endpoint["decision"]["budget_elapsed_seconds"] >= TOTAL_SECONDS
+            else:
+                assert isinstance(endpoint["decision"]["supervisor_shutdown"], dict)
+        finally:
+            # Reap only these disposable test-owned CLI process trees. Ordinary
+            # monitor signal handling remains responsible for its four children.
+            for process in (first, second):
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=60)

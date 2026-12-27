@@ -190,6 +190,7 @@ from .training_export_profile import (
 
 if TYPE_CHECKING:
     from anemone.checkpoints._protocols import CheckpointStateSummary
+    from anemone.training_export import TrainingNodeSnapshot
     from anemone.tree_exploration import ReevaluationReport
 
     from chipiron.environments.morpion.bootstrap.control import (
@@ -578,6 +579,41 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         if self._prediction_origins is not None:
             self._prediction_origins.audit(self._require_runtime())
         return self._prediction_origins
+
+    def scientific_runtime(self) -> Any:
+        """Expose the actual native graph to its already exclusive scientific owner.
+
+        This grants no ownership or acceptance. Live origin validation and global
+        checkpoint construction operate on this same graph, never a copy.
+        """
+        return self._require_runtime()
+
+    def iter_scientific_nodes(self) -> Iterator[Any]:
+        """Use exactly the existing closed-export inventory, without state copies."""
+        runtime = self._require_runtime()
+        yield from runtime._iter_nodes_by_depth()  # pylint: disable=protected-access
+
+    def training_node_snapshot(self, node: Any) -> TrainingNodeSnapshot:
+        """Project one owned node with the ordinary scientific export semantics."""
+        from anemone.node_evaluation.common.value_snapshot import NodeTargetSource
+        from anemone.training_export.builders import build_training_node_snapshot
+
+        from chipiron.environments.morpion.bootstrap.sharded_training_v2 import (
+            value_score,
+        )
+
+        def encode_state_ref_payload(state: Any) -> object:
+            return self._state_codec.dump_state_ref(cast("MorpionState", state))
+
+        return build_training_node_snapshot(
+            node,
+            state_ref_dumper=encode_state_ref_payload,
+            direct_value_extractor=value_score,
+            tree_value_extractor=value_score,
+            effective_value_extractor=value_score,
+            target_value_extractor=value_score,
+            target_source=NodeTargetSource.TREE_VALUE,
+        )
 
     def load_live_checkpoint(
         self,
@@ -1965,7 +2001,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
 
         runtime = self._require_runtime()
         path, stats = save_closed_scientific_snapshot(
-            nodes=runtime._iter_nodes_by_depth(),  # pylint: disable=protected-access
+            nodes=self.iter_scientific_nodes(),
             root_node_id=str(runtime.tree.root_node.id),
             destination=Path(destination),
             generation=generation,

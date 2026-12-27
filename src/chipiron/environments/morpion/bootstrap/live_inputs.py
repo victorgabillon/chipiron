@@ -6,7 +6,7 @@ they never discover a source, grant a worker lease or substitute recovery roots.
 """
 
 import copy
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 from chipiron.environments.morpion.learning.mixed_source import (
@@ -49,6 +49,92 @@ if TYPE_CHECKING:
 
 
 INPUT_NAME = "dataset_rows"
+
+
+def prepare_native_dataset_input(
+    paths: MorpionBootstrapPaths,
+    args: MorpionBootstrapArgs,
+    runner: Any,
+    context: dict[str, Any],
+    target: Path,
+) -> Ref:
+    """Stream actual owned native nodes through the existing compact sampler.
+
+    Keep references to native nodes only. State payloads are reconstructed one at
+    a time, then only the selected cohort is written; no full snapshot is built.
+    The caller holds exclusive tree ownership through preparation and acceptance.
+    """
+    from anemone.node_evaluation.common.value_snapshot import NodeTargetSource
+
+    from .sharded_training_v2 import _value_contract
+
+    runtime = runner.scientific_runtime()
+    tracker = runner.prediction_origins()
+    require(tracker is not None and tracker.valid, "Missing observed native origins.")
+    nodes = tuple(runner.iter_scientific_nodes())
+    by_id = {str(node.id): node for node in nodes}
+    require(len(by_id) == len(nodes), "Duplicate native node identity.")
+    revision = tracker.revision
+    scope_generation = tracker.generation
+
+    def stable() -> None:
+        require(
+            runner.scientific_runtime() is runtime
+            and tracker.valid
+            and tracker.revision == revision
+            and tracker.generation == scope_generation
+            and runner.current_tree_size() == len(nodes),
+            "Native source mutated during consumer preparation.",
+        )
+
+    def snapshot(key: str) -> Any:
+        return runner.training_node_snapshot(by_id[key])
+
+    class Nodes:
+        """Sized lazy projection required by the existing Dataset protocol."""
+
+        def __len__(self) -> int:
+            return len(nodes)
+
+        def __iter__(self) -> Any:
+            return (snapshot(str(node.id)) for node in nodes)
+
+    @dataclass(frozen=True)
+    class Population:
+        """Existing Dataset population interface backed by the owned live graph."""
+
+        root_node_id: str
+        nodes: Nodes
+        metadata: dict[str, Any]
+
+    mixed = live_dataset_source(
+        context,
+        args,
+        current_origins=tracker.current,
+        origins=tuple(
+            sorted(
+                set(tracker.current.values()),
+                key=lambda origin: (
+                    origin.kind,
+                    origin.evidence_sha256,
+                    origin.evaluator_sha256,
+                ),
+            )
+        ),
+        creation_generations=tracker.creation,
+    )
+    return prepare_dataset_input(
+        paths,
+        args,
+        Population(str(runtime.tree.root_node.id), Nodes(), {}),
+        mixed,
+        target,
+        load_contract=lambda key: _value_contract(
+            by_id[key], snapshot(key), NodeTargetSource.TREE_VALUE
+        ),
+        load_selected=lambda keys: (snapshot(key) for key in keys),
+        validate_source=stable,
+    )
 
 
 def live_dataset_source(

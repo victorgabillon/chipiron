@@ -171,13 +171,21 @@ def plan(paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState) -> Plan:
     tx = transaction_state(state)
     assert settings is not None and tx is not None
     chunks = _chunks(paths, settings)
-    ledger = receipt_ledger(state)
+    # Live acceptance owns its cursor independently of physical checkpoints.
+    # A retained mailbox at the accepted cursor still needs acknowledgement;
+    # native Growth separately rejects every previously observed application.
+    # Ordinary recovery keeps its complete checkpoint-receipt validation.
+    if state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live":
+        cursor = tx["accepted_cursor"]
+        accepted_ids = set() if cursor is None else {cursor["last_patch_id"]}
+    else:
+        accepted_ids = set(receipt_ledger(state))
     pending = (
         load_reevaluation_patch(paths.pipeline_reevaluation_patch_path)
         if paths.pipeline_reevaluation_patch_path.exists()
         else None
     )
-    if pending is not None and pending.patch_id in ledger:
+    if pending is not None and pending.patch_id in accepted_ids:
         # Activation deliberately retains a receipted mailbox until cutover.
         return Plan(tx, (), "queue_acknowledgement_pending")
     cursor = tx["accepted_cursor"]

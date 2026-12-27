@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from chipiron.environments.morpion.bootstrap.run_state import (
         MorpionBootstrapRunState,
     )
+    from chipiron.environments.morpion.bootstrap.runtime.runner import (
+        AnemoneMorpionSearchRunner,
+    )
 
 LOGGER = logging.getLogger(__name__)
 
@@ -92,6 +95,8 @@ def growth_batch_feedback(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
     min_available_ram_mb: int | None,
+    *,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
 ) -> Callable[[], str | None]:
     """Observe hints only; the existing owned acceptance still validates everything.
 
@@ -124,7 +129,11 @@ def growth_batch_feedback(
             return "batch_low_available_ram"
         if proposals() != initial_proposals:
             return "batch_reevaluation_arrived"
-        latest = load_bootstrap_run_state(paths.run_state_path)
+        latest = (
+            load_bootstrap_run_state(paths.run_state_path)
+            if read_current is None
+            else read_current()
+        )
         if latest.generation != state.generation:
             return "batch_source_changed"
         reason = wait_reason(latest, paths)
@@ -135,3 +144,18 @@ def growth_batch_feedback(
         )
 
     return feedback
+
+
+def grow_runtime_batch(
+    runner: AnemoneMorpionSearchRunner,
+    args: MorpionBootstrapArgs,
+    feedback: Callable[[], str | None],
+) -> None:
+    """Use the same native bounded selection loop for durable and live owners."""
+    runner.configure_growth_batch(
+        args.growth_batch_new_nodes, args.growth_batch_seconds, feedback
+    )
+    try:
+        runner.grow(args.max_growth_steps_per_cycle)
+    finally:
+        runner.configure_growth_batch(None, None)

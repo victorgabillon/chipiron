@@ -11,7 +11,7 @@ import os
 import re
 import socket
 import time
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -19,6 +19,8 @@ from uuid import uuid4
 from .derived.provenance import atomic_json, inside
 from .generation_publication_io import (
     GenerationPublicationError,
+    artifact_digest,
+    artifact_stat_identity,
     growth_receipt_ownership,
     object_digest,
     publication_records,
@@ -30,6 +32,8 @@ from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
 from .worker_result_io import workspace_epoch
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .bootstrap_paths import MorpionBootstrapPaths
     from .config import MorpionBootstrapConfig
     from .lifecycle_metadata import Metadata
@@ -935,7 +939,8 @@ def begin_owned(
         # Deferred runtime import: both modules are initialized before this call.
         from .continuous_lifecycle import resume_owned  # pylint: disable=cyclic-import
 
-        state = resume_owned(paths, state)
+        if state.metadata.get("live_checkpoint_v1", {}).get("mode") != "live":
+            state = resume_owned(paths, state)
         _commit(paths, state, {**data, "active": ref})
         return {
             "enrollment_id": data["enrollment_id"],
@@ -997,11 +1002,14 @@ def finalize_managed_session_owned(
         _quiescent(launch, receipt, closing=True)
         from .prepared_dataset_storage import settle_owned
 
-        state = settle_owned(paths, state)
+        live = state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live"
+        if not live:
+            state = settle_owned(paths, state)
         # Deferred runtime import: both modules are initialized before this call.
         from .continuous_lifecycle import suspend_owned  # pylint: disable=cyclic-import
 
-        state = suspend_owned(paths, state)
+        if not live:
+            state = suspend_owned(paths, state)
         consumed = _number(usage["elapsed_seconds"])
         require(
             data["consumed_seconds"]
@@ -1087,7 +1095,8 @@ def recover_close_owned(
         # Deferred runtime import: both modules are initialized before this call.
         from .continuous_lifecycle import suspend_owned  # pylint: disable=cyclic-import
 
-        state = suspend_owned(paths, state)
+        if state.metadata.get("live_checkpoint_v1", {}).get("mode") != "live":
+            state = suspend_owned(paths, state)
         _commit(
             paths,
             state,
@@ -1117,6 +1126,61 @@ def validate_scientific_termination(
     terminal = state.metadata.get("experiment_termination")
     require(isinstance(terminal, dict), "Missing scientific termination.")
     assert isinstance(terminal, dict)
+    if state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live":
+        from .live_recovery import (
+            CUT,
+            ORIGINS,
+            _check_declared_closure,
+            _scientific_identity,
+        )
+        from .live_recovery import KEY as LIVE
+
+        _check_declared_closure(paths, state)
+        assert state.latest_runtime_checkpoint_path is not None
+        checkpoint = inside(paths.work_dir, state.latest_runtime_checkpoint_path)
+        sidecar_path = inside(
+            paths.work_dir, paths.relative_to_work_dir(checkpoint.parent / ORIGINS)
+        )
+        require(
+            paths.relative_to_work_dir(sidecar_path)
+            in {ref["path"] for ref in state.metadata[LIVE]["closure"]},
+            "Terminal cut has no authenticated origin sidecar.",
+        )
+        sidecar = json.loads(sidecar_path.read_bytes())
+        policy = config.metadata["continual_learning"]
+        require(isinstance(policy, dict), "Missing terminal learning policy.")
+        assert isinstance(policy, dict)
+        payload = sidecar["origins"]
+        require(
+            sidecar["contract"] == CUT
+            and sidecar["scientific_sha256"] == _scientific_identity(state)
+            and payload["checkpoint_sha256"] == artifact_digest(checkpoint)
+            and payload["next_generation"] == state.generation + 1
+            and len(payload["creation"]) == state.tree_size_at_last_save
+            and set(terminal)
+            == {
+                "reason",
+                "maximum_unique_nodes",
+                "committed_unique_nodes",
+                "timestamp_utc",
+            }
+            and terminal["reason"]
+            in {
+                "maximum_unique_nodes",
+                "next_complete_expansion_exceeds_unique_node_budget",
+            }
+            and _integer(terminal["maximum_unique_nodes"], 2**53 - 1)
+            == policy["max_tree_nodes"]
+            and 0
+            < _integer(
+                terminal["committed_unique_nodes"], terminal["maximum_unique_nodes"]
+            )
+            == state.tree_size_at_last_save
+            and isinstance(terminal["timestamp_utc"], str)
+            and bool(terminal["timestamp_utc"]),
+            "Unauthenticated live scientific termination.",
+        )
+        return
     head = publication_records(state.metadata)[-1]
     reader = _reader()
     seal = inside(paths.work_dir, head["descriptor_path"])
@@ -1247,3 +1311,66 @@ def status_summary(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
     except (ValueError, KeyError, TypeError, OSError) as exc:
         return {"status": "blocked/uncertain", "error": str(exc)}
     return summary
+
+
+def load_recovery_owned(
+    paths: MorpionBootstrapPaths,
+    config: MorpionBootstrapConfig,
+    *,
+    validate_scientific: Callable[[MorpionBootstrapRunState], None],
+    expected_root_sha256: str | None = None,
+) -> tuple[MorpionBootstrapRunState, float]:
+    """Return the checked durable cut and proven credit, without changing either.
+
+    ``validate_scientific`` must check the actual graph, every candidate's matching
+    Adam/parents, datasets, queue/cursor, RNG and scheduling dependencies. It must
+    reject omitted semantic dependencies, not merely trust the declared list.
+    Caller remains responsible for all-participant fencing and restoring this
+    entire returned closure before new admission. Uncertain accounting refuses.
+    """
+    from .live_recovery import _check_declared_closure
+    from .run_state import _run_state_from_dict
+
+    root = inside(paths.work_dir, paths.relative_to_work_dir(paths.run_state_path))
+    raw = root.read_bytes()
+    require(
+        expected_root_sha256 is None
+        or hashlib.sha256(raw).hexdigest() == expected_root_sha256,
+        "Recovery root differs from selected authority.",
+    )
+    state = _run_state_from_dict(json.loads(raw))
+    identity = object_digest(asdict(state))
+    fences = _check_declared_closure(paths, state)
+    validate_scientific(state)
+    require(
+        object_digest(asdict(state)) == identity,
+        "Scientific validator mutated selected recovery state.",
+    )
+    summary = inspect(paths, config, state)
+    require(
+        summary is not None
+        and summary["status"] in {"ready", "paused", "admitted-not-launched"},
+        "Recovery requires proven original remaining credit; explicit recovery required.",
+    )
+    assert summary is not None
+    authorized, consumed = summary["authorized_seconds"], summary["consumed_seconds"]
+    require(
+        all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value >= 0
+            for value in (authorized, consumed)
+        )
+        and authorized - consumed >= 1,
+        "Original managed credit is invalid or exhausted.",
+    )
+    require(
+        all(artifact_stat_identity(path) == before for path, before in fences.items()),
+        "Recovery dependency changed during validation.",
+    )
+    require(
+        object_digest(asdict(state)) == identity, "Recovery accounting mutated state."
+    )
+    require(root.read_bytes() == raw, "Recovery root changed during validation.")
+    return state, float(authorized - consumed)

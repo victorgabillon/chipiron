@@ -404,6 +404,14 @@ def initialize_scientific_experiment(
         "Value-only genesis is root-only; natural search starts under the managed monitor.",
     )
     model_only_activation = resolve_model_only_activation(args, model_only_activation)
+    require(
+        (args.live_checkpoint_seconds, args.live_checkpoint_reserve_seconds)
+        == (
+            config.runtime.live_checkpoint_seconds,
+            config.runtime.live_checkpoint_reserve_seconds,
+        ),
+        "Explicit live checkpoint recipe differs from genesis configuration.",
+    )
     ema = args.reevaluation_blend_alpha < 1.0
     prediction_origin_tracking = (
         prediction_origin_tracking
@@ -619,6 +627,11 @@ def initialize_scientific_experiment(
                         else {}
                     ),
                     "bootstrap_config_hash": producer["config_sha256"],
+                    **(
+                        {"live_checkpoint_v1": {"mode": "live"}}
+                        if args.live_checkpoint_seconds is not None
+                        else {}
+                    ),
                     "bootstrap_effective_runtime": {
                         "tree_branch_limit": args.tree_branch_limit,
                         "reevaluation_blend_alpha": args.reevaluation_blend_alpha,

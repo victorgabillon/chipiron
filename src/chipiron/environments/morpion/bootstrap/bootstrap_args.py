@@ -236,6 +236,8 @@ class MorpionBootstrapArgs:
     growth_batch_seconds: float | None = None
     save_after_tree_growth_factor: float = 2.0
     save_after_seconds: float = 3600.0
+    live_checkpoint_seconds: int | None = None
+    live_checkpoint_reserve_seconds: int = 300
     require_exact_or_terminal: bool = False
     min_depth: int | None = None
     min_visit_count: int | None = None
@@ -500,6 +502,11 @@ class MorpionBootstrapArgs:
             raise _invalid_candidate_checkpoint_load_min_headroom_mb_error()
         if self.runtime_checkpoint_format not in {"json-zst", "sharded"}:
             raise _invalid_runtime_checkpoint_format_error()
+        from .config import validate_live_checkpoint
+
+        validate_live_checkpoint(
+            self.live_checkpoint_seconds, self.live_checkpoint_reserve_seconds
+        )
         if self.min_available_ram_mb is not None and (
             isinstance(self.min_available_ram_mb, bool) or self.min_available_ram_mb < 0
         ):

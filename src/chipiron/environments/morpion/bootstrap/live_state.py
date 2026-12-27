@@ -415,8 +415,21 @@ def request_barrier_owned(
 ) -> dict[str, Any]:
     """Close admissions; in-flight results still accept before their workers park."""
     value = read_owned(paths, incarnation)
-    require(value["phase"] == "RUNNING", "A live checkpoint barrier is already active.")
     require(reason in {"periodic", "pause", "termination"}, "Invalid barrier reason.")
+    if value["phase"] in {"DRAINING", "FROZEN"}:
+        barrier = value["barrier"]
+        require(
+            barrier["reason"] in {"periodic", reason},
+            "Cannot replace an already requested final barrier.",
+        )
+        if deadline is not None:
+            _clock(deadline)
+            barrier["deadline"] = min(barrier["deadline"], deadline)
+        require(time.monotonic() < barrier["deadline"], "Recovery-cut target exceeded.")
+        barrier["reason"] = reason
+        _write(paths, value)
+        return value
+    require(value["phase"] == "RUNNING", "A live checkpoint barrier is already active.")
     end = min(value["deadline"], value["last_cut_started"] + value["max_loss_seconds"])
     if deadline is not None:
         _clock(deadline)
