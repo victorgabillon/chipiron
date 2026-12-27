@@ -62,6 +62,17 @@ class GrowthPredictionOrigins:
         )
         self.generation = generation + 1
         self.parent_checkpoint = checkpoint_sha256
+        # A cold reader retains only current event evidence. Warm jobs must not
+        # accumulate superseded writes/patch payloads over the worker lifetime.
+        # Historical evidence remains in the immutable accepted capsules.
+        needed = {origin.evidence_sha256 for origin in self.current.values()}
+        self.evidence = {sha: self.evidence[sha] for sha in needed}
+        patches = {
+            event["receipt"]["content_sha256"]
+            for event in self.evidence.values()
+            if event["kind"] in {"accepted_patch", "ema_patch_v1"}
+        }
+        self.patch_bytes = {sha: self.patch_bytes[sha] for sha in patches}
         self.writes.clear()
         self.patch = None
         self.disposition = None

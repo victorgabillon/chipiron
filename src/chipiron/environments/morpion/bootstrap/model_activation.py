@@ -23,6 +23,7 @@ from chipiron.environments.morpion.learning.target_confidence import (
     validate_confidence_policy,
 )
 
+from .accepted_growth_runtime import active_growth_runtime
 from .checkpoint_patch_receipts import (
     RECEIPTS_METADATA_KEY,
     GrowthPatchReceiptSession,
@@ -129,7 +130,10 @@ def activation_policy(
 
 
 def _runner(
-    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    *,
+    retained: AnemoneMorpionSearchRunner | None = None,
 ) -> tuple[ModelActivationRuntime, MorpionBootstrapEffectiveRuntimeConfig]:
     config = load_bootstrap_config(paths.bootstrap_config_path)
     validate_confidence_policy("selected_value_v2", config.dataset.family_target_policy)
@@ -145,7 +149,7 @@ def _runner(
         if effective is None
         else MorpionBootstrapEffectiveRuntimeConfig(**effective)
     )
-    return AnemoneMorpionSearchRunner(
+    return retained if retained is not None else AnemoneMorpionSearchRunner(
         AnemoneMorpionSearchRunnerArgs(
             search_args=default_search_args(rollout=config.search.rollout),
             rollout_evidence_mode=config.search.rollout.evidence_mode,
@@ -530,7 +534,12 @@ def activate_model(
         record.get("activation_request_sha256") == digest
         for record in publication_records(captured.metadata)
     ):
-        runtime = _runner(paths, captured)
+        cache = active_growth_runtime()
+        runtime = (
+            _runner(paths, captured)
+            if cache is None
+            else _runner(paths, captured, retained=cache.select(paths))
+        )
         require(
             supports_runtime_capability(runtime[0], ModelActivationRuntime),
             "Activation requires a complete model activation runtime.",
@@ -640,23 +649,30 @@ def activate_model(
                     session.validate_state(state)
                 ownership.close()
                 with timing.phase("initial.begin"):
-                    session.begin_cycle(None)
+                    retained = session.begin_cycle(None)
                 assert state.latest_runtime_checkpoint_path is not None
                 # The graph can keep lazy payloads from this original head after
                 # publication closes its own predecessor/attempt pins at a drain.
-                runtime_pins.enter_context(
-                    capsule_lease(
-                        paths.work_dir,
-                        state.metadata[PUBLICATION_KEY]["head_id"],
-                        version=publication.version,
+                if active_growth_runtime() is None:
+                    runtime_pins.enter_context(
+                        capsule_lease(
+                            paths.work_dir,
+                            state.metadata[PUBLICATION_KEY]["head_id"],
+                            version=publication.version,
+                        )
                     )
-                )
-                with timing.phase("initial.restore"), torch.random.fork_rng(devices=[]):
-                    runner.load_or_create(
-                        inside(paths.work_dir, state.latest_runtime_checkpoint_path),
-                        session.runtime_model_path(None),
-                        effective,
-                    )
+                if not retained:
+                    with (
+                        timing.phase("initial.restore"),
+                        torch.random.fork_rng(devices=[]),
+                    ):
+                        runner.load_or_create(
+                            inside(
+                                paths.work_dir, state.latest_runtime_checkpoint_path
+                            ),
+                            session.runtime_model_path(None),
+                            effective,
+                        )
                 with timing.phase("initial.preflight"):
                     runner.validate_model_refresh_certificates()
                 # No nested lease: the existing session methods require caller ownership.
@@ -827,7 +843,7 @@ def activate_model(
         finally:
             try:
                 with timing.phase("cleanup.discard", outside=True):
-                    session.discard_runtime()
+                    session.finish_runtime(failed=sys.exc_info()[0] is not None)
                 with timing.phase("cleanup.close", outside=True):
                     publication.close()
             finally:

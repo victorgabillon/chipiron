@@ -30,12 +30,12 @@ if [[ "$MORPION_PERSISTENT_REEVALUATION" != "auto" && "$MORPION_PERSISTENT_REEVA
   echo "MORPION_PERSISTENT_REEVALUATION must be auto, 0 or 1." >&2
   exit 1
 fi
-if [[ "$MORPION_PERSISTENT_WORKERS" != "0" && "$MORPION_PERSISTENT_WORKERS" != "1" ]]; then
-  echo "MORPION_PERSISTENT_WORKERS must be 0 or 1." >&2
+if [[ "$MORPION_PERSISTENT_WORKERS" != "0" && "$MORPION_PERSISTENT_WORKERS" != "1" && "$MORPION_PERSISTENT_WORKERS" != "growth" ]]; then
+  echo "MORPION_PERSISTENT_WORKERS must be 0, 1 or growth." >&2
   exit 1
 fi
 require_persistent_monitor() {
-if [[ ( "$MORPION_PERSISTENT_WORKERS" == "1" || "$MORPION_PERSISTENT_REEVALUATION" == "1" ) &&
+if [[ ( "$MORPION_PERSISTENT_WORKERS" != "0" || "$MORPION_PERSISTENT_REEVALUATION" == "1" ) &&
       ( "$MORPION_SCIENTIFIC" != "1" || "$MORPION_CLUSTER_HEADLESS" != "1" ||
         -z "${MORPION_RESOURCE_MONITOR_PID:-}" || -z "${MORPION_RESOURCE_MONITOR_START_TICKS:-}" ) ]]; then
   echo "Persistent workers require the monitored scientific headless launcher." >&2
@@ -468,6 +468,10 @@ launch_worker_terminal() {
   local log_name="$5"
   local startup_message="$6"
   local persistent="$MORPION_PERSISTENT_WORKERS"
+  if [[ "$persistent" == "growth" ]]; then
+    persistent=0
+    if [[ "$worker_name" == "GROWTH" ]]; then persistent=1; fi
+  fi
   if [[ "$worker_name" == "REEVALUATION" && "$MORPION_PERSISTENT_REEVALUATION" == "1" ]]; then persistent=1; fi
   local command source_path cache_args="" cache_setup="" cache_rotate=""
   if [[ "$MORPION_SCIENTIFIC" == "1" ]]; then

@@ -699,6 +699,7 @@ def _run_monitored(
         for s in (signal.SIGTERM, signal.SIGINT)
     }
     process: subprocess.Popen[bytes] | None = None
+    persistent_mode = "0"
     started = time.monotonic()
     reason = "supervisor_exit"
     admission_closed = False
@@ -1157,6 +1158,9 @@ def _run_monitored(
                 TMPDIR=str(scratch),
                 SQLITE_TMPDIR=str(scratch),
             )
+            persistent_mode = environment.setdefault(
+                "MORPION_PERSISTENT_WORKERS", "growth"
+            )
             if (
                 load_bootstrap_config(
                     paths.bootstrap_config_path
@@ -1456,7 +1460,7 @@ def _run_monitored(
         or (reason == "operator_SIGINT" and process.returncode == 130),
         "Persistent worker group failed; all owned groups stopped before restart.",
     )
-    if os.environ.get("MORPION_PERSISTENT_WORKERS") == "1" and reason in {
+    if persistent_mode in {"1", "growth"} and reason in {
         "supervisor_exit",
         "supervisor_failed_during_shutdown",
         "supervisor_shutdown_grace_expired",

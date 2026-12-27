@@ -1,19 +1,38 @@
 # Persistent Python worker jobs
 
-`MORPION_PERSISTENT_WORKERS=1` opts the existing monitored, headless scientific
-four-worker launcher into persistent Python processes. `MORPION_PERSISTENT_REEVALUATION`
+The native monitored operator defaults to `MORPION_PERSISTENT_WORKERS=growth`:
+Growth uses a persistent Python process while Dataset and Training keep their
+existing fresh-process jobs. Explicit `0` preserves the cold mode; explicit `1`
+opts all four existing workers into persistent Python processes. Direct use of
+the supervisor shell retains its default `0`. `MORPION_PERSISTENT_REEVALUATION`
 defaults to `auto`: a recorded reevaluation queue enables persistence for that
-worker alone. Explicit `0` keeps its cold path when the global setting is also `0`.
+worker alone. Explicit `0` keeps Reevaluation cold unless the global setting is `1`.
 These are operational settings, excluded from scientific
 configuration identity. Initial support requires explicit CPU or `cuda:0`,
 `strict_math` with one intra/inter-op thread and serial continual candidates.
 
 Each process repeatedly calls the existing bounded launcher/stage API. Growth
-still performs at most one cycle per job and retains its cold restore and receipt
-runtime discard. Every job re-resolves configuration, run state and permitted
-source through existing admission. J2 reservations/gates, candidate seeds and
+still performs at most one cycle per job. Every job re-resolves configuration,
+run state and permitted source through existing admission. J2 reservations/gates, candidate seeds and
 own accepted parents, publication, activation/refresh and source pins are unchanged.
-No mutable tree or training optimizer is retained by the dispatcher between jobs.
+Training optimizers remain governed by accepted per-candidate artifacts.
+
+Growth retains its native graph only after positive durable acceptance, including
+model activation. Each job authenticates the actual source and reuses the graph
+only under existing ownership. Compatible Dataset/Training progress is checked by
+the existing publication rules. The graph, selector, RNGs, evaluator and prediction
+origins survive; attempt-local collectors, resource handles and callbacks do not.
+The immutable original source and latest model donor stay pinned, with no chain of
+intermediate pins. Superseded evidence is dropped from RAM, not from disk history.
+
+This worker-private cache never becomes checkpoint authority. Changed configuration,
+external graph/model publication, failure, uncertain commit, pause, shutdown or RAM
+pressure discards it. Cold recovery remains independent. Activation keeps its
+producer → tree → publication fencing, certificate checks and existing drain/cutover
+publications. Checkpoint/export formats, bounded work and learning cadence are
+unchanged. A new software default does not authorize changing an existing scientific
+runtime or its recorded execution configuration.
+
 The queued Reevaluation worker retains one authenticated immutable reader/source
 pin and its existing one-entry evaluator cache. Each chunk rechecks source bytes,
 index replacement/modification, model authority, cursor and epoch. Source rotation,
@@ -29,16 +48,18 @@ higher than with fresh workers. Existing aggregate memory/disk guards still appl
 
 Python is the session/process-group leader, with output appended directly to its
 worker log. Unexpected worker exit stops every owned group, including orphans,
-before supervisor cache cleanup. An unavailable nonblocking Growth lease discards the cold attempt, cleans up and
-polls again without owning or replacing a claim. Only this typed pre-ownership
+before supervisor cache cleanup. An unavailable nonblocking Growth lease skips the
+job, cleans up and polls again without owning or replacing a claim. Only this typed pre-ownership
 contention is retried; unrelated I/O errors remain fatal. Orderly SIGINT/TERM exit
 codes are retained in the saved stopped record. Any job or cleanup failure exits the process;
 there is no same-session retry. Existing conservative claim quiescence checks
 remain unchanged: idle status does not authorize replacing a claim from a live
 worker or surviving old session. Explicit restart is allowed only through the
 existing admission and recovery protocol. SIGINT/TERM unwind normal ownership;
-existing bounded group termination remains the fallback. No lock protecting
-Growth, publication or source inputs is held during idle polls.
+existing bounded group termination remains the fallback. No tree or publication
+ownership is held during idle polls. A retained runtime keeps its immutable source
+and model pins until disposal; these pins prevent collection, not other workers'
+independent publication.
 
 `pipeline/worker_processes/<stage>.json` records current process/monitor identity,
 job number, active-job clock, boundary/idle heartbeat, cleanup and dispatch
@@ -55,9 +76,9 @@ cleanup and poll interval; lifetime RSS peaks remain lifetime measurements.
 controls for supervised bounded probes; the cluster supplies each stage's existing
 poll delay and the monitor bounds total lifetime. This is not a new scheduler.
 
-Live mutable tree reuse (I6.3), J3
-latest-source scheduling, parallel candidates and new experiment recipes are
-outside this change. Exact equivalence and performance claims must state the
+J3 latest-source scheduling, parallel candidates and new experiment recipes are
+outside this change. Accepted-runtime reuse preserves the existing one-cycle job,
+checkpoint/export and scientific cadence. Exact equivalence and performance claims must state the
 validated device/job sequence and distinguish startup from restore, reader,
 preparation, training and activation costs. Raw validation evidence stays outside
 Git; final qualification and review remain with integration.

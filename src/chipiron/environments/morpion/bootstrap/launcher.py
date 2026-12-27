@@ -380,12 +380,19 @@ def _run_morpion_bootstrap_experiment(
             "Scientific launcher requires the complete activation protocol.",
         )
         if launcher_args.pipeline_stage == "growth":
+            from .accepted_growth_runtime import active_growth_runtime
+
+            cache = active_growth_runtime()
+            accepted_runner = (
+                None if cache is None else cache.select(startup_status.paths)
+            )
+            runner = accepted_runner or _build_launcher_runner(startup_status)
             producer = publication_records(state.metadata)[-1]["scientific_identity"][
                 "producer"
             ]["identity"]
             return run_pipeline_growth_stage(
                 startup_status.resolved_bootstrap_args,
-                _build_launcher_runner(startup_status),
+                runner,
                 max_cycles=cast(
                     "int", _growth_effective_max_cycles(launcher_args, default=1)
                 ),

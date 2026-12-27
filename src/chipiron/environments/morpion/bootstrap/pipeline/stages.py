@@ -2,6 +2,7 @@
 
 import logging
 import os
+import sys
 import time
 from contextlib import ExitStack
 from dataclasses import replace
@@ -143,6 +144,7 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     GrowthSourceChangedError,
     growth_receipt_ownership,
     growth_tree_ownership,
+    require,
     validate_manifest_publication,
 )
 from chipiron.environments.morpion.bootstrap.history import (
@@ -288,6 +290,9 @@ if TYPE_CHECKING:
         MorpionBootstrapArgs,
     )
     from chipiron.environments.morpion.bootstrap.history import MorpionBootstrapEvent
+    from chipiron.environments.morpion.bootstrap.runtime.runner import (
+        AnemoneMorpionSearchRunner,
+    )
     from chipiron.environments.morpion.bootstrap.search_runner_protocol import (
         MorpionSearchRunner,
     )
@@ -446,10 +451,6 @@ def run_pipeline_growth_stage(
     )
 
     require_args_profile(args, stage="growth")
-    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
-        require,
-    )
-
     _require_artifact_pipeline_mode(args)
     if args.search.rollout.allocation_count is not None:
         require(
@@ -568,7 +569,7 @@ def run_pipeline_growth_stage(
                 and "activation_request_sha256" in published
             ):
                 # A published activation is this invocation's completed work.
-                # The persistent worker cleans up before its next cold Growth job.
+                # The next bounded job can borrow the positively accepted runtime.
                 return state
             scientific_v2_producer = published["scientific_identity"]["producer"][
                 "identity"
@@ -640,7 +641,7 @@ def run_pipeline_growth_stage(
             finally:
                 if session is not None:
                     try:
-                        session.discard_runtime()
+                        session.finish_runtime(failed=sys.exc_info()[0] is not None)
                     finally:
                         if session.publication is not None:
                             session.publication.close()
@@ -1088,10 +1089,13 @@ def _run_one_pipeline_growth_cycle_impl(
         )
     )
     restore_tree_path: Path | None
+    retained_runtime = False
     try:
         if receipt_session is not None:
             receipt_session.validate_options(args)
-            receipt_session.begin_cycle(resolved_active_model.model_bundle_path)
+            retained_runtime = receipt_session.begin_cycle(
+                resolved_active_model.model_bundle_path
+            )
             if committed_model:
                 model = receipt_session.runtime_model
                 resolved_active_model = ResolvedActiveMorpionModelBundle(
@@ -1150,14 +1154,20 @@ def _run_one_pipeline_growth_cycle_impl(
             reason="low_available_ram",
         )
         return run_state, None
-    runner.load_or_create(
-        restore_tree_path,
-        receipt_session.runtime_model_path(resolved_active_model.model_bundle_path)
-        if receipt_session is not None
-        else resolved_active_model.model_bundle_path,
-        effective_runtime_config,
-        reevaluate_tree=reevaluate_tree,
-    )
+    if retained_runtime:
+        require(not reevaluate_tree, "Committed reuse is not model refresh.")
+        cast("AnemoneMorpionSearchRunner", runner).apply_effective_runtime_config(
+            effective_runtime_config
+        )
+    else:
+        runner.load_or_create(
+            restore_tree_path,
+            receipt_session.runtime_model_path(resolved_active_model.model_bundle_path)
+            if receipt_session is not None
+            else resolved_active_model.model_bundle_path,
+            effective_runtime_config,
+            reevaluate_tree=reevaluate_tree,
+        )
     restored_tree_size = runner.current_tree_size()
     from chipiron.environments.morpion.bootstrap.action_comparison_publication import (
         configure_growth_collection,
