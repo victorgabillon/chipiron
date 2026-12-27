@@ -550,14 +550,21 @@ def build_active_model_reevaluation_evaluator(
     """Resolve one active-model bundle path into the default reevaluation adapter."""
     model_bundle_path = paths.resolve_work_dir_path(active_model.model_bundle_path)
     sealed_path = None
-    if paths.run_state_path.exists():
+    live = (
+        captured_state is not None
+        and captured_state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live"
+    )
+    if live or paths.run_state_path.exists():
         from .generation_publication_io import (
             PUBLICATION_KEY,
             committed_evaluator,
         )
 
-        state = load_bootstrap_run_state(paths.run_state_path)
-        if "evaluator_contract" in state.metadata.get(PUBLICATION_KEY, {}):
+        state = (
+            captured_state if live else load_bootstrap_run_state(paths.run_state_path)
+        )
+        assert state is not None
+        if live or "evaluator_contract" in state.metadata.get(PUBLICATION_KEY, {}):
             model, sealed_path = committed_evaluator(paths.work_dir, state)
             if model is not None and (
                 model["generation"],
@@ -1791,3 +1798,214 @@ __all__ = [
     "select_reevaluation_node_window",
     "snapshot_values_to_patch_rows",
 ]
+
+
+def run_live_reevaluation(
+    args: MorpionBootstrapArgs,
+    paths: MorpionBootstrapPaths,
+    incarnation: str,
+    identity: dict[str, Any],
+    *,
+    max_nodes_per_patch: int = 10_000,
+) -> bool:
+    """Produce one existing rolling queue packet from accepted compact live input.
+
+    This publishes a proposal only. Growth remains the sole owner of native
+    application, EMA, accepted cursor advancement and exact-byte acknowledgement.
+    Producer ownership precedes publication ownership as in the ordinary worker.
+    """
+    from . import live_state
+    from . import reevaluation_queue as queue
+    from .continuous_contract import Source
+    from .execution_profile import require_args_profile
+    from .generation_publication_io import artifact_digest, committed_evaluator
+    from .live_source import read_source, record_at
+    from .prediction_ema import inference_identity
+    from .reevaluation_prediction_cache import PredictionCache
+    from .reevaluation_reader_source import LIVE_INPUT, live_node_window
+    from .reevaluation_transaction import rolling_source_generation
+
+    require(max_nodes_per_patch > 0, "Live Reevaluation requires positive capacity.")
+    # The existing lock also fences activation; never invert it with Growth.
+    with queue.producer_ownership(paths, enabled=True):
+        with growth_receipt_ownership(paths, admission=True):
+            root = live_state.read_owned(paths, incarnation)
+            worker = root["workers"]["reevaluation"]
+            require(
+                worker["identity"] == identity, "Reevaluation worker identity changed."
+            )
+            require(
+                worker["job"] is None, "Reevaluation worker already has a live job."
+            )
+            if root["phase"] != "RUNNING":
+                return False
+            state = live_state.scientific_state(root)
+            require_args_profile(args, stage="reevaluation", state=state)
+            settings = queue.policy(state)
+            require(
+                settings is not None,
+                "Live Reevaluation requires recorded rolling queue.",
+            )
+            assert settings is not None
+            current = queue.plan(paths, state)
+            if current.reason is not None:
+                return False
+            captured_state = queue.virtual_state(state, current)
+            captured = transaction_state(captured_state)
+            assert captured is not None
+            require(
+                captured["schema_version"] == 3,
+                "Live Reevaluation requires rolling traversal.",
+            )
+            frozen = rolling_source_generation(captured_state)
+            previous = (
+                None
+                if captured["accepted_cursor"] is None
+                else complete_cursor(captured["accepted_cursor"])
+            )
+            if previous is not None:
+                require(
+                    previous.tree_generation is not None,
+                    "Missing accepted live cursor generation.",
+                )
+                assert previous.tree_generation is not None
+            generation = frozen
+            if generation is None:
+                for record in reversed(
+                    state.metadata[live_state.KEY].get("sources", [])
+                ):
+                    candidate = Source.from_metadata(record["source"])
+                    if (
+                        previous is not None
+                        and previous.tree_generation is not None
+                        and candidate.generation <= previous.tree_generation
+                    ):
+                        break
+                    read_source(paths, state, candidate)
+                    generation = candidate.generation
+                    break
+            if generation is None:
+                return False
+            from .live_source import input_reference
+
+            selected_source = Source.from_metadata(
+                record_at(state, generation)["source"]
+            )
+            if input_reference(paths, state, selected_source, LIVE_INPUT) is None:
+                require(
+                    frozen is None,
+                    "Frozen Reevaluation source lost its accepted input.",
+                )
+                live_state.request_input_owned(
+                    paths,
+                    incarnation,
+                    "reevaluation",
+                    identity,
+                    selected_source,
+                    LIVE_INPUT,
+                )
+                return False
+            if not log_available_ram_guard(
+                stage="reevaluation",
+                generation=generation,
+                action="live_node_window",
+                required_mb=args.min_available_ram_mb,
+            ):
+                return False
+            model, physical_model = committed_evaluator(paths.work_dir, state)
+            require(
+                model is not None and physical_model is not None,
+                "Missing live active model.",
+            )
+            assert model is not None and physical_model is not None
+            source = source_identity(state, generation, require_payload=True)
+            start = (
+                None
+                if frozen is None or previous is None
+                else previous.next_node_cursor
+            )
+            maximum = min(max_nodes_per_patch, settings["chunk_rows"])
+            job_id = uuid.uuid4().hex
+            root = live_state.admit_owned(
+                paths, incarnation, "reevaluation", identity, job_id
+            )
+            deadline = live_state.acceptance_deadline(root)
+        # Authentication and streamed finite selection retain only this window.
+        nodes, continuation, finished = live_node_window(
+            paths, captured_state, generation, start, maximum
+        )
+        require(bool(nodes), "Live Reevaluation inventory is empty.")
+        require(
+            artifact_digest(physical_model) == model["sha256"],
+            "Live Reevaluation model bytes changed.",
+        )
+        evaluator = MorpionActiveModelNodeReevaluationEvaluator(
+            model_bundle_path=paths.work_dir / model["path"],
+            sealed_model_bundle_path=physical_model,
+            numeric_policy=GROWTH_NUMERIC_POLICY,
+            reuse_loaded_model=True,
+        )
+        loaded = evaluator.resolved_evaluator()
+        evaluator.observation_identity = (
+            inference_identity(loaded, physical_model) + ":" + GROWTH_NUMERIC_POLICY
+        )
+        cache = PredictionCache(
+            paths.pipeline_dir / "reevaluation_predictions.sqlite3",
+            max_bytes=settings["prediction_cache_bytes"],
+        )
+        with cache.batch():
+            evaluator.prediction_cache = cache
+            rows = evaluator.evaluate_node_window(nodes)
+        evaluator.prediction_cache = None
+        timestamp = timestamp_utc_from_unix_s(time.time())
+        patch = MorpionReevaluationPatch(
+            patch_id=uuid.uuid4().hex,
+            created_at_utc=timestamp,
+            evaluator_generation=model["generation"],
+            evaluator_name=model["name"],
+            model_bundle_path=model["path"],
+            rows=rows,
+            tree_generation=generation,
+            start_cursor=nodes[0].node_id,
+            end_cursor=nodes[-1].node_id,
+            metadata={
+                "completed_full_pass": finished,
+                "max_nodes_per_patch": maximum,
+                "next_node_cursor": continuation,
+                "source": "reevaluation_worker",
+            },
+        )
+        cursor = MorpionReevaluationCursor(
+            evaluator_generation=model["generation"],
+            evaluator_name=model["name"],
+            model_bundle_path=model["path"],
+            next_node_cursor=continuation,
+            updated_at_utc=timestamp,
+            tree_generation=generation,
+            completed_full_pass_count=(
+                0 if previous is None else previous.completed_full_pass_count
+            )
+            + int(finished),
+            last_patch_id=patch.patch_id,
+            metadata={"source": "reevaluation_worker", "rolling_source": source},
+        )
+        patch = proposal_patch(patch, captured, source, model, cursor)
+        with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
+            root = live_state.read_owned(paths, incarnation)
+            require(
+                time.monotonic() < live_state.acceptance_deadline(root),
+                "Live Reevaluation publication allowance exhausted.",
+            )
+            state = live_state.scientific_state(root)
+            current_model, physical = committed_evaluator(paths.work_dir, state)
+            require(
+                current_model == model
+                and physical == physical_model
+                and artifact_digest(physical_model) == model["sha256"],
+                "Live active model changed during Reevaluation.",
+            )
+            published = queue.publish(paths, state, patch)
+            live_state.finish_job_owned(
+                paths, incarnation, "reevaluation", identity, job_id
+            )
+        return published

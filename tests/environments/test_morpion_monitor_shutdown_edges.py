@@ -298,7 +298,7 @@ fi
     monkeypatch.setattr(operator.os, "kill", kill)
     monkeypatch.setattr(psutil, "process_iter", processes)
     monkeypatch.setattr(operator, "available_ram_mb", lambda: 20000.0)
-    monkeypatch.setattr(operator, "publication_records", lambda _m: [])
+    monkeypatch.setattr(operator, "scientific_records", lambda _state: [])
     monkeypatch.setattr(
         operator,
         "load_bootstrap_run_state",

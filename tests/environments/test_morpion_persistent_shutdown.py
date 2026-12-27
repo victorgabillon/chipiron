@@ -190,7 +190,7 @@ wait "$worker" || true
         return authority
 
     monkeypatch.setattr(operator, "load_bootstrap_run_state", load_state)
-    monkeypatch.setattr(operator, "publication_records", lambda _meta: [])
+    monkeypatch.setattr(operator, "scientific_records", lambda _state: [])
     group_failure = False
     with ExitStack() as resources:
         try:
@@ -726,7 +726,7 @@ while True:state.update("idle");time.sleep(.05)
         "load_bootstrap_run_state",
         lambda _p: SimpleNamespace(metadata={}, tree_size_at_last_save=1),
     )
-    monkeypatch.setattr(operator, "publication_records", lambda _meta: [])
+    monkeypatch.setattr(operator, "scientific_records", lambda _state: [])
     monitor = tmp_path / "resource_monitor"
     monitor.mkdir()
     _unmanaged_configuration(tmp_path)

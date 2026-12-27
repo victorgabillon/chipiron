@@ -6,6 +6,97 @@ This change is stacked directly on Chipiron PR #75 at
 `/tmp/chipiron-streaming-dataset`, branch `perf/morpion-streaming-dataset`.
 The research checkout and PR #75 worktree/history are unchanged.
 
+## Representative scientific sampling
+
+For authenticated v2 inputs with representative sampling, `disk_dataset_context`
+now prepares a single compact population through `compact_dataset_stream`.
+The original reader still authenticates the source. One complete traversal
+captures scalar values, topology, canonical keys, absolute move counts and
+reference digests; arbitrary row metadata is fingerprinted rather than retained.
+Existing descendant evidence, family summaries, split-first canonical sampling
+and depth quotas consume those facts. Only selected full references are loaded
+again, with exact value/origin/state/metadata association and source fences.
+The original disk implementation remains for other configurations.
+
+This path trades repeated full-node decoding and TEMP family tables for O(nodes
++ edges) compact Python facts during preparation. It does not retain a second
+native graph or all state payloads, and it does not eliminate complete-population
+validation, source-index authentication, Training authentication or durable
+exports. Large-graph RSS and wall-time improvements are not yet measured. The
+historical measurements and constant-Python-memory statements below describe
+the original disk path, not this compact preparation.
+
+`tests/environments/test_morpion_live_inputs.py` compares exact rows, metadata,
+selection and refusal boundaries against that disk implementation. Live-state
+callers additionally need a coherent authenticated source supplied by the live
+owner; this adapter supplies no publication or recovery authority of its own.
+
+### Live source-owned cohorts
+
+`live_inputs.prepare_dataset_input` runs that same preparation while Growth owns
+a coherent population and authenticated observed origins. Its existing atomic
+JSONL writer produces one attempt-owned `dataset_rows` Ref under the caller's
+output budget. C's live source descriptor binds that actual Ref only on acceptance.
+The rows carry a distinct `live_scientific_v1` source context and the exact existing
+Dataset admission options. They contain no invented checkpoint or capsule hashes.
+
+Dataset obtains those rows through `accepted_dataset_input`, copies the exact
+bytes to its usual output, and reuses ordinary feature/tensor preparation.
+`authenticate_dataset_rows` binds Training to the original descriptor's hash,
+including every selected state, value, origin, label and metadata field. A
+Dataset-authored replacement proof cannot grant source authority. These domain
+helpers require the live owner's source admission, leases, deadlines and retained
+input closure; they do not enable live mode or replace ordinary recovery checks.
+The sampled cohort must never replace Reevaluation's independent frozen inventory.
+
+### Caller-owned admission and acceptance
+
+The internal `admit_dataset_owned` and `admit_training_owned` operations take
+an explicit current `MorpionBootstrapRunState` and an already acquired stage
+claim. They return `(proposed_state, attempt)`. The corresponding
+`accept_dataset_owned` and `accept_training_owned` operations return proposed
+state after checking immutable result evidence, claim identity and original
+job bounds. The caller retains authoritative ownership and source lifetime pins,
+then performs the scientific save. These operations do not select a live root,
+acquire the Growth lease or save scientific state themselves.
+
+Ordinary durable entrypoints retain their load/lease/pin/save/projection sequence.
+Live Dataset admission uses schema 3: its source is the actual continuous `Source`
+wire and its `source_model` comes from the admitted descriptor. It cannot claim
+closed checkpoint paths or reuse historical `source_model_pins`. Historical
+schema 1/2 admissions and closed-source checks remain strict. Live Dataset
+publication requires `publish_dataset(..., state=current_state)`; omission refuses
+rather than loading the last recovery checkpoint. Training captures the admitted
+model and accepted candidate lineage, including each candidate's own parent.
+
+Logical-source annotations now use the same result and admission helpers as durable
+sources. The caller commits admission and its job together in the live root, with
+an expected revision. Continuous transitions reread that incarnation's live authority;
+they do not read the older recovery head. Source/descriptor identities remain immutable,
+accepted results cannot be reassigned, and admission/disposition history is append-only.
+Dataset may retain its admitted job while accepted rows proceed to native preparation.
+
+Native preparation and borrowing can use an explicit operation-local pair of
+current-state and publication callbacks. Both callbacks execute under existing
+publication ownership; native construction and input lease waits remain outside
+that ownership. Each boundary rechecks the current incarnation and original
+deadline. Live preparation cannot take over an abandoned durable job or silently
+repair uncertain inputs from the older recovery head. First consumption attaches
+to the selected source history before Training receives the native inputs.
+
+`compute_training_status` uses the caller's admitted scientific state, candidate
+parents and borrowed native inputs. The durable wrapper uses this same numerical
+body; computation does not select or save a recovery head. Managed-session and
+execution-profile guards validate the explicitly supplied state. The caller holds
+native inputs during computation, then keeps the active cohort's Ready root and
+candidate model donors protected until acceptance under publication ownership.
+The original output allowance still applies.
+
+These internal primitives do not enable live worker dispatch.
+The existing Training deadline still includes the original managed launch
+allowance, and continuous cohort acceptance does not require the incumbent epoch
+to remain unchanged during learning. No new scientific defaults are selected here.
+
 ## Reader reuse and allocation audit
 
 `run_pipeline_dataset_stage(..., use_streaming_sharded_reader=True,

@@ -46,6 +46,7 @@ def sample_dataset(
     creation_generation: Callable[[str], int] | None = None,
     selected_rows: Callable[[tuple[str, ...]], Iterable[MorpionSupervisedRow]]
     | None = None,
+    canonical_identity: Callable[[MorpionSupervisedRow], str] | None = None,
 ) -> tuple[tuple[MorpionSupervisedRow, ...], dict[str, Any]]:
     """Inventory the complete eligible graph, split, then sample each population."""
     validate_sampling_policy(policy)
@@ -57,7 +58,11 @@ def sample_dataset(
     duplicates = 0
     certainty_rank = {"TERMINAL": 0, "FORCED": 1, "ESTIMATE": 2}
     for row in rows():
-        key = canonical_key(row.state_ref_payload)
+        key = (
+            canonical_key(row.state_ref_payload)
+            if canonical_identity is None
+            else canonical_identity(row)
+        )
         certainty = row.metadata["target_confidence"]["training_target_certainty"]
         category = (
             "TERMINAL"

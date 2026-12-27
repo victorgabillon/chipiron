@@ -112,6 +112,87 @@ settings; this interface does not install packages or alter historical runs.
 Remaining separate operational inputs (runtime location, supervisor location and
 version-specific resource controls) belong to that setup, not another launcher.
 
+## Explicit live execution and global recovery checkpoints
+
+A **fresh** managed continual recipe can opt into live execution with
+`--live-checkpoint-seconds 3600 --live-checkpoint-reserve-seconds 300`.
+The existing operator, supervisor and four persistent workers remain the entrypoint.
+The option requires the supported continuous, model-only, queued-reevaluation,
+value-only rollout and bounded canonical Dataset recipe; incompatible options
+refuse rather than being silently replaced. Ordinary saved recipes are unchanged.
+
+Growth owns the one live native graph. Dataset, Training and Reevaluation consume
+immutable compact inputs identified by accepted logical sources. Growth accepts
+eligible patches and model activations without serializing or restoring the graph
+at each interaction. Candidate-specific weights and Adam histories, prediction
+origins, EMA, RNGs and queue cursors keep their existing scientific contracts.
+
+Consumers request missing inputs through their existing live worker slot. Growth
+prepares them at an owned boundary, once for the exact accepted source, without
+changing its identity or advancing a scientific clock. An admitted reader or an
+active reevaluation pass reuses that immutable input. Pending Dataset sources that
+the cadence or learning gate will retain are prepared before their graph changes.
+Model-only activation does not prepare a new Dataset or inference inventory merely
+because the model changes. Input requests close with ordinary checkpoint admission;
+preparation cannot extend the original resource credit or completion deadline.
+Demand remains pending until actual consumer admission. The existing worker uses
+a short interruptible poll during this handoff, then returns to its ordinary idle
+interval; preparation alone cannot make it sleep through an available input.
+
+At a global checkpoint, admission closes, admitted work finishes, all four roles
+park, and Growth synchronously saves and verifies the graph and complete consumer
+closure before replacing `run_state.json`. That file alone selects crash recovery;
+the live coordination file is never a substitute recovery root. Failed or uncertain
+work fences the whole incarnation. Restoring one worker into an otherwise live
+incarnation is not supported.
+
+The interval is a **completion target**, including drain, construction, validation
+and synchronization. The reserve starts that work early; it is not evidence of a
+hard bound on filesystem latency. Admissions and accepted results expire at the
+earlier of the original session deadline and the last checkpoint's conservative
+start plus this interval, even if busy workers have not requested a barrier yet.
+A missed deadline or resource limit fails closed. Unexpected
+failure can roll ordinary progress and observations back to the last complete cut.
+Independently certified improved legal records survive that rollback. A successful
+voluntary pause or normal termination first saves all accepted progress in a complete
+cut. Resume keeps the original recipe and remaining computational credit; neither
+a checkpoint nor a restart renews the allowance.
+
+A crash with uncertain managed-session accounting still requires the existing
+explicit recovery decision. Restoring a valid scientific cut does not manufacture
+a successful shutdown receipt or grant a new time allowance.
+
+Use the same `status`, `pause` and `start --mode resume` commands above. This option
+does not migrate historical workspaces, install a runtime or authorize an experiment.
+Scientific counters in ordinary `status` describe the last completed global
+checkpoint; uncheckpointed live progress is not presented as durable progress.
+
+### Proposed first live run: B3
+
+This is a fresh-run proposal for owner review, not a launch command or a migration.
+Keep the reviewed B2 scientific controls: the nine-evaluator family, batch size
+eight, continued candidate-specific Adam, D supervision, EMA alpha 0.1, model-only
+activation, queued reevaluation and one naturally terminal allocated continuation
+with all initial openings. Keep representative sampling and the native 5,000-node
+/ 30-second soft Growth package. Opt into the one-hour interval and five-minute
+reserve above; the native operator enables all four persistent roles.
+
+Retain the existing resource ceilings pending measured acceptance: 8 GiB group RSS,
+32 GiB workspace including at most 8 GiB managed scratch, 40 GiB aggregate experiment
+retention, 20 GiB minimum free space and the conservative 60 GiB launch preflight.
+The 500,000-node ceiling is a cap, not evidence that the full graph fits in memory.
+The monitor waits for the coherent cut within the checkpoint reserve before
+stopping the workers. Retain the separate 30-second process-shutdown grace; it is
+not the checkpoint-construction budget. All elapsed work remains charged to the
+original allowance. Checkpoint completion at the largest intended graph remains
+a launch acceptance condition.
+
+Fixed-work acceptance compares graph, numerical, optimizer, RNG and feedback
+effects. Faster concurrent workers can change feedback interleaving in wall time;
+the new runtime identity records that software change rather than promising a
+bit-identical repeat of an old timed experiment. Use the existing readable recipe
+and absolute installed executable; runtime preparation is a one-time software task.
+
 
 ## Five-year architectural direction
 

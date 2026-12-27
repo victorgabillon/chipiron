@@ -50,6 +50,29 @@ def enabled(monitored: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CHIPIRON_STATE_SPLIT_CACHE_DIR", raising=False)
 
 
+def test_retirement_under_publication_ownership_refuses_a_borrowed_cache(
+    tmp_path: Path,
+) -> None:
+    """A collector holding publication never waits on its own lock or a reader."""
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
+    from chipiron.environments.morpion.bootstrap.run_state import (
+        initialize_bootstrap_run_state,
+    )
+
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    save_bootstrap_run_state(
+        initialize_bootstrap_run_state(), paths.run_state_path, durable=True
+    )
+    before = paths.run_state_path.read_bytes()
+    key = "a" * 64
+    with growth_receipt_ownership(paths), storage.lease(paths, key):
+        assert not prepared.retire(paths, key)
+    assert paths.run_state_path.read_bytes() == before
+    assert not (storage.directory(paths, key) / "retired.json").exists()
+
+
 def fixture(
     root: Path, *, training_cadence: int = 1, flat_only: bool = False
 ) -> tuple[Any, Any, int]:

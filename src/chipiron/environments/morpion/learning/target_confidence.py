@@ -17,7 +17,12 @@ from chipiron.environments.morpion.bootstrap.sharded_training_v2_contract import
     MIXED_SOURCE_CONTRACT,
 )
 
-from .mixed_source import MixedDatasetSource, selected_origin, validate_source_policy
+from .mixed_source import (
+    LIVE_SOURCE_CONTRACT,
+    MixedDatasetSource,
+    selected_origin,
+    validate_source_policy,
+)
 
 if TYPE_CHECKING:
     from anemone.training_export import TrainingNodeSnapshot
@@ -108,6 +113,12 @@ class DatasetConfidenceContext:
             raise DatasetConfidenceError(
                 "Dataset v2 requires an explicit source generation"
             )
+        if self.provenance.get("source_format_kind") == LIVE_SOURCE_CONTRACT:
+            # validate_source_policy checked the distinct live envelope above;
+            # mixed_source is still mandatory and must match its exact provenance.
+            if not mixed:
+                raise DatasetConfidenceError("Live source requires observed origins")
+            return
         if (
             not (
                 self.provenance.get("source_format_kind")

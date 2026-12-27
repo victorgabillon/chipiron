@@ -13,8 +13,9 @@ to the sealed search snapshot, not to any one of these direct origins.
 import hashlib
 import json
 from dataclasses import asdict, dataclass, fields
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
+from .continuous_contract import Source
 from .generation_publication_io import object_digest
 from .sharded_training_v2_contract import LINEAGE_CONTRACT
 
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .checkpoint_patch_receipts import CheckpointPatchReceipt, PendingPatch
+
+LIVE_EVENT_CONTRACT = "morpion-live-prediction-origin-1"
 
 OriginKind = Literal[
     "genesis", "full_refresh", "growth_birth", "accepted_patch", "ema_patch_v1"
@@ -102,6 +105,73 @@ class PredictionOrigin:
 
 
 @dataclass(frozen=True, slots=True)
+class LiveApplication:
+    """An actual accepted logical patch application, never a checkpoint receipt."""
+
+    patch_id: str
+    content_sha256: str
+    tree_generation: int
+    evaluator_generation: int
+    evaluator_name: str
+    model_bundle_path: str
+    model_sha256: str
+    rows_requested: int
+    rows_applied: int
+    blend_alpha: float
+    incarnation: str
+    source: Source
+    accepted_generation: int
+
+    def __post_init__(self) -> None:
+        """Validate the explicit source, model and count wire on construction."""
+        from .prediction_ema import finite
+
+        for text in (
+            self.patch_id,
+            self.evaluator_name,
+            self.model_bundle_path,
+            self.incarnation,
+        ):
+            _require(
+                isinstance(text, str) and bool(text),
+                "Invalid live application identity.",
+            )
+        for digest in (self.content_sha256, self.model_sha256):
+            _digest(digest)
+        for count in (self.tree_generation, self.evaluator_generation):
+            _integer(count)
+        _integer(self.rows_requested)
+        _integer(self.rows_applied)
+        _integer(self.accepted_generation, minimum=1)
+        _require(
+            isinstance(self.source, Source)
+            and self.accepted_generation == self.source.generation + 1
+            and self.tree_generation <= self.source.generation
+            and self.rows_applied <= self.rows_requested
+            and finite(self.blend_alpha)
+            and 0 < self.blend_alpha <= 1,
+            "Invalid live application source/count/recipe.",
+        )
+
+    def live_source(self) -> dict[str, Any]:
+        """Use the existing exact Source wire plus an explicit incarnation."""
+        return {"incarnation": self.incarnation, "source": self.source.to_metadata()}
+
+    @classmethod
+    def from_metadata(cls, value: object) -> Self:
+        """Refuse checkpoint fields, unknown fields and incomplete source identities."""
+        _require(
+            isinstance(value, dict)
+            and set(value) == {field.name for field in fields(cls)},
+            "Malformed live application fields.",
+        )
+        assert isinstance(value, dict)
+        data = dict(value)
+        data["source"] = Source.from_metadata(data["source"])
+        return cls(**data)
+
+
+@dataclass(frozen=True, slots=True)
 class PatchDisposition:
     """Bounded application outcome to seal with the existing patch/receipt bytes.
 
@@ -164,6 +234,37 @@ class PatchDisposition:
         C3 must observe those IDs at Growth's write boundary and seal this evidence
         with the patch bytes. Historical receipts are never upgraded in place.
         """
+        _require(
+            not isinstance(receipt, LiveApplication),
+            "Live applications require explicit logical acceptance validation",
+        )
+        self._validate_application(pending, receipt, origin, blend_evidence)
+
+    def validate_application(
+        self,
+        pending: PendingPatch,
+        application: LiveApplication,
+        origin: PredictionOrigin,
+        blend_evidence: dict[str, Any] | None = None,
+    ) -> None:
+        """Apply the same actual-write and EMA checks to an explicit live record."""
+        self._validate_application(
+            pending,
+            application,
+            origin,
+            blend_evidence,
+            live_source=application.live_source(),
+        )
+
+    def _validate_application(
+        self,
+        pending: PendingPatch,
+        receipt: CheckpointPatchReceipt | LiveApplication,
+        origin: PredictionOrigin,
+        blend_evidence: dict[str, Any] | None,
+        *,
+        live_source: dict[str, Any] | None = None,
+    ) -> None:
         patch = pending.patch
         self.validate(tuple(row.node_id for row in patch.rows))
         _require(
@@ -195,6 +296,7 @@ class PatchDisposition:
                 predictions={row.node_id: row.direct_value for row in patch.rows},
                 applied=self.applied,
                 repeated=self.repeated,
+                live_source=live_source,
             )
         _require(
             origin.kind
@@ -225,7 +327,7 @@ class PatchDisposition:
 
     def evidence_sha256(
         self,
-        receipt: CheckpointPatchReceipt,
+        receipt: CheckpointPatchReceipt | LiveApplication,
         blend_evidence: dict[str, Any] | None = None,
     ) -> str:
         """Bind existing receipt identity and disposition with the capsule JSON digest.
@@ -233,9 +335,10 @@ class PatchDisposition:
         C3 must seal these exact records and the referenced patch bytes. Computing
         this digest does not establish that this receipt/disposition was committed.
         """
+        live = isinstance(receipt, LiveApplication)
         return object_digest({
-            "contract": LINEAGE_CONTRACT,
-            "receipt": asdict(receipt),
+            "contract": LIVE_EVENT_CONTRACT if live else LINEAGE_CONTRACT,
+            "application" if live else "receipt": asdict(receipt),
             "disposition": self.to_metadata(),
             **({"blend": blend_evidence} if blend_evidence is not None else {}),
         })

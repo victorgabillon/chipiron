@@ -154,11 +154,38 @@ class _ReaderScope:
             self.scope = None
 
 
+def _await_terminal_shutdown(state: WorkerJobState, deadline: float) -> None:
+    """Keep the authenticated idle heartbeat until the native supervisor stops us."""
+    while time.monotonic() < deadline:
+        state.update("idle")
+        time.sleep(1.0)
+    message = "Scientific terminal wait exceeded supervised lifetime"
+    raise TimeoutError(message)
+
+
 def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
     """Run bounded existing jobs; any failure exits, preserving conservative claims."""
-    from .launcher import _run_launcher_cli
+    from .config import load_bootstrap_config
+    from .launcher import _run_launcher_cli, _scientific_args
 
     paths = MorpionBootstrapPaths.from_work_dir(launcher.work_dir)
+    if (
+        launcher.bootstrap_args.live_checkpoint_seconds is not None
+        or launcher.live_checkpoint_explicit
+    ):
+        saved_config = load_bootstrap_config(paths.bootstrap_config_path)
+        require(
+            launcher.bootstrap_args.live_checkpoint_seconds
+            == saved_config.runtime.live_checkpoint_seconds
+            and launcher.bootstrap_args.live_checkpoint_reserve_seconds
+            == saved_config.runtime.live_checkpoint_reserve_seconds,
+            "Ordinary resume cannot change live checkpoint mode or its reserve.",
+        )
+        if saved_config.runtime.live_checkpoint_seconds is not None:
+            launcher = replace(
+                launcher,
+                bootstrap_args=_scientific_args(launcher.bootstrap_args, saved_config),
+            )
     from .managed_sessions import (
         ManagedScientificTerminationError,
         require_managed_execution,
@@ -191,6 +218,11 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
             if launcher.pipeline_stage == "reevaluation"
             else None
         )
+        live = None
+        if launcher.bootstrap_args.live_checkpoint_seconds is not None:
+            from .live_worker import LiveWorker
+
+            live = LiveWorker(launcher, paths, growth_session)
         for sig in (signal.SIGINT, signal.SIGTERM):
             previous = signal.signal(sig, _interrupt)
             resources.callback(signal.signal, sig, previous)
@@ -208,10 +240,26 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 + policy.shutdown_grace_seconds
             )
             while (
-                terminal
+                live is not None
+                or terminal
                 or launcher.worker_max_jobs is None
                 or job_id < launcher.worker_max_jobs
             ):
+                if (
+                    live is not None
+                    and live.incarnation is None
+                    and launcher.pipeline_stage == "growth"
+                ):
+                    # Preserve the original process/start clock during cold
+                    # initialization; it is not an idle interval or a fresh job.
+                    state.update("starting")
+                if live is not None and not live.boundary(
+                    jobs_exhausted=launcher.worker_max_jobs is not None
+                    and job_id >= launcher.worker_max_jobs
+                ):
+                    state.update("idle", completed_jobs=job_id)
+                    time.sleep(min(1.0, launcher.worker_poll_seconds))
+                    continue
                 try:
                     require_managed_execution(paths)
                 except ManagedScientificTerminationError:
@@ -221,11 +269,7 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         growth_session.close()
                     # A zero exit is also premature to the supervisor. Keep the
                     # existing idle heartbeat until its authenticated stop signal.
-                    while time.monotonic() < wait_deadline:
-                        state.update("idle")
-                        time.sleep(1.0)
-                    message = "Scientific terminal wait exceeded supervised lifetime"
-                    raise TimeoutError(message)
+                    _await_terminal_shutdown(state, wait_deadline)
                 if growth_session is not None:
                     growth_session.evict_if_needed(memory_floor)
                 job_id += 1
@@ -266,22 +310,30 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                             dispatch_state_sha256=file_digest(paths.run_state_path),
                             dispatch_identity_scope="observed at dispatch; existing admission records select permitted source/model",
                         )
-                        configured = replace(configured, reader_cache_dir=reader.next())
+                        configured = replace(
+                            configured,
+                            reader_cache_dir=reader.next() if live is None else None,
+                        )
                         try:
-                            _run_launcher_cli(configured, _job_id=job_id)
+                            if live is None:
+                                _run_launcher_cli(configured, _job_id=job_id)
+                            else:
+                                live.dispatch(configured)
                         except GrowthAdmissionContendedError:
-                            if launcher.pipeline_stage != "growth":
+                            if live is None and launcher.pipeline_stage != "growth":
                                 raise
                             # Nonblocking admission contention owns no lease. Skip
                             # this job and poll normally; computation errors fail.
                             LOGGER.info(
-                                "[persistent-worker] Growth ownership contended"
+                                "[persistent-worker] initial ownership contended"
                             )
                 except ManagedScientificTerminationError:
                     # The terminal commit may race the boundary read. This typed
                     # refusal is emitted only after native and seal authentication.
                     terminal = True
-                    if growth_session is not None:
+                    if live is not None:
+                        terminal = False
+                    elif growth_session is not None:
                         growth_session.close()
                 state.update("cleanup")
                 cleanup = StageMeasurement()
@@ -307,7 +359,8 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 if terminal:
                     continue
                 if (
-                    launcher.worker_max_jobs is not None
+                    live is None
+                    and launcher.worker_max_jobs is not None
                     and job_id >= launcher.worker_max_jobs
                 ):
                     try:
@@ -323,7 +376,14 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 waiting = StageMeasurement()
                 completed_wait = False
                 try:
-                    deadline = time.monotonic() + launcher.worker_poll_seconds
+                    # A requested immutable input is an in-flight handoff, not
+                    # ordinary idle work. Reuse this interruptible native wait.
+                    poll_seconds = (
+                        min(0.1, launcher.worker_poll_seconds)
+                        if live is not None and live.waiting_for_input
+                        else launcher.worker_poll_seconds
+                    )
+                    deadline = time.monotonic() + poll_seconds
                     while time.monotonic() < deadline:
                         state.update("idle")
                         time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
@@ -344,6 +404,20 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
             # Preserve orderly signal exits in operational status as well as the
             # actual process code; consumers must not label normal cleanup failed.
             exit_code = exc.code if isinstance(exc.code, int) else 1
+            if live is not None:
+                try:
+                    live.fail(
+                        "supervised participant interrupted before a complete cut"
+                    )
+                except OSError, ValueError:
+                    LOGGER.exception("Unable to fence interrupted live participant")
+            raise
+        except BaseException:
+            if live is not None:
+                try:
+                    live.fail("supervised participant failed")
+                except OSError, ValueError:
+                    LOGGER.exception("Unable to fence failed live participant")
             raise
         else:
             exit_code = 0

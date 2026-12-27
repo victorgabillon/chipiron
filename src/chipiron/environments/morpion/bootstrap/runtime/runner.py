@@ -190,6 +190,7 @@ from .training_export_profile import (
 
 if TYPE_CHECKING:
     from anemone.checkpoints._protocols import CheckpointStateSummary
+    from anemone.training_export import TrainingNodeSnapshot
     from anemone.tree_exploration import ReevaluationReport
 
     from chipiron.environments.morpion.bootstrap.control import (
@@ -578,6 +579,94 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         if self._prediction_origins is not None:
             self._prediction_origins.audit(self._require_runtime())
         return self._prediction_origins
+
+    def scientific_runtime(self) -> Any:
+        """Expose the actual native graph to its already exclusive scientific owner.
+
+        This grants no ownership or acceptance. Live origin validation and global
+        checkpoint construction operate on this same graph, never a copy.
+        """
+        return self._require_runtime()
+
+    def iter_scientific_nodes(self) -> Iterator[Any]:
+        """Use exactly the existing closed-export inventory, without state copies."""
+        runtime = self._require_runtime()
+        yield from runtime._iter_nodes_by_depth()  # pylint: disable=protected-access
+
+    def training_node_snapshot(self, node: Any) -> TrainingNodeSnapshot:
+        """Project one owned node with the ordinary scientific export semantics."""
+        from anemone.node_evaluation.common.value_snapshot import NodeTargetSource
+        from anemone.training_export.builders import build_training_node_snapshot
+
+        from chipiron.environments.morpion.bootstrap.sharded_training_v2 import (
+            value_score,
+        )
+
+        def encode_state_ref_payload(state: Any) -> object:
+            return self._state_codec.dump_state_ref(cast("MorpionState", state))
+
+        return build_training_node_snapshot(
+            node,
+            state_ref_dumper=encode_state_ref_payload,
+            direct_value_extractor=value_score,
+            tree_value_extractor=value_score,
+            effective_value_extractor=value_score,
+            target_value_extractor=value_score,
+            target_source=NodeTargetSource.TREE_VALUE,
+        )
+
+    def load_live_checkpoint(
+        self,
+        checkpoint: Path,
+        model: Path,
+        effective: MorpionBootstrapEffectiveRuntimeConfig,
+        *,
+        checkpoint_sha256: str,
+        model_sha256: str,
+        restore_origins: Callable[[Any], GrowthPredictionOrigins],
+    ) -> None:
+        """Reconstruct an explicitly authenticated complete live recovery cut.
+
+        The recovery owner selects the root and validates its complete closure.
+        Its mandatory callback authenticates origins against that root and the
+        actual restored nodes. Reconstruction binds the incumbent once, preserving
+        the saved evaluator version; this is neither activation nor ordinary resume.
+        No partially restored runtime survives a failed callback.
+        """
+        require(
+            self._runtime is None
+            and self._args.prediction_origin_tracking
+            and locate_capsule(checkpoint) is None
+            and artifact_digest(checkpoint) == checkpoint_sha256
+            and artifact_digest(model) == model_sha256,
+            "Live restore requires exact complete-cut inputs and tracked origins.",
+        )
+        self.discard_uncommitted_runtime()
+        try:
+            runtime = self._load_runtime_from_checkpoint(
+                checkpoint, search_args=self._args.search_args, model_bundle_path=model
+            )
+            self._runtime = runtime
+            self._last_applied_runtime_config = effective
+            apply_runtime_config_to_runtime(runtime, effective)
+            self._install_state_rematerialization_phase_hooks(runtime)
+            origins = restore_origins(runtime)
+            require(
+                origins.parent_checkpoint == checkpoint_sha256
+                and origins.model_sha256 == model_sha256,
+                "Restored origin authority differs from the native cut/model.",
+            )
+            origins.require_blend_config(effective.reevaluation_blend_alpha)
+            origins.bind_model(
+                model,
+                self._require_runtime().tree_manager.node_evaluator.master_state_value_evaluator,
+            )
+            origins.audit(runtime)
+            self._prediction_origins = origins
+            self._current_evaluator_bundle_path = model
+        except BaseException:
+            self.discard_uncommitted_runtime()
+            raise
 
     def last_prediction_patch_disposition(self) -> PatchDisposition | None:
         """Expose actual native outcomes without changing the historical count API."""
@@ -1912,7 +2001,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
 
         runtime = self._require_runtime()
         path, stats = save_closed_scientific_snapshot(
-            nodes=runtime._iter_nodes_by_depth(),  # pylint: disable=protected-access
+            nodes=self.iter_scientific_nodes(),
             root_node_id=str(runtime.tree.root_node.id),
             destination=Path(destination),
             generation=generation,
@@ -2140,6 +2229,28 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._node_budget_resources.close()
         self._node_budget_resources = ExitStack()
 
+    @contextmanager
+    def observe_node_creation(self, callback: Callable[[Any], None]) -> Iterator[None]:
+        """Observe registered new states synchronously before further search work.
+
+        Use the existing native per-tree registration boundary, never a global
+        patch or a later batch maximum. Existing transposition states have already
+        been observed at creation. A callback error is fatal after mutation and
+        must escape to the owner; it is not a pre-mutation resource refusal.
+        """
+        descendants = self._require_runtime().tree.descendants
+        original = descendants.register_descendant
+
+        def registered(node: Any) -> None:
+            original(node)
+            callback(node)
+
+        descendants.register_descendant = registered
+        try:
+            yield
+        finally:
+            descendants.register_descendant = original
+
     def accept_activation_drain(
         self,
         generation: int,
@@ -2166,8 +2277,16 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                     "Accepted model differs from the live evaluator.",
                 )
             self._current_evaluator_bundle_path = model_bundle_path
-        # Sealed observations belong only to that publication. Do not retain
-        # attempt resource handles or callbacks closing over the previous source.
+        self.finish_accepted_job()
+
+    def finish_accepted_job(self) -> None:
+        """Release job resources after positive acceptance, retaining scientific RAM.
+
+        The caller owns acceptance. This does not seal observations, acknowledge
+        patches, bind a checkpoint or make any progress crash recoverable.
+        """
+        self._require_runtime()
+        # Do not retain callbacks closing over the previous source or budget.
         self._action_comparisons = None
         self._rollout_outcomes = None
         self._rollout_resources = None

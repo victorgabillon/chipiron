@@ -250,6 +250,23 @@ def test_persistent_job_state(
         assert "Active job age" in snapshot.workers[0].detail
 
 
+@pytest.mark.parametrize("live", [False, True])
+def test_live_cut_model_identity_overrides_legacy_pointer(
+    run: tuple[Path, Path], live: bool
+) -> None:
+    """A complete live cut must not display the unchanged genesis projection."""
+    work, _ = run
+    put(work / "pipeline/active_model.json", {"evaluator_name": "seed"})
+    state = json.loads((work / "run_state.json").read_text())
+    state["active_evaluator_name"] = "promoted"
+    if live:
+        state["metadata"]["live_checkpoint_v1"] = {"mode": "live"}
+    put(work / "run_state.json", state)
+    assert vm.load_dashboard_snapshot(work).evaluator_name == (
+        "promoted" if live else "seed"
+    )
+
+
 def test_current_metadata_precedence_and_loss_name(run: tuple[Path, Path]) -> None:
     """Flat active-bundle fields win over legacy fields, never latest training metrics."""
     work, _ = run

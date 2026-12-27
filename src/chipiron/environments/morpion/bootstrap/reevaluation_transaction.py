@@ -127,6 +127,13 @@ def source_identity(
     require_payload: bool = False,
 ) -> dict[str, Any]:
     """Bind the exact committed seal and science, without another inventory."""
+    if state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live":
+        from .live_source import record_at
+
+        require(generation is not None, "Missing live Reevaluation source generation.")
+        assert generation is not None
+        record = record_at(state, generation)
+        return {key: record[key] for key in ("source", "descriptor")}
     records = [
         r for r in publication_records(state.metadata) if r["generation"] == generation
     ]
@@ -337,11 +344,6 @@ def _validate_rolling_prefix(
         == {"source": "reevaluation_worker", "rolling_source": source},
         "Rolling next cursor source mismatch.",
     )
-    record = next(
-        r
-        for r in publication_records(state.metadata)
-        if r["generation"] == patch.tree_generation
-    )
     limit = patch.metadata.get("max_nodes_per_patch")
     require(
         isinstance(limit, int) and not isinstance(limit, bool) and limit > 0,
@@ -353,26 +355,60 @@ def _validate_rolling_prefix(
         if frozen is not None and previous is not None
         else None
     )
-    source_path = inside(work_dir, record["tree_snapshot_path"])
-    with ExitStack() as resources:
-        view = reader
-        if view is None:
-            view = resources.enter_context(
-                ShardedTrainingGenerationView(
-                    source_path,
-                    cache_dir=reader_cache_directory(work_dir=work_dir),
-                    allow_scientific_v2=True,
-                    allow_closed_snapshot=True,
-                )
-            )
-        else:
+    if state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live":
+        from .bootstrap_paths import MorpionBootstrapPaths
+        from .reevaluation_reader_source import live_node_window
+
+        require(patch.tree_generation is not None, "Missing live rolling source.")
+        assert patch.tree_generation is not None
+        nodes, continuation, finished = live_node_window(
+            MorpionBootstrapPaths.from_work_dir(work_dir),
+            state,
+            patch.tree_generation,
+            start,
+            limit,
+        )
+        ids = tuple(node.node_id for node in nodes)
+        require(len(patch.rows) == len(nodes), "Live patch inventory length changed.")
+        for row, node in zip(patch.rows, nodes, strict=True):
             require(
-                view.manifest_path == source_path.resolve(),
-                "Proposal reader belongs to another scientific source.",
+                row.is_terminal == node.is_terminal
+                and row.is_exact == node.is_terminal
+                and (
+                    row.metadata.get("source") == "terminal_existing_value"
+                    and row.direct_value == node.backed_up_value_scalar
+                    if node.is_terminal
+                    else row.metadata.get("source") == "active_model_reevaluation"
+                    and row.metadata.get("tree_depth") == node.depth
+                ),
+                "Live patch certainty, depth or terminal value differs from its source.",
             )
-            view.validate_reuse()
-        ids, continuation, finished = view.select_finite_node_window(start, limit)
-        view.validate_source_identity()
+    else:
+        record = next(
+            r
+            for r in publication_records(state.metadata)
+            if r["generation"] == patch.tree_generation
+        )
+        source_path = inside(work_dir, record["tree_snapshot_path"])
+        with ExitStack() as resources:
+            view = reader
+            if view is None:
+                view = resources.enter_context(
+                    ShardedTrainingGenerationView(
+                        source_path,
+                        cache_dir=reader_cache_directory(work_dir=work_dir),
+                        allow_scientific_v2=True,
+                        allow_closed_snapshot=True,
+                    )
+                )
+            else:
+                require(
+                    view.manifest_path == source_path.resolve(),
+                    "Proposal reader belongs to another scientific source.",
+                )
+                view.validate_reuse()
+            ids, continuation, finished = view.select_finite_node_window(start, limit)
+            view.validate_source_identity()
     require(
         bool(ids) and tuple(row.node_id for row in patch.rows) == ids,
         "Rolling proposal must consume the exact nonempty inventory prefix.",

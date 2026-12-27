@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from .bootstrap_paths import MorpionBootstrapPaths
     from .config import MorpionBootstrapConfig
     from .launcher import MorpionBootstrapLauncherArgs
+    from .run_state import MorpionBootstrapRunState
 
 LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +73,10 @@ def args_with_policy(
 
 
 def require_workspace_profile(
-    paths: MorpionBootstrapPaths, *, require_device: bool = False
+    paths: MorpionBootstrapPaths,
+    *,
+    require_device: bool = False,
+    state: MorpionBootstrapRunState | None = None,
 ) -> None:
     """Manual model-consuming entries must be inside a matching lifetime owner."""
     from .config import load_bootstrap_config
@@ -82,11 +86,8 @@ def require_workspace_profile(
         return
     config = load_bootstrap_config(paths.bootstrap_config_path)
     saved = policy_from_metadata(config.metadata)
-    state = (
-        load_bootstrap_run_state(paths.run_state_path)
-        if paths.run_state_path.is_file()
-        else None
-    )
+    if state is None and paths.run_state_path.is_file():
+        state = load_bootstrap_run_state(paths.run_state_path)
     if state is not None:
         require(
             policy_from_metadata(state.metadata) == saved,
@@ -107,7 +108,12 @@ def require_workspace_profile(
             resolve_torch_device(config.training_device)
 
 
-def require_args_profile(args: MorpionBootstrapArgs, *, stage: str) -> None:
+def require_args_profile(
+    args: MorpionBootstrapArgs,
+    *,
+    stage: str,
+    state: MorpionBootstrapRunState | None = None,
+) -> None:
     """Validate public/manual stage calls before claims, writes or model operations."""
     from .bootstrap_paths import MorpionBootstrapPaths
     from .config import load_bootstrap_config
@@ -123,7 +129,7 @@ def require_args_profile(args: MorpionBootstrapArgs, *, stage: str) -> None:
     }:
         from .managed_sessions import require_managed_execution
 
-        require_managed_execution(paths)
+        require_managed_execution(paths, state)
     requested = policy_metadata(args).get(KEY)
     if paths.bootstrap_config_path.is_file():
         require(
@@ -167,7 +173,7 @@ def require_args_profile(args: MorpionBootstrapArgs, *, stage: str) -> None:
                 sort_keys=True,
             ),
         )
-    require_workspace_profile(paths)
+    require_workspace_profile(paths, state=state)
 
 
 @contextmanager
@@ -212,7 +218,23 @@ def launcher_execution(
         else paths.bootstrap_config_path
     )
     if config_path is not None and config_path.is_file():
-        args = args_with_policy(args, load_bootstrap_config(config_path))
+        config = load_bootstrap_config(config_path)
+        args = args_with_policy(args, config)
+        if launcher.live_checkpoint_explicit:
+            require(
+                args.live_checkpoint_seconds == config.runtime.live_checkpoint_seconds
+                and args.live_checkpoint_reserve_seconds
+                == config.runtime.live_checkpoint_reserve_seconds,
+                "Ordinary resume cannot change live checkpoint mode or its reserve.",
+            )
+        # The public process entry must know the saved opt-in before constructing
+        # its worker. Full scientific restoration remains at the existing job
+        # boundary; ordinary workers do not gain another bootstrap-validation path.
+        args = replace(
+            args,
+            live_checkpoint_seconds=config.runtime.live_checkpoint_seconds,
+            live_checkpoint_reserve_seconds=config.runtime.live_checkpoint_reserve_seconds,
+        )
     require(
         not policy_metadata(args) or launcher.scientific,
         "Explicit execution profiles require the scientific launcher.",

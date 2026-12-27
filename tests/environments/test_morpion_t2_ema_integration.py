@@ -296,6 +296,7 @@ def test_sampled_d_rows_preserve_authenticated_blends(
         paths,
         output,
         dict(
+            schema_version=1,
             generation=record["generation"],
             source={
                 k: record[k] for k in ("id", "descriptor_sha256", "scientific_identity")
