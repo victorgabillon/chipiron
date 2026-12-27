@@ -53,7 +53,9 @@ if TYPE_CHECKING:
 
 MODULE = "chipiron.environments.morpion.bootstrap.operator_cli"
 TOTAL_SECONDS = 120
-CHECKPOINT_RESERVE_SECONDS = 10
+# This includes draining four workers plus constructing and syncing the full cut.
+# Ten seconds expires under two-core contention; keep the original total credit.
+CHECKPOINT_RESERVE_SECONDS = 30
 
 
 def _command(paths: MorpionBootstrapPaths, action: str) -> list[str]:
@@ -169,6 +171,9 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
         summary = json.dumps({
             "phase": value.get("phase"),
             "failure": value.get("failure"),
+            "barrier": value.get("barrier"),
+            "deadline": value.get("deadline"),
+            "last_cut_completed": value.get("last_cut_completed"),
             "workers": value.get("workers"),
             "generation": value["state"]["generation"],
         })
