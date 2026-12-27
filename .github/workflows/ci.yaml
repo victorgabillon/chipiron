@@ -41,6 +41,7 @@ jobs:
       pull-requests: read
     outputs:
       mode: ${{ steps.route.outputs.mode }}
+      artifact_name: ci-route-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,6 +65,8 @@ jobs:
     needs: [scope]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      distribution_name: ci-distributions-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -135,6 +138,7 @@ jobs:
       PIP_CONSTRAINT: ${{ github.workspace }}/.github/ci-cpu-constraints.txt
       PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
       QT_QPA_PLATFORM: offscreen
+      CI_DISTRIBUTION_ARTIFACT: ${{ needs.quality.outputs.distribution_name }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -165,7 +169,7 @@ jobs:
       - name: Reuse candidate distributions
         uses: actions/download-artifact@v8
         with:
-          name: ci-distributions-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.quality.outputs.distribution_name }}
           path: .ci-dist
       - name: Build installed test environment
         run: |
@@ -183,7 +187,7 @@ jobs:
       - name: Preserve candidate identity before tests
         run: |
           cp .ci-reports/scientific-installed-identity.json .ci-reports/identity-before.json
-          python .github/scripts/ci_evidence.py
+          .tox/py314/bin/python .github/scripts/ci_evidence.py
           .tox/py314/bin/python scripts/check_installed_distribution.py
       - name: Collect unchanged unsharded FULL reference
         if: matrix.lane == 'full-0'
@@ -369,9 +373,16 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: python -m pip install pytest==9.2.0 coverage==7.18.0
+      - name: Select original runtime artifacts for the latest producer executions
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.ci_validation select-artifacts
       - uses: actions/download-artifact@v8
         with:
-          pattern: ci-validation-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ steps.evidence.outputs.artifact_ids }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           path: .ci-inputs
       - name: Observe risk selection against existing broad evidence
         continue-on-error: true
@@ -438,7 +449,7 @@ jobs:
           esac
       - uses: actions/download-artifact@v8
         with:
-          name: ci-route-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.scope.outputs.artifact_name }}
           path: .ci-route
       - name: Report the exact scope or reused candidate
         run: cat .ci-route/validation-route.json >> "$GITHUB_STEP_SUMMARY"

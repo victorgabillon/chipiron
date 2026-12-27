@@ -85,6 +85,14 @@ save successfully. The receipt fsync matrix copies one pristine synthetic baseli
 before each transaction, retaining every fault position and cold recovery; this
 tests fsync exceptions, not power-loss durability of the copied preparation.
 
+Prediction-origin membership and refusal cases reuse real closed non-continuous
+preparation within each worker. Every mutation receives separate bytes and inodes;
+production-reader controls verify the copied state and isolation after corruption.
+Fresh genesis/checkpoint-format, native writes, commit and cold-reader witnesses
+remain. This preparation is not suitable for managed parents with absolute-root
+enrollment. Run the affected refusal or write case for a short local loop; the
+whole repeated-fixture matrix belongs in the relevant integration selection.
+
 Managed transition/fork parents are different: enrollment authenticates their
 absolute workspace roots. Those tests share only closed parents at their original
 paths and give each mutation, descendant and interrupted destination its own

@@ -1,11 +1,16 @@
 """Actual native writes and capsule atomicity for the explicit C3 tracking mode."""
 
+import copy
+import shutil
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from chipiron.environments.morpion.bootstrap import run_pipeline_growth_stage
+from chipiron.environments.morpion.bootstrap import (
+    MorpionBootstrapPaths,
+    run_pipeline_growth_stage,
+)
 from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     receipt_ledger,
 )
@@ -36,6 +41,66 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.fast
+
+
+@pytest.fixture(scope="module")
+def prepared_origin_genesis(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """Earn a real tracked candidate once without sharing live or mutable state.
+
+    Only this non-continuous relative-artifact fixture may be copied; managed
+    enrollment binds its original absolute workspace root instead.
+    """
+    root = tmp_path_factory.mktemp("prediction-genesis-preparation")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        local_leaderboard(monkeypatch, root)
+        return setup_activation(root / "work", prediction_origin_tracking=True)
+
+
+@pytest.fixture
+def private_origin_genesis(
+    prepared_origin_genesis: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    """Give each mutation a separate workspace and the original prepared state."""
+    local_leaderboard(monkeypatch, tmp_path)
+    args, source, state = prepared_origin_genesis
+    paths = MorpionBootstrapPaths.from_work_dir(
+        shutil.copytree(source.work_dir, tmp_path / "work")
+    )
+    return replace(args, work_dir=paths.work_dir), paths, copy.deepcopy(state)
+
+
+def test_origin_genesis_preparation_preserves_private_authenticated_copies(
+    prepared_origin_genesis: Any, private_origin_genesis: Any, tmp_path: Path
+) -> None:
+    """Private refusal evidence cannot damage the accepted source or a sibling."""
+    _, source, _ = prepared_origin_genesis
+    _, first, _ = private_origin_genesis
+    second = MorpionBootstrapPaths.from_work_dir(
+        shutil.copytree(source.work_dir, tmp_path / "second")
+    )
+    expected = tracked(source)
+    assert tracked(first) == tracked(second) == expected
+    for path in source.work_dir.rglob("*"):
+        if path.is_file():
+            copies = [
+                root / path.relative_to(source.work_dir)
+                for root in (first.work_dir, second.work_dir)
+            ]
+            assert all(target.read_bytes() == path.read_bytes() for target in copies)
+            assert (
+                len({(p.stat().st_dev, p.stat().st_ino) for p in (path, *copies)}) == 3
+            )
+    state = load_bootstrap_run_state(first.run_state_path)
+    head = publication_records(state.metadata)[-1]
+    evidence = (
+        first.work_dir / head["descriptor_path"]
+    ).parent / "prediction_evidence.json"
+    evidence.write_bytes(b"damaged private evidence")
+    with pytest.raises(ValueError):
+        tracked(first)
+    assert tracked(second) == tracked(source) == expected
 
 
 def native(runner: AnemoneMorpionSearchRunner) -> Any:
@@ -158,16 +223,14 @@ def test_commit_crash_never_authenticates_a_partial_map(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     after_commit: bool,
+    private_origin_genesis: Any,
 ) -> None:
     """Fault the existing sole commit; recover by the accepted head, never an orphan."""
     from chipiron.environments.morpion.bootstrap import (
         checkpoint_patch_receipts as receipts,
     )
 
-    local_leaderboard(monkeypatch, tmp_path)
-    args, paths, before = setup_activation(
-        tmp_path / "work", prediction_origin_tracking=True
-    )
+    args, paths, before = private_origin_genesis
     before_bytes = paths.run_state_path.read_bytes()
     assert propose(args).patch_written
     original = receipts.save_bootstrap_run_state
@@ -208,12 +271,10 @@ def test_committed_reader_refuses_broken_or_uncommitted_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     damage: str,
+    private_origin_genesis: Any,
 ) -> None:
     """An intact hash or an orphan directory alone is not source authentication."""
-    local_leaderboard(monkeypatch, tmp_path)
-    _, paths, state = setup_activation(
-        tmp_path / "work", prediction_origin_tracking=True
-    )
+    _, paths, state = private_origin_genesis
     head = publication_records(state.metadata)[-1]
     root = (paths.work_dir / head["descriptor_path"]).parent
     if damage == "missing":
@@ -232,16 +293,14 @@ def test_unobserved_write_and_evaluator_rebind_refuse(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     equal_score: bool,
+    private_origin_genesis: Any,
 ) -> None:
     """Neither a current model pin nor scalar replacement authenticates a write."""
     from anemone.node_evaluation.common.canonical_value import make_estimate_value
 
     from tests.environments.test_morpion_value_certainty import neural_evaluator
 
-    local_leaderboard(monkeypatch, tmp_path)
-    _, paths, state = setup_activation(
-        tmp_path / "work", prediction_origin_tracking=True
-    )
+    _, paths, state = private_origin_genesis
     runner, effective = _runner(paths, state)
     assert isinstance(runner, AnemoneMorpionSearchRunner)
     runner.load_or_create(
@@ -363,6 +422,7 @@ def test_native_equal_writes_protection_missing_and_certified_reuse(
 def test_real_mixed_birth_map_remains_private_until_future_activation_admission(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    private_origin_genesis: Any,
 ) -> None:
     """C3 can seal actual A/B writes; this does not commit a model-only activation."""
     from chipiron.environments.morpion.bootstrap.generation_publication import (
@@ -382,10 +442,7 @@ def test_real_mixed_birth_map_remains_private_until_future_activation_admission(
         accepted_selected_model,
     )
 
-    local_leaderboard(monkeypatch, tmp_path)
-    _, paths, before = setup_activation(
-        tmp_path / "work", prediction_origin_tracking=True
-    )
+    _, paths, before = private_origin_genesis
     before = load_bootstrap_run_state(paths.run_state_path)
     authority = paths.run_state_path.read_bytes()
     old = tracked(paths)
@@ -451,9 +508,9 @@ def test_real_mixed_birth_map_remains_private_until_future_activation_admission(
 def test_rehashed_map_cannot_assign_an_unrelated_applied_origin(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    private_origin_genesis: Any,
 ) -> None:
     """Even internally supplied matching hashes cannot turn a proposal into a write."""
-    import copy
     import json
 
     from chipiron.environments.morpion.bootstrap.generation_publication_io import (
@@ -463,10 +520,7 @@ def test_rehashed_map_cannot_assign_an_unrelated_applied_origin(
         read_prediction_evidence,
     )
 
-    local_leaderboard(monkeypatch, tmp_path)
-    args, paths, _ = setup_activation(
-        tmp_path / "work", prediction_origin_tracking=True
-    )
+    args, paths, _ = private_origin_genesis
     assert propose(args).patch_written
     state = grow(args, paths)
     head = copy.deepcopy(publication_records(state.metadata)[-1])

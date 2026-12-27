@@ -157,13 +157,22 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
         "GITHUB_RUN_ID": "7",
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_EVENT_NAME": "pull_request",
+        "CI_DISTRIBUTION_ARTIFACT": "build-1",
+        "ImageOS": "ubuntu24",
+        "ImageVersion": "20261227",
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(tmp_path)
+    (tmp_path / ".ci-dist").mkdir()
+    (tmp_path / ".ci-dist/chipiron.whl").write_bytes(b"wheel")
+    (tmp_path / ".ci-dist/chipiron.tar.gz").write_bytes(b"source")
     writer.main()
     receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
     assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
     assert receipt["lane"] == "dashboard"
+    assert receipt["distribution_artifact"] == "build-1"
+    assert receipt["distributions"]["chipiron.whl"] == gate.digest(b"wheel")
+    assert receipt["environment"]["python"] == sys.version
 
 
 @pytest.fixture
@@ -270,6 +279,16 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 "run_id": "7",
                 "run_attempt": "1",
                 "event": "pull_request",
+                "distribution_artifact": f"ci-distributions-{source['candidate']}-7-1",
+                "distributions": {
+                    "chipiron.whl": "4" * 64,
+                    "chipiron.tar.gz": "5" * 64,
+                },
+                "environment": {
+                    "python": "3.14.10",
+                    "runner_image": "ubuntu24",
+                    "runner_image_version": "20261227",
+                },
             },
             "identity-before": copy.deepcopy(identity),
             "identity-after": copy.deepcopy(identity),
@@ -912,7 +931,9 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     download = next(
         s for s in steps if s.get("name") == "Reuse candidate distributions"
     )["with"]
-    assert download["name"] == shared["name"]
+    assert jobs["quality"]["outputs"]["distribution_name"] == shared["name"]
+    assert download["name"] == "${{ needs.quality.outputs.distribution_name }}"
+    assert job["env"]["CI_DISTRIBUTION_ARTIFACT"] == download["name"]
     assert download["path"] == ".ci-dist"
     assert (
         sum("python -m build" in s.get("run", "") for s in jobs["quality"]["steps"])
@@ -956,6 +977,19 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     assert "--ci-profile=pedantic" in collect["run"]
     aggregate = jobs["full-evidence"]
     assert aggregate["if"] == "always() && needs.scope.outputs.mode == 'full'"
+    retained = next(
+        s for s in aggregate["steps"] if "artifact-ids" in s.get("with", {})
+    )
+    assert (
+        retained["with"]["artifact-ids"] == "${{ steps.evidence.outputs.artifact_ids }}"
+    )
+    assert retained["with"]["github-token"] == "${{ github.token }}"
+    route_download = next(
+        s
+        for s in jobs["test"]["steps"]
+        if s.get("uses") == "actions/download-artifact@v8"
+    )
+    assert route_download["with"]["name"] == "${{ needs.scope.outputs.artifact_name }}"
     shadow = next(
         step
         for step in aggregate["steps"]
@@ -1125,23 +1159,37 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
             coverage_gate.verify_union(parts, data, combined, source, tmp_path / "src")
 
 
+@pytest.mark.parametrize("retry", [False, True])
 def test_assemble_requires_sealed_complete_same_run_artifacts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evidence: dict[str, Any]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    evidence: dict[str, Any],
+    retry: bool,
 ) -> None:
-    """Exercise the actual seven-artifact assembly boundary and byte tamper refusal."""
+    """Compose exact original lane directories, including a partial job retry."""
     monkeypatch.chdir(tmp_path)
     contract = tmp_path / ".github/ci-source-contracts.json"
     contract.parent.mkdir()
     contract.write_bytes((ROOT / ".github/ci-source-contracts.json").read_bytes())
     q = evidence["q"]
+    if retry:
+        q["run_attempt"] = "2"
+        q["lanes"]["dashboard"]["candidate"]["run_attempt"] = "2"
     monkeypatch.setattr(gate, "source_identity", lambda: q["source"])
     monkeypatch.setenv("GITHUB_RUN_ID", q["run_id"])
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", q["run_attempt"])
     monkeypatch.setenv("GITHUB_EVENT_NAME", q["event"])
     inputs = tmp_path / "inputs"
     artifacts = []
+    jobs = producer_fixture()
+    if retry:
+        jobs["pytest (dashboard)"]["origin_attempt"] = "2"
+    monkeypatch.setattr(gate, "producer_jobs", lambda *_: jobs)
     for lane, record in q["lanes"].items():
-        name = f"ci-validation-{lane}-{q['source']['candidate']}-{q['run_id']}-{q['run_attempt']}"
+        record["candidate"]["distributions"] = dict.fromkeys(
+            ("chipiron.whl", "chipiron.tar.gz"), gate.digest(b"retained artifact")
+        )
+        name = f"ci-validation-{lane}-{q['source']['candidate']}-{q['run_id']}-{record['candidate']['run_attempt']}"
         folder = inputs / name
         folder.mkdir(parents=True)
         for filename in record["files"]:
@@ -1177,6 +1225,187 @@ def test_assemble_requires_sealed_complete_same_run_artifacts(
     (inputs / artifacts[0]["name"] / "identity-before.json").write_text("{}")
     with pytest.raises(ValueError, match="hash mismatch"):
         gate.assemble(inputs)
+
+
+def producer_fixture() -> dict[str, Any]:
+    """Original execution attribution, distinct from GitHub's inherited job IDs."""
+    return {
+        name: {
+            "name": name,
+            "origin_attempt": "1",
+            "id": index,
+            "execution_sha256": "a" * 64,
+            "conclusion": "success",
+        }
+        for index, name in enumerate(
+            ["quality", *(f"pytest ({x})" for x in gate.LANES)], 1
+        )
+    }
+
+
+def test_partial_retry_uses_execution_origin_despite_rewritten_job_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Model PR194: eleven inherited executions acquire new IDs and attempt fields."""
+    original = [
+        {
+            "id": index,
+            "name": name,
+            "run_id": 7,
+            "run_attempt": 1,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": "start1",
+            "completed_at": "end1",
+            "runner_id": index,
+            "runner_name": f"runner{index}",
+            "runner_group_id": 0,
+            "steps": [{"name": "run", "conclusion": "success"}],
+        }
+        for index, name in enumerate(producer_fixture(), 1)
+    ]
+    latest = copy.deepcopy(original)
+    for job in latest:
+        job.update(id=job["id"] + 100, run_attempt=2, runner_group_id=None)
+        if job["name"] == "pytest (dashboard)":
+            job.update(started_at="start2", completed_at="end2")
+    snapshots = {1: original, 2: latest}
+
+    def api(path: str) -> Any:
+        jobs = snapshots[int(path.split("/")[4])]
+        return {"total_count": len(jobs), "jobs": jobs}
+
+    monkeypatch.setattr(gate, "api", api)
+    origins = gate.producer_jobs("7", "2")
+    assert origins["quality"]["origin_attempt"] == "1"
+    assert origins["pytest (full-0)"]["origin_attempt"] == "1"
+    assert origins["pytest (dashboard)"]["origin_attempt"] == "2"
+    assert origins["quality"]["id"] == original[0]["id"]
+    dashboard = next(j for j in latest if j["name"] == "pytest (dashboard)")
+    dashboard["conclusion"] = "failure"
+    failed = gate.producer_jobs("7", "2")["pytest (dashboard)"]
+    assert failed["origin_attempt"] == "2" and failed["conclusion"] == "failure"
+    latest.append(copy.deepcopy(dashboard))
+    with pytest.raises(ValueError, match="Ambiguous producer"):
+        gate.producer_jobs("7", "2")
+    latest.pop()
+    for job in latest:
+        job.update(started_at="start2", completed_at="end2", conclusion="success")
+    assert all(
+        j["origin_attempt"] == "2" for j in gate.producer_jobs("7", "2").values()
+    )
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "expired", "duplicate", "digest"])
+def test_retry_download_selects_exact_original_artifact_or_refuses(
+    evidence: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
+) -> None:
+    """A historical success without its original sealed bytes is not reusable."""
+    q = evidence["q"]
+    jobs = producer_fixture()
+    jobs["pytest (dashboard)"]["origin_attempt"] = "2"
+    artifacts = [
+        {
+            "id": index,
+            "name": f"ci-validation-{lane}-{q['source']['candidate']}-7-{jobs[f'pytest ({lane})']['origin_attempt']}",
+            "digest": "sha256:" + "a" * 64,
+            "expired": False,
+        }
+        for index, lane in enumerate(gate.LANES, 1)
+    ]
+    monkeypatch.setattr(gate, "producer_jobs", lambda *_: jobs)
+    monkeypatch.setattr(gate, "artifacts_for", lambda _: artifacts)
+    if fault == "missing":
+        artifacts.pop()
+    elif fault == "expired":
+        artifacts[0]["expired"] = True
+    elif fault == "duplicate":
+        artifacts.append(copy.deepcopy(artifacts[0]))
+    elif fault == "digest":
+        artifacts[0]["digest"] = "unverified"
+    if fault:
+        with pytest.raises(ValueError, match="artifact"):
+            gate.runtime_artifacts(q["source"], "7", "2")
+    else:
+        selected, _ = gate.runtime_artifacts(q["source"], "7", "2")
+        assert len(selected) == len(gate.LANES)
+        assert selected["full-0"]["name"].endswith("-1")
+        assert selected["dashboard"]["name"].endswith("-2")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "failed",
+        "attempt",
+        "build",
+        "environment",
+        "profile",
+        "phase",
+        "membership",
+        "raw_coverage",
+    ],
+)
+def test_mixed_attempts_keep_all_original_qualification_requirements(
+    evidence: dict[str, Any],
+    fault: str | None,
+) -> None:
+    """Only successful exact-input lanes can compose complete profile evidence."""
+    q = evidence["q"]
+    jobs = producer_fixture()
+    q.update(schema=2, run_attempt="2", quality_job=jobs["quality"])
+    for lane, record in q["lanes"].items():
+        record["job"] = jobs[f"pytest ({lane})"]
+    dashboard = q["lanes"]["dashboard"]
+    dashboard["job"]["origin_attempt"] = "2"
+    dashboard["candidate"]["run_attempt"] = "2"
+    target = q["lanes"]["full-0"]
+    if fault == "failed":
+        target["job"]["conclusion"] = "failure"
+    elif fault == "attempt":
+        target["candidate"]["run_attempt"] = "2"
+    elif fault == "build":
+        target["candidate"]["distributions"]["chipiron.whl"] = "0" * 64
+    elif fault == "environment":
+        target["candidate"]["environment"]["python"] = "3.15"
+    elif fault == "profile":
+        target["candidate"]["profile"] = (
+            "pedantic" if q["profile"] == "normal" else "normal"
+        )
+    elif fault == "phase":
+        target["metrics"]["reports"].pop()
+    elif fault == "membership":
+        target["metrics"]["selected_ids"].pop()
+    elif fault == "raw_coverage":
+        target["files"].pop(".coverage")
+    if fault:
+        with pytest.raises(ValueError):
+            gate.check_qualification(q, q["source"])
+    else:
+        gate.check_qualification(q, q["source"])
+        assert target["candidate"]["run_attempt"] == "1"
+        assert dashboard["candidate"]["run_attempt"] == "2"
+
+
+def test_postmerge_reuse_reauthenticates_mixed_attempt_producers(
+    evidence: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The post-merge path independently rechecks original execution attribution."""
+    q = evidence["q"]
+    jobs = producer_fixture()
+    q.update(schema=2, run_attempt="2", quality_job=copy.deepcopy(jobs["quality"]))
+    evidence["run"]["run_attempt"] = 2
+    for lane, record in q["lanes"].items():
+        record["job"] = copy.deepcopy(jobs[f"pytest ({lane})"])
+    monkeypatch.setattr(gate, "producer_jobs", lambda *_: jobs)
+    gate.check_reuse(**evidence)
+    jobs["pytest (full-0)"]["execution_sha256"] = "b" * 64
+    with pytest.raises(ValueError, match="Producer provenance changed"):
+        gate.check_reuse(**evidence)
 
 
 def test_api_discovery_reuses_only_authenticated_successful_candidate(

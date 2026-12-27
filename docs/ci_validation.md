@@ -5,6 +5,8 @@ checks. Normal push/PR/scheduled CI validates the exact candidate minus reviewed
 pedantic cases over 60 seconds. Complete FULL qualification is available through
 manual dispatch with `pedantic=true`. Existing release validation stays complete.
 No local FULL is required merely to repeat a forthcoming normal PR run.
+For the advisory impact prototype and proposed retry reuse, see
+[incremental validation](incremental_validation.md). It changes no current gate.
 Routine installed local qualification uses NORMAL plus explicitly justified
 expensive cases, with all static, packaging, provenance, installed-source and
 ordinary coverage checks retained. See [the local policy](testing.md#routine-installed-qualification).
@@ -155,7 +157,38 @@ adds exact membership and hashes, including raw coverage. The aggregate produces
 Scope artifacts retain the decision, tested candidate/run and qualification digest.
 Read-only GitHub credentials are stripped on artifact storage redirects.
 
-Seven runtime environments remain: four suite shards, FAST, serial dashboard and
+For unchanged-candidate failures, prefer GitHub's **Re-run failed jobs**. Successful
+producer-job outputs preserve the original distribution and scope artifact names;
+consumers must not substitute the retry's attempt number. No result or artifact is
+renamed, overwritten or represented as a fresh execution.
+
+The aggregate resolves one original artifact per latest runtime execution, then
+uses the standard download action with explicit IDs and its existing read-only
+permission. GitHub changes inherited job IDs, attempt fields and sometimes runner
+group metadata. Origins instead follow contiguous matching execution facts: name,
+status/outcome, start/end times, steps and runner identity. Resolution examines at
+most ten attempts; a complete rerun establishes new origins if that window is
+exhausted. Missing, ambiguous, expired or changed evidence fails closed. A newer
+failed execution never falls back to an older passing one.
+
+Schema-2 qualification preserves each original lane attempt and authenticated job
+origin. In addition to existing source/dependency/selection/seal checks, all lanes
+must match tested wheel/sdist hashes, their build producer and interpreter/runner
+image identity. The retained distributions must match those hashes. Exact profile
+membership and raw line/branch/subprocess coverage reconstruction are unchanged.
+Post-merge reuse reauthenticates these producer origins. Historical schema-1
+qualifications retain their original same-attempt restriction.
+
+PR194 provides the observed retention case: partial-rerun internal discovery saw
+earlier artifacts, but the old workflow requested current-attempt names and failed.
+After its complete third attempt, sampled older artifacts returned 404 both in
+metadata and direct ZIP access. Therefore neither the existence of successful
+jobs nor a remembered artifact ID establishes availability. A complete rerun can
+make old bytes unavailable; this mechanism does not promise recovery of them.
+Failed attempts remain visible in GitHub's run history. The integration CI owner
+checks the final exact source and aggregate once; others use that receipt.
+
+Nine runtime environments remain: six suite shards, FAST, serial dashboard and
 integration. Suite shards, FAST and integration retain two workers. There is no shared
 mutable environment, G100 fixture cache or test-result cache. Queue capacity,
 runner speed, unknown/changed test costs and inter-file ordering effects limit
@@ -191,8 +224,9 @@ are retained in Git history, not active installation instructions.
 ## Build reuse and cost drift
 
 The quality job runs inexpensive tooling/style checks first, then builds one wheel
-and sdist for runtime validation. Each runtime downloads only that candidate/run/
-attempt artifact and installs its wheel through Tox's `--installpkg --notest` path.
+and sdist for runtime validation. Each runtime downloads that candidate/run's
+successful producer artifact, including its original attempt, and installs its
+wheel through Tox's `--installpkg --notest` path.
 Candidate source and dependency checks still run before and after tests. The
 reference and covered execution call the same installed reporter directly with
 Tox's test arguments; they do not rebuild or reinstall the application. Standalone
@@ -210,10 +244,14 @@ requires successful complete evidence for both profiles by default. To refresh o
 NORMAL, add `--write-plan .github/ci-test-durations.json --profile normal` and supply
 only successful complete NORMAL runs. This preserves the committed pedantic costs,
 their provenance and the reviewed split cases; mixed-profile receipts are rejected.
-The NORMAL costs now use retained run `52013438265`, with its exact candidate and
-artifact identities in the plan. Placement changes neither selected tests nor the
-six-shard coverage and installed-source checks. A replay fitted to that same run is
-an in-sample scheduling estimate, not a measured improvement. Review drift using ordinary
+The NORMAL costs use median observations from retained runs `52013438265`,
+`52072241776` and `52085358596`, with exact candidate and artifact identities in
+the plan. Pedantic costs and reviewed split cases are unchanged. Placement changes
+neither selected tests nor the six-shard coverage and installed-source checks.
+On held-out PR194, this plan reduces maximum replayed worker work from 777.15s
+to 654.78s, preserving all 6,058 IDs and fixture groups. That 122.37s projection
+omits runner/setup variation; it is not measured hosted latency or runner savings.
+A replay fitted to its own training run is an in-sample estimate. Review drift using ordinary
 required runs; do not launch a separate benchmark campaign merely to refresh costs.
 Six shards are the first candidate; eight is a later measured latency/cost decision.
 

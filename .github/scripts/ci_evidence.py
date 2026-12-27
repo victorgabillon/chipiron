@@ -1,8 +1,11 @@
 """Bind each runtime artifact to its lane, immutable candidate and CI attempt."""
 
+import hashlib
 import json
 import os
+import platform
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -49,6 +52,21 @@ def main() -> None:
                 "run_id": os.environ["GITHUB_RUN_ID"],
                 "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
                 "event": os.environ["GITHUB_EVENT_NAME"],
+                "distribution_artifact": os.environ["CI_DISTRIBUTION_ARTIFACT"],
+                "distributions": {
+                    path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in sorted(Path(".ci-dist").iterdir())
+                    if path.is_file()
+                },
+                "environment": {
+                    "python": sys.version,
+                    "implementation": sys.implementation.name,
+                    "platform": sys.platform,
+                    "machine": platform.machine(),
+                    # These mixed-case names are GitHub runner inputs.
+                    "runner_image": os.environ["ImageOS"],  # noqa: SIM112
+                    "runner_image_version": os.environ["ImageVersion"],  # noqa: SIM112
+                },
                 "git_objects": identities,
             },
             indent=2,
