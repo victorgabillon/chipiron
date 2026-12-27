@@ -157,6 +157,30 @@ def _summary(paths: MorpionBootstrapPaths) -> dict[str, Any]:
     return result
 
 
+def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
+    """Keep the actual last worker milestone when an installed lifecycle fails."""
+    files = [log_path, *sorted((paths.work_dir / "logs").glob("*.log"))]
+    files.extend(sorted((paths.work_dir / "resource_monitor").glob("session_*.log")))
+    files.extend(sorted((paths.pipeline_dir / "worker_processes").glob("*.json")))
+    root = live_state.root_path(paths)
+    summary = "No live root"
+    if root.exists():
+        value = json.loads(root.read_text())
+        summary = json.dumps({
+            "phase": value.get("phase"),
+            "failure": value.get("failure"),
+            "workers": value.get("workers"),
+            "generation": value["state"]["generation"],
+        })
+    return (
+        summary
+        + "\n"
+        + "\n".join(
+            f"{path}:\n{path.read_text()[-5000:]}" for path in files if path.is_file()
+        )
+    )
+
+
 def test_installed_live_four_worker_start_pause_resume_clean_termination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -195,7 +219,7 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
                 if observed is not None:
                     break
                 time.sleep(0.1)
-            assert observed is not None, log_path.read_text()
+            assert observed is not None, _failure_context(paths, log_path)
             identities = {
                 role: worker["identity"] for role, worker in observed["workers"].items()
             }

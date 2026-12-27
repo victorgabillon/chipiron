@@ -193,7 +193,7 @@ def test_reader_headroom_preserves_outstanding_reservations(
         lambda _: SimpleNamespace(min_free_disk_mb=1),
     )
     monkeypatch.setattr(
-        run_state, "load_bootstrap_run_state", lambda _: SimpleNamespace()
+        run_state, "load_bootstrap_run_state", lambda _: SimpleNamespace(metadata={})
     )
     monkeypatch.setattr(budgets.publication, "enabled", lambda _: True)
     monkeypatch.setattr(budgets, "outstanding", lambda *_: (2**20, 2**20))
@@ -273,7 +273,7 @@ def test_internal_validators_pass_explicit_workspace_cache(
         dataset._validate_mixed_rows(
             MorpionBootstrapPaths.from_work_dir(tmp_path),
             source,
-            {"options": {}, "source": identity, "generation": 1},
+            {"schema_version": 1, "options": {}, "source": identity, "generation": 1},
         )
     assert calls == [storage.native_scratch_root(tmp_path) / "readers"] * 2
 

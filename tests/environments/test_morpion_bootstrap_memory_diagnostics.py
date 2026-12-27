@@ -322,6 +322,8 @@ def test_launcher_parser_accepts_memory_diagnostics_flags(
 
 
 def _install_launcher_import_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from chipiron.environments.morpion.bootstrap.config import validate_live_checkpoint
+
     def _simple_function(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         return None
 
@@ -345,6 +347,7 @@ def _install_launcher_import_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
             "bootstrap_config_from_args": _simple_function,
             "load_bootstrap_config": _simple_function,
             "save_bootstrap_config": _simple_function,
+            "validate_live_checkpoint": validate_live_checkpoint,
             "validate_stage_bootstrap_config_compatibility": _simple_function,
         },
         "chipiron.environments.morpion.bootstrap.control": {

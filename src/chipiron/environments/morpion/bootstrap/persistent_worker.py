@@ -169,8 +169,11 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
     from .launcher import _run_launcher_cli, _scientific_args
 
     paths = MorpionBootstrapPaths.from_work_dir(launcher.work_dir)
-    saved_config = load_bootstrap_config(paths.bootstrap_config_path)
-    if launcher.live_checkpoint_explicit:
+    if (
+        launcher.bootstrap_args.live_checkpoint_seconds is not None
+        or launcher.live_checkpoint_explicit
+    ):
+        saved_config = load_bootstrap_config(paths.bootstrap_config_path)
         require(
             launcher.bootstrap_args.live_checkpoint_seconds
             == saved_config.runtime.live_checkpoint_seconds
@@ -178,9 +181,11 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
             == saved_config.runtime.live_checkpoint_reserve_seconds,
             "Ordinary resume cannot change live checkpoint mode or its reserve.",
         )
-    launcher = replace(
-        launcher, bootstrap_args=_scientific_args(launcher.bootstrap_args, saved_config)
-    )
+        if saved_config.runtime.live_checkpoint_seconds is not None:
+            launcher = replace(
+                launcher,
+                bootstrap_args=_scientific_args(launcher.bootstrap_args, saved_config),
+            )
     from .managed_sessions import (
         ManagedScientificTerminationError,
         require_managed_execution,

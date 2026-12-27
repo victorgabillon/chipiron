@@ -105,7 +105,20 @@ def main() -> int:
         launcher.run_next_pipeline_dataset_stage_once = observed
     else:
         ownership = prepared.growth_receipt_ownership
-        calls = 0
+        read_unowned = prepared._read_unowned
+        reading = False
+        selected_once = False
+
+        def fresh_read(*args: Any, **kwargs: Any) -> Any:
+            nonlocal reading
+            previous = reading
+            reading = True
+            try:
+                return read_unowned(*args, **kwargs)
+            finally:
+                reading = previous
+
+        prepared._read_unowned = fresh_read
         if mode == "expiry":
             from chipiron.environments.morpion.bootstrap import prepared_dataset_intent
 
@@ -124,9 +137,15 @@ def main() -> int:
 
         @contextmanager
         def owned(*args: Any, **kwargs: Any) -> Iterator[None]:
-            nonlocal calls
-            calls += 1
-            selected = calls == (1 if mode == "preparation_start" else 2)
+            nonlocal selected_once
+            from tests.environments.test_morpion_prepared_dataset import one
+
+            selected = False
+            if not reading and not selected_once:
+                key, _record = one(paths)
+                ready = (prepared.storage.directory(paths, key) / "ready.json").exists()
+                selected = ready == (mode != "preparation_start")
+                selected_once = selected
             if selected:
                 (signals / "waiting").touch()
                 wait(signals / "owned")

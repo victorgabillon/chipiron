@@ -1047,8 +1047,10 @@ def _acceptance_deadline(
     """
     from .continuous_publication import authenticate_job
     from .continuous_publication import enabled as continuous_enabled
+    from .managed_sessions import require_managed_execution
 
     state = load_bootstrap_run_state(paths.run_state_path)
+    require_managed_execution(paths, state)
     if not continuous_enabled(state):
         return None
     admission = _proposal(paths, reference)["admission"]

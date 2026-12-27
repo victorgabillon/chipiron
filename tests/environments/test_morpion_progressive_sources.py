@@ -100,6 +100,7 @@ def test_real_mixed_eager_indexed_targets_and_recovery(
         )
     assert load_morpion_supervised_rows(rows_path) == expected
     admitted = {
+        "schema_version": 1,
         "generation": record["generation"],
         "options": {
             **{key: getattr(args, key) for key in OPTIONS},

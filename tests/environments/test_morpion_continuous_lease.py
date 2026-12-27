@@ -158,7 +158,7 @@ def test_reader_waits_without_growth_and_keeps_original_clock(
     visited = []
 
     @contextmanager
-    def contended(p: Any, a: Any, job: Any, ready: Any) -> Iterator[Any]:
+    def contended(p: Any, a: Any, job: Any, ready: Any, **access: Any) -> Iterator[Any]:
         assert job.payload.stage == stage
         before = paths.run_state_path.read_bytes()
         deadline = prepared._continuous_reader_deadline(paths, job)
@@ -168,7 +168,7 @@ def test_reader_waits_without_growth_and_keeps_original_clock(
             paths.pipeline_dir / ".growth_patch_consumer.lock",
         ):
             started = time.monotonic()
-            with original(p, a, job, ready) as inputs:
+            with original(p, a, job, ready, **access) as inputs:
                 assert time.monotonic() - started >= 0.25
                 assert prepared._continuous_reader_deadline(paths, job) == deadline
                 assert (
@@ -210,7 +210,7 @@ def test_expiry_does_not_consume_or_renew(
     observed = []
 
     @contextmanager
-    def expired(p: Any, a: Any, job: Any, ready: Any) -> Iterator[Any]:
+    def expired(p: Any, a: Any, job: Any, ready: Any, **access: Any) -> Iterator[Any]:
         with holder(
             lock_path(paths, ready, kind),
             paths.pipeline_dir / ".growth_patch_consumer.lock",
@@ -224,7 +224,7 @@ def test_expiry_does_not_consume_or_renew(
             started = time.monotonic()
             with (
                 pytest.raises((BlockingIOError, TimeoutError)),
-                original(p, a, job, ready),
+                original(p, a, job, ready, **access),
             ):
                 pytest.fail("expired reader yielded inputs")
             # Durable proof writes already consumed part of the allowance.
@@ -266,7 +266,7 @@ def test_authority_rechecked_after_wait(
     observed = []
 
     @contextmanager
-    def borrow(p: Any, a: Any, job: Any, ready: Any) -> Iterator[Any]:
+    def borrow(p: Any, a: Any, job: Any, ready: Any, **access: Any) -> Iterator[Any]:
         @contextmanager
         def replaced(*pos: Any, **kw: Any) -> Iterator[Any]:
             with (
@@ -319,7 +319,7 @@ def test_authority_rechecked_after_wait(
                 "lease" if kind == "stable" else "prepare_shared_inputs",
                 replaced,
             )
-            with pytest.raises(ValueError), original_borrow(p, a, job, ready):
+            with pytest.raises(ValueError), original_borrow(p, a, job, ready, **access):
                 pytest.fail("replaced reader yielded inputs")
         assert not has_consumed(
             paths, load_bootstrap_run_state(paths.run_state_path), ready, job
@@ -354,7 +354,9 @@ def test_shutdown_interrupts_wait_and_releases_leases(
     original = prepared.borrow_continuous
 
     @contextmanager
-    def interrupted(p: Any, a: Any, job: Any, ready: Any) -> Iterator[Any]:
+    def interrupted(
+        p: Any, a: Any, job: Any, ready: Any, **access: Any
+    ) -> Iterator[Any]:
         before = paths.run_state_path.read_bytes()
         previous = signal.signal(number, _interrupt)
         try:
@@ -364,7 +366,7 @@ def test_shutdown_interrupts_wait_and_releases_leases(
                 seconds=10,
                 interrupt=number,
             ):
-                with original(p, a, job, ready):
+                with original(p, a, job, ready, **access):
                     pytest.fail("interrupted reader yielded inputs")
                 yield  # pragma: no cover
         except SystemExit as exc:
@@ -448,7 +450,10 @@ def test_expired_launch_refuses_unexpired_job_before_lease(
     """A live admission cannot borrow after the immutable managed launch expires."""
     from types import SimpleNamespace
 
-    from chipiron.environments.morpion.bootstrap import managed_sessions
+    from chipiron.environments.morpion.bootstrap import (
+        continuous_lifecycle,
+        managed_sessions,
+    )
     from chipiron.environments.morpion.bootstrap.continuous_lifecycle import remaining
 
     args, paths = fixture(tmp_path / "run")
@@ -458,7 +463,7 @@ def test_expired_launch_refuses_unexpired_job_before_lease(
     observed = []
 
     @contextmanager
-    def expired(p: Any, a: Any, job: Any, ready: Any) -> Iterator[Any]:
+    def expired(p: Any, a: Any, job: Any, ready: Any, **access: Any) -> Iterator[Any]:
         budget = remaining(paths, job)
         clock = publication.read_ref(paths, budget.clock_evidence)
         launch = managed_sessions._read(
@@ -480,6 +485,7 @@ def test_expired_launch_refuses_unexpired_job_before_lease(
                     time=lambda: time.time() + offset,
                 ),
             )
+            expired_time.setattr(continuous_lifecycle, "time", prepared.time)
             expired_time.setattr(
                 storage,
                 "lease",
@@ -493,7 +499,7 @@ def test_expired_launch_refuses_unexpired_job_before_lease(
                 pytest.raises(
                     ValueError, match="Continuous reader allowance exhausted"
                 ),
-                original(p, a, job, ready),
+                original(p, a, job, ready, **access),
             ):
                 pytest.fail("expired launch yielded inputs")
         assert paths.run_state_path.read_bytes() == before

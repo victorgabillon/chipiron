@@ -218,7 +218,23 @@ def launcher_execution(
         else paths.bootstrap_config_path
     )
     if config_path is not None and config_path.is_file():
-        args = args_with_policy(args, load_bootstrap_config(config_path))
+        config = load_bootstrap_config(config_path)
+        args = args_with_policy(args, config)
+        if launcher.live_checkpoint_explicit:
+            require(
+                args.live_checkpoint_seconds == config.runtime.live_checkpoint_seconds
+                and args.live_checkpoint_reserve_seconds
+                == config.runtime.live_checkpoint_reserve_seconds,
+                "Ordinary resume cannot change live checkpoint mode or its reserve.",
+            )
+        # The public process entry must know the saved opt-in before constructing
+        # its worker. Full scientific restoration remains at the existing job
+        # boundary; ordinary workers do not gain another bootstrap-validation path.
+        args = replace(
+            args,
+            live_checkpoint_seconds=config.runtime.live_checkpoint_seconds,
+            live_checkpoint_reserve_seconds=config.runtime.live_checkpoint_reserve_seconds,
+        )
     require(
         not policy_metadata(args) or launcher.scientific,
         "Explicit execution profiles require the scientific launcher.",

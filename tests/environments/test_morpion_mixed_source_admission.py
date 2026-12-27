@@ -397,6 +397,7 @@ def test_authenticated_mixed_eager_indexed_creation_and_recovery(
         PUBLICATION_KEY
     ]["generations"][0]
     admitted = {
+        "schema_version": 1,
         "generation": 1,
         "options": {
             **{key: getattr(args, key) for key in OPTIONS},
