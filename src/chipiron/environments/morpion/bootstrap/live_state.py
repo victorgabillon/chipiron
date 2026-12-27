@@ -229,6 +229,13 @@ def request_input_owned(
     )
     live_source.read_source(paths, scientific_state(value), source)
     request = {"source": source.to_metadata(), "name": name}
+    # Growth can be preparing a captured hint outside publication ownership.
+    # Keep it stable until acknowledgement; its owner rechecks eligibility.
+    if (
+        worker.get("input_request") is not None
+        and value["workers"]["growth"]["job"] is not None
+    ):
+        return value
     if worker.get("input_request") != request:
         worker["input_request"] = request
         _write(paths, value)

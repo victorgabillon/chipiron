@@ -251,6 +251,30 @@ def test_input_request_is_idempotent_and_requires_matching_growth_acknowledgemen
 ) -> None:
     """Operational demand changes neither scientific state nor its original clocks."""
     paths, state, source, _, _ = _input_source(tmp_path)
+    descriptor = live_source.read_source(paths, state, source)
+    next_record = live_source.prepare_source(
+        paths,
+        state,
+        incarnation="input-fixture",
+        producer=descriptor["producer"],
+        model=descriptor["model"],
+        inputs={"model_bundle": put_proof(paths, {"fixture": "next model binding"})},
+        cycle=2,
+        incumbent_epoch=0,
+    )
+    state = replace(
+        state,
+        generation=2,
+        cycle_index=1,
+        metadata={
+            **state.metadata,
+            KEY: {
+                **state.metadata[KEY],
+                "sources": [*state.metadata[KEY]["sources"], next_record],
+            },
+        },
+    )
+    next_source = Source.from_metadata(next_record["source"])
     monkeypatch.setattr(live_state.time, "monotonic", lambda: 100.0)
     monkeypatch.setattr(live_state, "require_live_participants", lambda _: None)
     workers = {member: {"fixture_role": member} for member in live_state.ROLES}
@@ -280,6 +304,13 @@ def test_input_request_is_idempotent_and_requires_matching_growth_acknowledgemen
     )
     assert live_state.root_path(paths).read_bytes() == before
     live_state.admit_owned(paths, incarnation, "growth", workers["growth"], "input-job")
+    # A consumer retry can see a newer eligible source while Growth prepares the
+    # captured request outside publication ownership. It cannot replace that hint.
+    before = live_state.root_path(paths).read_bytes()
+    live_state.request_input_owned(
+        paths, incarnation, role, workers[role], next_source, name
+    )
+    assert live_state.root_path(paths).read_bytes() == before
     with pytest.raises(ValueError, match="request changed"):
         live_state.clear_input_request_owned(
             paths,
@@ -301,6 +332,15 @@ def test_input_request_is_idempotent_and_requires_matching_growth_acknowledgemen
     )
     assert cleared["state"] == scientific
     assert cleared["workers"][role].get("input_request") is None
+    live_state.finish_job_owned(
+        paths, incarnation, "growth", workers["growth"], "input-job"
+    )
+    renewed = live_state.request_input_owned(
+        paths, incarnation, role, workers[role], next_source, name
+    )
+    assert (
+        renewed["workers"][role]["input_request"]["source"] == next_source.to_metadata()
+    )
     live_state.request_barrier_owned(paths, incarnation, reason="periodic")
     before = live_state.root_path(paths).read_bytes()
     with pytest.raises(ValueError, match="request is closed"):
