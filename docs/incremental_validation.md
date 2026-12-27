@@ -3,8 +3,10 @@
 This is the investigation baseline retained at `2c816294`. The subsequent integrated
 implementation of same-candidate retries is described in
 [CI scope and evidence](ci_validation.md#evidence-and-operational-limits).
-Reduced authoritative selection remains a proposal; the historical projections
-below are not measurements of that implementation. See the
+Impact-based covered selection remains a proposal; the historical projections
+below are not measurements of that implementation. The separately approved
+37-case uncovered PR policy now lives in [CI scope](ci_validation.md); nightly,
+local FAST and release retain their complete uncovered selection. See the
 [PR195 results and separate FAST proposal](#pr195-results-and-separate-fast-proposal)
 for the measured integration outcome and the next policy decision.
 
@@ -267,8 +269,9 @@ remain useful locally, with their ordinary scope clearly stated.
 
 ## PR195 results and separate FAST proposal
 
-**Status: retry reuse is integrated; the reduced uncovered selection below is
-inactive and requires owner review.** Local `make test-fast`, covered NORMAL,
+**Historical proposal, subsequently approved for ordinary PRs only.** The current
+[selection contract](ci_validation.md#six-validation-shards-and-early-feedback)
+retains complete uncovered FAST nightly and for release qualification. Local `make test-fast`, covered NORMAL,
 independent installed-package checks and exhaustive release qualification remain
 unchanged. No FULL or scientific execution was used for this investigation.
 
@@ -429,3 +432,80 @@ target. C retains priority on live-runtime changes and overlapping tests.
 4. Address the measured critical-shard preparation and environment/aggregation costs
    next, in bounded changes coordinated with their owners. No reduced selection is
    activated by this document.
+
+
+## Approved FAST and latency implementation
+
+Ordinary PRs execute the reviewed 37 literal uncovered witnesses. The independent
+full collection supplies their marker membership, and authenticated qualification
+requires the exact list, complete phases and JUnit. Other event/profile combinations
+retain the existing full FAST selection. Post-merge reuse validates the original
+PR event and successful producers; it does not pretend a nightly suite executed.
+All covered NORMAL membership and exhaustive release requirements remain.
+
+The local matched checks below used the same CPython 3.14 donor, source imports,
+serial execution, explicit IDs and no coverage. They are developer measurements,
+not installed-wheel qualification or hosted speedup estimates.
+
+| Change | Before | After | Evidence and limits |
+| --- | ---: | ---: | --- |
+| 16 activation stale-binding/corruption cases | 34.05s | 7.58s | Earn one real parent, copy independent files and state; unchanged mutations/assertions. Progressive model-only callers still build their own parent. |
+| Two 10,000-row streaming policies | 8.10s | 7.00s | Share read-only source/index bytes; fresh connections, TEMP tables and output. All nine policies and four populations remain selected. |
+| Four smaller continuous/prepared fixtures | 41.90s | 42.98s | No gain; discarded. Existing fixtures remain unchanged. |
+
+New controls verify that corruption of one activation copy leaves its source and
+sibling intact, and that simultaneous streaming readers keep private TEMP tables
+and output. The durable crash fixture already uses a tiny two-node parent; its
+actual process starts and injected recovery boundaries remain. No runtime source,
+scientific parameter, dependency or environment changed.
+
+Coverage aggregation removes two disposable full-source JSON generations. Each
+shard receipt is still independently reconstructed, the combined raw line/arc union
+is exact, and an empty-data analysis still establishes the complete source universe.
+Real child-process and corruption regressions compare fresh and receipt-checked
+results exactly except for timestamps. This establishes equivalent output, not a
+measured hosted latency gain. A synthetic timing probe failed to produce valid
+branch data and supplies no performance claim.
+
+Quality/build now starts alongside scope routing. Runtime execution still needs
+both results; the final gate is unchanged. PR195 had 19s of routing before quality:
+removing that dependency can save that interval on full runs, subject to runner
+queues. Scoped docs/reuse runs now also do the small candidate build. This is a
+latency/cost tradeoff, not a test-selection reduction.
+
+### Environment evidence and next decisions
+
+PR195's critical `full-5` job restored a 1.50 GB pip cache in 18s, installed system
+packages in 15s and outer tools in 8s. The 118s Tox preparation included about
+109.8s in scientific/application dependency installation, 4.4s in initial test/build
+dependencies and 2.2s in candidate-wheel installation/freeze. Existing logs cannot
+separate dependency resolution, network transfer, unpacking and compilation inside
+that 109.8s. New sealed timestamped pip logs allow that distinction on ordinary CI.
+The candidate wheel remains independently installed and its bytes authenticated.
+
+A [pip cache](https://pip.pypa.io/en/stable/topics/caching/) stores HTTP responses
+and wheels, not a prepared environment. Exact current constraints are retained.
+A prebuilt dependency wheelhouse could avoid repeated downloads/resolution, but
+must be tied to the exact closure and platform and compared with transfer costs;
+a same-run producer would add a serial dependency to the critical path. A reused
+installed environment would additionally need a reviewed isolation and provenance
+contract. Neither is adopted here.
+
+[uv's CI guidance](https://docs.astral.sh/uv/guides/integration/github/) offers a
+plausible installation trial, but it is a new tool requiring review. Its
+[pip compatibility contract](https://docs.astral.sh/uv/pip/compatibility/) differs
+for configuration/index handling and default bytecode compilation. A fair trial
+must pin uv, retain the exact CPU wheel identities, explicitly map the PyTorch
+index and account for import/child-process time as well as install time. Do not
+infer a gain merely from deferred compilation or an existing download cache.
+
+PR195's 101s coverage step included environment creation, installation, combination
+and verification; the unchanged partial retry took 78s. It was not 101s of SQLite
+combination alone. Hosted measurements are needed to attribute the report reduction.
+
+The broad target remains unmet: PR195's critical test step alone took 782s, with
+400s elsewhere on the workflow path. Other shard test steps were 747s and 738s;
+optimizing only the slowest shard will quickly expose them. FAST reduction mainly
+saves runner cost. Sub-ten-minute CI needs substantial measured fixture/runtime
+improvements across these shards as well as lower install/aggregation overhead.
+C owns the live-runtime work; this package neither blocks nor substitutes for it.

@@ -35,6 +35,11 @@ explicit local process count in both Make and Tox. Its portable compatibility
 default remains two; select the measured local recommendation explicitly. Hosted GitHub uses six shards with two workers each; local worker counts are independent.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
+The hosted ordinary PR lane uses 37 reviewed uncovered witnesses; this local
+FAST command and the nightly uncovered selection remain complete for their
+profile. All covered NORMAL tests remain required. See
+[CI selection](ci_validation.md#six-validation-shards-and-early-feedback).
+
 They do not start production pipeline workers. `TEST_COMMON` can override pytest
 concurrency; use `TEST_COMMON='-n 0 --strict-markers'` for serial experiments.
 `TEST_ARGS` passes ordinary pytest arguments, including explicit files and node IDs.
