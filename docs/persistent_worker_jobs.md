@@ -33,6 +33,12 @@ publications. Checkpoint/export formats, bounded work and learning cadence are
 unchanged. A new software default does not authorize changing an existing scientific
 runtime or its recorded execution configuration.
 
+Durable acceptance is this cache adapter's current admission boundary, not a new
+requirement of the native graph or every in-memory operation. A future explicit
+live-versus-recovery contract would change admission at the existing owners; it
+must not silently reinterpret today's durable receipts. No periodic recovery or
+independent record archive is implemented here.
+
 The queued Reevaluation worker retains one authenticated immutable reader/source
 pin and its existing one-entry evaluator cache. Each chunk rechecks source bytes,
 index replacement/modification, model authority, cursor and epoch. Source rotation,

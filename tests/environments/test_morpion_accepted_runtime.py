@@ -591,3 +591,51 @@ def test_worker_lifetime_closes_cache_on_every_exit(
         assert len(seen) == 1
     assert closed == [True] and seen[0].runner is None
     assert active_growth_runtime() is None
+
+
+@pytest.mark.parametrize("new_nodes", [False, True])
+def test_feedback_boundary_keeps_an_accepted_graph_even_without_new_nodes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new_nodes: bool
+) -> None:
+    """Publish an early-yield batch, including controlled existing-graph-only work."""
+    from chipiron.environments.morpion.bootstrap.pipeline import stages
+    from tests.environments import morpion_activation_helpers as fixture
+
+    original = fixture.scientific_args
+    monkeypatch.setattr(
+        fixture,
+        "scientific_args",
+        lambda root: replace(original(root), growth_batch_new_nodes=5000),
+    )
+    local_leaderboard(monkeypatch, tmp_path)
+    args, paths, _ = setup_activation(tmp_path / "work", model_only_activation=True)
+    with persistent_growth_runtime() as cache:
+        before = grow_cached(args, paths, cache)
+        assert cache.runner is not None
+        graph = cache.runner._require_runtime()
+        with monkeypatch.context() as boundary:
+            boundary.setattr(
+                stages,
+                "growth_batch_feedback",
+                lambda *_: lambda: "batch_learning_ready",
+            )
+            if not new_nodes:
+                # Isolate a completed step with no new node. Publication, native
+                # checkpoint/authentication and subsequent expansion remain real.
+                boundary.setattr(graph, "step", lambda: None)
+            after = grow_cached(args, paths, cache)
+        assert after.generation == before.generation + 1
+        observed = after.metadata["tree"]["growth_batch"]
+        assert observed["selections"] == 1
+        assert observed["reason"] == "batch_learning_ready"
+        assert bool(observed["nodes_added"]) == new_nodes
+        assert cache.runner._require_runtime() is graph
+        assert cache.runner._growth_batch_feedback is None
+        reference = cold(paths, after)
+        try:
+            assert payload(reference) == payload(cache.runner)
+            reference.grow(1)
+            cache.runner.grow(1)
+            assert payload(reference) == payload(cache.runner)
+        finally:
+            reference.discard_uncommitted_runtime()
