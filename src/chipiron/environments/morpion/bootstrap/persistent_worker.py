@@ -1,4 +1,4 @@
-"""Reuse Python only; dispatch existing bounded scientific jobs with cold runtimes."""
+"""Dispatch bounded jobs; retain only positively accepted Growth and reader state."""
 
 import gc
 import logging
@@ -178,8 +178,14 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
     reader = _ReaderScope(launcher)
     exit_code = 1
     with ExitStack() as resources:
+        from .accepted_growth_runtime import persistent_growth_runtime
         from .reevaluation_reader_source import persistent_reevaluation_reader
 
+        growth_session = (
+            resources.enter_context(persistent_growth_runtime())
+            if launcher.pipeline_stage == "growth"
+            else None
+        )
         reader_session = (
             resources.enter_context(persistent_reevaluation_reader())
             if launcher.pipeline_stage == "reevaluation"
@@ -192,6 +198,10 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
             job_id = 0
             policy = launcher.bootstrap_args.continual_learning
             assert policy is not None
+            memory_floor = max(
+                launcher.bootstrap_args.min_available_ram_mb or 0,
+                policy.min_available_ram_mb,
+            )
             wait_deadline = (
                 time.monotonic()
                 + policy.max_elapsed_seconds
@@ -207,6 +217,8 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 except ManagedScientificTerminationError:
                     terminal = True
                 if terminal:
+                    if growth_session is not None:
+                        growth_session.close()
                     # A zero exit is also premature to the supervisor. Keep the
                     # existing idle heartbeat until its authenticated stop signal.
                     while time.monotonic() < wait_deadline:
@@ -214,6 +226,8 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         time.sleep(1.0)
                     message = "Scientific terminal wait exceeded supervised lifetime"
                     raise TimeoutError(message)
+                if growth_session is not None:
+                    growth_session.evict_if_needed(memory_floor)
                 job_id += 1
                 if reader_session is not None:
                     reader_session.produced = False
@@ -258,8 +272,8 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         except GrowthAdmissionContendedError:
                             if launcher.pipeline_stage != "growth":
                                 raise
-                            # Nonblocking admission contention owns no lease. Discard
-                            # this cold job and poll normally; computation errors fail.
+                            # Nonblocking admission contention owns no lease. Skip
+                            # this job and poll normally; computation errors fail.
                             LOGGER.info(
                                 "[persistent-worker] Growth ownership contended"
                             )
@@ -267,8 +281,12 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     # The terminal commit may race the boundary read. This typed
                     # refusal is emitted only after native and seal authentication.
                     terminal = True
+                    if growth_session is not None:
+                        growth_session.close()
                 state.update("cleanup")
                 cleanup = StageMeasurement()
+                if growth_session is not None:
+                    growth_session.evict_if_needed(memory_floor)
                 _cleanup()
                 if launcher.pipeline_stage == "dataset_worker":
                     reader.close()

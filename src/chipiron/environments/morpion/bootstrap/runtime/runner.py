@@ -2134,13 +2134,20 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._rollout_resources = None
         self._action_comparison_step = 0
         self._current_evaluator_bundle_path = None
+        self._growth_batch_feedback = None
         self._last_reevaluation_patch_apply_metrics = None
         self._reset_growth_state_eviction_runtime()
         self._node_budget_resources.close()
         self._node_budget_resources = ExitStack()
 
-    def accept_activation_drain(self, generation: int, checkpoint_sha256: str) -> None:
-        """Keep the graph, lazy handles, evaluator, selector and RNGs after a drain.
+    def accept_activation_drain(
+        self,
+        generation: int,
+        checkpoint_sha256: str,
+        *,
+        model_bundle_path: Path | None = None,
+    ) -> None:
+        """Keep graph, evaluator, selector and RNGs after an accepted publication.
 
         Called only after the receipt session's durable acceptance. The owning
         activation holds the original source pin until this runtime is discarded.
@@ -2149,12 +2156,26 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._require_runtime()
         if self._prediction_origins is not None:
             self._prediction_origins.accept_checkpoint(generation, checkpoint_sha256)
-        # A drain creates no rollout observations. Its sealed empty chunk belongs
-        # to that publication, not to the subsequent attempt's collector context.
+        if model_bundle_path is not None:
+            # A private model copy moves into its capsule at publication. Budget
+            # rollback must reference accepted bytes, not the vanished staging path.
+            if self._prediction_origins is not None:
+                require(
+                    artifact_digest(model_bundle_path)
+                    == self._prediction_origins.model_sha256,
+                    "Accepted model differs from the live evaluator.",
+                )
+            self._current_evaluator_bundle_path = model_bundle_path
+        # Sealed observations belong only to that publication. Do not retain
+        # attempt resource handles or callbacks closing over the previous source.
         self._action_comparisons = None
         self._rollout_outcomes = None
         self._rollout_resources = None
         self._action_comparison_step = 0
+        self._growth_batch_feedback = None
+        self._last_reevaluation_patch_apply_metrics = None
+        self._node_budget_resources.close()
+        self._node_budget_resources = ExitStack()
 
     def apply_reevaluation_patch(self, patch: MorpionReevaluationPatch) -> int:
         """Apply one reevaluation patch to the live runtime tree."""

@@ -129,8 +129,14 @@ class RuntimeDiscard(Protocol):
 class ActivationDrainRuntime(Protocol):
     """Retain an already committed graph within the same owned activation."""
 
-    def accept_activation_drain(self, generation: int, checkpoint_sha256: str) -> None:
-        """Advance only volatile observation scope after verified drain acceptance."""
+    def accept_activation_drain(
+        self,
+        generation: int,
+        checkpoint_sha256: str,
+        *,
+        model_bundle_path: Path | None = None,
+    ) -> None:
+        """Advance volatile observations after acceptance; optionally relocate its model."""
         ...
 
 

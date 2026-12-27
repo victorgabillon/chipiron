@@ -452,6 +452,23 @@ def committed_evaluator(
     is inferred from a Training result or active_model.json.
     """
     head = publication_records(state.metadata)[-1]
+    return _committed_evaluator_from_descriptor(
+        work_dir, state, validate_capsule(work_dir, head)
+    )
+
+
+def _committed_evaluator_from_descriptor(
+    work_dir: Path,
+    state: MorpionBootstrapRunState,
+    descriptor: dict[str, Any],
+) -> tuple[dict[str, Any] | None, Path | None]:
+    """Resolve a binding from this operation's already authenticated descriptor.
+
+    This is metadata interpretation, not a validation entrypoint. The publication
+    owner fences its closed capsule before reusing this result; independent
+    readers must use committed_evaluator and its complete validation.
+    """
+    head = publication_records(state.metadata)[-1]
     version = state.metadata[PUBLICATION_KEY]["schema_version"]
     require(version in (2, 3), "Committed evaluator requires scientific publication.")
     require(
@@ -463,7 +480,6 @@ def committed_evaluator(
         ),
         "Run state differs from its committed publication head.",
     )
-    descriptor = validate_capsule(work_dir, head)
     require(
         descriptor["bootstrap_config_hash"]
         == state.metadata.get("bootstrap_config_hash"),

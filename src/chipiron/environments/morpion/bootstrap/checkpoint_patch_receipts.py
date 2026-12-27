@@ -11,8 +11,9 @@ import os
 import uuid
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
+from .accepted_growth_runtime import active_growth_runtime
 from .cycle_timing import timestamp_utc_from_unix_s
 from .derived.provenance import PROVENANCE_NAME, atomic_json, inside, sync_checkpoint
 from .generation_publication import DurableGenerationPublication
@@ -67,6 +68,7 @@ if TYPE_CHECKING:
     from .control import MorpionBootstrapEffectiveRuntimeConfig
     from .ordinary_growth import OrdinaryGrowthUpdate
     from .run_state import MorpionBootstrapRunState
+    from .runtime.runner import AnemoneMorpionSearchRunner
 
 RECEIPTS_METADATA_KEY = "checkpoint_bound_reevaluation_v1"
 
@@ -381,11 +383,24 @@ class GrowthPatchReceiptSession:
         self._prepared_result: MorpionBootstrapRunState | None = None
         self._prepared_artifacts: dict[Path, dict[str, tuple[int, ...]]] = {}
         self._retained_drain: MorpionBootstrapRunState | None = None
+        self._runtime_cache = (
+            active_growth_runtime() if closed_scientific_snapshot else None
+        )
 
-    def begin_cycle(self, model_bundle_path: str | Path | None) -> None:
-        """Cold restore only; bind the selected bundle before loading or applying."""
-        self.discard_runtime()
+    def begin_cycle(self, model_bundle_path: str | Path | None) -> bool:
+        """Admit an accepted graph or require cold restore; reset attempt state only."""
+        retained = False
+        if self._runtime_cache is None:
+            self.discard_runtime()
+        else:
+            assert self.publication is not None and self.publication.state is not None
+            retained = self._runtime_cache.begin(
+                self.paths,
+                cast("AnemoneMorpionSearchRunner", self.runner),
+                self.publication.state,
+            )
         self._begin_cycle(model_bundle_path)
+        return retained
 
     def continue_activation_drain(self, state: MorpionBootstrapRunState) -> bool:
         """Consume exactly the successful drain retained by this session, once."""
@@ -453,11 +468,26 @@ class GrowthPatchReceiptSession:
     def discard_runtime(self) -> None:
         """Do not retain partial or uncommitted values across restore boundaries."""
         self._retained_drain = None
+        if (
+            self._runtime_cache is not None
+            and self._runtime_cache.runner is self.runner
+        ):
+            self._runtime_cache.close()
         runner = self.runner
         if not supports_runtime_capability(runner, RuntimeDiscard):
             message = "Receipt mode requires a cold-runtime discard hook."
             raise CheckpointPatchReceiptError(message)
         runner.discard_uncommitted_runtime()
+
+    def finish_runtime(self, *, failed: bool) -> None:
+        """Leave only positively accepted RAM alive when a job releases its leases."""
+        if (
+            failed
+            or self._runtime_cache is None
+            or self._runtime_cache.runner is not self.runner
+            or self._runtime_cache.state is None
+        ):
+            self.discard_runtime()
 
     def sync_artifact(self, path: Path) -> None:
         """Sync payload and every new ancestor entry through the existing run root."""
@@ -634,7 +664,12 @@ class GrowthPatchReceiptSession:
         """Adopt only a quiescent explicit baseline; leave production activation gated."""
         self.validate_options(args)
         self.validate_publication_version(state)
-        self.discard_runtime()
+        if (
+            self._runtime_cache is None
+            or self._runtime_cache.runner is not self.runner
+            or self._runtime_cache.state is None
+        ):
+            self.discard_runtime()
         if RECEIPTS_METADATA_KEY not in state.metadata:
             _require(
                 observe_pending_patch(self.paths.pipeline_reevaluation_patch_path)
@@ -1079,7 +1114,24 @@ class GrowthPatchReceiptSession:
             and state.generation == latest.generation
         ):
             state = on_no_publication(latest, state)
-        return self._commit_owned(latest, state)
+        try:
+            accepted = self._commit_owned(
+                latest, state, retain_runtime=self._runtime_cache is not None
+            )
+            if (
+                self._runtime_cache is not None
+                and accepted.generation != latest.generation
+            ):
+                self._runtime_cache.accept(
+                    self.paths,
+                    cast("AnemoneMorpionSearchRunner", self.runner),
+                    accepted,
+                    accepted.metadata[RECEIPTS_METADATA_KEY]["checkpoint_sha256"],
+                )
+        except BaseException:
+            self.discard_runtime()
+            raise
+        return accepted
 
     def commit_activation(
         self,
@@ -1108,7 +1160,10 @@ class GrowthPatchReceiptSession:
         )
         try:
             accepted = self._commit_owned(
-                previous, state, retain_pending=retain_pending, retain_runtime=warm
+                previous,
+                state,
+                retain_pending=retain_pending,
+                retain_runtime=warm or self._runtime_cache is not None,
             )
             if warm:
                 assert supports_runtime_capability(runner, ActivationDrainRuntime)
@@ -1117,6 +1172,13 @@ class GrowthPatchReceiptSession:
                     accepted.metadata[RECEIPTS_METADATA_KEY]["checkpoint_sha256"],
                 )
                 self._retained_drain = accepted
+            elif self._runtime_cache is not None:
+                self._runtime_cache.accept(
+                    self.paths,
+                    cast("AnemoneMorpionSearchRunner", runner),
+                    accepted,
+                    accepted.metadata[RECEIPTS_METADATA_KEY]["checkpoint_sha256"],
+                )
         except BaseException:
             self.discard_runtime()
             raise

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -198,7 +199,7 @@ def test_scientific_cache_cleanup_follows_group_quiescence(
     [
         (stop, persistence)
         for stop in ("worker_death", "term", "int", "monitor_death")
-        for persistence in ("all", "queued")
+        for persistence in ("all", "queued", "growth")
     ]
     + [("cold_worker_failure", "queued")],
 )
@@ -223,7 +224,8 @@ if '--pipeline-stage' not in sys.argv:
     print('source')
     sys.exit(0)
 stage=sys.argv[sys.argv.index('--pipeline-stage')+1]
-persistent=os.environ['MORPION_PERSISTENT_WORKERS']=='1' or stage=='reevaluation'
+mode=os.environ['MORPION_PERSISTENT_WORKERS']
+persistent=mode=='1' or (mode=='growth' and stage=='growth') or stage=='reevaluation'
 assert ('--persistent-worker' in sys.argv)==persistent
 assert ('--worker-poll-seconds' in sys.argv)==persistent
 if stage=='reevaluation':
@@ -254,7 +256,9 @@ time.sleep(60)
     owner = subprocess.Popen(["sleep", "60"])
     env = dict(
         os.environ,
-        MORPION_PERSISTENT_WORKERS="1" if persistence == "all" else "0",
+        MORPION_PERSISTENT_WORKERS={"all": "1", "queued": "0", "growth": "growth"}[
+            persistence
+        ],
         MORPION_PERSISTENT_REEVALUATION="auto",
         MORPION_SCIENTIFIC="1",
         MORPION_WORK_DIR=str(tmp_path),
@@ -295,6 +299,8 @@ time.sleep(60)
             stage = (
                 "training_worker"
                 if persistence == "all" or stop == "cold_worker_failure"
+                else "growth"
+                if persistence == "growth"
                 else "reevaluation"
             )
             os.kill(pids[stage]["pid"], signal.SIGKILL)
@@ -340,7 +346,7 @@ time.sleep(60)
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("value", ["1", "invalid"])
+@pytest.mark.parametrize("value", ["1", "growth", "invalid"])
 def test_persistent_cluster_refuses_unsupported_unmonitored_mode(
     tmp_path: Path, value: str
 ) -> None:
@@ -357,3 +363,30 @@ def test_persistent_cluster_refuses_unsupported_unmonitored_mode(
         ["bash", str(_SCRIPT)], env=env, capture_output=True, text=True, timeout=5
     )
     assert result.returncode != 0 and not destination.exists()
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("mode", [None, "0", "1", "growth"])
+def test_native_monitor_defaults_only_growth_to_persistent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str | None
+) -> None:
+    """The supervisor receives the native default or exact explicit override."""
+    from tests.environments.test_morpion_persistent_shutdown import _owned_deadline
+
+    if mode is None:
+        monkeypatch.delenv("MORPION_PERSISTENT_WORKERS", raising=False)
+    else:
+        monkeypatch.setenv("MORPION_PERSISTENT_WORKERS", mode)
+    original_popen = subprocess.Popen
+    captured = []
+
+    def launch(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        environment = kwargs.get("env")
+        assert isinstance(environment, dict)
+        captured.append(environment["MORPION_PERSISTENT_WORKERS"])
+        return original_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    result = _owned_deadline(tmp_path, monkeypatch, 0)
+    assert result["shutdown_confirmed"]
+    assert captured == ["growth" if mode is None else mode]
