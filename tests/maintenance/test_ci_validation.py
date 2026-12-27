@@ -1372,7 +1372,9 @@ def test_mixed_attempts_keep_all_original_qualification_requirements(
     elif fault == "environment":
         target["candidate"]["environment"]["python"] = "3.15"
     elif fault == "profile":
-        target["candidate"]["profile"] = "normal"
+        target["candidate"]["profile"] = (
+            "pedantic" if q["profile"] == "normal" else "normal"
+        )
     elif fault == "phase":
         target["metrics"]["reports"].pop()
     elif fault == "membership":
