@@ -171,6 +171,63 @@ def replay(
     return max(clocks)
 
 
+def runner_queue_projection(
+    groups: dict[str, float],
+    estimates: dict[str, float],
+    runner_speeds: list[float],
+    *,
+    workers: int,
+    placement: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Model an ideal shared queue or fixed runner placement, never execute work.
+
+    Groups must already respect fixture affinity. Their costs are fixed elapsed
+    phase sums, not CPU measurements. Speeds apply to every worker on one runner.
+    This omits dispatch, repeated setup, memory/CPU contention and infrastructure
+    changes needed for a real cross-runner queue; it supplies no coverage evidence.
+    """
+    if (
+        not groups
+        or workers < 1
+        or not runner_speeds
+        or any(not math.isfinite(v) or v <= 0 for v in runner_speeds)
+        or any(not math.isfinite(v) or v < 0 for v in groups.values())
+        or any(not math.isfinite(v) or v < 0 for v in estimates.values())
+        or (
+            placement is not None
+            and (
+                set(placement) != set(groups)
+                or any(not 0 <= v < len(runner_speeds) for v in placement.values())
+            )
+        )
+    ):
+        message = "Invalid queue projection inputs"
+        raise ValueError(message)
+    clocks = [[0.0] * workers for _ in runner_speeds]
+    busy = [0.0] * len(runner_speeds)
+    assigned: dict[str, int] = {}
+    for group in sorted(groups, key=lambda group: (-estimates.get(group, 1), group)):
+        eligible = (
+            range(len(runner_speeds)) if placement is None else [placement[group]]
+        )
+        runner, worker = min(
+            ((runner, worker) for runner in eligible for worker in range(workers)),
+            key=lambda pair: (clocks[pair[0]][pair[1]], *pair),
+        )
+        cost = groups[group] / runner_speeds[runner]
+        clocks[runner][worker] += cost
+        busy[runner] += cost
+        assigned[group] = runner
+    return {
+        "advisory_only": True,
+        "complete_qualification": False,
+        "kind": "ideal shared queue" if placement is None else "fixed placement",
+        "runner_test_seconds": [max(worker_clocks) for worker_clocks in clocks],
+        "worker_busy_seconds": busy,
+        "assignment": assigned,
+    }
+
+
 def analyze(root: Path, run: int) -> dict[str, Any]:
     """Report observed current-lane costs and 4/6/8-shard fixed-cost replays."""
     folder = root / str(run)

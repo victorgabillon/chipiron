@@ -20,6 +20,52 @@ metrics = importlib.import_module("latency_fixture.ci_test_metrics")
 pytestmark = pytest.mark.fast
 
 
+def test_shared_queue_uses_fast_runner_without_dropping_fixture_groups() -> None:
+    """A slow VM must not retain work that an idle VM could execute."""
+    groups = {f"fixture-{i}": 10.0 for i in range(8)}
+    fixed = latency.runner_queue_projection(
+        groups,
+        groups,
+        [1.0, 0.5],
+        workers=2,
+        placement={name: i % 2 for i, name in enumerate(groups)},
+    )
+    dynamic = latency.runner_queue_projection(groups, groups, [1.0, 0.5], workers=2)
+    assert max(fixed["runner_test_seconds"]) == 40
+    assert max(dynamic["runner_test_seconds"]) == 30
+    assert set(dynamic["assignment"]) == set(groups)
+    assert sum(dynamic["worker_busy_seconds"]) == 100
+    assert dynamic["advisory_only"] and not dynamic["complete_qualification"]
+
+
+def test_more_workers_cannot_split_an_indivisible_fixture() -> None:
+    """An ideal scheduler still has the longest fixture's duration floor."""
+    result = latency.runner_queue_projection(
+        {"native-parent": 100.0, "contract": 1.0},
+        {},
+        [1.0, 1.0],
+        workers=4,
+    )
+    assert max(result["runner_test_seconds"]) == 100
+    assert result["assignment"] == {"contract": 0, "native-parent": 0}
+
+
+@pytest.mark.parametrize("fault", ["speed", "duration", "placement", "workers"])
+def test_queue_projection_refuses_unknown_or_invalid_resource_inputs(
+    fault: str,
+) -> None:
+    """Unknown work is not silently assigned zero consumption."""
+    groups = {"fixture": float("nan") if fault == "duration" else 10.0}
+    with pytest.raises(ValueError, match="Invalid queue"):
+        latency.runner_queue_projection(
+            groups,
+            {},
+            [0.0 if fault == "speed" else 1.0],
+            workers=0 if fault == "workers" else 2,
+            placement={} if fault == "placement" else None,
+        )
+
+
 def write(path: Path, value: Any) -> None:
     """Store a small synthetic receipt in this test's private directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
