@@ -210,7 +210,7 @@ jobs:
         if: matrix.lane == 'fast'
         timeout-minutes: 45
         run: |
-          make test-fast PYTHON=.tox/py314/bin/python TEST_PROFILE="$CHIPIRON_CI_PROFILE" TEST_ARGS=--junitxml=.ci-reports/fast.xml
+          .tox/py314/bin/python -m scripts.ci_validation fast
           cp .ci-reports/tests.json .ci-reports/fast-tests.json
       - name: Dashboard installed-package regression
         if: matrix.lane == 'dashboard'

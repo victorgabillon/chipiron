@@ -183,6 +183,7 @@ class TestMetrics:
         self.is_worker = is_worker
         self.profile = "pedantic"
         self.pedantic_ids: list[str] = []
+        self.fast_ids: list[str] = []
         self.selected: list[str] = []
         self.deselected: list[str] = []
         self.reports: list[dict[str, object]] = []
@@ -258,6 +259,9 @@ class TestMetrics:
     def pytest_collection_finish(self, session: pytest.Session) -> None:
         """Retain the final selection after marker filtering."""
         self.selected = [item.nodeid for item in session.items]
+        self.fast_ids = [
+            item.nodeid for item in session.items if item.get_closest_marker("fast")
+        ]
 
     def pytest_deselected(self, items: list[pytest.Item]) -> None:
         """Retain excluded identities so disappearance remains visible."""
@@ -404,6 +408,7 @@ def write_report(recorder: TestMetrics, code: int, started: float, output: Path)
             {
                 "profile": recorder.profile,
                 "pedantic_ids": recorder.pedantic_ids,
+                "fast_ids": recorder.fast_ids,
                 "duration_drift": {
                     "unknown_units": sorted(unknown),
                     "unknown_phase_seconds": unknown_seconds,
