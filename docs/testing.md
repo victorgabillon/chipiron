@@ -35,6 +35,11 @@ explicit local process count in both Make and Tox. Its portable compatibility
 default remains two; select the measured local recommendation explicitly. Hosted GitHub uses six shards with two workers each; local worker counts are independent.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
+The hosted ordinary PR lane uses 37 reviewed uncovered witnesses; this local
+FAST command and the nightly uncovered selection remain complete for their
+profile. All covered NORMAL tests remain required. See
+[CI selection](ci_validation.md#six-validation-shards-and-early-feedback).
+
 They do not start production pipeline workers. `TEST_COMMON` can override pytest
 concurrency; use `TEST_COMMON='-n 0 --strict-markers'` for serial experiments.
 `TEST_ARGS` passes ordinary pytest arguments, including explicit files and node IDs.
@@ -84,6 +89,14 @@ then restore a fresh runner for each mutation. Their undamaged control must stil
 save successfully. The receipt fsync matrix copies one pristine synthetic baseline
 before each transaction, retaining every fault position and cold recovery; this
 tests fsync exceptions, not power-loss durability of the copied preparation.
+
+Prediction-origin membership and refusal cases reuse real closed non-continuous
+preparation within each worker. Every mutation receives separate bytes and inodes;
+production-reader controls verify the copied state and isolation after corruption.
+Fresh genesis/checkpoint-format, native writes, commit and cold-reader witnesses
+remain. This preparation is not suitable for managed parents with absolute-root
+enrollment. Run the affected refusal or write case for a short local loop; the
+whole repeated-fixture matrix belongs in the relevant integration selection.
 
 Managed transition/fork parents are different: enrollment authenticates their
 absolute workspace roots. Those tests share only closed parents at their original

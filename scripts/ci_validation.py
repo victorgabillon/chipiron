@@ -13,6 +13,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import urllib.request
 import zipfile
 from collections import Counter
@@ -52,6 +53,7 @@ INPUTS = (
     ".github/ci-cpu-constraints.txt",
     ".github/ci-test-durations.json",
     ".github/ci-pedantic-tests.json",
+    ".github/ci-fast-pr-tests.json",
     ".github/workflows/ci.yaml",
 )
 # Deliberately literal, reviewed prose paths: no general docs/** or suffix rule.
@@ -113,6 +115,47 @@ def write_json(path: Path, value: object) -> None:
     """Write only this job's private evidence."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+
+
+def fast_pr_ids() -> list[str]:
+    """Read the literal owner-approved uncovered PR witnesses, never a risk map."""
+    plan = read_json(
+        Path(__file__).resolve().parents[1] / ".github/ci-fast-pr-tests.json"
+    )
+    ids = plan["nodeids"]
+    require(
+        plan["schema"] == 1
+        and isinstance(ids, list)
+        and len(ids) == len(set(ids)) == 37
+        and all(
+            isinstance(n, str) and n.startswith("tests/") and "::" in n for n in ids
+        ),
+        "Invalid reviewed FAST PR membership",
+    )
+    return list(ids)
+
+
+def fast_command(event: str, profile: str) -> list[str]:
+    """Keep the complete uncovered suite except for ordinary PR feedback."""
+    require(profile in {"normal", "pedantic"}, "Unknown FAST profile")
+    require(
+        event in {"pull_request", "push", "schedule", "workflow_dispatch"},
+        "Unknown FAST event",
+    )
+    return [
+        sys.executable,
+        "scripts/ci_test_metrics.py",
+        "-n",
+        "2",
+        "--dist=loadfile",
+        "--strict-markers",
+        f"--ci-profile={profile}",
+        "--no-cov",
+        "-m",
+        "fast and not integration and not external_data",
+        "--junitxml=.ci-reports/fast.xml",
+        *(fast_pr_ids() if event == "pull_request" and profile == "normal" else []),
+    ]
 
 
 def seal(root: Path) -> None:
@@ -253,7 +296,9 @@ def pedantic_reference_ids(reference: dict[str, Any]) -> set[str]:
 
 def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     """Validate all scientific receipts and exact FULL partition equivalence."""
-    require(q["schema"] == 1 and q["source"] == source, "Wrong qualification source")
+    require(
+        q["schema"] in {1, 2} and q["source"] == source, "Wrong qualification source"
+    )
     profile = q["profile"]
     require(profile in {"normal", "pedantic"}, "Unknown qualification profile")
     require(
@@ -273,10 +318,27 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     require(
         bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
     )
+    fast = reference["fast_ids"]
+    require(
+        bool(fast)
+        and len(fast) == len(set(fast))
+        and set(fast) <= set(reference["selected_ids"]),
+        "Invalid independent FAST membership",
+    )
+    expected_fast = (
+        fast_pr_ids()
+        if q["event"] == "pull_request" and profile == "normal"
+        else [n for n in fast if profile == "pedantic" or n not in marked]
+    )
+    require(
+        set(expected_fast) <= set(fast) & set(full),
+        "Reviewed FAST case missing or excluded",
+    )
     assignments = assign_shards(full, SHARD_COUNT, profile=profile)
     observed: list[str] = []
     common_identity = None
     common_dependencies = None
+    common_execution = None
     for lane, record in q["lanes"].items():
         candidate = record["candidate"]
         require(
@@ -286,10 +348,44 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
         require(
             candidate["lane"] == lane
             and candidate["run_id"] == q["run_id"]
-            and candidate["run_attempt"] == q["run_attempt"]
+            and (
+                candidate["run_attempt"] == q["run_attempt"]
+                if q["schema"] == 1
+                else candidate["run_attempt"] == record["job"]["origin_attempt"]
+            )
             and candidate["event"] == q["event"],
             "Foreign lane/attempt",
         )
+        if q["schema"] == 2:
+            job = record["job"]
+            require(
+                job["name"] == f"pytest ({lane})"
+                and job["conclusion"] == "success"
+                and 1 <= int(job["origin_attempt"]) <= int(q["run_attempt"]),
+                "Unsuccessful/foreign producer job",
+            )
+            execution = {
+                key: candidate[key]
+                for key in ("environment", "distributions", "distribution_artifact")
+            }
+            distributions = execution["distributions"]
+            require(
+                len(distributions) == 2
+                and sum(n.endswith(".whl") for n in distributions) == 1
+                and sum(n.endswith(".tar.gz") for n in distributions) == 1
+                and all(
+                    re.fullmatch(r"[0-9a-f]{64}", h) for h in distributions.values()
+                )
+                and bool(execution["environment"])
+                and execution["distribution_artifact"]
+                == f"ci-distributions-{source['candidate']}-{q['run_id']}-{q['quality_job']['origin_attempt']}",
+                "Invalid runtime build/environment evidence",
+            )
+            if common_execution is None:
+                common_execution = execution
+            require(
+                execution == common_execution, "Cross-attempt runtime inputs changed"
+            )
         identity = record["identity-before"]
         require(
             identity == record["identity-after"], "Installed bytes changed during tests"
@@ -392,6 +488,12 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
             observed.extend(metrics["selected_ids"])
         else:
             require(metrics.get("shard") is None, "Unexpected auxiliary sharding")
+            if lane == "fast":
+                require(
+                    Counter(metrics["selected_ids"]) == Counter(expected_fast),
+                    "Wrong uncovered FAST membership",
+                )
+                require("fast.xml" in record["files"], "Missing FAST JUnit")
             if lane == "dashboard":
                 require("dashboard.xml" in record["files"], "Missing dashboard JUnit")
     require(Counter(observed) == Counter(full), "FULL union is not exactly once")
@@ -401,6 +503,16 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
         and sum(n.endswith(".tar.gz") for n in files) == 1,
         "Missing tested wheel/sdist artifacts",
     )
+    if q["schema"] == 2:
+        require(
+            q["quality_job"]["conclusion"] == "success", "Unsuccessful build producer"
+        )
+        require(
+            all(
+                files.get(n) == h for n, h in common_execution["distributions"].items()
+            ),
+            "Retained distributions differ from tested bytes",
+        )
 
 
 def api(path: str) -> Any:
@@ -425,11 +537,125 @@ def artifacts_for(run_id: str) -> list[dict[str, Any]]:
     return cast("list[dict[str, Any]]", payload["artifacts"])
 
 
+def execution_fingerprint(job: dict[str, Any]) -> str:
+    """GitHub rewrites inherited job IDs/attempts, but preserves execution facts."""
+    fields = (
+        "name",
+        "status",
+        "conclusion",
+        "started_at",
+        "completed_at",
+        "runner_id",
+        "runner_name",
+        "steps",
+    )
+    require(
+        job["status"] == "completed"
+        and job["started_at"]
+        and job["completed_at"]
+        and job["steps"],
+        "Incomplete producer execution",
+    )
+    return digest(
+        json.dumps({key: job[key] for key in fields}, sort_keys=True).encode()
+    )
+
+
+def producer_jobs(run_id: str, attempt: str) -> dict[str, Any]:
+    """Resolve contiguous inherited executions, bounded to ten attempts.
+
+    A complete rerun establishes fresh origins even beyond this history window.
+    Never substitute an earlier success for the latest failed execution.
+    """
+    names = {"quality", *(f"pytest ({lane})" for lane in LANES)}
+    result: dict[str, Any] = {}
+    pending = set(names)
+    current = int(attempt)
+    require(current > 0, "Invalid run attempt")
+    for number in range(current, max(0, current - 10), -1):
+        payload = api(f"actions/runs/{run_id}/attempts/{number}/jobs?per_page=100")
+        jobs = payload["jobs"]
+        require(payload["total_count"] == len(jobs) <= 100, "Incomplete producer jobs")
+        relevant = [job for job in jobs if job["name"] in names]
+        require(
+            len({job["name"] for job in relevant}) == len(relevant),
+            "Ambiguous producer jobs",
+        )
+        by_name = {job["name"]: job for job in relevant}
+        if number == current:
+            require(set(by_name) == names, "Missing producer jobs")
+        for name in tuple(pending):
+            job = by_name.get(name)
+            if job is None:
+                require(name in result, "Missing current producer")
+                pending.remove(name)
+                continue
+            require(str(job["run_id"]) == run_id, "Foreign producer run")
+            if number != current and (
+                job["status"] != "completed"
+                or not job["started_at"]
+                or not job["completed_at"]
+                or not job["steps"]
+            ):
+                pending.remove(name)
+                continue
+            fingerprint = execution_fingerprint(job)
+            if name in result and result[name]["execution_sha256"] != fingerprint:
+                pending.remove(name)
+                continue
+            result[name] = {
+                "name": name,
+                "origin_attempt": str(number),
+                "id": job["id"],
+                "execution_sha256": fingerprint,
+                "conclusion": job["conclusion"],
+            }
+        if number == 1:
+            pending.clear()
+        if not pending:
+            return result
+    require(not pending, "Producer history exceeds ten attempts; use a complete rerun")
+    return result
+
+
+def runtime_artifacts(
+    source: dict[str, Any], run_id: str, attempt: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Choose exactly the original artifact for each latest producer execution."""
+    jobs = producer_jobs(run_id, attempt)
+    artifacts = artifacts_for(run_id)
+    result = {}
+    for lane in LANES:
+        origin = jobs[f"pytest ({lane})"]["origin_attempt"]
+        name = f"ci-validation-{lane}-{source['candidate']}-{run_id}-{origin}"
+        matches = [a for a in artifacts if a["name"] == name]
+        require(len(matches) == 1, "Missing/ambiguous producer artifact")
+        artifact = matches[0]
+        require(
+            not artifact["expired"]
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"]),
+            "Unavailable producer artifact",
+        )
+        result[lane] = artifact
+    return result, jobs
+
+
+def select_runtime_artifacts() -> None:
+    """Pass exact retained IDs to the standard artifact action, without rerunning tests."""
+    artifacts, _ = runtime_artifacts(
+        source_identity(), os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+    )
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        output.write(
+            "artifact_ids=" + ",".join(str(a["id"]) for a in artifacts.values()) + "\n"
+        )
+
+
 def assemble(inputs: Path) -> None:
     """Read same-run downloaded evidence and publish a still-incomplete qualification."""
     source = source_identity()
     q: dict[str, Any] = {
-        "schema": 1,
+        "schema": 2,
         "source": source,
         "profile": validation_profile(),
         "full_qualification": False,
@@ -439,13 +665,14 @@ def assemble(inputs: Path) -> None:
         "event": os.environ["GITHUB_EVENT_NAME"],
         "lanes": {},
     }
-    remote = {a["name"]: a for a in artifacts_for(q["run_id"])}
+    remote, jobs = runtime_artifacts(source, q["run_id"], q["run_attempt"])
+    q["quality_job"] = jobs["quality"]
     require(len(list(inputs.iterdir())) == len(LANES), "Wrong artifact directory count")
     for lane in LANES:
-        name = f"ci-validation-{lane}-{source['candidate']}-{q['run_id']}-{q['run_attempt']}"
+        artifact = remote[lane]
+        name = artifact["name"]
         root = inputs / name
         files = check_seal(root)
-        artifact = remote[name]
         require(
             not artifact["expired"] and artifact["digest"].startswith("sha256:"),
             "Unavailable runtime artifact",
@@ -468,6 +695,7 @@ def assemble(inputs: Path) -> None:
             metrics=read_json(root / f"{metric_name}.json"),
             files=files,
             artifact={key: artifact[key] for key in ("id", "name", "digest")},
+            job=jobs[f"pytest ({lane})"],
         )
         q["lanes"][lane] = record
         if lane == "full-0":
@@ -509,7 +737,7 @@ def check_coverage(inputs: Path, combined: Path) -> None:
     final = verify_union(
         parts,
         Path(".coverage"),
-        combined,
+        None,
         installed,
         Path("src/chipiron").resolve(),
         workers=2,
@@ -808,6 +1036,14 @@ def check_reuse(
     )
     check_qualification(q, source)
     by_id = {a["id"]: a for a in artifacts}
+    if q["schema"] == 2:
+        origins = producer_jobs(q["run_id"], q["run_attempt"])
+        require(q["quality_job"] == origins["quality"], "Build provenance changed")
+        for lane, record in q["lanes"].items():
+            require(
+                record["job"] == origins[f"pytest ({lane})"],
+                "Producer provenance changed",
+            )
     for record in q["lanes"].values():
         expected = record["artifact"]
         current = by_id[expected["id"]]
@@ -994,7 +1230,16 @@ def main() -> None:
     """Expose bounded workflow operations without a second test runner."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "operation", choices=("route", "seal", "assemble", "coverage", "shadow")
+        "operation",
+        choices=(
+            "route",
+            "seal",
+            "assemble",
+            "coverage",
+            "shadow",
+            "select-artifacts",
+            "fast",
+        ),
     )
     parser.add_argument("path", nargs="?", type=Path, default=Path(".ci-reports"))
     parser.add_argument("--base")
@@ -1006,12 +1251,19 @@ def main() -> None:
         "--output", type=Path, default=Path(".ci-reports/risk-selection-shadow.json")
     )
     args = parser.parse_args()
-    if args.operation == "route":
+    if args.operation == "fast":
+        subprocess.run(
+            fast_command(os.environ["GITHUB_EVENT_NAME"], validation_profile()),
+            check=True,
+        )
+    elif args.operation == "route":
         route()
     elif args.operation == "seal":
         seal(args.path)
     elif args.operation == "assemble":
         assemble(args.path)
+    elif args.operation == "select-artifacts":
+        select_runtime_artifacts()
     elif args.operation == "shadow":
         shadow(args)
     else:

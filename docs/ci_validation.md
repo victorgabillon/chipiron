@@ -5,6 +5,8 @@ checks. Normal push/PR/scheduled CI validates the exact candidate minus reviewed
 pedantic cases over 60 seconds. Complete FULL qualification is available through
 manual dispatch with `pedantic=true`. Existing release validation stays complete.
 No local FULL is required merely to repeat a forthcoming normal PR run.
+For the advisory impact prototype and measured retry reuse, see
+[incremental validation](incremental_validation.md). It changes no current gate.
 Routine installed local qualification uses NORMAL plus explicitly justified
 expensive cases, with all static, packaging, provenance, installed-source and
 ordinary coverage checks retained. See [the local policy](testing.md#routine-installed-qualification).
@@ -14,7 +16,9 @@ ordinary coverage checks retained. See [the local policy](testing.md#routine-ins
 The reviewed individual-case list is `.github/ci-pedantic-tests.json`; its source
 identity is authenticated with all other CI inputs. The metrics plugin marks
 these cases before marker selection and excludes pedantic cases before normal
-sharding. FAST, dashboard and integration respect the same profile. No scientific assertions or required tests are removed. Profile costs affect placement only.
+sharding. FAST, dashboard and integration respect the same profile. All covered
+NORMAL tests and scientific assertions remain; ordinary PRs use the approved
+uncovered witnesses described below. Profile costs affect placement only.
 
 The independent unsharded reference always uses the pedantic profile for
 collection only. The shared `pedantic_reference_ids` verifier requires every
@@ -72,8 +76,20 @@ universes, exclusions, and the exact union of executed lines and branches. Cover
 before/after installed scientific verification, origin check and `pip check`.
 Every runtime shard also retains strict distribution checks.
 
-FAST and integration retain their base selections and uncovered execution, with
-pedantic cases excluded in normal runs.
+Ordinary pull requests run the exact 37 uncovered witnesses in
+`.github/ci-fast-pr-tests.json`. The independent unsharded reference records FAST
+markers; the aggregate requires every reviewed ID to be present in that reference
+and every selected witness to execute exactly once, with its JUnit and worker/phase
+evidence. The manifest is part of both runtime and aggregate source identities.
+Missing, extra, duplicate or newly excluded witnesses refuse qualification.
+
+Scheduled nightly runs, manual/release qualification and main fallback runs retain
+the complete uncovered FAST selection for their profile, checked exactly against
+the same independent marker inventory. `make test-fast` is unchanged. Integration
+retains its existing uncovered selection. All covered NORMAL cases remain.
+Partial retries preserve the event/profile/manifest through original producer
+receipts; equivalent-tree main reuse rechecks the PR's actual approved selection,
+without claiming that main reran nightly FAST.
 The dashboard now has its own short serial job, retaining its explicit Streamlit
 and installed entry-point imports and both regression files. Three small CI
 contract probes in that job give early feedback directly related to this CI patch.
@@ -155,7 +171,38 @@ adds exact membership and hashes, including raw coverage. The aggregate produces
 Scope artifacts retain the decision, tested candidate/run and qualification digest.
 Read-only GitHub credentials are stripped on artifact storage redirects.
 
-Seven runtime environments remain: four suite shards, FAST, serial dashboard and
+For unchanged-candidate failures, prefer GitHub's **Re-run failed jobs**. Successful
+producer-job outputs preserve the original distribution and scope artifact names;
+consumers must not substitute the retry's attempt number. No result or artifact is
+renamed, overwritten or represented as a fresh execution.
+
+The aggregate resolves one original artifact per latest runtime execution, then
+uses the standard download action with explicit IDs and its existing read-only
+permission. GitHub changes inherited job IDs, attempt fields and sometimes runner
+group metadata. Origins instead follow contiguous matching execution facts: name,
+status/outcome, start/end times, steps and runner identity. Resolution examines at
+most ten attempts; a complete rerun establishes new origins if that window is
+exhausted. Missing, ambiguous, expired or changed evidence fails closed. A newer
+failed execution never falls back to an older passing one.
+
+Schema-2 qualification preserves each original lane attempt and authenticated job
+origin. In addition to existing source/dependency/selection/seal checks, all lanes
+must match tested wheel/sdist hashes, their build producer and interpreter/runner
+image identity. The retained distributions must match those hashes. Exact profile
+membership and raw line/branch/subprocess coverage reconstruction are unchanged.
+Post-merge reuse reauthenticates these producer origins. Historical schema-1
+qualifications retain their original same-attempt restriction.
+
+PR194 provides the observed retention case: partial-rerun internal discovery saw
+earlier artifacts, but the old workflow requested current-attempt names and failed.
+After its complete third attempt, sampled older artifacts returned 404 both in
+metadata and direct ZIP access. Therefore neither the existence of successful
+jobs nor a remembered artifact ID establishes availability. A complete rerun can
+make old bytes unavailable; this mechanism does not promise recovery of them.
+Failed attempts remain visible in GitHub's run history. The integration CI owner
+checks the final exact source and aggregate once; others use that receipt.
+
+Nine runtime environments remain: six suite shards, FAST, serial dashboard and
 integration. Suite shards, FAST and integration retain two workers. There is no shared
 mutable environment, G100 fixture cache or test-result cache. Queue capacity,
 runner speed, unknown/changed test costs and inter-file ordering effects limit
@@ -190,9 +237,14 @@ are retained in Git history, not active installation instructions.
 
 ## Build reuse and cost drift
 
-The quality job runs inexpensive tooling/style checks first, then builds one wheel
-and sdist for runtime validation. Each runtime downloads only that candidate/run/
-attempt artifact and installs its wheel through Tox's `--installpkg --notest` path.
+The quality job runs independently of scope: both must succeed before runtime
+validation and at the final gate. This overlaps routing with tooling/style checks
+and the single candidate build, without changing artifact provenance. Quality
+also builds on scoped/reuse runs; that small cost is explicit, rather than adding
+another scheduling job. It builds one wheel
+and sdist for runtime validation. Each runtime downloads that candidate/run's
+successful producer artifact, including its original attempt, and installs its
+wheel through Tox's `--installpkg --notest` path.
 Candidate source and dependency checks still run before and after tests. The
 reference and covered execution call the same installed reporter directly with
 Tox's test arguments; they do not rebuild or reinstall the application. Standalone
@@ -210,10 +262,14 @@ requires successful complete evidence for both profiles by default. To refresh o
 NORMAL, add `--write-plan .github/ci-test-durations.json --profile normal` and supply
 only successful complete NORMAL runs. This preserves the committed pedantic costs,
 their provenance and the reviewed split cases; mixed-profile receipts are rejected.
-The NORMAL costs now use retained run `52013438265`, with its exact candidate and
-artifact identities in the plan. Placement changes neither selected tests nor the
-six-shard coverage and installed-source checks. A replay fitted to that same run is
-an in-sample scheduling estimate, not a measured improvement. Review drift using ordinary
+The NORMAL costs use median observations from retained runs `52013438265`,
+`52072241776` and `52085358596`, with exact candidate and artifact identities in
+the plan. Pedantic costs and reviewed split cases are unchanged. Placement changes
+neither selected tests nor the six-shard coverage and installed-source checks.
+On held-out PR194, this plan reduces maximum replayed worker work from 777.15s
+to 654.78s, preserving all 6,058 IDs and fixture groups. That 122.37s projection
+omits runner/setup variation; it is not measured hosted latency or runner savings.
+A replay fitted to its own training run is an in-sample estimate. Review drift using ordinary
 required runs; do not launch a separate benchmark campaign merely to refresh costs.
 Six shards are the first candidate; eight is a later measured latency/cost decision.
 
@@ -223,6 +279,17 @@ workers use the same installed coverage version and configuration as the caller;
 any failed reconstruction fails the aggregate. Exact raw arc union, complete-source
 membership, exclusions and totals remain checked in the coordinator. The serial
 verification path remains available for focused tooling tests and comparisons.
+The workflow generates the final combined JSON once, directly from validated raw
+union data and the complete allowed source set. It does not generate a disposable
+preliminary JSON and immediately reconstruct it. Supplied receipts still require
+full independent reconstruction; fresh generation is an explicit API mode, never
+a fallback for missing evidence. Six shard reconstructions and the independent
+empty-source statement/branch universe remain.
+
+The reference shard retains timestamped pip logs for Tox preparation alongside
+sealed evidence. This separates dependency preparation from package installation
+without retaining the same large diagnostic log in every lane. A restored pip cache is not
+an installed environment and does not prove that these costs disappeared.
 
 ## Risk selection stays observational
 
@@ -240,5 +307,7 @@ The aggregate runs even after a failed test job so the advisory comparison can
 inspect retained failures. Missing evidence is reported, not treated as zero cost.
 The ordinary qualification still rejects failed or missing work. Shadow failure
 cannot authorize skipping anything or change the final required `test` check.
-Authoritative reduced selection and coverage/branch-protection changes require
-explicit review after comparison evidence; none is enabled by this implementation.
+Impact-based reductions of covered selection and coverage/branch-protection changes
+require explicit review after comparison evidence; none is enabled by the shadow
+implementation. The approved literal uncovered PR witnesses above are independent
+of risk selection.
