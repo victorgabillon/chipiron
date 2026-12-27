@@ -5,17 +5,27 @@ hold existing Growth ownership before attaching a reference to run_state.
 """
 
 import json
+import os
+import stat
+import uuid
+from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 from chipiron.bootstrap import result_reference
 
+from .continuous_contract import Ref
+from .continuous_contract import require as contract_require
 from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
     GenerationPublicationError,
+    file_digest,
+    object_digest,
     publication_records,
+    read_object,
     require,
+    sync_directory,
 )
 from .reevaluation_transaction import transaction_state
 
@@ -27,6 +37,62 @@ if TYPE_CHECKING:
 
     from .bootstrap_paths import MorpionBootstrapPaths
     from .run_state import MorpionBootstrapRunState
+
+
+MAX_RECORD_BYTES = 2**20
+
+
+def file_reference(paths: MorpionBootstrapPaths, path: Path) -> Ref:
+    """Bind an existing contained regular file, without creating new authority."""
+    relative = paths.relative_to_work_dir(path)
+    checked = inside(paths.work_dir, relative)
+    contract_require(
+        stat.S_ISREG(checked.lstat().st_mode), "Expected regular evidence file."
+    )
+    return Ref(relative, file_digest(checked), checked.stat().st_size)
+
+
+def read_ref(paths: MorpionBootstrapPaths, ref: Ref) -> dict[str, Any]:
+    """Authenticate bounded descriptor bytes and reject symlinks."""
+    contract_require(
+        ref.bytes <= MAX_RECORD_BYTES, "Continuous descriptor exceeds bound."
+    )
+    path = inside(paths.work_dir, ref.path)
+    contract_require(
+        file_reference(paths, path) == ref, "Continuous evidence bytes changed."
+    )
+    return read_object(path)
+
+
+def put_proof(paths: MorpionBootstrapPaths, value: dict[str, Any]) -> Ref:
+    """Freeze existing native proof shapes without giving them selection authority."""
+    body = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode()
+    contract_require(len(body) <= MAX_RECORD_BYTES, "Continuous proof exceeds bound.")
+    digest = object_digest(value)
+    ref = Ref(f"pipeline/continuous_v1/proofs/{digest}.json", digest, len(body))
+    path = paths.work_dir / ref.path
+    contract_require(
+        not any(p.is_symlink() for p in (path, *path.parents)), "Symlinked proof path."
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        temporary = path.parent / (".pending-" + uuid.uuid4().hex)
+        try:
+            with temporary.open("xb") as stream:
+                stream.write(body)
+                stream.flush()
+                os.fsync(stream.fileno())
+            with suppress(FileExistsError):
+                os.link(temporary, path)
+            sync_directory(path.parent)
+        finally:
+            temporary.unlink(missing_ok=True)
+    contract_require(
+        file_reference(paths, path) == ref, "Conflicting continuous proof."
+    )
+    return ref
 
 
 def publication_record(

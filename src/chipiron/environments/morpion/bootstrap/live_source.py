@@ -9,9 +9,9 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from .continuous_contract import Ref, Source
-from .continuous_publication import put_proof, read_ref
 from .generation_publication_io import require
 from .live_state import KEY
+from .worker_result_io import put_proof, read_ref
 
 if TYPE_CHECKING:
     from .bootstrap_paths import MorpionBootstrapPaths

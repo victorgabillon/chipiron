@@ -5,17 +5,16 @@ published before the caller saves the returned run state. An orphan descriptor
 or claim file never grants admission. Public policy dispatch is wired separately.
 """
 
-import json
 import os
-import stat
 import time
 import uuid
-from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from . import continuous_transitions as transitions
+from . import live_source
+from . import worker_result_io as _worker_io
 from .continuous_contract import (
     Budget,
     Context,
@@ -33,26 +32,28 @@ from .continuous_contract import (
     record_ref,
     require,
 )
-from .derived.provenance import inside
 from .generation_publication_io import (
-    file_digest,
     object_digest,
     publication_records,
     read_committed_descriptor,
     read_object,
     sync_directory,
 )
+from .live_state import KEY as LIVE_KEY
 from .run_state import load_bootstrap_run_state
 from .worker_result_io import publication_record, workspace_epoch
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from .bootstrap_paths import MorpionBootstrapPaths
     from .run_state import MorpionBootstrapRunState
 
+# Preserve the existing public IO boundary and exact callable identities.
+MAX_RECORD_BYTES = _worker_io.MAX_RECORD_BYTES
+reference = _worker_io.file_reference
+read_ref = _worker_io.read_ref
+put_proof = _worker_io.put_proof
+
 KEY = "continuous_pipeline_v1"
-MAX_RECORD_BYTES = 2**20
 
 
 def previous_admission(
@@ -127,22 +128,6 @@ def load_frame(
     )
 
 
-def reference(paths: MorpionBootstrapPaths, path: Path) -> Ref:
-    """Bind an existing contained regular file, without creating new authority."""
-    relative = paths.relative_to_work_dir(path)
-    checked = inside(paths.work_dir, relative)
-    require(stat.S_ISREG(checked.lstat().st_mode), "Expected regular evidence file.")
-    return Ref(relative, file_digest(checked), checked.stat().st_size)
-
-
-def read_ref(paths: MorpionBootstrapPaths, ref: Ref) -> dict[str, Any]:
-    """Authenticate bounded descriptor bytes and reject symlinks."""
-    require(ref.bytes <= MAX_RECORD_BYTES, "Continuous descriptor exceeds bound.")
-    path = inside(paths.work_dir, ref.path)
-    require(reference(paths, path) == ref, "Continuous evidence bytes changed.")
-    return read_object(path)
-
-
 def read_record(paths: MorpionBootstrapPaths, ref: Ref, expected: Context) -> Record:
     """Resolve a canonical immutable envelope and its workspace binding."""
     record = decode_record(read_ref(paths, ref))
@@ -180,35 +165,6 @@ def put_record(paths: MorpionBootstrapPaths, record: Record) -> Ref:
         sync_directory(final.parent)
     finally:
         temporary.unlink(missing_ok=True)
-    return ref
-
-
-def put_proof(paths: MorpionBootstrapPaths, value: dict[str, Any]) -> Ref:
-    """Freeze existing native proof shapes without giving them selection authority."""
-    body = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode()
-    require(len(body) <= MAX_RECORD_BYTES, "Continuous proof exceeds bound.")
-    digest = object_digest(value)
-    ref = Ref(f"pipeline/continuous_v1/proofs/{digest}.json", digest, len(body))
-    path = paths.work_dir / ref.path
-    require(
-        not any(p.is_symlink() for p in (path, *path.parents)), "Symlinked proof path."
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        temporary = path.parent / (".pending-" + uuid.uuid4().hex)
-        try:
-            with temporary.open("xb") as stream:
-                stream.write(body)
-                stream.flush()
-                os.fsync(stream.fileno())
-            with suppress(FileExistsError):
-                os.link(temporary, path)
-            sync_directory(path.parent)
-        finally:
-            temporary.unlink(missing_ok=True)
-    require(reference(paths, path) == ref, "Conflicting continuous proof.")
     return ref
 
 
@@ -488,6 +444,11 @@ def source(
     paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState, generation: int
 ) -> Source:
     """Resolve authenticated fresh annotations; never zero-fill historical data."""
+    if state.metadata.get(LIVE_KEY, {}).get("mode") == "live":
+        record = live_source.record_at(state, generation)
+        result = Source.from_metadata(record["source"])
+        authenticate_source(paths, state, result)
+        return result
     record = publication_record(state, generation)
     annotation = record.get("continuous_source")
     require(
@@ -511,6 +472,15 @@ def authenticate_source(
     paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState, value: Source
 ) -> dict[str, Any]:
     """Bind source clocks to the actual immutable scientific publication seal."""
+    if state.metadata.get(LIVE_KEY, {}).get("mode") == "live":
+        live_source.read_source(paths, state, value)
+        frame = load_frame(paths, state)
+        require(
+            value.cycle <= cycle(state)
+            and value.incumbent_epoch <= frame.state.incumbent_epoch,
+            "Continuous source is from the future.",
+        )
+        return live_source.record_at(state, value.generation)
     record = publication_record(state, value.generation)
     annotation = {"cycle": value.cycle, "incumbent_epoch": value.incumbent_epoch}
     require(
