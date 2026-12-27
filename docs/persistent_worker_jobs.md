@@ -99,10 +99,23 @@ and after authentication; the head and descriptor contents must also match.
 Changed inputs require full validation, and corruption still refuses acceptance.
 Independent `committed_evaluator` readers always validate their own source.
 
-This does not cache trust across jobs. Prediction evidence, receipt validation,
-export-source verification and both model-switch certificate boundaries retain
-their existing checks. Avoid inferring a wall-time speedup from the reduced call
-count alone: the remaining complete scans and the identity checks still cost work.
+The same publication object also avoids repeating prediction-evidence semantics
+for unchanged closed v3 inputs. It remembers one successful-validation fingerprint,
+not the reader's mutable tracker. Each call still authenticates the current capsule
+bytes. Reuse additionally requires the same head, descriptor, complete persisted
+run-state context and filesystem identities of current and earlier local capsules.
+This covers historical model/descriptor donors, receipt authority and cursor state;
+a current-capsule-only key would be insufficient. Changes during a full read do not
+establish reusable validation. Imported evidence always follows the independent
+recursive reader because its dependencies extend beyond these local capsules.
+
+Closing the publication clears this volatile result. The first read after a commit
+rechecks the changed authority, including its now-accepted patch ledger. New output
+seals, cold recovery, external readers and export-source verification retain their
+full validation. Receipt, admission, evaluator and model-switch certificate checks
+are unchanged. There is no cross-job cache or recovery authority in this mechanism.
+Avoid inferring a wall-time speedup from the reduced call count alone: complete
+scans at independent boundaries and the identity checks still cost work.
 
 ## Accepted-runtime cost comparison
 
