@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .ci_test_metrics import duration_plan, partition_unit, select_shard
+from .ci_test_metrics import PLAN_PATH, duration_plan, partition_unit, select_shard
 from .ci_validation import check_execution
 
 
@@ -25,43 +25,64 @@ def seconds(start: str, end: str) -> float:
     return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
 
 
-def build_plan(root: Path, runs: list[int]) -> dict[str, Any]:
+def build_plan(
+    root: Path, runs: list[int], *, profile: str | None = None
+) -> dict[str, Any]:
     """Refresh independent profile medians from successful complete executions."""
+    if profile not in {None, "normal", "pedantic"}:
+        message = "Unknown refresh profile"
+        raise ValueError(message)
+    profiles = (profile,) if profile else ("normal", "pedantic")
     samples: dict[str, dict[str, list[float]]] = {
-        profile: defaultdict(list) for profile in ("normal", "pedantic")
+        selected: defaultdict(list) for selected in profiles
     }
     provenance: dict[str, list[Any]] = {profile: [] for profile in samples}
     for run in runs:
-        metrics, reference, profile = run_metrics(root / str(run))
+        metrics, reference, observed_profile = run_metrics(root / str(run))
+        if observed_profile not in samples:
+            message = "Historical receipts differ from requested refresh profile"
+            raise ValueError(message)
         totals: dict[str, float] = defaultdict(float)
         for lane in metrics:
             for report in lane["reports"]:
                 totals[partition_unit(report["nodeid"])] += report["duration"]
         for unit, cost in totals.items():
-            samples[profile][unit].append(cost)
-        provenance[profile].append({
+            samples[observed_profile][unit].append(cost)
+        provenance[observed_profile].append({
             "run_id": run,
             "candidate": read(root / str(run) / "full-0/candidate.json"),
             "artifacts": read(root / f"artifacts-{run}.json")["artifacts"],
             "selected": len(reference),
         })
     if not all(samples.values()):
-        message = "Refreshing the plan requires both NORMAL and FULL evidence"
+        message = (
+            "Refreshing the plan requires evidence for the requested profile"
+            if profile
+            else "Refreshing the plan requires both NORMAL and FULL evidence"
+        )
         raise ValueError(message)
-    return {
+    plan = {
         "schema": 2,
         "split_nodeids": duration_plan()["split_nodeids"],
-        "profiles": {
-            profile: {
-                "training_runs": provenance[profile],
-                "seconds_by_unit": {
-                    unit: round(statistics.median(costs), 6)
-                    for unit, costs in sorted(units.items())
-                },
-            }
-            for profile, units in samples.items()
-        },
+        "profiles": {},
     }
+    if profile:
+        # Preserve the other profile, its provenance and reviewed split cases.
+        # Validate both profiles rather than silently repairing an invalid plan.
+        for selected in ("normal", "pedantic"):
+            duration_plan(selected)
+        plan = read(PLAN_PATH)
+    plan["profiles"].update({
+        profile: {
+            "training_runs": provenance[profile],
+            "seconds_by_unit": {
+                unit: round(statistics.median(costs), 6)
+                for unit, costs in sorted(units.items())
+            },
+        }
+        for profile, units in samples.items()
+    })
+    return plan
 
 
 def run_metrics(folder: Path) -> tuple[list[dict[str, Any]], list[str], str]:
@@ -245,7 +266,15 @@ def main() -> None:
     parser.add_argument("--runs", nargs="+", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--write-plan", type=Path)
+    parser.add_argument("--profile", choices=("normal", "pedantic"))
     args = parser.parse_args()
+    if args.profile and not args.write_plan:
+        parser.error("--profile requires --write-plan")
+    plan = (
+        build_plan(args.evidence, args.runs, profile=args.profile)
+        if args.write_plan
+        else None
+    )
     result = {
         "kind": "historical replay, not a GitHub candidate measurement",
         "assumptions": "Fixed observed phase costs; median observed setup/coverage residual and start delay, same aggregate tail and two xdist workers, sufficient concurrent runners. The committed profile plan may contain this run: not held-out validation. No prediction of build/fixture improvements or queue contention.",
@@ -255,7 +284,7 @@ def main() -> None:
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if args.write_plan:
         args.write_plan.write_text(
-            json.dumps(build_plan(args.evidence, args.runs), indent=2) + "\n",
+            json.dumps(plan, indent=2) + "\n",
             encoding="utf-8",
         )
     print(args.output)

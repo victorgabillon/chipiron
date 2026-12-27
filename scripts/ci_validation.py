@@ -507,7 +507,12 @@ def check_coverage(inputs: Path, combined: Path) -> None:
     from .ci_coverage import verify_union
 
     final = verify_union(
-        parts, Path(".coverage"), combined, installed, Path("src/chipiron").resolve()
+        parts,
+        Path(".coverage"),
+        combined,
+        installed,
+        Path("src/chipiron").resolve(),
+        workers=2,
     )
     write_json(combined, final)
     q["complete"] = True
