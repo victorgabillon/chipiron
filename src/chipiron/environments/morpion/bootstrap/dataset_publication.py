@@ -73,6 +73,22 @@ OPTIONS = (
 )
 
 
+def dataset_options(args: MorpionBootstrapArgs) -> dict[str, Any]:
+    """One exact extraction recipe for admission and source-owned live inputs."""
+    options = {key: getattr(args, key) for key in OPTIONS}
+    if args.dataset_target_source is not None:
+        options["dataset_target_source"] = args.dataset_target_source
+    if args.value_supervision_policy is not None:
+        options["value_supervision_policy"] = args.value_supervision_policy
+    if args.dataset_sampling_policy is not None:
+        options.update(
+            dataset_sampling_policy=args.dataset_sampling_policy,
+            validation_fraction=args.validation_fraction,
+            validation_seed=args.validation_seed,
+        )
+    return options
+
+
 def enabled(state: MorpionBootstrapRunState) -> bool:
     """Require explicit fresh genesis; unsupported markers never become legacy mode."""
     return result_protocol_enabled(state, KEY, ACCEPTED)
@@ -351,17 +367,7 @@ def admit_dataset(
     from .generation_publication_io import growth_receipt_ownership
 
     generation = manifest.generation
-    options = {key: getattr(args, key) for key in OPTIONS}
-    if args.dataset_target_source is not None:
-        options["dataset_target_source"] = args.dataset_target_source
-    if args.value_supervision_policy is not None:
-        options["value_supervision_policy"] = args.value_supervision_policy
-    if args.dataset_sampling_policy is not None:
-        options.update(
-            dataset_sampling_policy=args.dataset_sampling_policy,
-            validation_fraction=args.validation_fraction,
-            validation_seed=args.validation_seed,
-        )
+    options = dataset_options(args)
     claim_path = paths.pipeline_dataset_claim_path_for_generation(generation)
     result: DatasetAttempt | MorpionPipelineGenerationManifest
     with ExitStack() as admission_stack:
@@ -437,7 +443,9 @@ def admit_dataset(
                 )
 
                 # Deferred until runtime: resource accounting reads Dataset admissions.
-                from .continuous_resources import AdmissionDeferredError  # pylint: disable=cyclic-import
+                from .continuous_resources import (
+                    AdmissionDeferredError,  # pylint: disable=cyclic-import
+                )
 
                 try:
                     state, admission = admit_owned(paths, state, args, admission, claim)

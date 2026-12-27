@@ -31,6 +31,24 @@ selection and refusal boundaries against that disk implementation. Live-state
 callers additionally need a coherent authenticated source supplied by the live
 owner; this adapter supplies no publication or recovery authority of its own.
 
+### Live source-owned cohorts
+
+`live_inputs.prepare_dataset_input` runs that same preparation while Growth owns
+a coherent population and authenticated observed origins. Its existing atomic
+JSONL writer produces one attempt-owned `dataset_rows` Ref under the caller's
+output budget. C's live source descriptor binds that actual Ref only on acceptance.
+The rows carry a distinct `live_scientific_v1` source context and the exact existing
+Dataset admission options. They contain no invented checkpoint or capsule hashes.
+
+Dataset obtains those rows through `accepted_dataset_input`, copies the exact
+bytes to its usual output, and reuses ordinary feature/tensor preparation.
+`authenticate_dataset_rows` binds Training to the original descriptor's hash,
+including every selected state, value, origin, label and metadata field. A
+Dataset-authored replacement proof cannot grant source authority. These domain
+helpers require the live owner's source admission, leases, deadlines and retained
+input closure; they do not enable live mode or replace ordinary recovery checks.
+The sampled cohort must never replace Reevaluation's independent frozen inventory.
+
 ## Reader reuse and allocation audit
 
 `run_pipeline_dataset_stage(..., use_streaming_sharded_reader=True,

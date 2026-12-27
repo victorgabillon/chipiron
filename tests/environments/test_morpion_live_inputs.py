@@ -14,6 +14,7 @@ from chipiron.environments.morpion.bootstrap.closed_scientific_snapshot import (
 )
 from chipiron.environments.morpion.bootstrap.streaming_dataset import (
     DiskDatasetFamilyContext,
+    IndexedDatasetNodes,
     IndexedDatasetSource,
     disk_dataset_context,
 )
@@ -102,7 +103,17 @@ def test_compact_population_once_selected_only_and_canonical_quotas(
     """Full nodes are consumed once; only selected references are materialized again."""
     path = closed(tmp_path / "source", graph(2))
     args = _args(tmp_path, max_rows=12)
-    expected = _old_disk(path, args)
+    old_passes = []
+    original_iter = IndexedDatasetNodes.__iter__
+
+    def count_old(nodes: IndexedDatasetNodes) -> Any:
+        old_passes.append(nodes.node_ids is None)
+        return original_iter(nodes)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(IndexedDatasetNodes, "__iter__", count_old)
+        expected = _old_disk(path, args)
+    assert sum(old_passes) == 6  # Plus one bounded selected-node traversal.
     counts = {"passes": 0, "nodes": 0}
     selected_calls = []
     original_family = compact_dataset.build_dataset_family_target_context

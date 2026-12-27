@@ -148,6 +148,7 @@ def compact_dataset_stream(
                     and isinstance(payload[1], (tuple, list)),
                     "Expected authenticated compact state reference",
                 )
+                assert isinstance(payload, (tuple, list))
                 identities[node.node_id] = canonical_key(payload)
                 references[node.node_id] = (
                     len(payload[1]),
@@ -175,7 +176,9 @@ def compact_dataset_stream(
     )
     require(len(nodes) == len(source.nodes), "Incomplete population capture")
     require(source.root_node_id in contracts, "Population root is absent")
-    _validate_topology({n.node_id: (n.parent_ids, n.child_ids) for n in nodes})
+    _validate_topology({
+        n.node_id: (list(n.parent_ids), list(n.child_ids)) for n in nodes
+    })
     validate_source()
     compact = TrainingTreeSnapshot(source.root_node_id, tuple(nodes))
     evidence = None
