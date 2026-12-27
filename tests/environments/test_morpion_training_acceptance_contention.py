@@ -57,14 +57,18 @@ def test_completed_training_waits_then_accepts_once_in_same_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Hold the real lock beyond its generic wait, inside the original job budget."""
-    monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "15")
+    generic_wait = 1
+    monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", str(generic_wait))
     args, paths = fixture(tmp_path / "work", supervisor_limit_seconds=180)
     generation = grow(args).generation
     with preparation_job(paths, "dataset"):
         run_dataset(args, generation=generation)
     signals = tmp_path / "signals"
     signals.mkdir()
-    receipt: dict[str, Any] = {"generation": generation, "generic_wait_seconds": 15}
+    receipt: dict[str, Any] = {
+        "generation": generation,
+        "generic_wait_seconds": generic_wait,
+    }
     with (signals / "worker.log").open("w") as log:
         child = subprocess.Popen(
             [
@@ -109,14 +113,21 @@ def test_completed_training_waits_then_accepts_once_in_same_worker(
             (signals / "authority-before.json").write_bytes(before)
             with growth_receipt_ownership(paths):
                 (signals / "attempt").touch()
-                _wait(signals / "ownership-attempting", child)
+                _wait(signals / "ownership-contended", child)
                 receipt["ownership"] = json.loads(
                     (signals / "ownership.json").read_text()
                 )
+                contention = json.loads((signals / "contention.json").read_text())
+                receipt["contention"] = contention
+                assert contention["pid"] == child.pid
                 assert receipt["ownership"]["wait"] is True
                 assert receipt["ownership"]["wait_until"] == snapshot["deadline"]
-                # The worker has completed the actual training. Only acceptance waits.
-                time.sleep(16)
+                # Observe an actual failed flock before exceeding the generic
+                # budget. The authenticated original job deadline still governs.
+                release_after = contention["at"] + generic_wait + 0.1
+                time.sleep(max(0.0, release_after - time.monotonic()))
+                assert time.monotonic() - contention["at"] > generic_wait
+                assert child.poll() is None
                 receipt["observed_after_generic_wait"] = {
                     "worker_alive": child.poll() is None,
                     "primary_error": json.loads(

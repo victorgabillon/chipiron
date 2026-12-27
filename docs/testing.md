@@ -106,6 +106,21 @@ Keep the installed-origin guards and the real fork, continuation, lock, death an
 reaping assertions when changing this preparation. Source-only runs cannot qualify
 these installed witnesses.
 
+The managed queued-default lifecycle uses one deterministic materialized rollout
+per opening, keeping real terminal evidence, all nine candidates, promotion, EMA,
+queue acceptance and independent cold reads before and after resume. Full-width
+default/full/EMA qualification variants remain. Cold observations build the complete
+payload from their already restored native runner; observations that only compare
+origins and terminals omit unused payload serialization. The tiny observer contract
+compares the complete payload with an independent native restore.
+
+Nine-candidate transition fixtures retain both accepted descendant rounds, every
+independent Adam history and both fork-patch orders. Dataset/Training admission tests
+use one-second local ownership allowances and retain real dispatcher timeout/retry
+boundaries. Training
+acceptance observes an actual failed flock before holding beyond that allowance;
+its authenticated original job deadline and immutable result bytes remain checked.
+
 ## Local validation parallelism
 
 Use the fastest safe worker count supported by retained timings for the actual
