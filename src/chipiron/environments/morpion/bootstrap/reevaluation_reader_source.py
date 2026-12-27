@@ -267,18 +267,21 @@ def live_node_window(
     maximum: int,
 ) -> tuple[tuple[TrainingNodeSnapshot, ...], str | None, bool]:
     """Read the same finite lexical prefix with bounded resident selected payloads."""
-    from .continuous_contract import Ref, Source
+    from .continuous_contract import Source
     from .derived.provenance import inside
     from .generation_publication_io import require
-    from .live_source import file_reference, read_source, record_at
+    from .live_source import file_reference, input_reference, record_at
 
     require(
         isinstance(maximum, int) and not isinstance(maximum, bool) and maximum > 0,
         "Invalid live Reevaluation capacity.",
     )
     record = record_at(state, generation)
-    descriptor = read_source(paths, state, Source.from_metadata(record["source"]))
-    ref = Ref.from_metadata(descriptor["inputs"][LIVE_INPUT])
+    ref = input_reference(
+        paths, state, Source.from_metadata(record["source"]), LIVE_INPUT
+    )
+    require(ref is not None, "Live Reevaluation input has not been prepared by Growth.")
+    assert ref is not None
     path = inside(paths.work_dir, ref.path)
     require(
         file_reference(paths, path) == ref, "Live Reevaluation input bytes changed."

@@ -26,11 +26,30 @@ from scripts import measure_live_checkpoint_runtime as probe  # noqa: E402
 
 write = probe._PROBE.write
 MODES = ("durable", "live")
-OLD = ("live-cadence-ylik_pe9", "live-cadence-pulljd9z")
+OLD = ("live-cadence-ylik_pe9", "live-cadence-pulljd9z", "durable-live-20261227")
 
 
 def identity() -> dict[str, Any]:
     """Include uncommitted policy files without treating them as benchmark code."""
+    archived = SOURCE / "benchmark-source.json"
+    if archived.is_file():
+        expected = json.loads(archived.read_text())
+        for relative, digest in expected["files"].items():
+            assert (
+                hashlib.sha256((SOURCE / relative).read_bytes()).hexdigest() == digest
+            ), "Archived baseline production changed"
+        return {
+            **expected,
+            "benchmark_scripts": {
+                name: hashlib.sha256(
+                    (SOURCE / "scripts" / name).read_bytes()
+                ).hexdigest()
+                for name in (
+                    "measure_durable_live_runtime.py",
+                    "measure_accepted_growth_runtime.py",
+                )
+            },
+        }
     return {
         "commit_tree": subprocess.check_output(
             ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=SOURCE, text=True
@@ -452,7 +471,11 @@ def owner(args: argparse.Namespace) -> None:
         root.mkdir(parents=True, exist_ok=False)
         write(
             ledger_path,
-            {"started_epoch": time.time(), "max_seconds": 7200, "previous": list(OLD)},
+            {
+                "started_epoch": time.time(),
+                "max_seconds": args.campaign_seconds,
+                "previous": list(OLD),
+            },
         )
     ledger = json.loads(ledger_path.read_text())
     remaining = ledger["started_epoch"] + ledger["max_seconds"] - time.time()
@@ -510,7 +533,7 @@ def owner(args: argparse.Namespace) -> None:
                 env,
                 args,
             )
-        for mode in MODES:
+        for mode in args.modes:
             fixture = folder / mode
             fixture.mkdir()
             command = [
@@ -533,6 +556,15 @@ def owner(args: argparse.Namespace) -> None:
             result["processes"][mode] = probe._PROBE.bounded(
                 command, root, fixture / "run.log", deadline, env, args
             )
+        if len(args.modes) == 1:
+            assert identity() == before, "Source changed during observation"
+            result.update(
+                status="PASS_SINGLE_ARM",
+                runtime=json.loads(
+                    (folder / args.modes[0] / "runtime.json").read_text()
+                ),
+            )
+            return
         science = [
             json.loads((folder / m / "projection.json").read_text())["science"]
             for m in MODES
@@ -572,6 +604,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--campaign", type=Path, required=True)
     parser.add_argument("--name", default="comparison")
+    parser.add_argument(
+        "--campaign-seconds", type=int, choices=(3600, 7200), default=3600
+    )
+    parser.add_argument("--modes", choices=MODES, nargs="+", default=list(MODES))
     parser.add_argument("--batch-nodes", type=int, default=1000)
     parser.add_argument("--batches", type=int, default=4)
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)

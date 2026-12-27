@@ -219,6 +219,13 @@ class LiveWorker:
         if self.incarnation is None and not self._initialize():
             return False
         assert self.incarnation is not None
+        if self.role == "growth" and not jobs_exhausted:
+            from .live_growth import prepare_requested_inputs
+
+            assert self.owner is not None
+            prepare_requested_inputs(
+                self.launcher, self.paths, self.incarnation, self.identity, self.owner
+            )
         frozen = False
         with growth_receipt_ownership(
             self.paths, wait=True, wait_until=max(self.deadline, time.monotonic() + 1)
@@ -414,6 +421,19 @@ def run_live_dataset(
             state = live_state.scientific_state(current)
             generation = publication.dispatch_generation(paths, state, training=False)
             if generation is None:
+                return False
+            source = publication.source(paths, state, generation)
+            from .live_source import input_reference
+
+            if input_reference(paths, state, source, "dataset_rows") is None:
+                live_state.request_input_owned(
+                    paths,
+                    incarnation,
+                    "dataset_worker",
+                    identity,
+                    source,
+                    "dataset_rows",
+                )
                 return False
             frame = publication.load_frame(paths, state)
             require(frame.state.dataset_job is None, "Unfinished live Dataset job.")

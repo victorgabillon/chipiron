@@ -127,6 +127,15 @@ eligible patches and model activations without serializing or restoring the grap
 at each interaction. Candidate-specific weights and Adam histories, prediction
 origins, EMA, RNGs and queue cursors keep their existing scientific contracts.
 
+Consumers request missing inputs through their existing live worker slot. Growth
+prepares them at an owned boundary, once for the exact accepted source, without
+changing its identity or advancing a scientific clock. An admitted reader or an
+active reevaluation pass reuses that immutable input. Pending Dataset sources that
+the cadence or learning gate will retain are prepared before their graph changes.
+Model-only activation does not prepare a new Dataset or inference inventory merely
+because the model changes. Input requests close with ordinary checkpoint admission;
+preparation cannot extend the original resource credit or completion deadline.
+
 At a global checkpoint, admission closes, admitted work finishes, all four roles
 park, and Growth synchronously saves and verifies the graph and complete consumer
 closure before replacing `run_state.json`. That file alone selects crash recovery;

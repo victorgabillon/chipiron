@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import live_source
+from .continuous_contract import Ref, Source
 from .derived.provenance import atomic_json
 from .persistent_worker_state import STAGES
 from .publication_integrity import read_object, require
@@ -199,6 +200,77 @@ def _worker(
     return worker
 
 
+def request_input_owned(
+    paths: MorpionBootstrapPaths,
+    incarnation: str,
+    role: str,
+    identity: dict[str, Any],
+    source: Source,
+    name: str,
+) -> dict[str, Any]:
+    """Request existing-Source input without admitting a scientific job.
+
+    The Growth owner resolves eligibility again before touching its current graph.
+    A request itself grants no source, resource reservation or new time allowance.
+    """
+    require(
+        (role, name)
+        in {("dataset_worker", "dataset_rows"), ("reevaluation", "reevaluation_nodes")},
+        "Input request belongs to another scientific role.",
+    )
+    value = read_owned(paths, incarnation)
+    worker = _worker(value, role, identity)
+    require(
+        value["phase"] == "RUNNING"
+        and time.monotonic() < acceptance_deadline(value)
+        and worker["job"] is None
+        and worker["parked"] is None,
+        "Live input request is closed, occupied or expired.",
+    )
+    live_source.read_source(paths, scientific_state(value), source)
+    request = {"source": source.to_metadata(), "name": name}
+    if worker.get("input_request") != request:
+        worker["input_request"] = request
+        _write(paths, value)
+    return value
+
+
+def clear_input_request_owned(
+    paths: MorpionBootstrapPaths,
+    incarnation: str,
+    role: str,
+    identity: dict[str, Any],
+    source: Source,
+    name: str,
+    *,
+    growth_identity: dict[str, Any],
+) -> dict[str, Any]:
+    """Clear only the exact request serviced by the admitted Growth owner."""
+    require(
+        (role, name)
+        in {("dataset_worker", "dataset_rows"), ("reevaluation", "reevaluation_nodes")},
+        "Input request belongs to another scientific role.",
+    )
+    value = read_owned(paths, incarnation)
+    growth = _worker(value, "growth", growth_identity)
+    worker = _worker(value, role, identity)
+    require(
+        value["phase"] in {"RUNNING", "DRAINING"}
+        and time.monotonic() < acceptance_deadline(value)
+        and growth["job"] is not None
+        and growth["parked"] is None,
+        "Input request clearing requires the admitted Growth owner.",
+    )
+    request = {"source": source.to_metadata(), "name": name}
+    current = worker.get("input_request")
+    if current is None:
+        return value
+    require(current == request, "Input request changed before Growth acknowledgement.")
+    worker.pop("input_request")
+    _write(paths, value)
+    return value
+
+
 def admit_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -323,6 +395,8 @@ def _validate_sources(
         "accepted_dataset": "dataset_worker",
         "accepted_training": "training_worker",
         "continuous_ready": "dataset_worker",
+        "dataset_rows": "growth",
+        "reevaluation_nodes": "growth",
     }
     lists = {"continuous_admissions", "continuous_dispositions", "continuous_consumed"}
     annotations = set(singles) | lists
@@ -333,6 +407,11 @@ def _validate_sources(
             "Scientific acceptance replaced an immutable input identity.",
         )
         for key, owner in singles.items():
+            if key in {"dataset_rows", "reevaluation_nodes"} and key in new:
+                require(
+                    isinstance(new[key], dict), "Invalid accepted live input reference."
+                )
+                Ref.from_metadata(new[key])
             require(
                 new.get(key) == old.get(key)
                 or (role == owner and key not in old and key in new),

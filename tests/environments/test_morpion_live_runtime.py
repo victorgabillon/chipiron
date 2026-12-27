@@ -99,6 +99,8 @@ if TYPE_CHECKING:
 
 # IPC selects which real serial service runs next; it replaces no scientific
 # function, process identity, clock, resource reservation or authority check.
+_INPUT_PREPARERS: dict[int, Any] = {}
+
 _CHILD = """
 import json,sys,time,os
 from contextlib import ExitStack
@@ -189,7 +191,13 @@ def _run(
     assert child.stdin is not None
     child.stdin.write(operation + "\n")
     child.stdin.flush()
-    return _reply(child, timeout_seconds=timeout_seconds)["result"]
+    result = _reply(child, timeout_seconds=timeout_seconds)["result"]
+    prepare = _INPUT_PREPARERS.get(child.pid)
+    if not result and operation == "run" and prepare is not None and prepare():
+        child.stdin.write(operation + "\n")
+        child.stdin.flush()
+        result = _reply(child, timeout_seconds=timeout_seconds)["result"]
+    return result
 
 
 def _prepare(
@@ -415,6 +423,20 @@ def native_runtime(
                 )
             assert len({identity["pid"] for identity in identities.values()}) == 4
 
+            if growth is not None:
+                for role, child in children.items():
+
+                    def prepare(role: str = role) -> bool:
+                        with growth_receipt_ownership(paths):
+                            root = live_state.read_owned(paths, growth.incarnation)
+                            needed = (
+                                root["workers"][role].get("input_request") is not None
+                            )
+                        if needed:
+                            assert growth.boundary()
+                        return needed
+
+                    _INPUT_PREPARERS[child.pid] = prepare
             ordinary_jobs = 0
 
             def advance() -> bool:
@@ -445,6 +467,7 @@ def native_runtime(
             yield args, paths, growth, children, owner, advance
         finally:
             for role, child in children.items():
+                _INPUT_PREPARERS.pop(child.pid, None)
                 if child.poll() is None:
                     assert child.stdin is not None
                     child.stdin.write("stop\n")
@@ -627,10 +650,28 @@ def test_real_four_role_growth_training_patch_activation_cut_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No fake loss/activation: a real trained cohort must beat its sealed incumbent."""
+    from chipiron.environments.morpion.bootstrap import live_growth
+
+    preparations = {"dataset": 0, "reevaluation": 0}
+    for key, name in (
+        ("dataset", "prepare_native_dataset_input"),
+        ("reevaluation", "prepare_live_nodes"),
+    ):
+        original = getattr(live_growth, name)
+
+        def counted(
+            *args: Any, key: str = key, original: Any = original, **kwargs: Any
+        ) -> Any:
+            preparations[key] += 1
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(live_growth, name, counted)
     with native_runtime(tmp_path / "live", monkeypatch) as runtime:
         args, paths, growth, _, owner, _ = runtime
+        assert preparations == {"dataset": 0, "reevaluation": 0}
         original_recovery = paths.run_state_path.read_bytes()
         native_interactions(runtime)
+        assert preparations == {"dataset": 1, "reevaluation": 1}
         assert paths.run_state_path.read_bytes() == original_recovery
         with growth_receipt_ownership(paths):
             state = live_state.scientific_state(
@@ -818,3 +859,44 @@ _failure_and_resume_fixture(Path(sys.argv[1]),resume=sys.argv[2]=='resume')
             timeout=50,
         )
         assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-4000:]
+
+
+def test_deferred_dataset_preserves_source_before_learning_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Coalesced sources cost nothing; a retained older teacher stays exact."""
+    from chipiron.environments.morpion.bootstrap import live_source
+
+    with native_runtime(tmp_path / "gate", monkeypatch) as runtime:
+        _, paths, growth, children, _, advance = runtime
+        for number in range(9):
+            assert growth.boundary() and advance()
+            with growth_receipt_ownership(paths):
+                state = live_state.scientific_state(
+                    live_state.read_owned(paths, growth.incarnation)
+                )
+                pending = continuous_publication.load_frame(
+                    paths, state
+                ).state.pending_source
+                assert pending is not None
+                if number < 8:
+                    assert (
+                        live_source.input_reference(
+                            paths, state, pending, "dataset_rows"
+                        )
+                        is None
+                    )
+        assert pending.generation < state.generation
+        assert (
+            live_source.input_reference(paths, state, pending, "dataset_rows")
+            is not None
+        )
+        before_generation = state.generation
+        assert _run(children["dataset_worker"])
+        with growth_receipt_ownership(paths):
+            after = live_state.scientific_state(
+                live_state.read_owned(paths, growth.incarnation)
+            )
+            assert after.generation == before_generation
+            assert live_source.record_at(after, pending.generation)["accepted_dataset"]
+        native_cut(runtime, reason="pause")

@@ -57,6 +57,8 @@ def prepare_native_dataset_input(
     runner: Any,
     context: dict[str, Any],
     target: Path,
+    *,
+    nodes: tuple[Any, ...] | None = None,
 ) -> Ref:
     """Stream actual owned native nodes through the existing compact sampler.
 
@@ -72,9 +74,9 @@ def prepare_native_dataset_input(
     tracker = runner.prediction_origins()
     require(tracker is not None and tracker.valid, "Missing observed native origins.")
     assert tracker is not None
-    nodes = tuple(runner.iter_scientific_nodes())
-    by_id = {str(node.id): node for node in nodes}
-    require(len(by_id) == len(nodes), "Duplicate native node identity.")
+    native_nodes = tuple(runner.iter_scientific_nodes()) if nodes is None else nodes
+    by_id = {str(node.id): node for node in native_nodes}
+    require(len(by_id) == len(native_nodes), "Duplicate native node identity.")
     revision = tracker.revision
     scope_generation = tracker.generation
 
@@ -84,7 +86,7 @@ def prepare_native_dataset_input(
             and tracker.valid
             and tracker.revision == revision
             and tracker.generation == scope_generation
-            and runner.current_tree_size() == len(nodes),
+            and runner.current_tree_size() == len(native_nodes),
             "Native source mutated during consumer preparation.",
         )
 
@@ -95,10 +97,10 @@ def prepare_native_dataset_input(
         """Sized lazy projection required by the existing Dataset protocol."""
 
         def __len__(self) -> int:
-            return len(nodes)
+            return len(native_nodes)
 
         def __iter__(self) -> Any:
-            return (snapshot(str(node.id)) for node in nodes)
+            return (snapshot(str(node.id)) for node in native_nodes)
 
     @dataclass(frozen=True)
     class Population:
@@ -290,9 +292,16 @@ def _accepted_input(
     source: Source,
     options: Mapping[str, Any],
 ) -> tuple[Path, Ref]:
-    from .live_source import read_source
+    from .live_source import input_reference, read_source
 
     descriptor = read_source(paths, state, source)
+    ref = input_reference(paths, state, source, INPUT_NAME)
+    require(ref is not None, "Live Dataset input has not been prepared by Growth.")
+    assert ref is not None
+    descriptor = {
+        **descriptor,
+        "inputs": {**descriptor["inputs"], INPUT_NAME: ref.to_metadata()},
+    }
     path = descriptor_dataset_input(paths, descriptor, options)
     return path, Ref.from_metadata(descriptor["inputs"][INPUT_NAME])
 

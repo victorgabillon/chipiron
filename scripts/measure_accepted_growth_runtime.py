@@ -119,6 +119,29 @@ def measured(patch: Any, *, reuse: bool) -> Any:
                 for key, value in list(vars(module).items()):
                     if value is original:
                         patch.setattr(module, key, wrapped)
+    from chipiron.environments.morpion.bootstrap import (
+        live_growth,
+        live_inputs,
+        reevaluation_reader_source,
+    )
+
+    for target, name in (
+        (live_growth, "prepare_inputs"),
+        (live_growth, "prepare_requested_inputs"),
+        (live_inputs, "prepare_native_dataset_input"),
+        (reevaluation_reader_source, "prepare_live_nodes"),
+    ):
+        if not hasattr(target, name):
+            continue
+        original = getattr(target, name)
+        wrapped = observe(original, name)
+        for module in list(sys.modules.values()):
+            if module is not None and getattr(module, "__name__", "").startswith(
+                "chipiron."
+            ):
+                for key, value in list(vars(module).items()):
+                    if value is original:
+                        patch.setattr(module, key, wrapped)
     for target, name in (
         (Runner, "load_or_create"),
         (Runner, "_load_runtime_from_checkpoint"),

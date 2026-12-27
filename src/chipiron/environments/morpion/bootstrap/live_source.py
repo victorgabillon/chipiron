@@ -180,3 +180,38 @@ def read_source(
     for input_ref in value["inputs"].values():
         Ref.from_metadata(input_ref)
     return value
+
+
+def input_reference(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    source: Source,
+    name: str,
+) -> Ref | None:
+    """Resolve immutable input bytes attached to the exact accepted Source.
+
+    Historical descriptors may contain the input themselves. Deferred inputs are
+    single-write annotations on that same accepted record; neither route changes
+    the original descriptor or its scientific identity.
+    """
+    require(name in {"dataset_rows", "reevaluation_nodes"}, "Unknown live input name.")
+    descriptor = read_source(paths, state, source)
+    record = record_at(state, source.generation)
+    references = []
+    for container in (descriptor["inputs"], record):
+        if name in container:
+            value = container[name]
+            require(isinstance(value, dict), "Invalid accepted live input reference.")
+            references.append(Ref.from_metadata(value))
+    if not references:
+        return None
+    ref = references[0]
+    require(
+        all(candidate == ref for candidate in references),
+        "Conflicting descriptor and accepted live input references.",
+    )
+    require(
+        file_reference(paths, inside(paths.work_dir, ref.path)) == ref,
+        "Accepted live input bytes changed.",
+    )
+    return ref

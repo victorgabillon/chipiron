@@ -1819,7 +1819,7 @@ def run_live_reevaluation(
     from .continuous_contract import Source
     from .execution_profile import require_args_profile
     from .generation_publication_io import artifact_digest, committed_evaluator
-    from .live_source import read_source
+    from .live_source import read_source, record_at
     from .prediction_ema import inference_identity
     from .reevaluation_prediction_cache import PredictionCache
     from .reevaluation_reader_source import LIVE_INPUT, live_node_window
@@ -1881,11 +1881,29 @@ def run_live_reevaluation(
                         and candidate.generation <= previous.tree_generation
                     ):
                         break
-                    descriptor = read_source(paths, state, candidate)
-                    if LIVE_INPUT in descriptor["inputs"]:
-                        generation = candidate.generation
-                        break
+                    read_source(paths, state, candidate)
+                    generation = candidate.generation
+                    break
             if generation is None:
+                return False
+            from .live_source import input_reference
+
+            selected_source = Source.from_metadata(
+                record_at(state, generation)["source"]
+            )
+            if input_reference(paths, state, selected_source, LIVE_INPUT) is None:
+                require(
+                    frozen is None,
+                    "Frozen Reevaluation source lost its accepted input.",
+                )
+                live_state.request_input_owned(
+                    paths,
+                    incarnation,
+                    "reevaluation",
+                    identity,
+                    selected_source,
+                    LIVE_INPUT,
+                )
                 return False
             if not log_available_ram_guard(
                 stage="reevaluation",

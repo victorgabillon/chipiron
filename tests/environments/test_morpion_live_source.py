@@ -1,14 +1,14 @@
 """Logical input bytes need accepted authority and never claim checkpoint identity."""
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from chipiron.environments.morpion.bootstrap import (
     continuous_publication as publication,
 )
-from chipiron.environments.morpion.bootstrap import live_source
+from chipiron.environments.morpion.bootstrap import live_source, live_state
 from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
@@ -146,3 +146,165 @@ def test_continuous_source_uses_live_identity_and_actual_policy(
     assert "generation_publication" not in accepted.metadata
     with pytest.raises(ValueError, match="scientific clocks"):
         publication.source(paths, replace(accepted, cycle_index=-1), 1)
+
+
+def _input_source(tmp_path: Path, *, legacy: str | None = None) -> tuple[Any, ...]:
+    """Accept one small source; bytes alone never stand in for source authority."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    digest, model = "a" * 64, "b" * 64
+    previous = replace(
+        initialize_bootstrap_run_state(),
+        metadata={KEY: {"mode": "live"}, "bootstrap_config_hash": digest},
+    )
+    rows = put_proof(paths, {"fixture": "immutable selected rows"})
+    inputs = {"model_bundle": put_proof(paths, {"fixture": "model binding"})}
+    if legacy is not None:
+        inputs[legacy] = rows
+    record = live_source.prepare_source(
+        paths,
+        previous,
+        incarnation="input-fixture",
+        producer={"config_sha256": digest, "evaluator": model},
+        model={"sha256": model},
+        inputs=inputs,
+        cycle=1,
+        incumbent_epoch=0,
+    )
+    state = replace(
+        previous,
+        generation=1,
+        cycle_index=0,
+        metadata={**previous.metadata, KEY: {"mode": "live", "sources": [record]}},
+    )
+    return paths, state, Source.from_metadata(record["source"]), record, rows
+
+
+@pytest.mark.parametrize("name", ["dataset_rows", "reevaluation_nodes"])
+def test_growth_input_annotation_keeps_original_descriptor_and_source(
+    tmp_path: Path, name: str
+) -> None:
+    """Deferred bytes are single-write Growth observations of the original Source."""
+    paths, state, source, record, rows = _input_source(tmp_path)
+    descriptor_path = paths.work_dir / record["descriptor"]["path"]
+    original_bytes = descriptor_path.read_bytes()
+    original = live_source.read_source(paths, state, source)
+    assert live_source.input_reference(paths, state, source, name) is None
+    annotated = {**record, name: rows.to_metadata()}
+    live_state._validate_sources([record], [annotated], "growth", 1, 1)
+    accepted = replace(
+        state,
+        metadata={**state.metadata, KEY: {"mode": "live", "sources": [annotated]}},
+    )
+    assert live_source.input_reference(paths, accepted, source, name) == rows
+    assert live_source.read_source(paths, accepted, source) == original
+    assert descriptor_path.read_bytes() == original_bytes
+    assert annotated["source"] == record["source"] == source.to_metadata()
+    for role in ("dataset_worker", "training_worker", "reevaluation"):
+        with pytest.raises(ValueError, match="reassigned"):
+            live_state._validate_sources([record], [annotated], role, 1, 1)
+    changed = put_proof(paths, {"fixture": "different input"})
+    with pytest.raises(ValueError, match="reassigned"):
+        live_state._validate_sources(
+            [annotated], [{**annotated, name: changed.to_metadata()}], "growth", 1, 1
+        )
+
+
+@pytest.mark.parametrize("name", ["dataset_rows", "reevaluation_nodes"])
+def test_legacy_and_deferred_input_cannot_conflict(tmp_path: Path, name: str) -> None:
+    """A new annotation cannot override bytes already bound by the descriptor."""
+    paths, state, source, record, rows = _input_source(tmp_path, legacy=name)
+    assert live_source.input_reference(paths, state, source, name) == rows
+    record[name] = rows.to_metadata()
+    assert live_source.input_reference(paths, state, source, name) == rows
+    record[name] = put_proof(paths, {"fixture": "substitution"}).to_metadata()
+    with pytest.raises(ValueError, match="Conflicting"):
+        live_source.input_reference(paths, state, source, name)
+
+
+@pytest.mark.parametrize("damage", ["type", "bytes", "symlink"])
+def test_deferred_input_requires_exact_regular_file(
+    tmp_path: Path, damage: str
+) -> None:
+    """Accepted annotation names cannot bless malformed or replaced file evidence."""
+    paths, state, source, record, rows = _input_source(tmp_path)
+    record["dataset_rows"] = rows.to_metadata()
+    if damage == "type":
+        record["dataset_rows"] = None
+    elif damage == "bytes":
+        (paths.work_dir / rows.path).write_text("changed")
+    else:
+        target = paths.work_dir / rows.path
+        donor = tmp_path / "donor"
+        donor.write_bytes(target.read_bytes())
+        target.unlink()
+        target.symlink_to(donor)
+    with pytest.raises(ValueError):
+        live_source.input_reference(paths, state, source, "dataset_rows")
+
+
+@pytest.mark.parametrize(
+    "role,name",
+    [("dataset_worker", "dataset_rows"), ("reevaluation", "reevaluation_nodes")],
+)
+def test_input_request_is_idempotent_and_requires_matching_growth_acknowledgement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, name: str
+) -> None:
+    """Operational demand changes neither scientific state nor its original clocks."""
+    paths, state, source, _, _ = _input_source(tmp_path)
+    monkeypatch.setattr(live_state.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(live_state, "require_live_participants", lambda _: None)
+    workers = {member: {"fixture_role": member} for member in live_state.ROLES}
+    root = live_state.create_owned(
+        paths,
+        state,
+        workers,
+        deadline=1000.0,
+        last_cut_started=100.0,
+        max_loss_seconds=300.0,
+        reserve_seconds=40.0,
+    )
+    incarnation = root["incarnation"]
+    scientific = root["state"]
+    requested = live_state.request_input_owned(
+        paths, incarnation, role, workers[role], source, name
+    )
+    assert requested["state"] == scientific
+    assert requested["deadline"] == root["deadline"]
+    assert requested["workers"][role]["job"] is None
+    before = live_state.root_path(paths).read_bytes()
+    assert (
+        live_state.request_input_owned(
+            paths, incarnation, role, workers[role], source, name
+        )
+        == requested
+    )
+    assert live_state.root_path(paths).read_bytes() == before
+    live_state.admit_owned(paths, incarnation, "growth", workers["growth"], "input-job")
+    with pytest.raises(ValueError, match="request changed"):
+        live_state.clear_input_request_owned(
+            paths,
+            incarnation,
+            role,
+            workers[role],
+            replace(source, publication_id="other"),
+            name,
+            growth_identity=workers["growth"],
+        )
+    cleared = live_state.clear_input_request_owned(
+        paths,
+        incarnation,
+        role,
+        workers[role],
+        source,
+        name,
+        growth_identity=workers["growth"],
+    )
+    assert cleared["state"] == scientific
+    assert cleared["workers"][role].get("input_request") is None
+    live_state.request_barrier_owned(paths, incarnation, reason="periodic")
+    before = live_state.root_path(paths).read_bytes()
+    with pytest.raises(ValueError, match="request is closed"):
+        live_state.request_input_owned(
+            paths, incarnation, role, workers[role], source, name
+        )
+    assert live_state.root_path(paths).read_bytes() == before

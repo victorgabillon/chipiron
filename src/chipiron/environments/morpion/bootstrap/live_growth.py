@@ -12,6 +12,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from chipiron.environments.morpion.learning.mixed_source import LIVE_CONTEXT_FIELDS
+
 from . import continuous_publication as continuous
 from . import continuous_transitions as transitions
 from . import live_prediction_origins, live_source, live_state, reevaluation_queue
@@ -75,7 +77,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .accepted_growth_runtime import AcceptedGrowthRuntime
-    from .bootstrap_args import MorpionBootstrapArgs
     from .bootstrap_paths import MorpionBootstrapPaths
     from .launcher import MorpionBootstrapLauncherArgs
     from .prediction_origin_tracking import GrowthPredictionOrigins
@@ -147,9 +148,7 @@ def initialize_live_growth(
             context_id = uuid.uuid4().hex
             initial = replace(state, generation=0)
             record = prepare_inputs(
-                launcher.bootstrap_args,
                 paths,
-                runner,
                 initial,
                 incarnation=context_id,
                 producer=producer,
@@ -179,9 +178,7 @@ def initialize_live_growth(
 
 
 def prepare_inputs(
-    args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,
-    runner: AnemoneMorpionSearchRunner,
     previous: MorpionBootstrapRunState,
     *,
     incarnation: str,
@@ -192,19 +189,15 @@ def prepare_inputs(
     incumbent_epoch: int,
     outcomes: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Publish immutable compact consumer inputs from one exclusively owned graph."""
+    """Freeze lightweight model/outcome identity; prepare consumer payloads on demand."""
     from .continuous_resources import require_reader_disk_headroom
 
     require_reader_disk_headroom(state=previous)
-    context = {
-        "contract": live_source.CONTRACT,
-        "incarnation": incarnation,
-        "generation": previous.generation + 1,
-        "cycle": cycle,
-        "incumbent_epoch": incumbent_epoch,
-        "producer": producer,
-        "bootstrap_config_hash": previous.metadata["bootstrap_config_hash"],
-        "model": model,
+    inputs = {
+        "model_bundle": put_proof(
+            paths,
+            {"path": paths.relative_to_work_dir(physical), "sha256": model["sha256"]},
+        ),
     }
     target = (
         paths.pipeline_dir
@@ -214,24 +207,6 @@ def prepare_inputs(
         / "dataset.jsonl"
     )
     target.parent.mkdir(parents=True, exist_ok=False)
-    rows = prepare_native_dataset_input(paths, args, runner, context, target)
-    native = sorted(runner.iter_scientific_nodes(), key=lambda node: str(node.id))
-    reevaluation = prepare_live_nodes(
-        paths,
-        (runner.training_node_snapshot(node) for node in native),
-        node_count=len(native),
-    )
-    require(
-        artifact_digest(physical) == model["sha256"], "Live evaluator bytes changed."
-    )
-    inputs = {
-        "dataset_rows": rows,
-        "reevaluation_nodes": reevaluation,
-        "model_bundle": put_proof(
-            paths,
-            {"path": paths.relative_to_work_dir(physical), "sha256": model["sha256"]},
-        ),
-    }
     if outcomes is not None:
         validate_outcomes(outcomes)
         outcome_path = target.parent / "rollout_outcomes.json"
@@ -306,6 +281,194 @@ def _pending(
         state.generation + 1,
     )
     return pending, application, raw, envelope["next_cursor"]
+
+
+def prepare_requested_inputs(
+    launcher: MorpionBootstrapLauncherArgs,
+    paths: MorpionBootstrapPaths,
+    incarnation: str,
+    identity: dict[str, Any],
+    owner: AcceptedGrowthRuntime,
+    *,
+    before_mutation: bool = False,
+) -> bool:
+    """Materialize requested accepted inputs once while their exact graph is owned.
+
+    Requests are idle-worker hints, never admissions. Coalescing remains the native
+    continuous policy. Admitted readers keep immutable inputs even after Growth
+    advances; no old graph is reconstructed or mislabeled as a current source.
+    """
+    with growth_tree_ownership(paths):
+        with growth_receipt_ownership(paths, wait=True):
+            root = live_state.read_owned(paths, incarnation)
+            if root["phase"] != "RUNNING" or live_state.checkpoint_due(root):
+                return False
+            state = live_state.scientific_state(root)
+            requests = {
+                role: (worker["identity"], worker["input_request"])
+                for role, worker in root["workers"].items()
+                if worker.get("input_request") is not None
+            }
+            names: set[str] = set()
+            for role, (_, request) in requests.items():
+                if role == "dataset_worker":
+                    generation = continuous.dispatch_generation(
+                        paths, state, training=False
+                    )
+                else:
+                    from .reevaluation_transaction import rolling_source_generation
+
+                    plan = reevaluation_queue.plan(paths, state)
+                    generation = rolling_source_generation(
+                        reevaluation_queue.virtual_state(state, plan)
+                    )
+                    if generation is None:
+                        generation = state.generation
+                if generation is not None:
+                    source = Source.from_metadata(
+                        live_source.record_at(state, generation)["source"]
+                    )
+                    if (
+                        live_source.input_reference(
+                            paths, state, source, request["name"]
+                        )
+                        is None
+                    ):
+                        require(
+                            generation == state.generation,
+                            "Cannot prepare an older source from newer live RAM.",
+                        )
+                        names.add(request["name"])
+            # A source retained by the existing cadence/growth-debt policy must
+            # not lose its only graph before a consumer has actually claimed it.
+            if before_mutation:
+                frame = continuous.load_frame(paths, state)
+                pending = frame.state.pending_source
+                if (
+                    pending is not None
+                    and live_source.input_reference(
+                        paths, state, pending, "dataset_rows"
+                    )
+                    is None
+                ):
+                    assert launcher.bootstrap_args.continual_learning is not None
+                    cadence = launcher.bootstrap_args.continual_learning.dataset_every_generations
+                    preserve = (
+                        _promotion(paths, state) is not None
+                        or (state.generation + 1) % cadence != 0
+                        or wait_reason(
+                            replace(state, cycle_index=state.cycle_index + 1), paths
+                        )
+                        is not None
+                    )
+                    if preserve:
+                        require(
+                            pending.generation == state.generation,
+                            "Unprepared retained Dataset source is older than RAM.",
+                        )
+                        names.add("dataset_rows")
+            if not names and not requests:
+                return False
+            job = uuid.uuid4().hex
+            admitted = live_state.admit_owned(
+                paths, incarnation, "growth", identity, job
+            )
+            runner = owner.runner
+            require(
+                runner is not None,
+                "Missing authoritative live graph for requested inputs.",
+            )
+            assert runner is not None
+            owner.begin_live_owned(
+                paths, runner, state, job_id=job, revision=admitted["revision"]
+            )
+        try:
+            record = live_source.record_at(state, state.generation)
+            source = Source.from_metadata(record["source"])
+            descriptor = live_source.read_source(paths, state, source)
+            prepared = {}
+            if names:
+                native = tuple(runner.iter_scientific_nodes())
+                if "dataset_rows" in names:
+                    target = (
+                        paths.pipeline_dir
+                        / live_state.KEY
+                        / "inputs"
+                        / uuid.uuid4().hex
+                        / "dataset.jsonl"
+                    )
+                    target.parent.mkdir(parents=True, exist_ok=False)
+                    prepared["dataset_rows"] = prepare_native_dataset_input(
+                        paths,
+                        launcher.bootstrap_args,
+                        runner,
+                        {key: descriptor[key] for key in LIVE_CONTEXT_FIELDS},
+                        target,
+                        nodes=native,
+                    ).to_metadata()
+                if "reevaluation_nodes" in names:
+                    ordered = sorted(native, key=lambda node: str(node.id))
+                    prepared["reevaluation_nodes"] = prepare_live_nodes(
+                        paths,
+                        (runner.training_node_snapshot(node) for node in ordered),
+                        node_count=len(ordered),
+                    ).to_metadata()
+            with growth_receipt_ownership(paths, wait=True):
+                current = live_state.read_owned(paths, incarnation)
+                latest = live_state.scientific_state(current)
+                require(
+                    latest.generation == state.generation,
+                    "Requested input source changed during preparation.",
+                )
+                records = [
+                    {**item, **prepared} if item["source"] == record["source"] else item
+                    for item in latest.metadata[live_state.KEY]["sources"]
+                ]
+                proposed = replace(
+                    latest,
+                    metadata={
+                        **latest.metadata,
+                        live_state.KEY: {
+                            **latest.metadata[live_state.KEY],
+                            "sources": records,
+                        },
+                    },
+                )
+                live_state.accept_owned(
+                    paths,
+                    incarnation,
+                    "growth",
+                    identity,
+                    job,
+                    current["revision"],
+                    proposed,
+                    finish=False,
+                )
+                for role, (consumer, request) in requests.items():
+                    live_state.clear_input_request_owned(
+                        paths,
+                        incarnation,
+                        role,
+                        consumer,
+                        Source.from_metadata(request["source"]),
+                        request["name"],
+                        growth_identity=identity,
+                    )
+                finished = live_state.finish_job_owned(
+                    paths, incarnation, "growth", identity, job
+                )
+                owner.accept_live_owned(
+                    paths, runner, proposed, job_id=job, revision=finished["revision"]
+                )
+            return bool(prepared)
+        except BaseException:
+            with growth_receipt_ownership(paths, wait=True):
+                live_state.fail_owned(
+                    paths,
+                    incarnation,
+                    "Live input preparation failed; restore complete cut",
+                )
+            raise
 
 
 def _configure_outcomes(
@@ -389,6 +552,9 @@ def run_live_growth(
         activation = _promotion(paths, state)
         if activation is None and wait_reason(state, paths) is not None:
             return False
+    prepare_requested_inputs(
+        launcher, paths, incarnation, identity, owner, before_mutation=True
+    )
     with ExitStack() as locks, ExitStack() as model_pins:
         # Same order as ordinary activation: producer -> tree -> publication.
         if activation is not None:
@@ -611,9 +777,7 @@ def _execute(
             None if pending is None else pending.content_sha256
         )
     prepared = prepare_inputs(
-        args,
         paths,
-        runner,
         state,
         incarnation=incarnation,
         producer=producer,
