@@ -6,7 +6,11 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from anemone.checkpoints import checkpoint_payload_to_jsonable, serialize_value
+from anemone.checkpoints import (
+    build_search_checkpoint_payload,
+    checkpoint_payload_to_jsonable,
+    serialize_value,
+)
 from valanga.evaluations import Certainty
 
 from chipiron.environments.morpion.bootstrap import promotion
@@ -43,14 +47,15 @@ from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
 )
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_fenced_dataset_helpers import run_dataset
-from tests.environments.test_morpion_activation_completion import cold_state
 from tests.environments.test_morpion_growth_activation_boundary import preparation_job
 from tests.environments.test_morpion_prediction_origin_writes import tracked
 from tests.environments.test_morpion_rolling_reevaluation import accepted, propose
 
 
-def cold(paths: MorpionBootstrapPaths) -> dict[str, Any]:
-    """Restore actual native values and authenticated origins; never advance the tree."""
+def cold(
+    paths: MorpionBootstrapPaths, *, include_payload: bool = True
+) -> dict[str, Any]:
+    """Restore native evidence; serialize the whole graph only for full comparisons."""
     state = load_bootstrap_run_state(paths.run_state_path)
     model, bundle = committed_evaluator(paths.work_dir, state)
     runner, effective = _runner(paths, state)
@@ -77,14 +82,20 @@ def cold(paths: MorpionBootstrapPaths) -> dict[str, Any]:
             evidence = tracked(paths)
             assert tracker.current == evidence.current_origins
             assert not (set(terminal) & set(tracker.current))
-        return {
+        observation = {
             "generation": state.generation,
             "nodes": state.tree_size_at_last_save,
             "model": model,
             "origins": origins,
             "terminal": terminal,
-            "payload": cold_state(paths),
         }
+        if include_payload:
+            observation["payload"] = checkpoint_payload_to_jsonable(
+                build_search_checkpoint_payload(
+                    runner._runtime, state_codec=runner._state_codec
+                )
+            )
+        return observation
     finally:
         runner.discard_uncommitted_runtime()
 
@@ -139,7 +150,7 @@ def run(root: Path) -> None:
             with preparation_job(paths, "training"):
                 promotion.service(paths, args, ttl_seconds=120, owner=None)
             before = load_bootstrap_run_state(paths.run_state_path)
-            old = cold(paths)
+            old = cold(paths, include_payload=False)
             with preparation_job(paths, "growth"):
                 run_morpion_bootstrap_experiment(parsed)
             switched = load_bootstrap_run_state(paths.run_state_path)
@@ -162,7 +173,7 @@ def run(root: Path) -> None:
         if progressive:
             assert completion["mode"] == schedule.activation
             assert "refresh" not in completion
-            assert cold(paths)["origins"] == old["origins"]
+            assert cold(paths, include_payload=False)["origins"] == old["origins"]
         else:
             assert "refresh" in completion
         with preparation_job(paths, "growth"):

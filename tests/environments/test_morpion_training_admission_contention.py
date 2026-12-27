@@ -51,7 +51,7 @@ def test_real_growth_training_overlap_reloads_and_accepts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activation: Any
 ) -> None:
     """Real Growth flock, persistent Training process, then real accepted learning."""
-    monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "15")
+    monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "1")
     args, paths = setup_continual(
         tmp_path / "work",
         automatic=True,
@@ -171,7 +171,7 @@ def test_real_growth_training_overlap_reloads_and_accepts(
         json.dumps(
             {
                 "activation": activation,
-                "wait_seconds": 15,
+                "wait_seconds": 1,
                 "elapsed_s": time.monotonic() - started,
                 "old_generation": old_generation,
                 "accepted_generation": generation,

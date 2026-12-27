@@ -58,7 +58,7 @@ def test_real_growth_dataset_overlap_reloads_and_completes(
     The pytest parent supplies the existing monitored fixture ancestry. Only the
     Growth pause and Dataset observation are hooks; no scientific result is mocked.
     """
-    monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "15")
+    monkeypatch.setenv("MORPION_WORKER_OWNERSHIP_WAIT_SECONDS", "1")
     _args, paths = setup_continual(
         tmp_path / "work",
         automatic=True,
@@ -194,7 +194,7 @@ def test_real_growth_dataset_overlap_reloads_and_completes(
         json.dumps(
             {
                 "activation": activation,
-                "wait_seconds": 15,
+                "wait_seconds": 1,
                 "elapsed_s": time.monotonic() - started,
                 "results": results,
                 "old_generation": before_state.generation,

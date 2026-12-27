@@ -1,5 +1,6 @@
 """Observe a real persistent Training result at its final acceptance boundary."""
 
+import fcntl
 import json
 import os
 import sys
@@ -52,8 +53,36 @@ def main() -> int:
             },
         )
         (signals / "ownership-attempting").touch()
-        with ownership(*args, **kwargs):
-            yield
+        flock = fcntl.flock
+        lock_path = args[0].pipeline_dir / ".growth_patch_consumer.lock"
+        expected = lock_path.stat()
+
+        def observed_flock(fd: Any, operation: int) -> Any:
+            try:
+                return flock(fd, operation)
+            except BlockingIOError:
+                if (
+                    operation == fcntl.LOCK_EX | fcntl.LOCK_NB
+                    and not (signals / "ownership-contended").exists()
+                ):
+                    actual = os.fstat(fd if isinstance(fd, int) else fd.fileno())
+                    if (actual.st_dev, actual.st_ino) == (
+                        expected.st_dev,
+                        expected.st_ino,
+                    ):
+                        save(
+                            "contention.json",
+                            {"pid": os.getpid(), "at": time.monotonic()},
+                        )
+                        (signals / "ownership-contended").touch()
+                raise
+
+        fcntl.flock = observed_flock
+        try:
+            with ownership(*args, **kwargs):
+                yield
+        finally:
+            fcntl.flock = flock
 
     def accepted(paths: Any, reference: dict[str, Any]) -> Any:
         proposal = training._proposal(paths, reference)
