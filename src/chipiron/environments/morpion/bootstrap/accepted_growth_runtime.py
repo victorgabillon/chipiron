@@ -7,35 +7,55 @@ source and acquires ordinary ownership before borrowing the graph.
 
 import gc
 import logging
-from contextlib import ExitStack, contextmanager
+import sys
+import time
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import asdict
-from typing import TYPE_CHECKING
+from dataclasses import asdict, dataclass, replace
+from typing import TYPE_CHECKING, Any
 
+from . import live_source, live_state
+from .continuous_contract import Source
 from .generation_publication_io import (
     PUBLICATION_KEY,
     GenerationPublicationError,
     capsule_lease,
     committed_evaluator,
     file_digest,
+    growth_receipt_ownership,
     object_digest,
+    read_object,
     require,
 )
 from .pipeline_memory import log_available_ram_guard
-from .run_state import load_bootstrap_run_state
+from .run_state import MorpionBootstrapRunState, load_bootstrap_run_state
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from .bootstrap_paths import MorpionBootstrapPaths
-    from .run_state import MorpionBootstrapRunState
     from .runtime.runner import AnemoneMorpionSearchRunner
 
 LOGGER = logging.getLogger(__name__)
 
 
+class LiveGrowthRuntimeError(RuntimeError):
+    """The live graph lost authority; the whole incarnation must stop."""
+
+
+@dataclass
+class _LiveOwnership:
+    incarnation: str
+    identity: dict[str, Any]
+    revision: int
+    source: Source | None = None
+    model_sha256: str | None = None
+    job_id: str | None = None
+    captured: MorpionBootstrapRunState | None = None
+
+
 class AcceptedGrowthRuntime:
-    """Retain one graph, its original source and the current model, without locks."""
+    """Retain one accepted graph and its donors; borrow only under current authority."""
 
     def __init__(self) -> None:
         """Start cold; only a successful durable acceptance can populate the cache."""
@@ -45,6 +65,7 @@ class AcceptedGrowthRuntime:
         self.inputs: tuple[str, str | None] | None = None
         self._source = ExitStack()
         self._model = ExitStack()
+        self._live: _LiveOwnership | None = None
 
     @staticmethod
     def _inputs(paths: MorpionBootstrapPaths) -> tuple[str, str | None]:
@@ -56,7 +77,27 @@ class AcceptedGrowthRuntime:
 
     def select(self, paths: MorpionBootstrapPaths) -> AnemoneMorpionSearchRunner | None:
         """Select a runner only; this read grants no reuse or mutation authority."""
-        if self.paths != paths or self.inputs != self._inputs(paths):
+        if self._live is not None:
+            assert self.paths is not None
+            # Selection grants no mutation authority; contend only for this short
+            # owner check, never recursively inside an owned job method.
+            with growth_receipt_ownership(
+                self.paths, wait=True, wait_until=time.monotonic() + 1.0
+            ):
+                try:
+                    value, state = self._read_live_owned(paths)
+                    if self.state is not None:
+                        self._same_live_graph(state)
+                    require(
+                        value["revision"] >= self._live.revision,
+                        "Live authority moved backward.",
+                    )
+                except Exception as exc:
+                    failure = self._live_failure_owned(
+                        "Live runtime selection lost source, authority or configuration."
+                    )
+                    raise failure from exc
+        elif self.paths != paths or self.inputs != self._inputs(paths):
             self.close()
         return self.runner
 
@@ -70,6 +111,11 @@ class AcceptedGrowthRuntime:
         from .continuous_publication import validate_growth_authority
         from .ordinary_growth import validate_worker_progress
 
+        if self._live is not None:
+            failure = self._live_failure_owned(
+                "A live runtime cannot enter durable Growth admission."
+            )
+            raise failure
         retained = (
             self.runner is runner
             and self.paths == paths
@@ -116,6 +162,11 @@ class AcceptedGrowthRuntime:
         checkpoint_sha256: str,
     ) -> None:
         """Rebase observations only after durable commit and all acceptance checks."""
+        if self._live is not None:
+            failure = self._live_failure_owned(
+                "A logical acceptance cannot rebase a durable checkpoint."
+            )
+            raise failure
         require(
             self.runner is runner and self.paths == paths,
             "Accepted runtime was not admitted by this worker",
@@ -151,9 +202,326 @@ class AcceptedGrowthRuntime:
         self._model = pin
         self.state = accepted
 
+    def _read_live_owned(
+        self, paths: MorpionBootstrapPaths
+    ) -> tuple[dict[str, Any], MorpionBootstrapRunState]:
+        require(
+            self._live is not None
+            and self.paths == paths
+            and self.inputs == self._inputs(paths),
+            "Live runtime configuration or workspace changed.",
+        )
+        assert self._live is not None
+        value = live_state.read_owned(paths, self._live.incarnation)
+        state = live_state.scientific_state(value)
+        require(
+            value["workers"]["growth"]["identity"] == self._live.identity
+            and state.metadata[live_state.KEY]["incarnation"] == self._live.incarnation,
+            "Live runtime worker or scientific incarnation changed.",
+        )
+        return value, state
+
+    @staticmethod
+    def _same_state(
+        left: MorpionBootstrapRunState, right: MorpionBootstrapRunState
+    ) -> bool:
+        return object_digest(asdict(left)) == object_digest(asdict(right))
+
+    def _source_model(self, state: MorpionBootstrapRunState) -> tuple[Source, str]:
+        assert self.paths is not None
+        record = live_source.record_at(state, state.generation)
+        source = Source.from_metadata(record["source"])
+        descriptor = live_source.read_source(self.paths, state, source)
+        return source, descriptor["model"]["sha256"]
+
+    def _same_live_graph(
+        self, state: MorpionBootstrapRunState, *, cut: bool = False
+    ) -> None:
+        assert self.state is not None and self._live is not None
+        comparison = replace(state, metadata=self.state.metadata)
+        if cut:
+            comparison = replace(
+                comparison,
+                latest_runtime_checkpoint_path=self.state.latest_runtime_checkpoint_path,
+                latest_tree_snapshot_path=self.state.latest_tree_snapshot_path,
+                tree_size_at_last_save=self.state.tree_size_at_last_save,
+                last_save_unix_s=self.state.last_save_unix_s,
+            )
+        require(
+            self._same_state(comparison, self.state)
+            and self._source_model(state)
+            == (self._live.source, self._live.model_sha256),
+            "Live graph, source or incumbent changed outside its owning job.",
+        )
+
+    def _live_failure_owned(self, reason: str) -> LiveGrowthRuntimeError:
+        """Fence only this incarnation, then release graph before its donor pins."""
+        binding, paths = self._live, self.paths
+        error = LiveGrowthRuntimeError(reason)
+        try:
+            if binding is not None and paths is not None:
+                actual = read_object(live_state.root_path(paths))
+                # Never overwrite a replacement incarnation or invent a missing root.
+                if (
+                    actual.get("incarnation") == binding.incarnation
+                    and actual.get("phase") != "FAILED"
+                ):
+                    live_state.fail_owned(paths, binding.incarnation, reason)
+        except (OSError, ValueError, KeyError) as exc:
+            error.__cause__ = exc
+        finally:
+            self._dispose()
+        return error
+
+    def adopt_live_owned(
+        self,
+        paths: MorpionBootstrapPaths,
+        runner: AnemoneMorpionSearchRunner,
+        state: MorpionBootstrapRunState,
+        *,
+        incarnation: str,
+        worker_identity: dict[str, Any],
+        revision: int,
+        source_pins: ExitStack,
+        model_pins: ExitStack,
+    ) -> None:
+        """Adopt a caller-authenticated complete-cut/genesis runner and its donors.
+
+        The caller holds ordinary ownership and has already checked native graph,
+        origins, model bytes and the complete recovery closure. Pin ownership is
+        transferred even on refusal. No checkpoint is inferred or loaded here.
+        """
+        require(
+            self.runner is None and self._live is None,
+            "Live adoption requires an empty runtime owner.",
+        )
+        self.runner, self.paths = runner, paths
+        self._live = _LiveOwnership(incarnation, dict(worker_identity), revision)
+        self._source = source_pins.pop_all()
+        self._model = model_pins.pop_all()
+        try:
+            self.inputs = self._inputs(paths)
+            value, actual = self._read_live_owned(paths)
+            worker = value["workers"]["growth"]
+            require(
+                value["phase"] == "RUNNING"
+                and value["revision"] == revision
+                and worker["job"] is None
+                and worker["parked"] is None
+                and self._same_state(actual, state),
+                "Live adoption differs from idle registered authority.",
+            )
+            self._live.source, self._live.model_sha256 = self._source_model(actual)
+            self.state = actual
+        except Exception as exc:
+            failure = self._live_failure_owned(
+                "Live runtime adoption failed its authority/source checks."
+            )
+            raise failure from exc
+
+    def begin_live_owned(
+        self,
+        paths: MorpionBootstrapPaths,
+        runner: AnemoneMorpionSearchRunner,
+        state: MorpionBootstrapRunState,
+        *,
+        job_id: str,
+        revision: int,
+    ) -> None:
+        """Consume accepted RAM for one actually admitted job, allowing worker progress."""
+        try:
+            value, actual = self._read_live_owned(paths)
+            assert self._live is not None
+            worker = value["workers"]["growth"]
+            require(
+                self.runner is runner
+                and self.state is not None
+                and self._live.job_id is None
+                and value["phase"] in {"RUNNING", "DRAINING"}
+                and value["revision"] == revision > self._live.revision
+                and time.monotonic() < live_state.acceptance_deadline(value)
+                and worker["job"] == job_id
+                and worker["parked"] is None
+                and self._same_state(actual, state),
+                "Live Growth lost its exact admission, job or accepted runner.",
+            )
+            self._same_live_graph(actual)
+            self._live.job_id, self._live.captured = job_id, actual
+            self._live.revision = revision
+            self.state = None
+        except Exception as exc:
+            failure = self._live_failure_owned(
+                "Live Growth admission failed; isolated cold fallback is forbidden."
+            )
+            raise failure from exc
+
+    def accept_live_owned(
+        self,
+        paths: MorpionBootstrapPaths,
+        runner: AnemoneMorpionSearchRunner,
+        state: MorpionBootstrapRunState,
+        *,
+        job_id: str,
+        revision: int,
+        model_pins: ExitStack | None = None,
+    ) -> None:
+        """Retain RAM only after exact logical acceptance; origin acknowledgement is caller-owned."""
+        try:
+            value, actual = self._read_live_owned(paths)
+            assert self._live is not None
+            captured = self._live.captured
+            worker = value["workers"]["growth"]
+            require(
+                self.runner is runner
+                and self.state is None
+                and self._live.job_id == job_id
+                and captured is not None
+                and value["phase"] in {"RUNNING", "DRAINING"}
+                and value["revision"] == revision > self._live.revision
+                and worker["job"] is None
+                and worker["parked"] is None
+                and self._same_state(actual, state),
+                "Live acceptance is absent, uncertain or belongs to another job/revision.",
+            )
+            assert captured is not None
+            require(
+                captured.generation <= actual.generation <= captured.generation + 1
+                and captured.cycle_index
+                <= actual.cycle_index
+                <= captured.cycle_index + 1
+                and actual.latest_runtime_checkpoint_path
+                == captured.latest_runtime_checkpoint_path
+                and actual.latest_tree_snapshot_path
+                == captured.latest_tree_snapshot_path
+                and actual.tree_size_at_last_save == captured.tree_size_at_last_save
+                and actual.last_save_unix_s == captured.last_save_unix_s,
+                "Logical Growth changed real checkpoint identity or skipped scientific clocks.",
+            )
+            source, model = self._source_model(actual)
+            require(
+                model == self._live.model_sha256 or model_pins is not None,
+                "New live incumbent has no transferred donor pins.",
+            )
+            if actual.generation == captured.generation:
+                require(
+                    (source, model) == (self._live.source, self._live.model_sha256),
+                    "No-progress job changed its scientific source.",
+                )
+            if model_pins is not None:
+                previous, self._model = self._model, model_pins.pop_all()
+                previous.close()
+            self._live.source, self._live.model_sha256 = source, model
+            self._live.revision = revision
+            self._live.job_id = None
+            self._live.captured = None
+            self.state = actual
+        except Exception as exc:
+            if model_pins is not None:
+                model_pins.close()
+            failure = self._live_failure_owned(
+                "Live Growth acceptance failed; the incarnation is uncertain."
+            )
+            raise failure from exc
+
+    def accept_live_cut_owned(
+        self,
+        paths: MorpionBootstrapPaths,
+        runner: AnemoneMorpionSearchRunner,
+        state: MorpionBootstrapRunState,
+        *,
+        revision: int,
+    ) -> None:
+        """Refresh real checkpoint references only after the actual complete-root commit."""
+        try:
+            value, actual = self._read_live_owned(paths)
+            assert self._live is not None
+            worker = value["workers"]["growth"]
+            require(
+                self.runner is runner
+                and self.state is not None
+                and self._live.job_id is None
+                and value["phase"] in {"RUNNING", "PAUSED"}
+                and value["revision"] == revision > self._live.revision
+                and worker["job"] is None
+                and actual.latest_runtime_checkpoint_path is not None
+                and bool(actual.metadata[live_state.KEY].get("closure"))
+                and "last_cut_completed" in value
+                and self._same_state(actual, state)
+                and self._same_state(
+                    actual, load_bootstrap_run_state(paths.run_state_path)
+                ),
+                "Live cut is not the exact complete accepted recovery root.",
+            )
+            self._same_live_graph(actual, cut=True)
+            self._live.revision, self.state = revision, actual
+        except Exception as exc:
+            failure = self._live_failure_owned(
+                "Live complete-cut acknowledgement failed."
+            )
+            raise failure from exc
+
+    def release_live_owned(
+        self,
+        paths: MorpionBootstrapPaths,
+        runner: AnemoneMorpionSearchRunner,
+        state: MorpionBootstrapRunState,
+        *,
+        revision: int,
+    ) -> None:
+        """Release graph/donors only after a PAUSED complete cut; otherwise fence all roles."""
+        try:
+            value, _ = self._read_live_owned(paths)
+            require(
+                value["phase"] == "PAUSED",
+                "Live release requires a complete paused cut.",
+            )
+            self.accept_live_cut_owned(paths, runner, state, revision=revision)
+        except LiveGrowthRuntimeError:
+            raise
+        except Exception as exc:
+            failure = self._live_failure_owned(
+                "Live release has no accepted paused recovery cut."
+            )
+            raise failure from exc
+        self._dispose()
+
     def close(self) -> None:
-        """Invalidate before releasing donors; never recover private or uncertain RAM."""
+        """Close outside publication ownership; preserve any primary unwind error.
+
+        Live callers holding ownership use release_live_owned after a real paused
+        cut, or the owned failure path. This outer lifetime callback never takes
+        a recursive lock and never abandons RUNNING science as a cold-cache miss.
+        """
+        if self._live is None:
+            self._dispose()
+            return
+        assert self.paths is not None
+        unwinding = sys.exc_info()[0] is not None
+        # This finalizer must not replace the exception already unwinding its
+        # caller. With no primary error, propagate every close/fencing failure.
+        with suppress(BaseException) if unwinding else nullcontext():
+            try:
+                with growth_receipt_ownership(
+                    self.paths, wait=True, wait_until=time.monotonic() + 1.0
+                ):
+                    actual = read_object(live_state.root_path(self.paths))
+                    if (
+                        actual.get("incarnation") == self._live.incarnation
+                        and actual.get("phase") == "FAILED"
+                    ):
+                        self._dispose()
+                        return
+                    failure = self._live_failure_owned(
+                        "Live runtime closed before an accepted complete-cut release."
+                    )
+                    raise failure
+            finally:
+                if self._live is not None:
+                    self._dispose()
+
+    def _dispose(self) -> None:
         runner, self.runner = self.runner, None
+        self._live = None
         self.state = None
         self.paths = None
         self.inputs = None
@@ -169,6 +537,30 @@ class AcceptedGrowthRuntime:
 
     def evict_if_needed(self, required_mb: int | None) -> None:
         """Yield the private cache to the existing RAM floor at job boundaries."""
+        if self._live is not None:
+            assert self.paths is not None
+            with growth_receipt_ownership(
+                self.paths, wait=True, wait_until=time.monotonic() + 1.0
+            ):
+                try:
+                    _, state = self._read_live_owned(self.paths)
+                    if self.state is not None:
+                        self._same_live_graph(state)
+                    require(
+                        log_available_ram_guard(
+                            stage="growth",
+                            generation=state.generation,
+                            action="retain_accepted_runtime",
+                            required_mb=required_mb,
+                        ),
+                        "Live runtime cannot evict without a complete cut.",
+                    )
+                except Exception as exc:
+                    failure = self._live_failure_owned(
+                        "Live runtime resource or authority loss requires whole-incarnation recovery."
+                    )
+                    raise failure from exc
+            return
         if self.state is not None and not log_available_ram_guard(
             stage="growth",
             generation=self.state.generation,
