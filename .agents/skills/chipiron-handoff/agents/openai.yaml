@@ -1,6 +1,0 @@
-interface:
-  display_name: "Chipiron handoff"
-  short_description: "Resume work from verified state and one next action"
-  default_prompt: "Use $chipiron-handoff to brief the next maintainer on this task and flag the first unresolved dependency."
-policy:
-  allow_implicit_invocation: false

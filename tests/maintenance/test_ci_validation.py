@@ -5,9 +5,9 @@ import importlib
 import importlib.util
 import os
 import shlex
-import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -31,7 +31,6 @@ spec = importlib.util.spec_from_file_location(
 assert spec is not None and spec.loader is not None
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
 PARTITION, SHARD_COUNT = gate.PARTITION, gate.SHARD_COUNT
 pytestmark = pytest.mark.fast
 
@@ -229,7 +228,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 "full_selected_ids": ids,
                 "full_deselected_ids": [],
             }
-            selected = gate.select_shard(ids, index, SHARD_COUNT)
+            selected = gate.select_shard(ids, index, SHARD_COUNT, profile=q["profile"])
         metrics = execution(selected, shard)
         if lane == "dashboard":
             metrics["worker_collections"] = {}
@@ -507,7 +506,7 @@ def test_artifact_redirect_strips_github_credential() -> None:
 def test_real_four_shard_xdist_selection_matches_unsharded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
 ) -> None:
-    """Resolve the actual workflow through Tox, then execute its real pytest argv."""
+    """Execute hosted pytest argv with real workers and retain local Tox semantics."""
     monkeypatch.setenv("CHIPIRON_CI_PROFILE", profile)
     for name in {n.split("::")[0] for n in full_ids()}:
         (tmp_path / name).write_text(
@@ -534,8 +533,17 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
     steps = workflow["jobs"]["pytest"]["steps"]
-    # Hosted Tox lives outside the installed application test environment.
-    tox = shutil.which("tox") or str(Path(sys.executable).with_name("tox"))
+    tox = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["tox"]
+    local_command = next(
+        command
+        for command in tox["env"]["py314"]["commands"]
+        if command[:2] == ["python", "scripts/ci_test_metrics.py"]
+    )
+    required_args = [
+        arg.replace("{env:CHIPIRON_TEST_WORKERS:2}", "2")
+        for arg in local_command[2:]
+        if isinstance(arg, str) and not arg.startswith("--basetemp=")
+    ]
 
     def run(index: int | None) -> dict[str, Any]:
         name = (
@@ -546,41 +554,21 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         shell = next(s["run"] for s in steps if s.get("name") == name)
         shell = shell.splitlines()[0].replace("${{ runner.temp }}", str(tmp_path))
         shell = shell.replace("${{ matrix.shard }}", str(index))
-        invocation = shlex.split(shell)
-        assert invocation[:3] == ["python", "-m", "tox"]
-        configured = subprocess.run(
-            [
-                tox,
-                "c",
-                "--no-provision",
-                "--workdir",
-                str(tmp_path / "tox"),
-                "-k",
-                "commands",
-                *invocation[3:],
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        assert configured.returncode == 0, configured.stdout + configured.stderr
-        command = next(
-            shlex.split(line.strip())
-            for line in configured.stdout.splitlines()
-            if line.strip().startswith("python scripts/ci_test_metrics.py ")
-        )
-        forwarded = invocation[invocation.index("--") + 1 :]
-        assert command[-len(forwarded) :] == forwarded
+        command = shlex.split(shell)
+        assert command[:2] == [".tox/py314/bin/python", "scripts/ci_test_metrics.py"]
+        assert command[2 : 2 + len(required_args)] == required_args
         command[:2] = [sys.executable, str(ROOT / "scripts/ci_test_metrics.py")]
         result = subprocess.run(
             command,
             cwd=tmp_path,
             env={
-                key: value
-                for key, value in os.environ.items()
-                if key != "CI_TEST_METRICS_OUTPUT"
+                **{
+                    key: value
+                    for key, value in os.environ.items()
+                    if key != "CI_TEST_METRICS_OUTPUT"
+                },
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                "PYTEST_PLUGINS": "xdist.plugin,pytest_cov.plugin",
             },
             capture_output=True,
             text=True,
@@ -694,6 +682,193 @@ def test_documentation_policy_checks_content_paths_modes_and_nonempty_diff(
         run("add", ".")
         run("commit", "-qm", "stronger")
         assert not gate.documentation_only(base, "HEAD")
+    # Exercise the actual CLI on this real multi-risk diff, including its symlink.
+    monkeypatch.setattr(gate, "pedantic_plan", lambda: {"seconds_by_nodeid": {}})
+    reference = {
+        "profile": "pedantic",
+        "pedantic_ids": [],
+        "collect_only": True,
+        "exit_code": 0,
+        "reports": [],
+        "shard": None,
+        "selected_ids": ["test_contract.py::test_pass"],
+        "deselected_ids": [],
+    }
+    gate.write_json(tmp_path / "reference.json", reference)
+    route_path = tmp_path / ".ci-reports/validation-route.json"
+    gate.write_json(route_path, {"mode": "full", "reason": "Authoritative route"})
+    prior_route = route_path.read_bytes()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ci_validation",
+            "shadow",
+            "--base",
+            base,
+            "--reference",
+            str(tmp_path / "reference.json"),
+        ],
+    )
+    gate.main()
+    result = gate.read_json(tmp_path / ".ci-reports/risk-selection-shadow.json")
+    assert result["authority"] == "shadow_only"
+    assert result["proposed_selected_ids"] == reference["selected_ids"]
+    assert result["base"] == base and result["candidate"] == run("rev-parse", "HEAD")
+    assert result["tree"] == run("rev-parse", "HEAD^{tree}")
+    assert ["T", "docs/testing.md"] in result["changes"]
+    assert route_path.read_bytes() == prior_route
+
+
+@pytest.mark.parametrize(
+    ("status", "path", "category"),
+    [
+        (
+            "M",
+            "src/chipiron/environments/morpion/bootstrap/continuous_resources.py",
+            "shared_science_persistence",
+        ),
+        (
+            "M",
+            "tests/environments/test_morpion_lifecycle_continuation.py",
+            "shared_science_persistence",
+        ),
+        (
+            "M",
+            "tests/environments/test_morpion_managed_storage.py",
+            "shared_science_persistence",
+        ),
+        ("M", ".github/workflows/ci.yaml", "dependency_build_runtime"),
+        ("M", "pyproject.toml", "dependency_build_runtime"),
+        ("M", "scripts/ci_validation.py", "dependency_build_runtime"),
+        ("M", "src/chipiron/new_component.py", "unknown"),
+        ("M", "docs/unknown.md", "unknown"),
+        ("D", "docs/testing.md", "unknown"),
+        ("T", "docs/testing.md", "unknown"),
+        ("A", "src/chipiron/displays/integer_reduction_svg_adapter.py", "unknown"),
+    ],
+)
+def test_shadow_broad_risks_retain_historical_failure_witnesses(
+    evidence: dict[str, Any],
+    status: str,
+    path: str,
+    category: str,
+) -> None:
+    """PR188 storage/shutdown and native lifecycle failures cannot be narrowed away."""
+    reference = evidence["q"]["reference"]
+    reference["selected_ids"] = [
+        "tests/environments/test_morpion_managed_storage.py::test_fd_permission_race_requires_positive_process_death",
+        "tests/environments/test_morpion_monitor_shutdown_edges.py::test_cleanup_discovery_exception_reaps_owned_processes_and_restores_handlers",
+        "tests/environments/test_morpion_lifecycle_continuation.py::test_native_pause_resume_lifecycle",
+    ]
+    data = execution(reference["selected_ids"])
+    data["reports"][1]["outcome"] = "failed"
+    data["exit_code"] = 1
+    result = gate.shadow_selection([(status, path)], reference, [data])
+    assert result["authority"] == "shadow_only"
+    assert result["categories"] == [category]
+    assert result["broad_fallback"]
+    assert result["proposed_selected_ids"] == reference["selected_ids"]
+    assert result["full_comparison_complete"]
+    assert result["observed_failed_ids"] == [reference["selected_ids"][0]]
+    assert result["missed_observed_failures"] == []
+
+
+@pytest.mark.parametrize("component", list(gate.SHADOW_COMPONENTS))
+def test_shadow_component_selection_exposes_missed_failures_and_missing_inventory(
+    evidence: dict[str, Any],
+    component: str,
+) -> None:
+    """A shadow miss remains visible; missing mapped files force complete selection."""
+    category, files = gate.SHADOW_COMPONENTS[component]
+    reference = evidence["q"]["reference"]
+    expected = [f"{name}::test_contract[p]" for name in files]
+    other = "tests/other.py::test_unexpected_consumer"
+    reference["selected_ids"] = [*expected, other]
+    data = execution(reference["selected_ids"])
+    data["reports"][-2]["outcome"] = "failed"
+    data["exit_code"] = 1
+    result = gate.shadow_selection([("M", component)], reference, [data])
+    assert result["categories"] == [category]
+    assert result["proposed_selected_ids"] == expected
+    assert result["omitted_ids"] == [other]
+    assert result["missed_observed_failures"] == [other]
+    assert result["full_comparison_complete"]
+    assert result["proposed_observed_phase_seconds"] < result["observed_phase_seconds"]
+    mixed = gate.shadow_selection(
+        [("M", component), ("M", "unknown.py")], reference, [data]
+    )
+    assert mixed["broad_fallback"]
+    assert mixed["proposed_selected_ids"] == reference["selected_ids"]
+    assert mixed["missed_observed_failures"] == []
+    reference["selected_ids"] = [other]
+    missing = gate.shadow_selection([("M", component)], reference, [])
+    assert missing["broad_fallback"]
+    assert missing["unresolved_test_files"] == sorted(files)
+    assert missing["proposed_selected_ids"] == [other]
+    assert missing["observed_phase_seconds"] is None
+    assert not missing["full_comparison_complete"]
+
+
+def test_shadow_prose_release_unknown_and_incomplete_evidence(
+    evidence: dict[str, Any],
+) -> None:
+    """Prose requires existing verification; release and ambiguity stay complete."""
+    reference = evidence["q"]["reference"]
+    changes = [("M", "docs/testing.md")]
+    for options in ({}, {"release": True, "verified_prose": True}):
+        result = gate.shadow_selection(changes, reference, [], **options)
+        assert result["proposed_selected_ids"] == reference["selected_ids"]
+    assert gate.shadow_selection([], reference, [])["broad_fallback"]
+    data = execution(reference["selected_ids"])
+    data["reports"].pop()
+    result = gate.shadow_selection(changes, reference, [data], verified_prose=True)
+    assert result["categories"] == ["documentation"]
+    assert result["proposed_selected_ids"] == []
+    assert result["observation_errors"]
+    assert not result["full_comparison_complete"]
+    with pytest.raises(ValueError, match="outside FULL"):
+        gate.shadow_selection(changes, reference, [execution(["unknown.py::test_new"])])
+    duplicate = copy.deepcopy(reference)
+    duplicate["selected_ids"].append(duplicate["selected_ids"][0])
+    with pytest.raises(ValueError, match="reference identities"):
+        gate.shadow_selection(changes, duplicate, [])
+    data["reports"][0]["duration"] = float("nan")
+    with pytest.raises(ValueError, match="outcome or duration"):
+        gate.shadow_selection(changes, reference, [data])
+
+
+def test_early_workflow_checks_without_coverage() -> None:
+    """Run the actual lightweight step without the installed coverage dependency."""
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
+    )
+    step = next(
+        s
+        for s in workflow["jobs"]["quality"]["steps"]
+        if s.get("name") == "Check orchestration contracts before runtime setup"
+    )
+    command = shlex.split(step["run"])
+    assert command[:3] == ["python", "-m", "pytest"]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; sys.modules['coverage'] = None; "
+                "sys.modules['pytest_cov'] = None; "
+                "import pytest; raise SystemExit(pytest.main(sys.argv[1:]))"
+            ),
+            *command[3:],
+        ],
+        cwd=ROOT,
+        env={**os.environ, **step["env"]},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts() -> (
@@ -711,10 +886,39 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     full = next(s for s in steps if s.get("name") == "Test installed package")
     assert full["timeout-minutes"] == "60"
     assert (
-        "--ci-shard-count=4" in full["run"]
+        f"--ci-shard-count={SHARD_COUNT}" in full["run"]
         and "--no-loadscope-reorder" in full["run"]
-        and "-m " not in full["run"].split(" -- ", 1)[1]
     )
+    command = shlex.split(
+        full["run"]
+        .replace("${{ runner.temp }}", "/tmp")
+        .replace("${{ matrix.shard }}", "0")
+    )
+    assert command[:2] == [".tox/py314/bin/python", "scripts/ci_test_metrics.py"]
+    assert command[command.index("-m") + 1] == "not integration and not external_data"
+    setup = next(
+        s for s in steps if s.get("name") == "Build installed test environment"
+    )
+    assert "--installpkg .ci-dist/*.whl --notest" in setup["run"]
+    shared = next(
+        s
+        for s in jobs["quality"]["steps"]
+        if s.get("name") == "Share immutable candidate distributions"
+    )["with"]
+    # upload-artifact excludes hidden directories unless explicitly enabled.
+    assert shared["include-hidden-files"] == "true"
+    assert shared["path"].splitlines() == [".ci-dist/*.whl", ".ci-dist/*.tar.gz"]
+    assert shared["if-no-files-found"] == "error"
+    download = next(
+        s for s in steps if s.get("name") == "Reuse candidate distributions"
+    )["with"]
+    assert download["name"] == shared["name"]
+    assert download["path"] == ".ci-dist"
+    assert (
+        sum("python -m build" in s.get("run", "") for s in jobs["quality"]["steps"])
+        == 1
+    )
+    assert not any("python -m build" in s.get("run", "") for s in steps)
     assert not any("make test-pr" in step.get("run", "") for step in steps)
     dashboard = next(
         step
@@ -750,6 +954,24 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         if step.get("name") == "Collect unchanged unsharded FULL reference"
     )
     assert "--ci-profile=pedantic" in collect["run"]
+    aggregate = jobs["full-evidence"]
+    assert aggregate["if"] == "always() && needs.scope.outputs.mode == 'full'"
+    shadow = next(
+        step
+        for step in aggregate["steps"]
+        if step.get("name") == "Observe risk selection against existing broad evidence"
+    )
+    assert shadow["continue-on-error"] == "true"
+    assert (
+        "--reference .ci-inputs/ci-validation-full-0-*/full-reference-tests.json"
+        in shadow["run"]
+    )
+    assert "--metrics .ci-inputs/ci-validation-full-*/full-tests.json" in shadow["run"]
+    assert aggregate["steps"].index(shadow) < next(
+        index
+        for index, step in enumerate(aggregate["steps"])
+        if "ci_validation assemble" in step.get("run", "")
+    )
     assert workflow["permissions"] == {"contents": "read"}
     assert "pull_request_target" not in workflow["on"]
     assert jobs["scope"]["permissions"] == {
@@ -818,6 +1040,7 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Use actual SQLite coverage files, not a fabricated coverage success flag."""
+    coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
     monkeypatch.chdir(tmp_path)
     source = tmp_path / "sample"
     source.mkdir()
@@ -1088,6 +1311,7 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     """Reproduce the seven asymmetric installed/checkout paths with real raw DBs."""
     from coverage import Coverage, CoverageData
 
+    coverage_gate = importlib.import_module("ci_speed_fixture.ci_coverage")
     monkeypatch.chdir(tmp_path)
     installed = tmp_path / "site/chipiron"
     checkout = tmp_path / "src/chipiron"
@@ -1274,6 +1498,40 @@ def test_qualification_checks_profile_without_claiming_normal_is_full(
     q["full_qualification"] = not q["full_qualification"]
     with pytest.raises(ValueError, match="cannot claim FULL"):
         gate.check_qualification(q, q["source"])
+
+
+def test_profile_costs_cannot_relabel_shard_evidence(
+    evidence: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Different profile costs require their own placement, even with identical IDs."""
+    planner = sys.modules[gate.TestMetrics.__module__]
+    files = sorted({node.split("::", 1)[0] for node in full_ids()})
+    monkeypatch.setattr(
+        planner,
+        "duration_plan",
+        lambda profile="pedantic": {
+            "split_nodeids": [],
+            "seconds_by_unit": {
+                name: index + 1 if profile == "normal" else 2
+                for index, name in enumerate(files)
+            },
+        },
+    )
+    q = evidence["q"]
+    for profile in ("pedantic", "normal"):
+        q["profile"] = profile
+        q["full_qualification"] = profile == "pedantic"
+        for lane in q["lanes"].values():
+            lane["candidate"]["profile"] = profile
+            lane["metrics"]["profile"] = profile
+            for worker in lane["metrics"]["worker_collections"].values():
+                worker["profile"] = profile
+        if profile == "pedantic":
+            gate.check_qualification(q, q["source"])
+        else:
+            with pytest.raises(ValueError, match="Wrong shard assignment"):
+                gate.check_qualification(q, q["source"])
 
 
 @pytest.mark.parametrize(

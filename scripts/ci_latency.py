@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 from collections import Counter, defaultdict, deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .ci_test_metrics import duration_plan, partition_unit, select_shard, shard_for
+from .ci_test_metrics import duration_plan, partition_unit, select_shard
 from .ci_validation import check_execution
 
 
@@ -25,35 +26,90 @@ def seconds(start: str, end: str) -> float:
 
 
 def build_plan(root: Path, runs: list[int]) -> dict[str, Any]:
-    """Regenerate median costs and their immutable provenance from saved receipts."""
-    samples: dict[str, list[float]] = defaultdict(list)
-    provenance = []
+    """Refresh independent profile medians from successful complete executions."""
+    samples: dict[str, dict[str, list[float]]] = {
+        profile: defaultdict(list) for profile in ("normal", "pedantic")
+    }
+    provenance: dict[str, list[Any]] = {profile: [] for profile in samples}
     for run in runs:
+        metrics, reference, profile = run_metrics(root / str(run))
         totals: dict[str, float] = defaultdict(float)
-        for path in sorted((root / str(run)).glob("full-*/full-tests.json")):
-            for report in read(path)["reports"]:
+        for lane in metrics:
+            for report in lane["reports"]:
                 totals[partition_unit(report["nodeid"])] += report["duration"]
         for unit, cost in totals.items():
-            samples[unit].append(cost)
-        artifacts = read(root / f"artifacts-{run}.json")["artifacts"]
-        provenance.append({
+            samples[profile][unit].append(cost)
+        provenance[profile].append({
             "run_id": run,
             "candidate": read(root / str(run) / "full-0/candidate.json"),
-            "artifacts": [
-                {key: artifact[key] for key in ("id", "name", "digest")}
-                for artifact in artifacts
-                if artifact["name"].startswith("ci-validation-full-")
-            ],
+            "artifacts": read(root / f"artifacts-{run}.json")["artifacts"],
+            "selected": len(reference),
         })
+    if not all(samples.values()):
+        message = "Refreshing the plan requires both NORMAL and FULL evidence"
+        raise ValueError(message)
     return {
-        "schema": 1,
-        "training_runs": provenance,
+        "schema": 2,
         "split_nodeids": duration_plan()["split_nodeids"],
-        "seconds_by_unit": {
-            unit: round(statistics.median(costs), 6)
-            for unit, costs in sorted(samples.items())
+        "profiles": {
+            profile: {
+                "training_runs": provenance[profile],
+                "seconds_by_unit": {
+                    unit: round(statistics.median(costs), 6)
+                    for unit, costs in sorted(units.items())
+                },
+            }
+            for profile, units in samples.items()
         },
     }
+
+
+def run_metrics(folder: Path) -> tuple[list[dict[str, Any]], list[str], str]:
+    """Read a complete historical partition; never turn failed work into costs."""
+    metrics = [read(path) for path in sorted(folder.glob("full-*/full-tests.json"))]
+    if not metrics:
+        message = "No historical shard metrics"
+        raise ValueError(message)
+    profile = metrics[0]["profile"]
+    if profile not in {"normal", "pedantic"}:
+        message = "Unknown historical profile"
+        raise ValueError(message)
+    count = metrics[0]["shard"]["count"]
+    if sorted(m["shard"]["index"] for m in metrics) != list(range(count)):
+        message = "Incomplete historical partition"
+        raise ValueError(message)
+    reference = read(folder / "full-0/full-reference-tests.json")
+    if (
+        reference["collect_only"] is not True
+        or reference["profile"] != "pedantic"
+        or reference["exit_code"] != 0
+        or reference["reports"]
+        or reference.get("shard") is not None
+    ):
+        message = "Invalid historical reference collection"
+        raise ValueError(message)
+    selected = [
+        n
+        for n in reference["selected_ids"]
+        if profile == "pedantic" or n not in reference["pedantic_ids"]
+    ]
+    observed = []
+    for lane in metrics:
+        check_execution(lane)
+        if any(
+            not math.isfinite(r["duration"]) or r["duration"] < 0
+            for r in lane["reports"]
+        ):
+            message = "Invalid historical phase duration"
+            raise ValueError(message)
+        if lane["profile"] != profile or lane["shard"]["count"] != count:
+            message = "Mixed historical profile or partition"
+            raise ValueError(message)
+        observed.extend(lane["selected_ids"])
+    if Counter(observed) != Counter(selected) or len(set(selected)) != len(selected):
+        message = "Historical receipts do not cover the reference exactly once"
+        raise ValueError(message)
+    return metrics, selected, profile
 
 
 def replay(
@@ -95,114 +151,90 @@ def replay(
 
 
 def analyze(root: Path, run: int) -> dict[str, Any]:
-    """Compare observed GitHub jobs and fixed-cost counterfactuals for one tree."""
+    """Report observed current-lane costs and 4/6/8-shard fixed-cost replays."""
     folder = root / str(run)
-    reference = read(folder / "full-0/full-reference-tests.json")["selected_ids"]
-    observed: list[str] = []
+    metrics, reference, profile = run_metrics(folder)
     durations: dict[str, float] = defaultdict(float)
-    for index in range(4):
-        metrics = read(folder / f"full-{index}/full-tests.json")
-        check_execution(metrics)
-        observed.extend(metrics["selected_ids"])
-        for report in metrics["reports"]:
+    for lane in metrics:
+        for report in lane["reports"]:
             durations[report["nodeid"]] += report["duration"]
-    if Counter(observed) != Counter(reference) or len(set(reference)) != len(reference):
-        message = "Historical FULL receipts do not cover the reference exactly once"
-        raise ValueError(message)
-    lanes = {}
-    for lane in ("fast", "pr", "integration", "dashboard"):
-        parent = "pr" if lane == "dashboard" else lane
-        metrics = read(folder / parent / f"{lane}-tests.json")
-        check_execution(metrics, workers_expected=0 if lane == "dashboard" else 2)
-        lanes[lane] = {
-            "selected": len(metrics["selected_ids"]),
-            "outside_full": sorted(set(metrics["selected_ids"]) - set(reference)),
-            "elapsed_seconds": metrics["elapsed_seconds"],
-        }
-    baseline = []
-    balanced = []
-    proposed: list[str] = []
-    for index in range(4):
-        old = [nodeid for nodeid in reference if shard_for(nodeid, 4) == index]
-        new = select_shard(reference, index, 4)
-        proposed.extend(new)
-        baseline.append(replay(old, durations, count_order=True))
-        balanced.append(replay(new, durations, count_order=False))
-    if Counter(proposed) != Counter(reference):
-        message = "Proposed partition changes FULL membership"
-        raise ValueError(message)
     jobs = {job["name"]: job for job in read(root / f"jobs-{run}.json")["jobs"]}
-    metadata = read(root / f"run-{run}.json")
-    start = metadata["created_at"]
+    start = read(root / f"run-{run}.json")["created_at"]
     job_seconds = {
         name: seconds(job["started_at"], job["completed_at"])
         for name, job in jobs.items()
+        if job["started_at"] and job["completed_at"]
     }
-    ends = {name: seconds(start, job["completed_at"]) for name, job in jobs.items()}
-    pr_step = next(
-        step
-        for step in jobs["pytest (pr)"]["steps"]
-        if step["name"] == "PR installed-package regression lane"
+    ends = {name: seconds(start, jobs[name]["completed_at"]) for name in job_seconds}
+    actual = [replay(m["selected_ids"], durations, count_order=False) for m in metrics]
+    residuals = [
+        job_seconds[f"pytest (full-{i})"] - cost for i, cost in enumerate(actual)
+    ]
+    delay = statistics.median(
+        seconds(start, jobs[f"pytest (full-{i})"]["started_at"])
+        for i in range(len(metrics))
     )
-    pr_seconds = seconds(pr_step["started_at"], pr_step["completed_at"])
-    # Keep each observed setup/teardown and the aggregate tail. Replace only
-    # test time; this explicitly retains the model's baseline residual per shard.
-    pr_removed_ends = {
-        name: end for name, end in ends.items() if name.startswith("pytest (")
+    auxiliary = {
+        name: value
+        for name, value in ends.items()
+        if name not in {"test", "pedantic", "full-evidence"}
+        and not name.startswith("pytest (full-")
     }
-    pr_removed_ends["pytest (pr)"] -= pr_seconds
-    balanced_ends = dict(pr_removed_ends)
-    for index in range(4):
-        balanced_ends[f"pytest (full-{index})"] += balanced[index] - baseline[index]
-    tail = ends["test"] - max(ends[name] for name in pr_removed_ends)
-    total = sum(job_seconds.values())
-    g100 = {
-        nodeid: cost
-        for nodeid, cost in durations.items()
-        if "::test_generation_100_dataset_acceptance_in_both_orders[" in nodeid
-    }
+    verdict = ends.get("test", ends.get("pedantic"))
+    if verdict is None:
+        message = "Missing aggregate verdict timestamp"
+        raise ValueError(message)
+    tail = verdict - max(
+        *auxiliary.values(), *(ends[f"pytest (full-{i})"] for i in range(len(metrics)))
+    )
+    nonshard_cost = sum(
+        value
+        for name, value in job_seconds.items()
+        if not name.startswith("pytest (full-")
+    )
+    simulations = []
+    for count in (4, 6, 8):
+        selections = [select_shard(reference, i, count, profile) for i in range(count)]
+        if Counter(n for group in selections for n in group) != Counter(reference):
+            message = "Proposed placement changed membership"
+            raise ValueError(message)
+        costs = [replay(group, durations, count_order=False) for group in selections]
+        runner_costs = [cost + statistics.median(residuals) for cost in costs]
+        simulations.append({
+            "shards": count,
+            "test_seconds": costs,
+            "estimated_verdict_seconds": max(
+                delay + max(runner_costs), *auxiliary.values()
+            )
+            + tail,
+            "estimated_runner_seconds": nonshard_cost + sum(runner_costs),
+        })
+    known = duration_plan(profile)["seconds_by_unit"]
+    unknown = {partition_unit(n) for n in reference if partition_unit(n) not in known}
+    unknown_seconds = sum(
+        cost for n, cost in durations.items() if partition_unit(n) in unknown
+    )
     return {
         "run_id": run,
+        "profile": profile,
+        "selected": len(reference),
         "source": read(folder / "full-0/candidate.json"),
-        "full_selected": len(reference),
-        "lane_comparison": lanes,
         "measured": {
-            "first_quality_seconds": ends["quality"],
-            "first_installed_job_seconds": min(
-                ends["pytest (fast)"], ends["pytest (integration)"]
-            ),
-            "fast_job_seconds": ends["pytest (fast)"],
-            "verdict_seconds": ends["test"],
-            "runner_seconds": total,
-            "full_job_seconds": [
-                job_seconds[f"pytest (full-{index})"] for index in range(4)
-            ],
+            "verdict_seconds": verdict,
+            "runner_seconds": sum(job_seconds.values()),
+            "job_seconds": job_seconds,
         },
-        "simulation": {
-            "first_dashboard_job_seconds": pr_removed_ends["pytest (pr)"],
-            "remove_pr_only_verdict_seconds": max(
-                *pr_removed_ends.values(), ends["static"], ends["quality"]
-            )
-            + tail,
-            "remove_pr_only_runner_seconds": total - pr_seconds,
-            "balanced_verdict_seconds": max(
-                *balanced_ends.values(), ends["static"], ends["quality"]
-            )
-            + tail,
-            "balanced_runner_seconds": total
-            - pr_seconds
-            + sum(balanced)
-            - sum(baseline),
-            "old_full_test_seconds": baseline,
-            "balanced_full_test_seconds": balanced,
+        "drift": {
+            "unknown_units": sorted(unknown),
+            "unknown_phase_seconds": unknown_seconds,
+            "unknown_cost_share": unknown_seconds / sum(durations.values())
+            if durations
+            else None,
+            "observed_shard_imbalance": max(actual) / statistics.mean(actual)
+            if any(actual)
+            else None,
         },
-        "g100": {
-            "phase_seconds": g100,
-            "serial_seconds": sum(g100.values()),
-            "parallel_lower_bound_seconds": max(g100.values()),
-            "shared_preparation_saving_upper_bound_seconds": min(g100.values()),
-            "shared_preparation_measured": False,
-        },
+        "simulation": simulations,
     }
 
 
@@ -216,7 +248,7 @@ def main() -> None:
     args = parser.parse_args()
     result = {
         "kind": "historical replay, not a GitHub candidate measurement",
-        "assumptions": "Fixed observed phase costs; same runner starts, environment/setup, coverage and aggregate residuals. Same two xdist workers. Median plan trained on these three runs; not independent validation. Unknown files have no reliable time estimate.",
+        "assumptions": "Fixed observed phase costs; median observed setup/coverage residual and start delay, same aggregate tail and two xdist workers, sufficient concurrent runners. The committed profile plan may contain this run: not held-out validation. No prediction of build/fixture improvements or queue contention.",
         "runs": [analyze(args.evidence, run) for run in args.runs],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

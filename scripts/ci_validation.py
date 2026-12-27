@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -56,6 +57,25 @@ INPUTS = (
 # Deliberately literal, reviewed prose paths: no general docs/** or suffix rule.
 DOC_PATHS = {"docs/testing.md", "docs/ci_validation.md"}
 MAX_REUSE_AGE = timedelta(days=7)
+# Shadow proposals only: these literal component mappings grant no CI authority.
+# Include direct scientific consumers of symmetry, not only its unit tests.
+SHADOW_COMPONENTS = {
+    "src/chipiron/displays/integer_reduction_svg_adapter.py": (
+        "isolated_non_scientific",
+        ("tests/displays/test_integer_reduction_svg_adapter.py",),
+    ),
+    "src/chipiron/environments/morpion/symmetry.py": (
+        "local_algorithm",
+        (
+            "tests/environments/test_morpion_symmetry.py",
+            "tests/environments/test_morpion_continual_training.py",
+            "tests/environments/test_morpion_actor_model.py",
+            "tests/environments/test_morpion_actor_interfaces.py",
+            "tests/environments/test_morpion_shared_input_reuse.py",
+            "tests/environments/test_morpion_action_comparisons.py",
+        ),
+    ),
+}
 
 
 def require(condition: bool, message: str) -> None:
@@ -253,7 +273,7 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     require(
         bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
     )
-    assignments = assign_shards(full, SHARD_COUNT)
+    assignments = assign_shards(full, SHARD_COUNT, profile=profile)
     observed: list[str] = []
     common_identity = None
     common_dependencies = None
@@ -356,7 +376,7 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
                 },
                 "FULL collection mismatch",
             )
-            expected = select_shard(full, index, SHARD_COUNT)
+            expected = select_shard(full, index, SHARD_COUNT, profile=profile)
             require(metrics["selected_ids"] == expected, "Wrong shard assignment")
             require(
                 Counter(metrics["deselected_ids"])
@@ -527,6 +547,178 @@ def documentation_only(base: str, candidate: str) -> bool:
             if "\0" in text:
                 return False
     return True
+
+
+def shadow_selection(
+    changes: list[tuple[str, str]],
+    reference: dict[str, Any],
+    observations: list[dict[str, Any]],
+    *,
+    verified_prose: bool = False,
+    release: bool = False,
+) -> dict[str, Any]:
+    """Compare a risk proposal with real inventory/outcomes; never select CI work."""
+    pedantic_reference_ids(reference)
+    full = reference["selected_ids"]
+    categories: set[str] = set()
+    files: set[str] = set()
+    for status, path in changes:
+        if status != "M":
+            category = "unknown"
+        elif path in DOC_PATHS and verified_prose:
+            category = "documentation"
+        elif path in SHADOW_COMPONENTS:
+            category, component_files = SHADOW_COMPONENTS[path]
+            files.update(component_files)
+        elif path.startswith((".github/", "scripts/", "requirements")) or path in {
+            "pyproject.toml",
+            "uv.lock",
+            "tox.ini",
+            "Makefile",
+            ".coveragerc",
+            "tests/conftest.py",
+            "src/chipiron/utils/path_runtime.py",
+        }:
+            category = "dependency_build_runtime"
+        elif path.startswith((
+            "src/chipiron/environments/morpion/",
+            "src/chipiron/learningprocesses/",
+            "src/chipiron/players/",
+            "src/chipiron/models/",
+            "tests/environments/test_morpion_",
+            "tests/learning/",
+        )):
+            category = "shared_science_persistence"
+        else:
+            category = "unknown"
+        categories.add(category)
+    if not changes:
+        categories.add("unknown")
+    if release:
+        categories.add("release")
+    missing = sorted(files - {node.split("::", 1)[0] for node in full})
+    broad = bool(missing) or bool(
+        categories
+        - {
+            "documentation",
+            "isolated_non_scientific",
+            "local_algorithm",
+        }
+    )
+    proposed = [node for node in full if broad or node.split("::", 1)[0] in files]
+    proposed_set = set(proposed)
+    recorder = TestMetrics()
+    for metrics in observations:
+        require(not metrics["collect_only"], "Shadow observations must be executions")
+        recorder.selected.extend(metrics["selected_ids"])
+        recorder.reports.extend(metrics["reports"])
+    observed_set = set(recorder.selected)
+    require(observed_set <= set(full), "Observed ID outside FULL reference")
+    require(
+        all(
+            report["nodeid"] in observed_set
+            and report["phase"] in {"setup", "call", "teardown"}
+            and report["outcome"] in {"passed", "failed", "skipped"}
+            and type(report["duration"]) in {int, float}
+            and math.isfinite(report["duration"])
+            and report["duration"] >= 0
+            for report in recorder.reports
+        ),
+        "Invalid shadow outcome or duration",
+    )
+    failed = sorted({
+        str(report["nodeid"])
+        for report in recorder.reports
+        if report["outcome"] == "failed"
+    })
+    errors = recorder.execution_errors() if observations else []
+    return {
+        "schema": 1,
+        "authority": "shadow_only",
+        "categories": sorted(categories),
+        "broad_fallback": broad,
+        "unresolved_test_files": missing,
+        "reference_ids": full,
+        "proposed_selected_ids": proposed,
+        "omitted_ids": [node for node in full if node not in proposed_set],
+        "observed_failed_ids": failed,
+        "missed_observed_failures": [
+            node for node in failed if node not in proposed_set
+        ],
+        "unobserved_ids": sorted(set(full) - observed_set),
+        "observation_errors": errors,
+        "full_comparison_complete": bool(observations)
+        and not errors
+        and Counter(recorder.selected) == Counter(full)
+        and all(
+            m["exit_code"] in {0, 1} and not m["execution_errors"] for m in observations
+        ),
+        "observed_phase_seconds": sum(float(r["duration"]) for r in recorder.reports)
+        if observations
+        else None,
+        "proposed_observed_phase_seconds": sum(
+            float(r["duration"])
+            for r in recorder.reports
+            if r["nodeid"] in proposed_set
+        )
+        if observations
+        else None,
+    }
+
+
+def shadow(args: argparse.Namespace) -> None:
+    """Read immutable diff and existing receipts without changing routing or outcomes."""
+    require(args.base and args.reference, "Shadow requires --base and --reference")
+    base = git("rev-parse", f"{args.base}^{{commit}}")
+    candidate = git("rev-parse", f"{args.candidate}^{{commit}}")
+    raw = (
+        subprocess
+        .check_output([
+            "git",
+            "diff",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            base,
+            candidate,
+        ])
+        .decode()
+        .split("\0")
+    )
+    if raw[-1] == "":
+        raw.pop()
+    require(len(raw) % 2 == 0, "Malformed changed-path inventory")
+    changes = list(zip(raw[::2], raw[1::2], strict=True))
+    # Renames, deletions, additions, mode changes and symlinks remain broad.
+    changes = [
+        (
+            status
+            if all(
+                git("ls-tree", ref, "--", name).startswith("100644 blob ")
+                for ref in (base, candidate)
+            )
+            else "T",
+            name,
+        )
+        for status, name in changes
+    ]
+    result = shadow_selection(
+        changes,
+        read_json(args.reference),
+        [read_json(p) for p in args.metrics],
+        verified_prose=documentation_only(base, candidate),
+        release=args.release,
+    )
+    result.update(
+        base=base,
+        candidate=candidate,
+        tree=git("rev-parse", f"{candidate}^{{tree}}"),
+        changes=changes,
+    )
+    write_json(args.output, result)
+    print(
+        f"Shadow only: {len(result['proposed_selected_ids'])}/{len(result['reference_ids'])} cases; {', '.join(result['categories'])}"
+    )
 
 
 def check_reuse(
@@ -796,8 +988,18 @@ def route() -> None:
 def main() -> None:
     """Expose bounded workflow operations without a second test runner."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("route", "seal", "assemble", "coverage"))
+    parser.add_argument(
+        "operation", choices=("route", "seal", "assemble", "coverage", "shadow")
+    )
     parser.add_argument("path", nargs="?", type=Path, default=Path(".ci-reports"))
+    parser.add_argument("--base")
+    parser.add_argument("--candidate", default="HEAD")
+    parser.add_argument("--reference", type=Path)
+    parser.add_argument("--metrics", type=Path, nargs="*", default=[])
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument(
+        "--output", type=Path, default=Path(".ci-reports/risk-selection-shadow.json")
+    )
     args = parser.parse_args()
     if args.operation == "route":
         route()
@@ -805,6 +1007,8 @@ def main() -> None:
         seal(args.path)
     elif args.operation == "assemble":
         assemble(args.path)
+    elif args.operation == "shadow":
+        shadow(args)
     else:
         check_coverage(args.path, Path(".ci-reports/full-coverage.json"))
 

@@ -244,6 +244,9 @@ def test_real_abc_arithmetic_births_resume_and_training(
         else:
             assert "blend" in accepted_patch and "blend_event" not in accepted_patch
         by_id = {row.node_id: row for row in packet.rows}
+        # All assertions below refer to the same committed generation. Authenticate
+        # its complete origin map once instead of rehashing the capsule per node.
+        current_origins = tracked(paths).current_origins
         for key in disposition["applied"]:
             prediction = by_id[key].direct_value  # Already Growth-scaled, once.
             expected = (
@@ -253,13 +256,13 @@ def test_real_abc_arithmetic_births_resume_and_training(
             )
             assert actual[key].score == pytest.approx(expected, rel=0, abs=1e-12)
             if alpha < 1:
-                origin = tracked(paths).current_origins[key]
+                origin = current_origins[key]
                 event = events[origin.evidence_sha256]["blend"]["updates"][key]
                 assert event["value"] == actual[key].score
                 assert event["observations"] >= 2
         for key in disposition.get("repeated", []):
             assert actual[key] == old[key]
-            assert tracked(paths).current_origins[key] == origins[key]
+            assert current_origins[key] == origins[key]
         if alpha < 1 and cycle == 0:
             assert not disposition["applied"]
             assert disposition["repeated"]  # Native births already used seed.
@@ -394,10 +397,8 @@ def test_same_model_on_next_pass_does_not_accumulate(
     assert receipt_ledger(state)[packet.patch_id].rows_applied == 0
     current, _ = cold(paths)
     assert all(current[key] == value for key, value in previous.items())
-    assert all(
-        tracked(paths).current_origins[key] == origin
-        for key, origin in prior_origins.items()
-    )
+    current_origins = tracked(paths).current_origins
+    assert all(current_origins[key] == origin for key, origin in prior_origins.items())
     assert accepted(paths)["completed_full_pass_count"] == 2
 
 

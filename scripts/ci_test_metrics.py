@@ -22,8 +22,8 @@ if TYPE_CHECKING:
     from _pytest.reports import TestReport
 
 
-SHARD_COUNT = 4
-PARTITION = "historical-median-lpt-two-workers-v1"
+SHARD_COUNT = 6
+PARTITION = "profile-cost-lpt-two-workers-v2"
 PLAN_PATH = Path(__file__).resolve().parents[1] / ".github/ci-test-durations.json"
 PEDANTIC_PATH = Path(__file__).resolve().parents[1] / ".github/ci-pedantic-tests.json"
 
@@ -77,23 +77,24 @@ def shard_for(nodeid: str, count: int) -> int:
     return int.from_bytes(hashlib.sha256(path.encode()).digest()[:8], "big") % count
 
 
-@lru_cache(maxsize=1)
-def duration_plan() -> dict[str, Any]:
-    """Read reviewed, source-controlled costs, never remote runtime timing data."""
+@lru_cache(maxsize=2)
+def duration_plan(profile: str = "pedantic") -> dict[str, Any]:
+    """Read reviewed profile costs; they affect placement, never selection."""
     plan = json.loads(PLAN_PATH.read_text(encoding="utf-8"))
-    costs = plan["seconds_by_unit"]
-    if (
-        plan["schema"] != 1
-        or not costs
-        or any(not math.isfinite(value) or value < 0 for value in costs.values())
-    ):
-        message = "Invalid historical duration plan"
+    if plan["schema"] != 2 or profile not in {"normal", "pedantic"}:
+        message = "Invalid historical duration plan or profile"
         raise ValueError(message)
-    return plan
+    costs = plan["profiles"][profile]["seconds_by_unit"]
+    if not costs or any(
+        not math.isfinite(value) or value < 0 for value in costs.values()
+    ):
+        message = "Invalid historical duration costs"
+        raise ValueError(message)
+    return {**plan["profiles"][profile], "split_nodeids": plan["split_nodeids"]}
 
 
 def partition_unit(nodeid: str) -> str:
-    """Keep files intact except the two independently constructed G100 cases."""
+    """Keep files intact except independently prepared expensive cases."""
     return (
         nodeid
         if nodeid in duration_plan()["split_nodeids"]
@@ -101,7 +102,9 @@ def partition_unit(nodeid: str) -> str:
     )
 
 
-def assign_shards(nodeids: list[str], count: int) -> dict[str, int]:
+def assign_shards(
+    nodeids: list[str], count: int, profile: str = "pedantic"
+) -> dict[str, int]:
     """Greedily balance current units across two virtual workers per runner.
 
     Durations affect placement only. Unknown units cost one second per collected
@@ -112,7 +115,7 @@ def assign_shards(nodeids: list[str], count: int) -> dict[str, int]:
         message = "Shard count must be positive"
         raise ValueError(message)
     units = Counter(partition_unit(nodeid) for nodeid in nodeids)
-    history = duration_plan()["seconds_by_unit"]
+    history = duration_plan(profile)["seconds_by_unit"]
     costs = {unit: history.get(unit, size) for unit, size in units.items()}
     loads = [0.0] * (2 * count)
     assignment = {}
@@ -123,12 +126,14 @@ def assign_shards(nodeids: list[str], count: int) -> dict[str, int]:
     return {nodeid: assignment[partition_unit(nodeid)] for nodeid in nodeids}
 
 
-def select_shard(nodeids: list[str], index: int, count: int) -> list[str]:
+def select_shard(
+    nodeids: list[str], index: int, count: int, profile: str = "pedantic"
+) -> list[str]:
     """Start expensive files first, retaining the original order within each file."""
-    assignments = assign_shards(nodeids, count)
+    assignments = assign_shards(nodeids, count, profile)
     selected = [nodeid for nodeid in nodeids if assignments[nodeid] == index]
     units = Counter(partition_unit(nodeid) for nodeid in selected)
-    history = duration_plan()["seconds_by_unit"]
+    history = duration_plan(profile)["seconds_by_unit"]
     file_costs: dict[str, float] = {}
     for unit, size in units.items():
         path = unit.split("::", 1)[0]
@@ -164,6 +169,7 @@ def record_first_failure(report: TestReport) -> None:
         return
     message = f"First failing test: {report.nodeid} ({report.when})"
     print(message, flush=True)
+    print(str(report.longrepr), flush=True)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::error::{escaped}", flush=True)
@@ -238,7 +244,9 @@ class TestMetrics:
             "full_selected_ids": [item.nodeid for item in items],
             "full_deselected_ids": self.deselected.copy(),
         }
-        selected = select_shard([item.nodeid for item in items], index, count)
+        selected = select_shard(
+            [item.nodeid for item in items], index, count, self.profile
+        )
         ranks = {nodeid: rank for rank, nodeid in enumerate(selected)}
         excluded = [item for item in items if item.nodeid not in ranks]
         items[:] = sorted(
@@ -383,12 +391,26 @@ def write_report(recorder: TestMetrics, code: int, started: float, output: Path)
     phase_costs: Counter[str] = Counter()
     for report in recorder.reports:
         phase_costs[str(report["nodeid"])] += float(report["duration"])
+    known = duration_plan(recorder.profile)["seconds_by_unit"]
+    unknown = {
+        partition_unit(n) for n in recorder.selected if partition_unit(n) not in known
+    }
+    unknown_seconds = sum(
+        cost for n, cost in phase_costs.items() if partition_unit(n) in unknown
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
         json.dumps(
             {
                 "profile": recorder.profile,
                 "pedantic_ids": recorder.pedantic_ids,
+                "duration_drift": {
+                    "unknown_units": sorted(unknown),
+                    "unknown_phase_seconds": unknown_seconds,
+                    "unknown_cost_share": unknown_seconds / sum(phase_costs.values())
+                    if phase_costs
+                    else None,
+                },
                 "over_minute_cases": {
                     nodeid: round(seconds, 6)
                     for nodeid, seconds in phase_costs.items()
