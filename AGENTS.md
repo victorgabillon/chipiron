@@ -25,21 +25,24 @@ revision and relevant edits; distinguish source changes from the package used by
   recoverable history. Require a named consumer for compatibility bridges.
 - Update the nearest guide when an operator command, default or ownership contract
   changes. Link authoritative definitions; keep transient status out of repository docs.
-- Report the outcome, source, checks and any remaining gate in one concise handoff.
-  At authorized integration, verify the resulting default identity and the disposition
+- At authorized integration, verify the resulting default identity and the disposition
   of this task's PR/branch/worktree. Retire only authorized targets after preservation
   and usage checks. Do not invent a whole-workspace cleanup gate for routine changes.
 
-## Efficient validation
+Use the local check that distinguishes the change, then authorized hosted CI for
+qualification under [the evidence contract](docs/ci_validation.md).
 
-- Assign one CI owner per integration. Use one native completion wait (for example,
-  `gh run watch` with output retained in a file); other agents use that owner's
-  receipt. Avoid repeated model polling and duplicate watchers.
-- Read failed steps and the final identity/check summary once. Reopen successful
-  logs only for a specific unresolved question. Reuse existing evidence when its
-  source, dependencies, selection and execution mode match; retain its original scope.
-- Run the local check that distinguishes the change, then use authorized hosted CI
-  for qualification. Do not repeat the whole suite locally and remotely merely
-  for reassurance. Rerun when a change, failure or evidence gap justifies it.
-- Report meaningful findings, blockers and the final result concisely. Authorization
-  persists within the agreed task; do not request it again between authorized steps.
+One agent owns each operation and completion wait; avoid unnecessary delegation
+and duplicate watchers or reviews. Never repeatedly model-poll CI, benchmarks,
+experiments, compilation or long commands. Prefer native blocking waits, redirected
+logs and compact completion summaries. While waiting, do only required task work.
+Reuse unchanged files and successful evidence; search narrowly and bound output.
+Repeat checks only for changed inputs, failures, evidence gaps or the evidence
+contract. Reuse requires matching source, dependencies, selection and execution mode.
+
+Hand off an authorized autonomous experiment only when durable supervision survives
+the session, enforces approved limits/stop criteria and supports recovery. Never
+abandon a process requiring active supervision. Keep responses and handoffs short:
+decisions, changed identities, checks, remaining work and evidence/recovery pointers.
+Give detail when useful or requested. Preserve authorization within the agreed task;
+scientific execution, migration and publication retain their explicit scope requirements.
