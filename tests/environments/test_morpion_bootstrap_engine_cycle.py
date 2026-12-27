@@ -192,6 +192,7 @@ def test_launcher_two_rounds_use_engine_and_preserve_retries(
             "configuration",
             "admission",
             "compute",
+            "configuration",  # Validate the supplied recipe against admission.
             "publish",
             "accept",
             "release",
@@ -207,7 +208,12 @@ def test_launcher_two_rounds_use_engine_and_preserve_retries(
         assert metadata == computed[-1].metadata
         observation = metadata["round_performance"]
         assert (
-            observation["started_unix_s"] <= config_started[-1] <= admission_started[-1]
+            observation["started_unix_s"] <= config_started[-2] <= admission_started[-1]
+        )
+        assert (
+            admission_started[-1]
+            <= config_started[-1]
+            <= observation["finished_unix_s"]
         )
         assert (
             admission_started[-1]
@@ -243,6 +249,7 @@ def test_launcher_two_rounds_use_engine_and_preserve_retries(
             "configuration",
             "admission",
             "compute",
+            "configuration",  # Validate the supplied recipe against admission.
             "publish",
             "accept",
             "release",
