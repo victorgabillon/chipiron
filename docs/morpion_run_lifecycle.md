@@ -139,6 +139,15 @@ Demand remains pending until actual consumer admission. The existing worker uses
 a short interruptible poll during this handoff, then returns to its ordinary idle
 interval; preparation alone cannot make it sleep through an available input.
 
+Before new Dataset admission, its existing worker retires consumed, unreferenced
+prepared inputs through live authority. Completed history does not occupy the two
+operational slots. Active readers and comparison populations stay rooted; retirement
+uses the existing exclusive artifact/native leases. Immutable Ready, consumption,
+retirement and training evidence remain. Disposable rows/tensors already pinned by
+the selected recovery checkpoint remain intact; other retired payloads are omitted
+from later checkpoint dependency walks only after their exact retirement proof is
+validated. This is not checkpoint garbage collection or a relaxed admission limit.
+
 At a global checkpoint, admission closes, admitted work finishes, all four roles
 park, and Growth synchronously saves and verifies the graph and complete consumer
 closure before replacing `run_state.json`. That file alone selects crash recovery;

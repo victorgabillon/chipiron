@@ -373,6 +373,57 @@ class LiveWorker:
                     live_state.fail_owned(self.paths, self.incarnation, reason)
 
 
+def _retire_live_inputs(
+    paths: MorpionBootstrapPaths, incarnation: str, identity: dict[str, Any]
+) -> None:
+    """Release consumed slots before Dataset admission, outside scientific work."""
+    import uuid
+
+    from .continuous_publication import prepared_roots
+    from .prepared_dataset import retire
+    from .prepared_dataset_storage import entries
+
+    with growth_receipt_ownership(paths, admission=True):
+        root = live_state.read_owned(paths, incarnation)
+        if root["phase"] != "RUNNING":
+            return
+        state = live_state.scientific_state(root)
+        data = entries(state)
+        if not data:
+            return
+        unrooted = set(data) - prepared_roots(paths, state)
+        keys = [
+            key
+            for key, record in data.items()
+            if key in unrooted and record["phase"] in {"COMPLETE", "RETIRED"}
+        ]
+        if not keys:
+            return
+        job = uuid.uuid4().hex
+        live_state.admit_owned(paths, incarnation, "dataset_worker", identity, job)
+
+    def read_current() -> MorpionBootstrapRunState:
+        return live_state.scientific_state(live_state.read_owned(paths, incarnation))
+
+    def publish_owned(proposed: MorpionBootstrapRunState) -> None:
+        latest = live_state.read_owned(paths, incarnation)
+        live_state.accept_owned(
+            paths,
+            incarnation,
+            "dataset_worker",
+            identity,
+            job,
+            latest["revision"],
+            proposed,
+            finish=False,
+        )
+
+    for key in keys:
+        retire(paths, key, read_current=read_current, publish_owned=publish_owned)
+    with growth_receipt_ownership(paths, wait=True):
+        live_state.finish_job_owned(paths, incarnation, "dataset_worker", identity, job)
+
+
 def run_live_dataset(
     args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,
@@ -411,6 +462,7 @@ def run_live_dataset(
     )
     from .prepared_dataset import prepare_continuous
 
+    _retire_live_inputs(paths, incarnation, identity)
     claim = None
     claim_path = None
     deadline = None

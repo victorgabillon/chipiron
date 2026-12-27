@@ -104,6 +104,53 @@ def _mutable_paths(paths: MorpionBootstrapPaths) -> list[Path]:
     })
 
 
+def _retired_input_files(
+    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
+) -> set[str]:
+    """Authenticate existing disposal proofs without forgetting checkpoint donors."""
+    from .continuous_contract import ControlRecord, ReadyRecord, Retirement
+    from .continuous_publication import load_frame, prepared_roots, read_record
+
+    context = load_frame(paths, state).context
+    roots = prepared_roots(paths, state)
+    result: set[str] = set()
+    for record in state.metadata[KEY].get("sources", []):
+        if "continuous_retirement" not in record:
+            continue
+        proof = read_record(
+            paths, Ref.from_metadata(record["continuous_retirement"]), context
+        )
+        ready_ref = Ref.from_metadata(record["continuous_ready"])
+        ready = read_record(paths, ready_ref, context)
+        require(
+            isinstance(proof, ControlRecord)
+            and isinstance(proof.payload, Retirement)
+            and isinstance(ready, ReadyRecord)
+            and proof.payload.ready == ready_ref
+            and ready.payload.accepted_dataset.to_metadata()
+            == record["accepted_dataset"]
+            and ready.payload.source.to_metadata() == record["source"]
+            and ready.payload.accepted_dataset.descriptor_sha256 not in roots,
+            "Recovery retirement has no unrooted accepted Dataset/Ready.",
+        )
+        assert isinstance(proof, ControlRecord) and isinstance(
+            proof.payload, Retirement
+        )
+        assert isinstance(ready, ReadyRecord)
+        files = dict(ready.payload.files)
+        require(
+            set(proof.payload.files)
+            == {
+                ready.payload.rows.path,
+                files["flat.pt"].path,
+                files["relational.pt"].path,
+            },
+            "Recovery retirement names files outside its disposable Ready inputs.",
+        )
+        result.update(proof.payload.files)
+    return result
+
+
 def _runtime_dependencies(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -126,6 +173,7 @@ def _runtime_dependencies(
         "Recovery scientific configuration changed.",
     )
     require(state.metadata.get(KEY, {}).get("mode") == "live", "Not live science.")
+    retired = _retired_input_files(paths, state)
     refs: dict[str, Ref] = {}
     models: dict[str, Path] = {}
     visited: set[str] = set()
@@ -149,6 +197,10 @@ def _runtime_dependencies(
             return
         if set(value) == {"path", "sha256", "bytes"}:
             ref = Ref.from_metadata(value)
+            if ref.path in retired:
+                # Historical Ready proofs remain authentic without their disposable
+                # rows/tensors. Previously committed closure pins are kept below.
+                return
             target = inside(paths.work_dir, ref.path)
             require(reference(paths, target) == ref, "Recovery input Ref changed.")
             add(target)
