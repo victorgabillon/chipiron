@@ -948,6 +948,15 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         sum("python -m build" in s.get("run", "") for s in jobs["quality"]["steps"])
         == 1
     )
+    assert "PIP_LOG" not in job["env"]
+    install = next(
+        s for s in steps if s.get("name") == "Build installed test environment"
+    )
+    assert 'if [ "$CI_TEST_LANE" = full-0 ]; then' in install["run"]
+    assert (
+        'export PIP_LOG="$GITHUB_WORKSPACE/.ci-reports/pip-install.log"'
+        in install["run"]
+    )
     assert not any("python -m build" in s.get("run", "") for s in steps)
     assert not any("make test-pr" in step.get("run", "") for step in steps)
     fast_step = next(

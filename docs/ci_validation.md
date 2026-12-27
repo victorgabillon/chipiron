@@ -286,8 +286,9 @@ full independent reconstruction; fresh generation is an explicit API mode, never
 a fallback for missing evidence. Six shard reconstructions and the independent
 empty-source statement/branch universe remain.
 
-Runtime jobs retain timestamped pip logs alongside the sealed evidence to separate
-resolution/download, installation and bytecode costs. A restored pip cache is not
+The reference shard retains timestamped pip logs for Tox preparation alongside
+sealed evidence. This separates dependency preparation from package installation
+without retaining the same large diagnostic log in every lane. A restored pip cache is not
 an installed environment and does not prove that these costs disappeared.
 
 ## Risk selection stays observational

@@ -130,7 +130,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      PIP_LOG: ${{ github.workspace }}/.ci-reports/pip-install.log
       CI_TEST_LANE: ${{ matrix.lane }}
       PIP_CONSTRAINT: ${{ github.workspace }}/.github/ci-cpu-constraints.txt
       PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
@@ -170,6 +169,9 @@ jobs:
           path: .ci-dist
       - name: Build installed test environment
         run: |
+          if [ "$CI_TEST_LANE" = full-0 ]; then
+            export PIP_LOG="$GITHUB_WORKSPACE/.ci-reports/pip-install.log"
+          fi
           python -m tox -e py314 --installpkg .ci-dist/*.whl --notest
           mkdir -p .tox/py314/tmp/dist
           cp .ci-dist/* .tox/py314/tmp/dist/

@@ -509,3 +509,34 @@ optimizing only the slowest shard will quickly expose them. FAST reduction mainl
 saves runner cost. Sub-ten-minute CI needs substantial measured fixture/runtime
 improvements across these shards as well as lower install/aggregation overhead.
 C owns the live-runtime work; this package neither blocks nor substitutes for it.
+
+### First installed acceptance of the approved policy
+
+[PR196 run52114691074](https://github.com/victorgabillon/chipiron/actions/runs/52114691074)
+passed first attempt on head `f4298500`, candidate `912939a2`. It took **17m17s /
+97.02 runner-minutes**, versus PR195's **19m42s / 107.15**. This is an observed
+2m25s elapsed and 10.13 runner-minute reduction, not isolated causal attribution.
+All 6,083 prior NORMAL IDs remain among 6,111; the 28 additions are policy/isolation
+regressions. Source membership, executed lines, executed branch arcs, exclusions
+and coverage totals match PR195 exactly. No exhaustive qualification is claimed.
+
+FAST executed exactly 37 installed-wheel cases in 84.76s; its job took **3m36s**,
+versus 10m25s. Coverage combination/verification took **51s versus 101s**.
+The critical path moved to `full-2`: **201s before testing + 707s testing + 129s
+after testing**. Even its test step exceeds ten minutes.
+
+Matched existing activation-family phase work fell **67.01→32.30s** and streaming
+family work **136.00→77.49s**; new isolation cases add 2.16s and 0.02s respectively.
+These are cumulative covered phase costs, not independent wall-time savings.
+Other unmodified families also changed duration, so neither the entire shard gain
+nor overall elapsed improvement is attributed to these fixtures.
+
+The critical shard's 117s Tox preparation included **23.07s before dependency
+installation and 85.48s installing packages**. The first interval combines index,
+resolution, cached-wheel preparation and transfer; the second does not separate
+unpacking from bytecode compilation. Raw logs are retained in the authenticated
+first-run artifacts. Detailed pip logging produced about59MB per lane and evidence
+assembly grew **10→32s**. The final candidate therefore limits this diagnostic to
+Tox preparation in `full-0`, avoiding repeated large logs in the other eight lanes.
+That follow-up needs its own ordinary acceptance; the timings above remain tied
+to the original measured source.
