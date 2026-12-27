@@ -246,7 +246,7 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             assert paused.returncode == 0, paused.stdout + paused.stderr
             assert json.loads(paused.stdout)["status"] == "pause-requested"
-            assert first.wait(timeout=60) == 0, log_path.read_text()
+            assert first.wait(timeout=60) == 0, _failure_context(paths, log_path)
             summary = _summary(paths)
             assert summary["status"] == "paused"
             assert (
@@ -280,13 +280,15 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
                         resumed = value
                         break
                 time.sleep(0.1)
-            assert resumed is not None, log_path.read_text()
+            assert resumed is not None, _failure_context(paths, log_path)
             assert resumed["state"]["generation"] >= accepted_generation
             assert (
                 resumed["deadline"] - time.monotonic()
                 <= TOTAL_SECONDS - summary["consumed_seconds"]
             )
-            assert second.wait(timeout=TOTAL_SECONDS + 60) == 0, log_path.read_text()
+            assert second.wait(timeout=TOTAL_SECONDS + 60) == 0, _failure_context(
+                paths, log_path
+            )
             final = _summary(paths)
             assert final["status"] == "clean-time-ended"
             assert final["active"] is None and len(final["sessions"]) == 2
