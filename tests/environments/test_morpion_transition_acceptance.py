@@ -4,8 +4,9 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict, replace
+from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -24,6 +25,9 @@ from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run
 from tests.environments.test_morpion_fork import hashes, script
 from tests.environments.test_morpion_fork_contracts import initialize, invoke, semantic
 from tests.environments.test_morpion_prediction_origin_writes import tracked
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def parent(raw: str, mode: str) -> None:
@@ -135,6 +139,52 @@ def cli(
     return json.loads(result.stdout)
 
 
+@pytest.fixture(scope="module")
+def transition_parents(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[str], Path]:
+    """Reuse earned parents at their managed enrollment's original absolute roots.
+
+    Acceptance calls this lazy factory only after its installed-origin guard.
+    Each worker owns its parents for the module; cases retain private descendants.
+    """
+
+    @cache
+    def prepare(mode: str) -> Path:
+        root = tmp_path_factory.mktemp(mode)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("MORPION_LEADERBOARD_PATH", str(root / "leaderboard.json"))
+            fresh("parent", root / "parent", mode)
+        return root / "parent"
+
+    return prepare
+
+
+@pytest.mark.exhaustive
+@pytest.mark.parametrize("mode", ["transition", "transition-ack"])
+def test_transition_parent_preparation_preserves_managed_binding(
+    tmp_path: Path,
+    transition_parents: Callable[[str], Path],
+    mode: str,
+) -> None:
+    """Real earned preparation supports independent previews at its enrolled root."""
+    import chipiron
+    from chipiron.environments.morpion.bootstrap.fork import plan_fork
+
+    assert (
+        Path(chipiron.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+    ), "Run this acceptance in the installed owner validation runtime."
+    source = transition_parents(mode)
+    assert transition_parents(mode) == source
+    before = hashes(source)
+    for name in ("first", "second"):
+        target = tmp_path / name
+        plan = plan_fork(source, target, 300, 10000, upgrade_code=True)
+        assert plan["parent"]["root"] == str(source.resolve())
+        assert hashes(source) == before
+        assert not target.exists()
+
+
 @pytest.mark.exhaustive
 @pytest.mark.parametrize(
     "batch,selective,mode",
@@ -151,6 +201,7 @@ def test_installed_nine_candidate_descendant(
     batch: bool,
     selective: bool,
     mode: str,
+    transition_parents: Callable[[str], Path],
 ) -> None:
     """Exact recipe and both independent patches preserve accepted science, not parent jobs."""
     import chipiron
@@ -159,8 +210,7 @@ def test_installed_nine_candidate_descendant(
         Path(chipiron.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
     ), "Run this acceptance in the installed owner validation runtime."
     monkeypatch.setenv("MORPION_LEADERBOARD_PATH", str(tmp_path / "leaderboard.json"))
-    source, child = tmp_path / "parent", tmp_path / "child"
-    fresh("parent", source, mode)
+    source, child = transition_parents(mode), tmp_path / "child"
     before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
     fresh("snapshot", source, before_path)
     before = hashes(source)

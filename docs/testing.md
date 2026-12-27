@@ -85,6 +85,14 @@ save successfully. The receipt fsync matrix copies one pristine synthetic baseli
 before each transaction, retaining every fault position and cold recovery; this
 tests fsync exceptions, not power-loss durability of the copied preparation.
 
+Managed transition/fork parents are different: enrollment authenticates their
+absolute workspace roots. Those tests share only closed parents at their original
+paths and give each mutation, descendant and interrupted destination its own
+workspace. Corruption and parent-resume cases still prepare private parents.
+Keep the installed-origin guards and the real fork, continuation, lock, death and
+reaping assertions when changing this preparation. Source-only runs cannot qualify
+these installed witnesses.
+
 ## Local validation parallelism
 
 Use the fastest safe worker count supported by retained timings for the actual

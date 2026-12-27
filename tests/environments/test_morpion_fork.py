@@ -154,6 +154,19 @@ def make_parent(raw: str, *, nodes: int = 5000, mode: str = "parent") -> None:
     invoke(root, script(root, mode))
 
 
+@pytest.fixture(scope="module")
+def immutable_parent(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Share only a closed source; each copying/race test owns its destination.
+
+    Managed enrollment binds the original absolute path. Keep it and its sibling
+    supervisor files in place instead of relocating or rewriting authenticated
+    metadata. Corruption, resume and different-cap tests still earn private parents.
+    """
+    parent = tmp_path_factory.mktemp("fork-parent") / "parent"
+    fresh("make_parent", parent)
+    return parent
+
+
 def cli(
     parent: Path,
     target: Path,
@@ -420,10 +433,11 @@ def refusal(raw: str, mutation: str) -> None:
 
 
 @pytest.mark.exhaustive
-def test_owners_target_and_expected_plan_races(tmp_path: Path) -> None:
+def test_owners_target_and_expected_plan_races(
+    tmp_path: Path, immutable_parent: Path
+) -> None:
     """Existing owners, rather than an independent writer authority, fence copying."""
-    fresh("make_parent", tmp_path / "parent")
-    parent, target = tmp_path / "parent", tmp_path / "child"
+    parent, target = immutable_parent, tmp_path / "child"
     before = hashes(parent)
     with (parent / "resource_monitor/owner.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -476,7 +490,7 @@ def test_reserved_window_refuses_before_payload_access(
         )
 
 
-def collide(raw: str) -> None:
+def collide(raw: str, parent_raw: str) -> None:
     """Create an unrelated target at the actual final rename boundary."""
     root = Path(raw)
     original = fork.publish_directory_if_absent
@@ -489,18 +503,19 @@ def collide(raw: str) -> None:
 
     fork.publish_directory_if_absent = publish
     with pytest.raises(FileExistsError):
-        fork.execute_fork(root / "parent", root / "child", 300, 10000)
+        fork.execute_fork(Path(parent_raw), root / "child", 300, 10000)
 
 
 @pytest.mark.exhaustive
-def test_no_replace_race_preserves_foreign_target(tmp_path: Path) -> None:
+def test_no_replace_race_preserves_foreign_target(
+    tmp_path: Path, immutable_parent: Path
+) -> None:
     """Preserve a competing target even after successful private genesis."""
-    fresh("make_parent", tmp_path / "parent")
-    before = hashes(tmp_path / "parent")
-    fresh("collide", tmp_path)
+    before = hashes(immutable_parent)
+    fresh("collide", tmp_path, immutable_parent)
     assert (tmp_path / "child/foreign").read_text() == "preserve"
     assert not (tmp_path / "child/run_state.json").exists()
-    assert before == hashes(tmp_path / "parent")
+    assert before == hashes(immutable_parent)
 
 
 def die(raw: str, seam: str) -> None:
@@ -544,7 +559,7 @@ def test_death_at_durability_seam(tmp_path: Path, seam: str) -> None:
     )
 
 
-def die_with_helper(raw: str) -> None:
+def die_with_helper(raw: str, parent_raw: str) -> None:
     """Exercise actual parent death while the installed genesis helper is owned."""
     root = Path(raw)
     original = fork.PreparationBudget.check
@@ -565,17 +580,18 @@ def die_with_helper(raw: str) -> None:
             os._exit(86)
 
     fork.PreparationBudget.check = check
-    fork.execute_fork(root / "parent", root / "child", 300, 10000)
+    fork.execute_fork(Path(parent_raw), root / "child", 300, 10000)
 
 
 @pytest.mark.exhaustive
-def test_genesis_helper_parent_death_releases_writer(tmp_path: Path) -> None:
+def test_genesis_helper_parent_death_releases_writer(
+    tmp_path: Path, immutable_parent: Path
+) -> None:
     """PDEATHSIG plus the inherited destination lease prevent an orphan writer."""
     import psutil
 
-    fresh("make_parent", tmp_path / "parent")
-    before = hashes(tmp_path / "parent")
-    fresh("die_with_helper", tmp_path, expected=86)
+    before = hashes(immutable_parent)
+    fresh("die_with_helper", tmp_path, immutable_parent, expected=86)
     identity = json.loads((tmp_path / "helper.json").read_text())
     deadline = time.monotonic() + 5
     while psutil.pid_exists(identity["pid"]):
@@ -592,10 +608,10 @@ def test_genesis_helper_parent_death_releases_writer(tmp_path: Path) -> None:
     stage = next(tmp_path.glob(".child.fork-*"))
     with fork._stage_owner(stage):
         assert not (tmp_path / "child").exists()
-    assert before == hashes(tmp_path / "parent")
+    assert before == hashes(immutable_parent)
 
 
-def cancel_helper(raw: str) -> None:
+def cancel_helper(raw: str, parent_raw: str) -> None:
     """Interrupt the actual foreground copy owner while its helper is running."""
     import psutil
 
@@ -611,7 +627,7 @@ def cancel_helper(raw: str) -> None:
 
     fork.PreparationBudget.check = interrupt
     with pytest.raises(KeyboardInterrupt):
-        fork.execute_fork(root / "parent", root / "child", 300, 10000)
+        fork.execute_fork(Path(parent_raw), root / "child", 300, 10000)
     assert children and all(not p.is_running() for p in children)
     assert not (root / "child").exists()
     with fork._stage_owner(next(root.glob(".child.fork-*"))):
@@ -619,12 +635,13 @@ def cancel_helper(raw: str) -> None:
 
 
 @pytest.mark.exhaustive
-def test_cancel_reaps_helper_before_releasing_owners(tmp_path: Path) -> None:
+def test_cancel_reaps_helper_before_releasing_owners(
+    tmp_path: Path, immutable_parent: Path
+) -> None:
     """Normal cancellation leaves bounded owned evidence and no writer."""
-    fresh("make_parent", tmp_path / "parent")
-    before = hashes(tmp_path / "parent")
-    fresh("cancel_helper", tmp_path)
-    assert before == hashes(tmp_path / "parent")
+    before = hashes(immutable_parent)
+    fresh("cancel_helper", tmp_path, immutable_parent)
+    assert before == hashes(immutable_parent)
 
 
 @pytest.mark.parametrize(
