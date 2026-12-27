@@ -13,6 +13,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import urllib.request
 import zipfile
 from collections import Counter
@@ -52,6 +53,7 @@ INPUTS = (
     ".github/ci-cpu-constraints.txt",
     ".github/ci-test-durations.json",
     ".github/ci-pedantic-tests.json",
+    ".github/ci-fast-pr-tests.json",
     ".github/workflows/ci.yaml",
 )
 # Deliberately literal, reviewed prose paths: no general docs/** or suffix rule.
@@ -113,6 +115,47 @@ def write_json(path: Path, value: object) -> None:
     """Write only this job's private evidence."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+
+
+def fast_pr_ids() -> list[str]:
+    """Read the literal owner-approved uncovered PR witnesses, never a risk map."""
+    plan = read_json(
+        Path(__file__).resolve().parents[1] / ".github/ci-fast-pr-tests.json"
+    )
+    ids = plan["nodeids"]
+    require(
+        plan["schema"] == 1
+        and isinstance(ids, list)
+        and len(ids) == len(set(ids)) == 37
+        and all(
+            isinstance(n, str) and n.startswith("tests/") and "::" in n for n in ids
+        ),
+        "Invalid reviewed FAST PR membership",
+    )
+    return list(ids)
+
+
+def fast_command(event: str, profile: str) -> list[str]:
+    """Keep the complete uncovered suite except for ordinary PR feedback."""
+    require(profile in {"normal", "pedantic"}, "Unknown FAST profile")
+    require(
+        event in {"pull_request", "push", "schedule", "workflow_dispatch"},
+        "Unknown FAST event",
+    )
+    return [
+        sys.executable,
+        "scripts/ci_test_metrics.py",
+        "-n",
+        "2",
+        "--dist=loadfile",
+        "--strict-markers",
+        f"--ci-profile={profile}",
+        "--no-cov",
+        "-m",
+        "fast and not integration and not external_data",
+        "--junitxml=.ci-reports/fast.xml",
+        *(fast_pr_ids() if event == "pull_request" and profile == "normal" else []),
+    ]
 
 
 def seal(root: Path) -> None:
@@ -275,6 +318,22 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
     require(
         bool(full) and len(set(full)) == len(full), "Invalid FULL reference identities"
     )
+    fast = reference["fast_ids"]
+    require(
+        bool(fast)
+        and len(fast) == len(set(fast))
+        and set(fast) <= set(reference["selected_ids"]),
+        "Invalid independent FAST membership",
+    )
+    expected_fast = (
+        fast_pr_ids()
+        if q["event"] == "pull_request" and profile == "normal"
+        else [n for n in fast if profile == "pedantic" or n not in marked]
+    )
+    require(
+        set(expected_fast) <= set(fast) & set(full),
+        "Reviewed FAST case missing or excluded",
+    )
     assignments = assign_shards(full, SHARD_COUNT, profile=profile)
     observed: list[str] = []
     common_identity = None
@@ -429,6 +488,12 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
             observed.extend(metrics["selected_ids"])
         else:
             require(metrics.get("shard") is None, "Unexpected auxiliary sharding")
+            if lane == "fast":
+                require(
+                    Counter(metrics["selected_ids"]) == Counter(expected_fast),
+                    "Wrong uncovered FAST membership",
+                )
+                require("fast.xml" in record["files"], "Missing FAST JUnit")
             if lane == "dashboard":
                 require("dashboard.xml" in record["files"], "Missing dashboard JUnit")
     require(Counter(observed) == Counter(full), "FULL union is not exactly once")
@@ -672,7 +737,7 @@ def check_coverage(inputs: Path, combined: Path) -> None:
     final = verify_union(
         parts,
         Path(".coverage"),
-        combined,
+        None,
         installed,
         Path("src/chipiron").resolve(),
         workers=2,
@@ -1166,7 +1231,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "operation",
-        choices=("route", "seal", "assemble", "coverage", "shadow", "select-artifacts"),
+        choices=(
+            "route",
+            "seal",
+            "assemble",
+            "coverage",
+            "shadow",
+            "select-artifacts",
+            "fast",
+        ),
     )
     parser.add_argument("path", nargs="?", type=Path, default=Path(".ci-reports"))
     parser.add_argument("--base")
@@ -1178,7 +1251,12 @@ def main() -> None:
         "--output", type=Path, default=Path(".ci-reports/risk-selection-shadow.json")
     )
     args = parser.parse_args()
-    if args.operation == "route":
+    if args.operation == "fast":
+        subprocess.run(
+            fast_command(os.environ["GITHUB_EVENT_NAME"], validation_profile()),
+            check=True,
+        )
+    elif args.operation == "route":
         route()
     elif args.operation == "seal":
         seal(args.path)

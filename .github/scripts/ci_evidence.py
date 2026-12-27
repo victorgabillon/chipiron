@@ -32,6 +32,7 @@ def main() -> None:
             ".github/ci-cpu-constraints.txt",
             ".github/ci-test-durations.json",
             ".github/ci-pedantic-tests.json",
+            ".github/ci-fast-pr-tests.json",
             ".github/workflows/ci.yaml",
         )
     }

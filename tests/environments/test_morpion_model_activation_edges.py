@@ -1,10 +1,13 @@
 """Authority, proposal fencing and scientific rejection at model transitions."""
 
 import copy
+import shutil
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from chipiron.environments.morpion.bootstrap import MorpionBootstrapPaths
 from chipiron.environments.morpion.bootstrap import reevaluation_worker as worker
 from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     receipt_ledger,
@@ -26,6 +29,63 @@ from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+@pytest.fixture(scope="module")
+def prepared_activation(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """Earn a non-managed relative-artifact parent once; never share live state."""
+    root = tmp_path_factory.mktemp("activation-refusal-parent")
+    with pytest.MonkeyPatch.context() as patch:
+        local_leaderboard(patch, root)
+        return setup_activation(root / "workspace")
+
+
+@pytest.fixture
+def private_activation(prepared_activation: Any, tmp_path: Path) -> Any:
+    """Copy immutable preparation into an independently mutable refusal trial."""
+    args, original, state = prepared_activation
+    paths = MorpionBootstrapPaths.from_work_dir(
+        shutil.copytree(original.work_dir, tmp_path / "workspace")
+    )
+    return replace(args, work_dir=paths.work_dir), paths, copy.deepcopy(state)
+
+
+def test_activation_refusal_copies_preserve_source_and_sibling(
+    prepared_activation: Any, private_activation: Any, tmp_path: Path
+) -> None:
+    """Damaging a private candidate cannot corrupt another trial's real evidence."""
+    _, source, _ = prepared_activation
+    _, first, _ = private_activation
+    sibling = MorpionBootstrapPaths.from_work_dir(
+        shutil.copytree(source.work_dir, tmp_path / "sibling")
+    )
+    for path in source.work_dir.rglob("*"):
+        if path.is_file():
+            copies = [
+                root / path.relative_to(source.work_dir)
+                for root in (first.work_dir, sibling.work_dir)
+            ]
+            assert all(p.read_bytes() == path.read_bytes() for p in copies)
+            assert (
+                len({(p.stat().st_dev, p.stat().st_ino) for p in (path, *copies)}) == 3
+            )
+    original_bytes = {
+        path.relative_to(source.work_dir): path.read_bytes()
+        for path in source.work_dir.rglob("*")
+        if path.is_file()
+    }
+    expected = prepare_model_activation_request(first, training_generation=1)
+    assert prepare_model_activation_request(sibling, training_generation=1) == expected
+    damaged = next((first.work_dir / expected["candidate"]["path"]).glob("*.pt"))
+    damaged.write_bytes(b"corrupt private candidate")
+    with pytest.raises(ValueError):
+        activate_model(first, expected)
+    assert prepare_model_activation_request(sibling, training_generation=1) == expected
+    assert {
+        path.relative_to(source.work_dir): path.read_bytes()
+        for path in source.work_dir.rglob("*")
+        if path.is_file()
+    } == original_bytes
 
 
 def propose(args: Any) -> Any:
@@ -107,11 +167,11 @@ def test_pending_m1_commits_before_activation(
     ],
 )
 def test_stale_request_is_read_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, private_activation: Any
 ) -> None:
     """No preparation directory, model attachment or authority mutation on bad binding."""
     local_leaderboard(monkeypatch, tmp_path)
-    _, paths, _ = setup_activation(tmp_path / "workspace")
+    _, paths, _ = private_activation
     request = prepare_model_activation_request(paths, training_generation=1)
     bad = copy.deepcopy(request)
     bad[field] = "wrong"
@@ -134,11 +194,14 @@ def test_stale_request_is_read_only(
     ],
 )
 def test_corruption_and_unsupported_proposals_block(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+    private_activation: Any,
 ) -> None:
     """A failed transition cannot expose a new evaluator or consume bad work."""
     local_leaderboard(monkeypatch, tmp_path)
-    args, paths, _ = setup_activation(tmp_path / "workspace")
+    args, paths, _ = private_activation
     request = prepare_model_activation_request(paths, training_generation=1)
     before = paths.run_state_path.read_bytes()
     model = request["previous_model"]

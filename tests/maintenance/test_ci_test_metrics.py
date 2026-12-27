@@ -96,7 +96,7 @@ def test_reporter_preserves_real_execution_and_collection(
 ) -> None:
     """Real passes/skips and intentional collection-only runs retain distinct evidence."""
     (tmp_path / "test_probe.py").write_text(
-        "import pytest\ndef test_ok(): pass\n"
+        "import pytest\n@pytest.mark.fast\ndef test_ok(): pass\n"
         "@pytest.mark.skip(reason='probe skip')\ndef test_skip(): pass\n"
     )
     script = Path(__file__).resolve().parents[2] / "scripts/ci_test_metrics.py"
@@ -119,6 +119,7 @@ def test_reporter_preserves_real_execution_and_collection(
     assert parent_output.read_text() == "parent evidence"
     report = json.loads((tmp_path / ".ci-reports/tests.json").read_text())
     assert len(report["selected_ids"]) == 2
+    assert report["fast_ids"] == ["test_probe.py::test_ok"]
     assert report["collect_only"] is collect_only
     assert report["execution_errors"] == []
     assert bool(report["reports"]) is not collect_only

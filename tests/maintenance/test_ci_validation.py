@@ -202,6 +202,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "package_members": 577,
     }
     ids = full_ids()
+    monkeypatch.setattr(gate, "fast_pr_ids", lambda: ids[:1])
     q: dict[str, Any] = {
         "schema": 1,
         "profile": gate.validation_profile(),
@@ -220,6 +221,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "exit_code": 0,
             "reports": [],
             "selected_ids": ids,
+            "fast_ids": ids[:1],
             "deselected_ids": [],
             "shard": None,
         },
@@ -227,7 +229,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     artifacts = []
     for lane in gate.LANES:
         shard = None
-        selected = [f"{lane}::test_aux"]
+        selected = ids[:1] if lane == "fast" else [f"{lane}::test_aux"]
         if lane in gate.FULL_LANES:
             index = gate.FULL_LANES.index(lane)
             shard = {
@@ -269,6 +271,8 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             })
         if lane == "full-0":
             files.update({"chipiron.whl": "4" * 64, "chipiron.tar.gz": "5" * 64})
+        if lane == "fast":
+            files["fast.xml"] = "6" * 64
         if lane == "dashboard":
             files["dashboard.xml"] = "6" * 64
         q["lanes"][lane] = {
@@ -898,6 +902,11 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
     )
     jobs = workflow["jobs"]
+    assert "needs" not in jobs["quality"]
+    assert set(jobs["pytest"]["needs"]) == {"scope", "quality"}
+    assert all(
+        "needs.scope" not in step.get("if", "") for step in jobs["quality"]["steps"]
+    )
     job = jobs["pytest"]
     assert [x["lane"] for x in job["strategy"]["matrix"]["include"]] == list(gate.LANES)
     assert job["strategy"]["fail-fast"] == "false" and job["timeout-minutes"] == "120"
@@ -939,8 +948,23 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         sum("python -m build" in s.get("run", "") for s in jobs["quality"]["steps"])
         == 1
     )
+    assert "PIP_LOG" not in job["env"]
+    install = next(
+        s for s in steps if s.get("name") == "Build installed test environment"
+    )
+    assert 'if [ "$CI_TEST_LANE" = full-0 ]; then' in install["run"]
+    assert (
+        'export PIP_LOG="$GITHUB_WORKSPACE/.ci-reports/pip-install.log"'
+        in install["run"]
+    )
     assert not any("python -m build" in s.get("run", "") for s in steps)
     assert not any("make test-pr" in step.get("run", "") for step in steps)
+    fast_step = next(
+        s
+        for s in steps
+        if s.get("name") == "Independent FAST installed-package feedback"
+    )
+    assert ".tox/py314/bin/python -m scripts.ci_validation fast" in fast_step["run"]
     dashboard = next(
         step
         for step in steps
@@ -1126,6 +1150,11 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
     )
     parallel["meta"]["timestamp"] = final["meta"]["timestamp"]
     assert parallel == final
+    fresh = coverage_gate.verify_union(
+        parts, data, None, source, tmp_path / "src", workers=2
+    )
+    fresh["meta"]["timestamp"] = final["meta"]["timestamp"]
+    assert fresh == final
     for workers in (0, 3):
         with pytest.raises(ValueError, match="workers must be 1 or 2"):
             coverage_gate.verify_union(
@@ -1627,12 +1656,12 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     combined = tmp_path / "combined.json"
     cov.json_report(outfile=str(combined))
 
-    def verify(*, workers: int = 1) -> dict[str, Any]:
+    def verify(*, workers: int = 1, fresh: bool = False) -> dict[str, Any]:
         return dict(
             coverage_gate.verify_union(
                 parts,
                 tmp_path / ".coverage",
-                combined,
+                None if fresh else combined,
                 installed,
                 checkout,
                 workers=workers,
@@ -1643,6 +1672,9 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     parallel = verify(workers=2)
     parallel["meta"]["timestamp"] = final["meta"]["timestamp"]
     assert parallel == final
+    fresh = verify(fresh=True)
+    fresh["meta"]["timestamp"] = final["meta"]["timestamp"]
+    assert fresh == final
     sets = [set(gate.read_json(p / "full-coverage.json")["files"]) for p in parts]
     assert len(set.union(*sets) - set.intersection(*sets)) == 7
     never = final["files"]["site/chipiron/never_imported.py"]
@@ -1677,6 +1709,8 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
         gate.write_json(fragment, broken)
         with pytest.raises(ValueError):
             verify()
+        with pytest.raises(ValueError):
+            verify(fresh=True)
         fragment.write_bytes(saved)
     # Raw mutation cannot be hidden behind unchanged percentages/reports.
     raw_path = parts[0] / ".coverage"
@@ -1687,6 +1721,8 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     data.write()
     with pytest.raises(ValueError):
         verify()
+    with pytest.raises(ValueError):
+        verify(fresh=True)
     raw_path.write_bytes(saved_raw)
     # A self-consistent rewrite of raw data and JSON is still unauthenticated:
     # the aggregate must compare the seal with the GitHub-authenticated manifest.
@@ -1856,3 +1892,80 @@ def test_complete_reference_requires_exact_reviewed_manifest(
     else:
         with pytest.raises(ValueError, match="manifest"):
             gate.pedantic_reference_ids(reference)
+
+
+@pytest.mark.parametrize(
+    "event", ["pull_request", "push", "schedule", "workflow_dispatch"]
+)
+@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+def test_only_ordinary_pr_uses_reviewed_uncovered_witnesses(
+    event: str, profile: str
+) -> None:
+    """Nightly, manual/release and local FAST retain their full marker selection."""
+    command = gate.fast_command(event, profile)
+    selected = [arg for arg in command if arg.startswith("tests/")]
+    assert selected == (
+        gate.fast_pr_ids() if event == "pull_request" and profile == "normal" else []
+    )
+    assert "--no-cov" in command
+    assert (
+        command[command.index("-m") + 1]
+        == "fast and not integration and not external_data"
+    )
+    assert "ci_validation fast" not in (ROOT / "Makefile").read_text()
+    assert len(gate.fast_pr_ids()) == 37
+
+
+@pytest.mark.parametrize("event", ["pull_request", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("fault", ["missing", "extra", "duplicate", "reference", "xml"])
+def test_uncovered_membership_is_checked_against_independent_reference(
+    evidence: dict[str, Any], event: str, fault: str
+) -> None:
+    """Neither PR omission nor a truncated nightly suite can qualify."""
+    q = evidence["q"]
+    q["event"] = event
+    for record in q["lanes"].values():
+        record["candidate"]["event"] = event
+    gate.check_qualification(q, q["source"])
+    fast = q["lanes"]["fast"]
+    if fault == "reference":
+        q["reference"]["fast_ids"] = []
+    elif fault == "xml":
+        fast["files"].pop("fast.xml")
+    else:
+        ids = list(fast["metrics"]["selected_ids"])
+        if fault == "missing":
+            ids.clear()
+        elif fault == "extra":
+            ids.append(q["reference"]["selected_ids"][1])
+        else:
+            ids.append(ids[0])
+        fast["metrics"] = execution(ids)
+    with pytest.raises(ValueError):
+        gate.check_qualification(q, q["source"])
+
+
+@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch"])
+def test_full_uncovered_events_cannot_reuse_pr_subset(
+    evidence: dict[str, Any], event: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same covered receipt needs every FAST case outside ordinary PRs."""
+    q = evidence["q"]
+    monkeypatch.setenv("CHIPIRON_CI_PROFILE", "normal")
+    q["reference"]["fast_ids"] = q["reference"]["selected_ids"][:2]
+    q["profile"] = "normal"
+    q["full_qualification"] = False
+    for record in q["lanes"].values():
+        record["candidate"]["profile"] = "normal"
+        record["metrics"]["profile"] = "normal"
+        for worker in record["metrics"]["worker_collections"].values():
+            worker["profile"] = "normal"
+    gate.check_qualification(q, q["source"])
+    q["event"] = event
+    for record in q["lanes"].values():
+        record["candidate"]["event"] = event
+    with pytest.raises(ValueError, match="Wrong uncovered FAST membership"):
+        gate.check_qualification(q, q["source"])
+    q["lanes"]["fast"]["metrics"] = execution(q["reference"]["fast_ids"])
+    q["lanes"]["fast"]["metrics"]["profile"] = "normal"
+    gate.check_qualification(q, q["source"])

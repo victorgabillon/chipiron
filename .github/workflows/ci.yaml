@@ -62,7 +62,6 @@ jobs:
           if-no-files-found: error
 
   quality:
-    needs: [scope]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -89,7 +88,6 @@ jobs:
         timeout-minutes: 15
         run: python -m tox -e tooling,ruff
       - name: Check orchestration contracts before runtime setup
-        if: needs.scope.outputs.mode == 'full'
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
           PYTEST_PLUGINS: xdist.plugin
@@ -99,12 +97,10 @@ jobs:
           tests/maintenance/test_ci_test_metrics.py::test_duration_partition_keeps_every_current_id_and_splits_real_g100
           tests/maintenance/test_ci_validation.py::test_workflow_preserves_resource_selection_identity_and_aggregate_contracts
       - name: Build candidate distributions once
-        if: needs.scope.outputs.mode == 'full'
         env:
           PIP_CONSTRAINT: ${{ github.workspace }}/.github/ci-cpu-constraints.txt
         run: python -m build --sdist --wheel --outdir .ci-dist
       - name: Share immutable candidate distributions
-        if: needs.scope.outputs.mode == 'full'
         uses: actions/upload-artifact@v7
         with:
           name: ci-distributions-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -173,6 +169,9 @@ jobs:
           path: .ci-dist
       - name: Build installed test environment
         run: |
+          if [ "$CI_TEST_LANE" = full-0 ]; then
+            export PIP_LOG="$GITHUB_WORKSPACE/.ci-reports/pip-install.log"
+          fi
           python -m tox -e py314 --installpkg .ci-dist/*.whl --notest
           mkdir -p .tox/py314/tmp/dist
           cp .ci-dist/* .tox/py314/tmp/dist/
@@ -210,7 +209,7 @@ jobs:
         if: matrix.lane == 'fast'
         timeout-minutes: 45
         run: |
-          make test-fast PYTHON=.tox/py314/bin/python TEST_PROFILE="$CHIPIRON_CI_PROFILE" TEST_ARGS=--junitxml=.ci-reports/fast.xml
+          .tox/py314/bin/python -m scripts.ci_validation fast
           cp .ci-reports/tests.json .ci-reports/fast-tests.json
       - name: Dashboard installed-package regression
         if: matrix.lane == 'dashboard'
@@ -402,7 +401,6 @@ jobs:
           .tox/py314/bin/python -m pip install coverage==7.18.0
           .tox/py314/bin/python -m pip install --no-deps .ci-inputs/ci-validation-full-0-*/*.whl
           .tox/py314/bin/python -m coverage combine --keep .ci-inputs/ci-validation-full-*/.coverage
-          .tox/py314/bin/python -m coverage json -o .ci-reports/full-coverage.json
           python -m scripts.ci_validation coverage .ci-inputs
       - name: Retain aggregate qualification
         if: always()

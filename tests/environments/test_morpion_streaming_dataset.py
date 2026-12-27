@@ -117,7 +117,13 @@ def generated_dataset(
     return path
 
 
-def assert_parity(path: Path, args: MorpionBootstrapArgs, root: Path) -> None:
+def assert_parity(
+    path: Path,
+    args: MorpionBootstrapArgs,
+    root: Path,
+    *,
+    cache_dir: Path | None = None,
+) -> None:
     """Compare every field, every counter and exact serialized UTF-8 JSONL bytes."""
     snapshot = load_morpion_sharded_training_tree_snapshot(path)
     legacy = streaming_rows_from_training_snapshot(
@@ -129,7 +135,11 @@ def assert_parity(path: Path, args: MorpionBootstrapArgs, root: Path) -> None:
     save_morpion_supervised_rows_streaming(
         rows=legacy_rows, metadata=legacy.metadata, path=expected
     )
-    with ShardedTrainingGenerationView(path, cache_dir=root / "cache") as view:
+    with ShardedTrainingGenerationView(
+        path, cache_dir=cache_dir if cache_dir is not None else root / "cache"
+    ) as view:
+        if cache_dir is not None:
+            assert view.index_reused
         with disk_dataset_context(IndexedDatasetSource(view), args) as context:
             result = context.stream(7)
             assert result.metadata == legacy.metadata
@@ -149,28 +159,38 @@ def assert_parity(path: Path, args: MorpionBootstrapArgs, root: Path) -> None:
 @pytest.fixture(scope="module")
 def dataset_source(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> Iterator[Path]:
-    """One immutable input per size and worker; every policy owns its index/output."""
+) -> Iterator[tuple[Path, Path]]:
+    """Build once per size; policies share immutable bytes, never live connections."""
     path = generated_dataset(tmp_path_factory.mktemp("dataset-source"), request.param)
+    cache = tmp_path_factory.mktemp("dataset-index")
 
-    def fingerprints() -> dict[str, str]:
+    def fingerprints(directory: Path) -> dict[str, str]:
         result = {}
-        for source in path.parent.iterdir():
+        for source in directory.iterdir():
             with source.open("rb") as stream:
                 result[source.name] = hashlib.file_digest(stream, "sha256").hexdigest()
         return result
 
-    before = fingerprints()
+    before = fingerprints(path.parent)
     for source in path.parent.iterdir():
         source.chmod(0o444)
     path.parent.chmod(0o555)
     try:
-        yield path
-        assert fingerprints() == before
+        with ShardedTrainingGenerationView(path, cache_dir=cache) as view:
+            assert not view.index_reused
+            assert view.manifest_path == path
+        index_before = fingerprints(cache)
+        for index in cache.iterdir():
+            index.chmod(0o444)
+        cache.chmod(0o555)
+        yield path, cache
+        assert fingerprints(path.parent) == before
+        assert fingerprints(cache) == index_before
     finally:
-        path.parent.chmod(0o755)
-        for source in path.parent.iterdir():
-            source.chmod(0o644)
+        for directory in (path.parent, cache):
+            directory.chmod(0o755)
+            for source in directory.iterdir():
+                source.chmod(0o644)
 
 
 @pytest.mark.parametrize(
@@ -185,14 +205,73 @@ def dataset_source(
 )
 @pytest.mark.parametrize("policy", get_args(PvFamilyTargetPolicy))
 def test_every_policy_generated_scale_exact_parity(
-    tmp_path: Path, dataset_source: Path, policy: PvFamilyTargetPolicy
+    tmp_path: Path,
+    dataset_source: tuple[Path, Path],
+    policy: PvFamilyTargetPolicy,
 ) -> None:
     """All nine scientific policies compare exactly at every requested population."""
+    path, cache = dataset_source
     assert_parity(
-        dataset_source,
+        path,
         MorpionBootstrapArgs(work_dir=tmp_path, dataset_family_target_policy=policy),
         tmp_path,
+        cache_dir=cache,
     )
+
+
+@pytest.mark.parametrize("dataset_source", [30], indirect=True)
+def test_shared_index_keeps_policy_workspaces_and_outputs_private(
+    tmp_path: Path, dataset_source: tuple[Path, Path]
+) -> None:
+    """Two live policy readers leave cached bytes and each other's TEMP state intact."""
+    path, cache = dataset_source
+    with (
+        ShardedTrainingGenerationView(path, cache_dir=cache) as first,
+        ShardedTrainingGenerationView(path, cache_dir=cache) as second,
+    ):
+        assert first.index_reused and second.index_reused
+        assert first.index_path == second.index_path
+        assert first._connection is not second._connection
+        before = hashlib.sha256(first.index_path.read_bytes()).hexdigest()
+        args = MorpionBootstrapArgs(work_dir=tmp_path, max_rows=1)
+        with disk_dataset_context(IndexedDatasetSource(first), args) as left:
+            stream = left.stream(7)
+            left_rows = tuple(stream.rows)
+            left_output = tmp_path / "left.jsonl"
+            save_morpion_supervised_rows_streaming(
+                rows=left_rows, metadata=stream.metadata, path=left_output
+            )
+            left_bytes = left_output.read_bytes()
+            with disk_dataset_context(
+                IndexedDatasetSource(second),
+                replace(
+                    args,
+                    max_rows=2,
+                    dataset_family_target_policy="pv_exact_then_blend_min_prediction",
+                ),
+            ) as right:
+                stream = right.stream(7)
+                stats = save_morpion_supervised_rows_streaming(
+                    rows=stream.rows,
+                    metadata=stream.metadata,
+                    path=tmp_path / "right.jsonl",
+                )
+                assert stats.row_count == 2
+                assert first._connection.execute(
+                    "SELECT COUNT(*) FROM temp.dataset_deltas"
+                ).fetchone() == (1,)
+                assert second._connection.execute(
+                    "SELECT COUNT(*) FROM temp.dataset_deltas"
+                ).fetchone() == (2,)
+                assert left_output.read_bytes() == left_bytes
+            assert not second._connection.execute(
+                "SELECT name FROM sqlite_temp_master WHERE type='table'"
+            ).fetchall()
+            assert tuple(left.stream(7).rows) == left_rows
+        assert not first._connection.execute(
+            "SELECT name FROM sqlite_temp_master WHERE type='table'"
+        ).fetchall()
+    assert hashlib.sha256(first.index_path.read_bytes()).hexdigest() == before
 
 
 @pytest.mark.parametrize("policy", get_args(PvFamilyTargetPolicy))

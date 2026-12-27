@@ -5,7 +5,7 @@ checks. Normal push/PR/scheduled CI validates the exact candidate minus reviewed
 pedantic cases over 60 seconds. Complete FULL qualification is available through
 manual dispatch with `pedantic=true`. Existing release validation stays complete.
 No local FULL is required merely to repeat a forthcoming normal PR run.
-For the advisory impact prototype and proposed retry reuse, see
+For the advisory impact prototype and measured retry reuse, see
 [incremental validation](incremental_validation.md). It changes no current gate.
 Routine installed local qualification uses NORMAL plus explicitly justified
 expensive cases, with all static, packaging, provenance, installed-source and
@@ -16,7 +16,9 @@ ordinary coverage checks retained. See [the local policy](testing.md#routine-ins
 The reviewed individual-case list is `.github/ci-pedantic-tests.json`; its source
 identity is authenticated with all other CI inputs. The metrics plugin marks
 these cases before marker selection and excludes pedantic cases before normal
-sharding. FAST, dashboard and integration respect the same profile. No scientific assertions or required tests are removed. Profile costs affect placement only.
+sharding. FAST, dashboard and integration respect the same profile. All covered
+NORMAL tests and scientific assertions remain; ordinary PRs use the approved
+uncovered witnesses described below. Profile costs affect placement only.
 
 The independent unsharded reference always uses the pedantic profile for
 collection only. The shared `pedantic_reference_ids` verifier requires every
@@ -74,8 +76,20 @@ universes, exclusions, and the exact union of executed lines and branches. Cover
 before/after installed scientific verification, origin check and `pip check`.
 Every runtime shard also retains strict distribution checks.
 
-FAST and integration retain their base selections and uncovered execution, with
-pedantic cases excluded in normal runs.
+Ordinary pull requests run the exact 37 uncovered witnesses in
+`.github/ci-fast-pr-tests.json`. The independent unsharded reference records FAST
+markers; the aggregate requires every reviewed ID to be present in that reference
+and every selected witness to execute exactly once, with its JUnit and worker/phase
+evidence. The manifest is part of both runtime and aggregate source identities.
+Missing, extra, duplicate or newly excluded witnesses refuse qualification.
+
+Scheduled nightly runs, manual/release qualification and main fallback runs retain
+the complete uncovered FAST selection for their profile, checked exactly against
+the same independent marker inventory. `make test-fast` is unchanged. Integration
+retains its existing uncovered selection. All covered NORMAL cases remain.
+Partial retries preserve the event/profile/manifest through original producer
+receipts; equivalent-tree main reuse rechecks the PR's actual approved selection,
+without claiming that main reran nightly FAST.
 The dashboard now has its own short serial job, retaining its explicit Streamlit
 and installed entry-point imports and both regression files. Three small CI
 contract probes in that job give early feedback directly related to this CI patch.
@@ -223,7 +237,11 @@ are retained in Git history, not active installation instructions.
 
 ## Build reuse and cost drift
 
-The quality job runs inexpensive tooling/style checks first, then builds one wheel
+The quality job runs independently of scope: both must succeed before runtime
+validation and at the final gate. This overlaps routing with tooling/style checks
+and the single candidate build, without changing artifact provenance. Quality
+also builds on scoped/reuse runs; that small cost is explicit, rather than adding
+another scheduling job. It builds one wheel
 and sdist for runtime validation. Each runtime downloads that candidate/run's
 successful producer artifact, including its original attempt, and installs its
 wheel through Tox's `--installpkg --notest` path.
@@ -261,6 +279,17 @@ workers use the same installed coverage version and configuration as the caller;
 any failed reconstruction fails the aggregate. Exact raw arc union, complete-source
 membership, exclusions and totals remain checked in the coordinator. The serial
 verification path remains available for focused tooling tests and comparisons.
+The workflow generates the final combined JSON once, directly from validated raw
+union data and the complete allowed source set. It does not generate a disposable
+preliminary JSON and immediately reconstruct it. Supplied receipts still require
+full independent reconstruction; fresh generation is an explicit API mode, never
+a fallback for missing evidence. Six shard reconstructions and the independent
+empty-source statement/branch universe remain.
+
+The reference shard retains timestamped pip logs for Tox preparation alongside
+sealed evidence. This separates dependency preparation from package installation
+without retaining the same large diagnostic log in every lane. A restored pip cache is not
+an installed environment and does not prove that these costs disappeared.
 
 ## Risk selection stays observational
 
@@ -278,5 +307,7 @@ The aggregate runs even after a failed test job so the advisory comparison can
 inspect retained failures. Missing evidence is reported, not treated as zero cost.
 The ordinary qualification still rejects failed or missing work. Shadow failure
 cannot authorize skipping anything or change the final required `test` check.
-Authoritative reduced selection and coverage/branch-protection changes require
-explicit review after comparison evidence; none is enabled by this implementation.
+Impact-based reductions of covered selection and coverage/branch-protection changes
+require explicit review after comparison evidence; none is enabled by the shadow
+implementation. The approved literal uncovered PR witnesses above are independent
+of risk selection.

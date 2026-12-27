@@ -28,8 +28,8 @@ def report(coverage: Coverage, files: set[str]) -> dict[str, Any]:
         return dict(json.loads(output.read_text()))
 
 
-def read_coverage(data: Path, receipt: Path) -> tuple[Coverage, dict[str, Any]]:
-    """Reconstruct every reported line, arc, exclusion and total from SQLite/source."""
+def load_coverage(data: Path) -> Coverage:
+    """Load nonempty branch data without accepting unsupported source tracers."""
     require(data.is_file(), "Missing raw coverage")
     coverage = Coverage(data_file=str(data))
     coverage.load()
@@ -38,8 +38,14 @@ def read_coverage(data: Path, receipt: Path) -> tuple[Coverage, dict[str, Any]]:
     files = raw.measured_files()
     require(bool(files), "Empty raw coverage")
     require(not any(raw.file_tracer(name) for name in files), "Unexpected file tracer")
+    return coverage
+
+
+def read_coverage(data: Path, receipt: Path) -> tuple[Coverage, dict[str, Any]]:
+    """Reconstruct every reported line, arc, exclusion and total from SQLite/source."""
+    coverage = load_coverage(data)
     actual = json.loads(receipt.read_text())
-    expected = report(coverage, files)
+    expected = report(coverage, coverage.get_data().measured_files())
     require(
         {k: v for k, v in actual["meta"].items() if k != "timestamp"}
         == {k: v for k, v in expected["meta"].items() if k != "timestamp"},
@@ -72,7 +78,7 @@ def reconstruct_part(folder: Path) -> dict[str, Any]:
 def verify_union(
     parts: list[Path],
     combined: Path,
-    receipt: Path,
+    receipt: Path | None,
     installed: Path,
     checkout: Path,
     *,
@@ -83,6 +89,10 @@ def verify_union(
     The caller authenticates all artifact bytes and verifies installed/checkout
     membership against the candidate before entering here. Distinct checkout
     paths remain distinct coverage entries, as in the original unsharded report.
+
+    Pass receipt=None to generate a fresh aggregate report directly from the
+    verified raw union. A supplied receipt is always reconstructed and checked;
+    missing or invalid receipt files never trigger fresh-report fallback.
     """
     require(workers in {1, 2}, "Coverage reconstruction workers must be 1 or 2")
     sources = {str(p) for p in installed.rglob("*.py")}
@@ -139,7 +149,10 @@ def verify_union(
             == set().union(*(set(raw.arcs(name) or []) for raw in raw_parts)),
             "Incomplete raw arc union",
         )
-    coverage, _ = read_coverage(combined, receipt)
+    if receipt is None:
+        coverage = load_coverage(combined)
+    else:
+        coverage, _ = read_coverage(combined, receipt)
     final = report(coverage, allowed)
     empty = Coverage(data_file=None)
     empty.get_data().add_arcs({name: [] for name in allowed})
