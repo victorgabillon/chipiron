@@ -345,7 +345,7 @@ def admit_training_owned(
     from .learning_policy import policy_from_metadata, validate_continual_context
     from .learning_schedule import schedule_from_metadata, validate_source
 
-    require_workspace_profile(paths)
+    require_workspace_profile(paths, state=state)
     validate_torch_execution_profile(config)
     generation = manifest.generation
     require(enabled(state), "Durable Training is not enabled.")
@@ -928,11 +928,13 @@ def publish_training(
     paths: MorpionBootstrapPaths,
     attempt: TrainingAttempt,
     status: MorpionPipelineTrainingStatusArtifact,
+    *,
+    state: MorpionBootstrapRunState | None = None,
 ) -> dict[str, Any]:
     """Seal existing model bundles, then publish through the shared no-replace primitive."""
     from .execution_profile import require_workspace_profile
 
-    require_workspace_profile(paths)
+    require_workspace_profile(paths, state=state)
     from chipiron.environments.morpion.players.evaluators.neural_networks.bundle import (
         load_morpion_model_bundle,
     )
@@ -1073,7 +1075,7 @@ def accept_training_owned(
     from .checkpoint_patch_receipts import receipt_ledger
     from .execution_profile import require_workspace_profile
 
-    require_workspace_profile(paths)
+    require_workspace_profile(paths, state=state)
     from .managed_sessions import require_managed_execution
 
     require_managed_execution(paths, state)
@@ -1189,7 +1191,8 @@ def compute_training_status(
 
     This is the same private numerical body used by the durable wrapper. The
     explicit live caller keeps the exact Ready input lease and candidate donors
-    until publication/acceptance; this body neither reads nor saves recovery state.
+    during computation and protects Ready/model lifetimes through acceptance;
+    this body neither reads nor saves recovery state.
     """
     from datetime import UTC, datetime
 
@@ -1210,7 +1213,7 @@ def compute_training_status(
     from .pipeline_artifacts import MorpionPipelineTrainingStatusArtifact
     from .profiling.memory_diagnostics import MemoryDiagnostics
 
-    require_args_profile(args, stage="training")
+    require_args_profile(args, stage="training", state=admitted_state)
     require(
         configuration(args, evaluators, control) == attempt.admission["configuration"],
         "Training computation differs from its admitted recipe.",

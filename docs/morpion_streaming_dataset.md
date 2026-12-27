@@ -86,8 +86,11 @@ to the selected source history before Training receives the native inputs.
 
 `compute_training_status` uses the caller's admitted scientific state, candidate
 parents and borrowed native inputs. The durable wrapper uses this same numerical
-body; computation does not select or save a recovery head. The caller retains
-input/model leases and the original output allowance until acceptance.
+body; computation does not select or save a recovery head. Managed-session and
+execution-profile guards validate the explicitly supplied state. The caller holds
+native inputs during computation, then keeps the active cohort's Ready root and
+candidate model donors protected until acceptance under publication ownership.
+The original output allowance still applies.
 
 These internal primitives do not enable live worker dispatch.
 The existing Training deadline still includes the original managed launch

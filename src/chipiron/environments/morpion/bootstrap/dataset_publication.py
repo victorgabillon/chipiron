@@ -436,7 +436,7 @@ def admit_dataset_owned(
     from .continuous_publication import enabled as continuous_enabled
     from .execution_profile import require_args_profile
 
-    require_args_profile(args, stage="dataset_admission")
+    require_args_profile(args, stage="dataset_admission", state=state)
     generation = manifest.generation
     require(enabled(state), "Dataset publication is not enabled.")
     require(

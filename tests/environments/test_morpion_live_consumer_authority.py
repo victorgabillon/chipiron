@@ -27,9 +27,12 @@ from chipiron.environments.morpion.bootstrap import (
     live_inputs,
     live_source,
     live_state,
+    managed_sessions,
     prepared_dataset,
+    run_state,
 )
 from chipiron.environments.morpion.bootstrap import prepared_dataset_storage as storage
+from chipiron.environments.morpion.bootstrap import training_publication as training
 from chipiron.environments.morpion.bootstrap import worker_result_io as results
 from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
     RECEIPTS_METADATA_KEY,
@@ -46,6 +49,7 @@ from chipiron.environments.morpion.bootstrap.continuous_contract import (
     Policy,
     Source,
 )
+from chipiron.environments.morpion.bootstrap.control import MorpionBootstrapControl
 from chipiron.environments.morpion.bootstrap.dataset_publication import dataset_options
 from chipiron.environments.morpion.bootstrap.derived.provenance import atomic_json
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
@@ -179,6 +183,7 @@ def consumer(
             TRANSACTION_KEY: initial_transaction(),
             RECEIPTS_METADATA_KEY: {"schema_version": 2, "receipts": []},
             fenced_dataset.KEY: fenced_dataset.CONTRACT,
+            training.KEY: training.CONTRACT,
             PUBLICATION_KEY: {
                 "schema_version": 3,
                 "head_id": anchor["id"],
@@ -317,11 +322,8 @@ def _admit(f: SimpleNamespace) -> tuple[MorpionBootstrapRunState, dict[str, Any]
     return live_state.scientific_state(root), admission
 
 
-def test_real_live_dataset_admission_and_acceptance_share_one_authority(
-    consumer: SimpleNamespace,
-) -> None:
+def _prepare_live_dataset(f: SimpleNamespace) -> None:
     """Prepare real native inputs from live rows without advancing the recovery head."""
-    f = consumer
     with growth_receipt_ownership(f.paths):
         state, admission = _admit(f)
         job = dataset.admitted(f.paths, state, admission)
@@ -452,6 +454,152 @@ def test_real_live_dataset_admission_and_acceptance_share_one_authority(
             f.identity,
             admission["attempt_id"],
         )
+    assert f.paths.run_state_path.read_bytes() == f.recovery
+
+
+def test_real_live_dataset_admission_and_acceptance_share_one_authority(
+    consumer: SimpleNamespace,
+) -> None:
+    """Native preparation follows the admitted live Dataset and original clock."""
+    _prepare_live_dataset(consumer)
+
+
+def test_live_training_consumes_and_accepts_without_reading_recovery(
+    consumer: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real two-candidate cohort uses Ready, own parents and one live acceptance."""
+    from chipiron.environments.morpion.bootstrap.continuous_resources import (
+        output_remaining,
+    )
+    from chipiron.utils.bounded_output import output_allowance
+
+    f = consumer
+    _prepare_live_dataset(f)
+
+    def no_recovery(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("Live consumer read the older recovery head")
+
+    for module in (
+        training,
+        prepared_dataset,
+        managed_sessions,
+        run_state,
+        publication,
+    ):
+        monkeypatch.setattr(module, "load_bootstrap_run_state", no_recovery)
+    control = MorpionBootstrapControl()
+    evaluators = f.args.resolved_evaluators_config()
+    config = training.configuration(f.args, evaluators, control)
+    atomic_json(
+        f.paths.pipeline_dir / "worker_processes/training_worker.json",
+        {
+            "identity": f.identity,
+            "phase": "running",
+            "job_started_monotonic_s": time.monotonic(),
+        },
+    )
+
+    def read_current() -> MorpionBootstrapRunState:
+        return live_state.scientific_state(
+            live_state.read_owned(f.paths, f.incarnation)
+        )
+
+    def publish_owned(proposed: MorpionBootstrapRunState) -> None:
+        current = live_state.read_owned(f.paths, f.incarnation)
+        live_state.accept_owned(
+            f.paths,
+            f.incarnation,
+            "training_worker",
+            f.identity,
+            attempt.admission["attempt_id"],
+            current["revision"],
+            proposed,
+            finish=False,
+        )
+
+    with growth_receipt_ownership(f.paths):
+        previous = live_state.read_owned(f.paths, f.incarnation)
+        state = live_state.scientific_state(previous)
+        manifest = fenced_dataset.project_dataset(
+            f.paths, state, f.source_identity.generation, f.manifest, verify_rows=True
+        )
+        claim = claim_pipeline_stage(
+            generation=manifest.generation,
+            stage="training",
+            claim_path=f.paths.pipeline_training_claim_path_for_generation(
+                manifest.generation
+            ),
+            ttl_seconds=600,
+            metadata={"learning_worker": f.identity},
+        )
+        admitted, attempt = training.admit_training_owned(
+            f.paths, state, manifest, config, claim
+        )
+        root = live_state.admit_owned(
+            f.paths,
+            f.incarnation,
+            "training_worker",
+            f.identity,
+            attempt.admission["attempt_id"],
+            proposed=admitted,
+            expected_revision=previous["revision"],
+        )
+        admitted = live_state.scientific_state(root)
+        output_bytes = output_remaining(f.paths, attempt.admission, state=admitted)
+
+    with (
+        output_allowance(attempt.directory, output_bytes),
+        prepared_dataset.borrow(
+            f.paths,
+            f.args,
+            attempt.admission,
+            read_current=read_current,
+            publish_owned=publish_owned,
+        ) as borrowed,
+    ):
+        assert borrowed is not None
+        status = training.compute_training_status(
+            f.args,
+            f.paths,
+            manifest,
+            attempt,
+            admitted_state=admitted,
+            borrowed_inputs=borrowed,
+            evaluators=evaluators,
+            control=control,
+        )
+        reference = training.publish_training(f.paths, attempt, status, state=admitted)
+    with growth_receipt_ownership(f.paths):
+        current = live_state.read_owned(f.paths, f.incarnation)
+        proposed = training.accept_training_owned(
+            f.paths, live_state.scientific_state(current), reference
+        )
+        accepted = live_state.accept_owned(
+            f.paths,
+            f.incarnation,
+            "training_worker",
+            f.identity,
+            attempt.admission["attempt_id"],
+            current["revision"],
+            proposed,
+        )
+        actual = live_state.scientific_state(accepted)
+        assert training.accept_training_owned(f.paths, actual, reference) == actual
+        assert accepted["workers"]["training_worker"]["job"] is None
+        record = results.publication_record(actual, manifest.generation)
+        assert record["accepted_training"] == reference
+        assert len(record["continuous_consumed"]) == 1
+        parents = training.latest_candidate_parents(
+            f.paths, actual, list(evaluators.evaluators)
+        )
+        assert set(parents) == set(evaluators.evaluators)
+        for parent in parents.values():
+            assert parent is not None and parent["accepted_training"] == reference
+            bundle = f.paths.work_dir / parent["model"]["path"]
+            assert (bundle / "param.pt").is_file()
+            assert (bundle / "optimizer.pt").is_file()
+        assert actual.active_evaluator_name == admitted.active_evaluator_name
+        assert actual.generation == admitted.generation
     assert f.paths.run_state_path.read_bytes() == f.recovery
 
 
