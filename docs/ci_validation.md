@@ -5,6 +5,8 @@ checks. Normal push/PR/scheduled CI validates the exact candidate minus reviewed
 pedantic cases over 60 seconds. Complete FULL qualification is available through
 manual dispatch with `pedantic=true`. Existing release validation stays complete.
 No local FULL is required merely to repeat a forthcoming normal PR run.
+For the advisory impact prototype and proposed retry reuse, see
+[incremental validation](incremental_validation.md). It changes no current gate.
 Routine installed local qualification uses NORMAL plus explicitly justified
 expensive cases, with all static, packaging, provenance, installed-source and
 ordinary coverage checks retained. See [the local policy](testing.md#routine-installed-qualification).
@@ -155,7 +157,7 @@ adds exact membership and hashes, including raw coverage. The aggregate produces
 Scope artifacts retain the decision, tested candidate/run and qualification digest.
 Read-only GitHub credentials are stripped on artifact storage redirects.
 
-Seven runtime environments remain: four suite shards, FAST, serial dashboard and
+Nine runtime environments remain: six suite shards, FAST, serial dashboard and
 integration. Suite shards, FAST and integration retain two workers. There is no shared
 mutable environment, G100 fixture cache or test-result cache. Queue capacity,
 runner speed, unknown/changed test costs and inter-file ordering effects limit

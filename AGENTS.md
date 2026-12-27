@@ -29,3 +29,17 @@ revision and relevant edits; distinguish source changes from the package used by
   At authorized integration, verify the resulting default identity and the disposition
   of this task's PR/branch/worktree. Retire only authorized targets after preservation
   and usage checks. Do not invent a whole-workspace cleanup gate for routine changes.
+
+## Efficient validation
+
+- Assign one CI owner per integration. Use one native completion wait (for example,
+  `gh run watch` with output retained in a file); other agents use that owner's
+  receipt. Avoid repeated model polling and duplicate watchers.
+- Read failed steps and the final identity/check summary once. Reopen successful
+  logs only for a specific unresolved question. Reuse existing evidence when its
+  source, dependencies, selection and execution mode match; retain its original scope.
+- Run the local check that distinguishes the change, then use authorized hosted CI
+  for qualification. Do not repeat the whole suite locally and remotely merely
+  for reassurance. Rerun when a change, failure or evidence gap justifies it.
+- Report meaningful findings, blockers and the final result concisely. Authorization
+  persists within the agreed task; do not request it again between authorized steps.
