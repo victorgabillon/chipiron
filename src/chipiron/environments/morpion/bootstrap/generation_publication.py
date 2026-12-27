@@ -278,6 +278,7 @@ class DurableGenerationPublication:
         ) = None
         self._captured_config: bytes | None = None
         self._captured_frame: Frame | None = None
+        self._validated_prediction: str | None = None
         self.closed_validation: dict[str, Any] = {}
         self.producer = (
             None if scientific_v2_producer is None else dict(scientific_v2_producer)
@@ -361,9 +362,7 @@ class DurableGenerationPublication:
         checked = artifact_stat_identity(root) if before is not None else None
         descriptor_digest = object_digest(descriptor)
         if "prediction_lineage" in descriptor:
-            from .prediction_origin_publication import read_prediction_evidence
-
-            read_prediction_evidence(self.paths.work_dir, head, descriptor)
+            self._validate_prediction_evidence(head, descriptor)
         if state.metadata[PUBLICATION_KEY].get("evaluator_contract") is not None:
             from .generation_publication_io import (
                 _committed_evaluator_from_descriptor,
@@ -407,6 +406,62 @@ class DurableGenerationPublication:
                 "Scientific publication producer or genesis changed.",
             )
         return descriptor
+
+    def _prediction_inputs(
+        self, head: dict[str, Any], descriptor: dict[str, Any]
+    ) -> str:
+        """Fence all local reader dependencies, including historical model donors."""
+        committed = (
+            read_object(self.paths.run_state_path)
+            if self.paths.run_state_path.exists()
+            else None
+        )
+        records = (
+            [] if committed is None else publication_records(committed["metadata"])
+        )
+        sources = [head, *(r for r in records if r["generation"] < head["generation"])]
+        return object_digest({
+            "work_dir": str(self.paths.work_dir.resolve()),
+            "head": head,
+            "descriptor": descriptor,
+            # Includes publication history, receipt ledger and cursor authority.
+            "committed": committed,
+            "files": [
+                artifact_stat_identity(
+                    capsule_path(
+                        self.paths.work_dir, r["id"], r.get("publication_version", 1)
+                    )
+                )
+                for r in sources
+            ],
+        })
+
+    def _validate_prediction_evidence(
+        self, head: dict[str, Any], descriptor: dict[str, Any]
+    ) -> None:
+        """Reuse a successful semantic check only during this publication lifetime.
+
+        validate_state still authenticates capsule bytes on every call. Nothing
+        retains the reader's mutable tracker or changes independent cold readers.
+        Imports keep their full recursive checks, outside this local dependency set.
+        """
+        from .prediction_origin_publication import read_prediction_evidence
+
+        if self.version != 3:
+            read_prediction_evidence(self.paths.work_dir, head, descriptor)
+            return
+        previous, self._validated_prediction = self._validated_prediction, None
+        before = self._prediction_inputs(head, descriptor)
+        if previous == before:
+            self._validated_prediction = before
+            return
+        tracker = read_prediction_evidence(self.paths.work_dir, head, descriptor)
+        if (
+            tracker is not None
+            and tracker.imported_source is None
+            and self._prediction_inputs(head, descriptor) == before
+        ):
+            self._validated_prediction = before
 
     def model_pin(
         self, state: MorpionBootstrapRunState, origin: str, digest: str
@@ -1011,6 +1066,7 @@ class DurableGenerationPublication:
 
     def close(self) -> None:
         """Release the predecessor only after validation/commit or failed invocation."""
+        self._validated_prediction = None
         self._source_pin.close()
         self._attempt_pin.close()
 
