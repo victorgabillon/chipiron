@@ -2,7 +2,8 @@
 
 The existing source index is the only reader. Disposable TEMP tables on its
 connection hold scalar family context and row deltas; no states are copied into
-these tables. Python retains one source node, one family summary and one row.
+these tables. The representative-sampling path instead captures one compact scalar population
+and materializes only selected full examples; it retains no full state inventory.
 """
 # ruff: noqa: TRY003
 
@@ -29,6 +30,7 @@ from chipiron.environments.morpion.learning.tree_to_dataset import (
     morpion_supervised_rows_metadata_from_training_snapshot,
 )
 
+from .bootstrap_args import MorpionBootstrapArgs
 from .cycle_dataset import MorpionSupervisedRowsStream
 from .dataset_family_targets import (
     _dataset_row_with_family_target_metadata,
@@ -46,11 +48,38 @@ if TYPE_CHECKING:
 
     from chipiron.environments.morpion.learning import MorpionSupervisedRow
 
-    from .bootstrap_args import MorpionBootstrapArgs
-
 
 class UnsupportedStreamingDatasetError(ValueError):
     """Signal a source requiring the legacy policy implementation."""
+
+
+@dataclass(frozen=True)
+class CompactDatasetContext:
+    """Prepare one sampled population without repeated complete-node decoding."""
+
+    source: IndexedDatasetSource
+    args: MorpionBootstrapArgs
+
+    def stream(self, generation: int) -> MorpionSupervisedRowsStream:
+        """Keep the indexed reader's authentication and selected-row interface."""
+        from .compact_dataset import compact_dataset_stream
+
+        view = self.source.view
+        return compact_dataset_stream(
+            self.source,
+            self.args,
+            generation,
+            load_contract=lambda key: view.load_value_contracts((key,))[0],
+            provenance=view.provenance,
+            load_selected=view.load_nodes,
+            validate_source=view.validate_source_identity,
+            creation_generation=lambda key: view.load_creation_generations((key,))[0],
+            mixed_source=view.mixed_source,
+        )
+
+    def scratch_bytes(self) -> int:
+        """No additional disk tables are needed beyond the existing source index."""
+        return 0
 
 
 @dataclass(frozen=True)
@@ -571,8 +600,11 @@ class DiskDatasetFamilyContext:
 def disk_dataset_context(
     source: IndexedDatasetSource,
     args: MorpionBootstrapArgs,
-) -> Iterator[DiskDatasetFamilyContext]:
+) -> Iterator[DiskDatasetFamilyContext | CompactDatasetContext]:
     """Scope all TEMP storage to one Dataset attempt, including failed attempts."""
+    if source.view.format_version == 2 and args.dataset_sampling_policy is not None:
+        yield CompactDatasetContext(source, args)
+        return
     with source.view.temporary_workspace() as connection:
         context = None
         try:

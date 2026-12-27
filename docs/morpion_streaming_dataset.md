@@ -6,6 +6,31 @@ This change is stacked directly on Chipiron PR #75 at
 `/tmp/chipiron-streaming-dataset`, branch `perf/morpion-streaming-dataset`.
 The research checkout and PR #75 worktree/history are unchanged.
 
+## Representative scientific sampling
+
+For authenticated v2 inputs with representative sampling, `disk_dataset_context`
+now prepares a single compact population through `compact_dataset_stream`.
+The original reader still authenticates the source. One complete traversal
+captures scalar values, topology, canonical keys, absolute move counts and
+reference digests; arbitrary row metadata is fingerprinted rather than retained.
+Existing descendant evidence, family summaries, split-first canonical sampling
+and depth quotas consume those facts. Only selected full references are loaded
+again, with exact value/origin/state/metadata association and source fences.
+The original disk implementation remains for other configurations.
+
+This path trades repeated full-node decoding and TEMP family tables for O(nodes
++ edges) compact Python facts during preparation. It does not retain a second
+native graph or all state payloads, and it does not eliminate complete-population
+validation, source-index authentication, Training authentication or durable
+exports. Large-graph RSS and wall-time improvements are not yet measured. The
+historical measurements and constant-Python-memory statements below describe
+the original disk path, not this compact preparation.
+
+`tests/environments/test_morpion_live_inputs.py` compares exact rows, metadata,
+selection and refusal boundaries against that disk implementation. Live-state
+callers additionally need a coherent authenticated source supplied by the live
+owner; this adapter supplies no publication or recovery authority of its own.
+
 ## Reader reuse and allocation audit
 
 `run_pipeline_dataset_stage(..., use_streaming_sharded_reader=True,

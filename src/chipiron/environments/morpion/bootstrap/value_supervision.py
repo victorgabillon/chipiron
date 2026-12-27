@@ -30,12 +30,15 @@ def build_supervision_evidence(
     contract: Callable[[str], Mapping[str, Any]],
     *,
     authenticated_references: bool = False,
+    _captured_references: Mapping[str, tuple[int, str]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Keep compact graph scalars, never all decoded states or reference payloads.
 
     The indexed reader already authenticates compact canonical anchors. Other
     callers use the ordinary codec one state at a time. Search depth is never
-    substituted for the absolute played-move count.
+    substituted for the absolute played-move count. The internal captured-reference
+    seam accepts those same facts from one authenticated population pass and
+    requires scalar-only nodes with an identical inventory.
     """
     nodes: list[TrainingNodeSnapshot] = []
     contracts = {}
@@ -43,7 +46,13 @@ def build_supervision_evidence(
     references = {}
     for node in source.nodes:
         payload = node.state_ref_payload
-        if authenticated_references:
+        if _captured_references is not None:
+            if payload is not None:
+                raise ValueError("Captured references require scalar-only nodes.")  # noqa: TRY003
+            moves[node.node_id], references[node.node_id] = _captured_references[
+                node.node_id
+            ]
+        elif authenticated_references:
             if (
                 not isinstance(payload, (tuple, list))
                 or len(payload) != 2
@@ -53,13 +62,16 @@ def build_supervision_evidence(
             moves[node.node_id] = len(payload[1])
         else:
             moves[node.node_id] = decode_morpion_state_ref_payload(payload).moves
-        references[node.node_id] = state_reference_digest(payload)
+        if _captured_references is None:
+            references[node.node_id] = state_reference_digest(payload)
         nodes.append(replace(node, state_ref_payload=None, metadata={}))
         raw = contract(node.node_id)
         contracts[node.node_id] = {
             "values": raw["values"],
             "all_branches_generated": raw["all_branches_generated"],
         }
+    if _captured_references is not None and _captured_references.keys() != moves.keys():
+        raise ValueError("Captured reference inventory differs from population.")  # noqa: TRY003
     evidence = reachable_training_evidence(
         ScientificGeneration(
             TrainingTreeSnapshot(source.root_node_id, tuple(nodes)), contracts, {}
