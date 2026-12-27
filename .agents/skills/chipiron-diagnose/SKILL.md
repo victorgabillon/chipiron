@@ -14,14 +14,10 @@ Trace the caller, existing owner and result before adding machinery. Find the
 smallest existing check that distinguishes the suspected cause. Prefer one failing
 behavioral test, the smallest fix, then its nearest refusal/restore case. Use saved
 evidence when an expensive reproduction is unavailable; label what remains untested.
-Check retained source, dependency and selection identities before rerunning a check.
-Use the integration owner's final receipt; reread successful logs only to resolve a
-named uncertainty. Follow the repository's efficient-validation agreement.
 
 For races, drive existing commit/claim boundaries with deterministic barriers and
 retain the necessary real process-death witness. For performance, compare identical
 IDs, environment, coverage, workers and inputs; separate wall time from summed work.
 
-Proceed with an authorized fix without a per-phase approval or hypothesis quota.
-Report the cause, completed checks and only the remaining meaningful gate. Keep
-new scientific launches and qualification retries within their existing authority.
+Report the cause, completed checks and remaining meaningful gate. Use the repository
+AGENTS.md and `docs/testing.md` for evidence rules; respect local execution limits.
