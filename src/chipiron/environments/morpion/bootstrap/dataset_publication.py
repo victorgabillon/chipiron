@@ -38,7 +38,6 @@ from .pipeline_artifacts import (
     pipeline_manifest_to_dict,
 )
 from .pipeline_claims import claim_pipeline_stage, release_owned_pipeline_stage_claim
-from .reevaluation_transaction import source_identity
 from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
 from .worker_result_io import DATASET_NAMESPACE as NAMESPACE
 from .worker_result_io import (
@@ -55,7 +54,10 @@ if TYPE_CHECKING:
 
     from .bootstrap_args import MorpionBootstrapArgs
     from .bootstrap_paths import MorpionBootstrapPaths
-    from .pipeline_artifacts import MorpionPipelineDatasetStatusArtifact
+    from .pipeline_artifacts import (
+        MorpionPipelineDatasetStatusArtifact,
+        MorpionPipelineStageClaim,
+    )
     from .run_state import MorpionBootstrapRunState
 
 KEY = "fenced_dataset"
@@ -106,6 +108,54 @@ def _proposal(
     return read_proposal(paths, reference, namespace=NAMESPACE)
 
 
+def source_identity(
+    state: MorpionBootstrapRunState,
+    generation: int,
+    *,
+    record: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Use actual source wires; projection callers may reuse their verified record."""
+    if is_live(state):
+        selected = _record(state, generation) if record is None else record
+        return dict(selected["source"])
+    if record is not None:
+        return {
+            key: record[key]
+            for key in ("id", "descriptor_sha256", "scientific_identity")
+        }
+    from .reevaluation_transaction import source_identity as durable_source_identity
+
+    return durable_source_identity(state, generation)
+
+
+def is_live(state: MorpionBootstrapRunState) -> bool:
+    """Explicit fresh live mode never follows the durable capsule path."""
+    from .live_state import KEY as LIVE
+
+    return bool(state.metadata.get(LIVE, {}).get("mode") == "live")
+
+
+def source_binding(
+    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState, generation: int
+) -> dict[str, Any]:
+    """Authenticate the admitted descriptor before capturing its model/configuration."""
+    record = _record(state, generation)
+    if is_live(state):
+        from .continuous_publication import source
+        from .live_source import read_source
+
+        descriptor = read_source(paths, state, source(paths, state, generation))
+        return {
+            "source_model": descriptor["model"],
+            "source_config_sha256": descriptor["bootstrap_config_hash"],
+        }
+    descriptor = validate_capsule(paths.work_dir, record)
+    return {
+        "source_model_pins": descriptor["model_pins"],
+        "source_config_sha256": descriptor["bootstrap_config_hash"],
+    }
+
+
 def _validate_binding(
     state: MorpionBootstrapRunState, admission: dict[str, Any], record: dict[str, Any]
 ) -> None:
@@ -123,9 +173,9 @@ def _validate_binding(
             "generation",
             "options",
             "claim_id",
-            "source_model_pins",
             "source_config_sha256",
         }
+        | ({"source_model"} if is_live(state) else {"source_model_pins"})
         | ({"continuous_admission"} if continuous else set())
         and isinstance(admission["options"], dict)
         and set(admission["options"])
@@ -154,7 +204,7 @@ def _validate_binding(
         admission["options"]["use_backed_up_value"],
     )
     require(
-        admission["schema_version"] == (2 if continuous else 1)
+        admission["schema_version"] == (3 if is_live(state) else 2 if continuous else 1)
         and isinstance(admission["schema_version"], int)
         and not isinstance(admission["schema_version"], bool),
         "Unsupported Dataset proposal.",
@@ -163,17 +213,19 @@ def _validate_binding(
         admission["identity"] == _identity(state), "Dataset workspace/epoch mismatch."
     )
     require(
-        admission["generation"] == record["generation"]
+        admission["generation"]
+        == (record["source"]["generation"] if is_live(state) else record["generation"])
         and admission["source"]
-        == {
-            key: record[key]
-            for key in ("id", "descriptor_sha256", "scientific_identity")
-        },
+        == source_identity(state, admission["generation"], record=record),
         "Dataset scientific source identity mismatch.",
     )
 
 
-def _validate_rows(paths: MorpionBootstrapPaths, proposal: dict[str, Any]) -> Path:
+def _validate_rows(
+    paths: MorpionBootstrapPaths,
+    proposal: dict[str, Any],
+    state: MorpionBootstrapRunState | None = None,
+) -> Path:
     admission = proposal["admission"]
     directory = _directory(paths, admission["attempt_id"])
     rows = inside(paths.work_dir, paths.relative_to_work_dir(directory / "rows.jsonl"))
@@ -183,12 +235,15 @@ def _validate_rows(paths: MorpionBootstrapPaths, proposal: dict[str, Any]) -> Pa
         and file_digest(rows) == proposal["rows_sha256"],
         "Accepted Dataset rows missing, incomplete or changed.",
     )
-    _validate_mixed_rows(paths, rows, admission)
+    _validate_mixed_rows(paths, rows, admission, state)
     return rows
 
 
 def _validate_mixed_rows(
-    paths: MorpionBootstrapPaths, rows: Path, admission: dict[str, Any]
+    paths: MorpionBootstrapPaths,
+    rows: Path,
+    admission: dict[str, Any],
+    state: MorpionBootstrapRunState | None = None,
 ) -> None:
     """Bind mixed rows to the same authenticated immutable source on recovery too."""
     from chipiron.environments.morpion.learning.mixed_source import (
@@ -223,6 +278,28 @@ def _validate_mixed_rows(
             "Dataset sampling split differs from admission.",
         )
     mixed = validate_source_policy(metadata)
+    if admission["schema_version"] == 3:
+        require(
+            state is not None and is_live(state),
+            "Live Dataset requires explicit current state.",
+        )
+        assert state is not None
+        binding = source_binding(paths, state, admission["generation"])
+        require(
+            all(admission.get(key) == value for key, value in binding.items()),
+            "Dataset source model/configuration mismatch.",
+        )
+        from .continuous_contract import Source
+        from .live_inputs import authenticate_dataset_rows
+
+        authenticate_dataset_rows(
+            paths,
+            state,
+            Source.from_metadata(admission["source"]),
+            rows,
+            admission["options"],
+        )
+        return
     expected = admission["source"]["scientific_identity"]
     require(
         mixed == (expected.get("scientific_contract") == MIXED_SOURCE_CONTRACT),
@@ -233,7 +310,7 @@ def _validate_mixed_rows(
     from .pipeline_memory import reader_cache_directory
     from .sharded_training_reader import ShardedTrainingGenerationView
 
-    state = load_bootstrap_run_state(paths.run_state_path)
+    state = load_bootstrap_run_state(paths.run_state_path) if state is None else state
     record = _record(state, admission["generation"])
     require(
         admission["source"]
@@ -321,8 +398,9 @@ def project_dataset(
     )
     completed = _completion(paths, proposal)
     if verify_rows:
-        _validate_rows(paths, proposal)
-        sync_artifact(paths.run_state_path, paths.work_dir)
+        _validate_rows(paths, proposal, state)
+        if not is_live(state):
+            sync_artifact(paths.run_state_path, paths.work_dir)
     return (
         completed
         if manifest is None
@@ -341,6 +419,80 @@ class DatasetAttempt:
 
     admission: dict[str, Any]
     rows_path: Path
+
+
+def admit_dataset_owned(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    args: MorpionBootstrapArgs,
+    manifest: MorpionPipelineGenerationManifest,
+    claim: MorpionPipelineStageClaim,
+) -> tuple[MorpionBootstrapRunState, DatasetAttempt]:
+    """Prepare admission under caller ownership; caller commits returned state.
+
+    Claim creation/release, current authority selection and scientific save belong
+    to the caller. An accepted generation is projected instead of readmitted.
+    """
+    from .continuous_publication import enabled as continuous_enabled
+    from .execution_profile import require_args_profile
+
+    require_args_profile(args, stage="dataset_admission")
+    generation = manifest.generation
+    require(enabled(state), "Dataset publication is not enabled.")
+    require(
+        claim.generation == generation and claim.stage == "dataset",
+        "Dataset claim source differs.",
+    )
+    require(ACCEPTED not in _record(state, generation), "Dataset is already accepted.")
+    options = dataset_options(args)
+    if state.metadata.get(PUBLICATION_KEY, {}).get("evaluator_contract") or is_live(
+        state
+    ):
+        require(
+            options["dataset_confidence_policy"] == "selected_value_v2",
+            "Activation workspaces require selected-value-v2 Dataset confidence.",
+        )
+    if is_live(state):
+        require(
+            manifest.tree_snapshot_path is None
+            and manifest.runtime_checkpoint_path is None,
+            "Live Dataset cannot claim a closed checkpoint source.",
+        )
+    else:
+        validate_manifest_publication(paths.work_dir, manifest)
+    binding = source_binding(paths, state, generation)
+    identifier = uuid.uuid4().hex
+    admission = {
+        "schema_version": 1,
+        "attempt_id": identifier,
+        "identity": _identity(state),
+        "source": source_identity(state, generation),
+        "generation": generation,
+        "options": options,
+        "claim_id": claim.claim_id,
+        **binding,
+    }
+    if continuous_enabled(state):
+        from .continuous_dataset import admit_owned
+        from .continuous_lifecycle import remember_admission
+
+        state, admission = admit_owned(paths, state, args, admission, claim)
+        if is_live(state):
+            admission = {**admission, "schema_version": 3}
+        state = remember_admission(paths, state, admission)
+    else:
+        require(not is_live(state), "Live Dataset requires continuous admission.")
+        from .learning_policy import validate_continual_context
+        from .learning_schedule import window
+
+        if window(state) is not None or args.learning_schedule is not None:
+            validate_continual_context(
+                paths, state, args.continual_learning, args.learning_schedule
+            )
+    _validate_binding(state, admission, _record(state, generation))
+    staging = _directory(paths, identifier, private=True)
+    staging.mkdir(parents=True, exist_ok=False)
+    return state, DatasetAttempt(admission, staging / "rows.jsonl")
 
 
 class DatasetAdmissionContendedError(GrowthOwnershipBlockingIOError):
@@ -410,8 +562,6 @@ def admit_dataset(
             )
             attempt = None
         else:
-            descriptor = validate_capsule(paths.work_dir, record)
-            validate_manifest_publication(paths.work_dir, manifest)
             # Deferred runtime import: both modules are initialized before this call.
             from .learning_worker import claim_metadata  # pylint: disable=cyclic-import
 
@@ -424,48 +574,18 @@ def admit_dataset(
                 owner=owner,
                 metadata=worker_metadata,
             )
-            identifier = uuid.uuid4().hex
-            admission = {
-                "schema_version": 1,
-                "attempt_id": identifier,
-                "identity": _identity(state),
-                "source": source_identity(state, generation),
-                "generation": generation,
-                "options": options,
-                "claim_id": claim.claim_id,
-                "source_model_pins": descriptor["model_pins"],
-                "source_config_sha256": descriptor["bootstrap_config_hash"],
-            }
+            try:
+                state, attempt = admit_dataset_owned(
+                    paths, state, args, manifest, claim
+                )
+            except BaseException:
+                # No scientific acceptance occurred; release only this claim.
+                release_owned_pipeline_stage_claim(
+                    claim_path=claim_path, claim_id=claim.claim_id
+                )
+                raise
             if continuous_enabled(state):
-                # Deferred runtime import: both modules are initialized before this call.
-                from .continuous_dataset import (  # pylint: disable=cyclic-import
-                    admit_owned,
-                )
-
-                # Deferred until runtime: resource accounting reads Dataset admissions.
-                from .continuous_resources import (
-                    AdmissionDeferredError,  # pylint: disable=cyclic-import
-                )
-
-                try:
-                    state, admission = admit_owned(paths, state, args, admission, claim)
-                except AdmissionDeferredError:
-                    # No admitted job exists. Release only this advisory claim;
-                    # pending Source, debt and existing consumers remain unchanged.
-                    release_owned_pipeline_stage_claim(
-                        claim_path=claim_path, claim_id=claim.claim_id
-                    )
-                    raise
-                # Deferred runtime import: both modules are initialized before this call.
-                from .continuous_lifecycle import (  # pylint: disable=cyclic-import
-                    remember_admission,
-                )
-
-                state = remember_admission(paths, state, admission)
                 save_bootstrap_run_state(state, paths.run_state_path, durable=True)
-            staging = _directory(paths, identifier, private=True)
-            staging.mkdir(parents=True, exist_ok=False)
-            attempt = DatasetAttempt(admission, staging / "rows.jsonl")
             result = attempt
     try:
         yield result
@@ -486,6 +606,8 @@ def publish_dataset(
     attempt: DatasetAttempt,
     manifest: MorpionPipelineGenerationManifest,
     status: MorpionPipelineDatasetStatusArtifact,
+    *,
+    state: MorpionBootstrapRunState | None = None,
 ) -> dict[str, Any]:
     """Validate streaming rows, fsync, and publish one immutable create-only proposal."""
     rows = attempt.rows_path
@@ -500,7 +622,7 @@ def publish_dataset(
         and rows.stat().st_size == manifest.metadata["dataset_rows_bytes"],
         "Incomplete Dataset output.",
     )
-    _validate_mixed_rows(paths, rows, attempt.admission)
+    _validate_mixed_rows(paths, rows, attempt.admission, state)
     directory = _directory(paths, attempt.admission["attempt_id"])
     completed = replace(
         manifest, rows_path=paths.relative_to_work_dir(directory / "rows.jsonl")
@@ -567,14 +689,109 @@ def _acceptance_deadline(
     return float(read_ref(paths, budget.clock_evidence)["deadline"])
 
 
+def accept_dataset_owned(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    reference: dict[str, Any],
+    *,
+    preparation_args: MorpionBootstrapArgs | None = None,
+) -> MorpionBootstrapRunState:
+    """Validate supplied state; caller retains source pins, lease and scientific save."""
+    from .checkpoint_patch_receipts import receipt_ledger
+    from .managed_sessions import require_managed_execution
+
+    require_managed_execution(paths, state)
+    receipt_ledger(state)
+    proposal = _proposal(paths, reference)
+    admission = proposal["admission"]
+    generation = admission["generation"]
+    record = _record(state, generation)
+    _validate_binding(state, admission, record)
+    completed = _completion(paths, proposal)
+    if is_live(state):
+        require(
+            completed.tree_snapshot_path is None
+            and completed.runtime_checkpoint_path is None,
+            "Live Dataset cannot claim a closed checkpoint source.",
+        )
+    else:
+        require(
+            (completed.tree_snapshot_path, completed.runtime_checkpoint_path)
+            == (record["tree_snapshot_path"], record["checkpoint_path"]),
+            "Dataset completion source mismatch.",
+        )
+    binding = source_binding(paths, state, generation)
+    require(
+        all(admission.get(key) == value for key, value in binding.items()),
+        "Dataset source model/configuration mismatch.",
+    )
+    rows = _validate_rows(paths, proposal, state)
+    sync_artifact(rows.parent, paths.work_dir)
+    previous = record.get(ACCEPTED)
+    require(
+        previous is None or previous == reference,
+        "Conflicting accepted Dataset attempt.",
+    )
+    manifest_path = paths.pipeline_manifest_path_for_generation(generation)
+    manifest = load_pipeline_manifest(manifest_path) if manifest_path.exists() else None
+    if previous is None:
+        from .continuous_publication import enabled as continuous_enabled
+        from .learning_schedule import validate_source
+
+        if continuous_enabled(state):
+            # Deferred runtime import: both modules are initialized before this call.
+            from .continuous_dataset import (  # pylint: disable=cyclic-import
+                admitted,
+            )
+            from .continuous_publication import authenticate_job
+
+            authenticate_job(paths, state, admitted(paths, state, admission))
+        else:
+            validate_source(paths, state, generation)
+        claim = load_pipeline_stage_claim(
+            paths.pipeline_dataset_claim_path_for_generation(generation)
+        )
+        require(
+            claim.claim_id == admission["claim_id"]
+            and claim.generation == generation
+            and claim.stage == "dataset",
+            "Stale Dataset claim was replaced.",
+        )
+        # Pending/extracting/failed projections cannot certify another result.
+        # An older committed source remains eligible after Growth advances.
+        require(
+            is_live(state)
+            or (
+                manifest is not None
+                and manifest.tree_snapshot_path == record["tree_snapshot_path"]
+                and manifest.training_status in {"not_started", "failed"}
+            ),
+            "Dataset stage is not eligible.",
+        )
+        state = with_accepted_result(state, generation, ACCEPTED, reference)
+        if preparation_args is not None:
+            from .prepared_dataset_intent import intent_owned
+
+            state = intent_owned(
+                paths, state, preparation_args, proposal, reference, claim
+            )
+        if continuous_enabled(state):
+            # Deferred runtime import: both modules are initialized before this call.
+            from .continuous_dataset import (  # pylint: disable=cyclic-import
+                accept_owned,
+            )
+
+            state = accept_owned(paths, state, admission, reference)
+    return state
+
+
 def accept_dataset(
     paths: MorpionBootstrapPaths,
     reference: dict[str, Any],
     *,
     preparation_args: MorpionBootstrapArgs | None = None,
 ) -> MorpionPipelineGenerationManifest:
-    """Recheck exact evidence then accept once in the sole authoritative run state."""
-    from .checkpoint_patch_receipts import receipt_ledger
+    """Retain ordinary durable ownership, acceptance save and projection repair."""
     from .generation_publication_io import growth_receipt_ownership
 
     with (
@@ -584,91 +801,26 @@ def accept_dataset(
         ExitStack() as pins,
     ):
         state = load_bootstrap_run_state(paths.run_state_path)
-        from .managed_sessions import require_managed_execution
-
-        require_managed_execution(paths, state)
-        receipt_ledger(state)
         proposal = _proposal(paths, reference)
-        admission = proposal["admission"]
-        generation = admission["generation"]
+        generation = proposal["admission"]["generation"]
         record = _record(state, generation)
-        _validate_binding(state, admission, record)
-        completed = _completion(paths, proposal)
-        require(
-            (completed.tree_snapshot_path, completed.runtime_checkpoint_path)
-            == (record["tree_snapshot_path"], record["checkpoint_path"]),
-            "Dataset completion source mismatch.",
-        )
         pins.enter_context(
             generation_read_pin(paths.work_dir / record["tree_snapshot_path"])
         )
-        descriptor = validate_capsule(paths.work_dir, record)
-        require(
-            (admission["source_model_pins"], admission["source_config_sha256"])
-            == (descriptor["model_pins"], descriptor["bootstrap_config_hash"]),
-            "Dataset source model/configuration mismatch.",
+        proposed = accept_dataset_owned(
+            paths, state, reference, preparation_args=preparation_args
         )
-        rows = _validate_rows(paths, proposal)
-        sync_artifact(rows.parent, paths.work_dir)
-        previous = record.get(ACCEPTED)
-        require(
-            previous is None or previous == reference,
-            "Conflicting accepted Dataset attempt.",
-        )
-        manifest_path = paths.pipeline_manifest_path_for_generation(generation)
-        manifest = (
-            load_pipeline_manifest(manifest_path) if manifest_path.exists() else None
-        )
-        if previous is None:
-            from .continuous_publication import enabled as continuous_enabled
-            from .learning_schedule import validate_source
-
-            if continuous_enabled(state):
-                # Deferred runtime import: both modules are initialized before this call.
-                from .continuous_dataset import (  # pylint: disable=cyclic-import
-                    admitted,
-                )
-                from .continuous_publication import authenticate_job
-
-                authenticate_job(paths, state, admitted(paths, state, admission))
-            else:
-                validate_source(paths, state, generation)
-            claim = load_pipeline_stage_claim(
-                paths.pipeline_dataset_claim_path_for_generation(generation)
-            )
-            require(
-                claim.claim_id == admission["claim_id"]
-                and claim.generation == generation
-                and claim.stage == "dataset",
-                "Stale Dataset claim was replaced.",
-            )
-            # Pending/extracting/failed projections cannot certify another result.
-            # An older committed source remains eligible after Growth advances.
-            require(
-                manifest is not None
-                and manifest.tree_snapshot_path == record["tree_snapshot_path"]
-                and manifest.training_status in {"not_started", "failed"},
-                "Dataset stage is not eligible.",
-            )
-            state = with_accepted_result(state, generation, ACCEPTED, reference)
-            if preparation_args is not None:
-                from .prepared_dataset_intent import intent_owned
-
-                state = intent_owned(
-                    paths, state, preparation_args, proposal, reference, claim
-                )
-            if continuous_enabled(state):
-                # Deferred runtime import: both modules are initialized before this call.
-                from .continuous_dataset import (  # pylint: disable=cyclic-import
-                    accept_owned,
-                )
-
-                state = accept_owned(paths, state, admission, reference)
-            # Accepted result and advisory preparation intent share this durable save.
-            save_bootstrap_run_state(state, paths.run_state_path, durable=True)
+        if proposed is not state:
+            save_bootstrap_run_state(proposed, paths.run_state_path, durable=True)
         else:
             sync_artifact(paths.run_state_path, paths.work_dir)
-        result = project_dataset(paths, state, generation, manifest)
+        path = paths.pipeline_manifest_path_for_generation(generation)
+        result = project_dataset(
+            paths,
+            proposed,
+            generation,
+            load_pipeline_manifest(path) if path.exists() else None,
+        )
         _repair(paths, result, proposal)
         return result
 
@@ -684,7 +836,7 @@ def accepted_dataset_identity(
     proposal = _proposal(paths, reference)
     _validate_binding(state, proposal["admission"], record)
     _completion(paths, proposal)
-    _validate_rows(paths, proposal)
+    _validate_rows(paths, proposal, state)
     return {
         "reference": reference,
         "source": proposal["admission"]["source"],

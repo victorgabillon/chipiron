@@ -49,6 +49,32 @@ helpers require the live owner's source admission, leases, deadlines and retaine
 input closure; they do not enable live mode or replace ordinary recovery checks.
 The sampled cohort must never replace Reevaluation's independent frozen inventory.
 
+### Caller-owned admission and acceptance
+
+The internal `admit_dataset_owned` and `admit_training_owned` operations take
+an explicit current `MorpionBootstrapRunState` and an already acquired stage
+claim. They return `(proposed_state, attempt)`. The corresponding
+`accept_dataset_owned` and `accept_training_owned` operations return proposed
+state after checking immutable result evidence, claim identity and original
+job bounds. The caller retains authoritative ownership and source lifetime pins,
+then performs the scientific save. These operations do not select a live root,
+acquire the Growth lease or save scientific state themselves.
+
+Ordinary durable entrypoints retain their load/lease/pin/save/projection sequence.
+Live Dataset admission uses schema 3: its source is the actual continuous `Source`
+wire and its `source_model` comes from the admitted descriptor. It cannot claim
+closed checkpoint paths or reuse historical `source_model_pins`. Historical
+schema 1/2 admissions and closed-source checks remain strict. Live Dataset
+publication requires `publish_dataset(..., state=current_state)`; omission refuses
+rather than loading the last recovery checkpoint. Training captures the admitted
+model and accepted candidate lineage, including each candidate's own parent.
+
+These primitives require the live owner's shared record annotations and transition
+fences. They do not make durable worker dispatch or prepared-input borrowing live
+aware. The existing Training deadline still includes the original managed launch
+allowance, and continuous cohort acceptance does not require the incumbent epoch
+to remain unchanged during learning. No new scientific defaults are selected here.
+
 ## Reader reuse and allocation audit
 
 `run_pipeline_dataset_stage(..., use_streaming_sharded_reader=True,
