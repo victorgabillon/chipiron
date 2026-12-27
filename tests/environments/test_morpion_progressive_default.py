@@ -206,7 +206,16 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     if mode in {"ema", "queued"}:
         recipe += ["--reevaluation-blend-alpha", "0.1"]
     if mode == "queued":
-        recipe += ["--queued-reevaluation"]
+        # One real terminal rollout per opening is sufficient for the managed
+        # lifecycle witness. The default/full/EMA qualification cases retain
+        # their full-width rollouts and every case keeps its scientific assertions.
+        recipe += [
+            "--queued-reevaluation",
+            "--rollout-allocation-count",
+            "1",
+            "--rollout-allocation-random-seed",
+            "1729",
+        ]
     if mode == "full":
         policy_path = tmp_path / "full-policy.json"
         policy_path.write_text(
@@ -249,6 +258,10 @@ def test_installed_start_promotes_grows_and_restores(tmp_path: Path, mode: str) 
     )
     assert config.search.rollout.enabled
     assert config.search.rollout.max_extra_steps == 200
+    assert config.search.rollout.allocation_count == (1 if mode == "queued" else None)
+    assert config.search.rollout.allocation_random_seed == (
+        1729 if mode == "queued" else None
+    )
     state = load_bootstrap_run_state(paths.run_state_path)
     if mode == "queued":
         from chipiron.environments.morpion.bootstrap import reevaluation_queue
@@ -474,3 +487,26 @@ def test_legacy_target_choice_is_not_reinterpreted(tmp_path: Path, flag: str) ->
     with pytest.raises(ValueError, match="explicit Dataset targets"):
         resolve_model_only_activation(parsed.bootstrap_args, None)
     assert not (tmp_path / "new").exists()
+
+
+def test_cold_observation_matches_independent_native_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The smaller observer keeps the complete native payload and all origin evidence."""
+    from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
+    from tests.environments.progressive_default_workload import cold
+    from tests.environments.test_morpion_activation_completion import cold_state
+    from tests.environments.test_morpion_progressive_refusals import model_only_factory
+
+    local_leaderboard(monkeypatch, tmp_path)
+    _, paths, _ = model_only_factory(tmp_path / "work")
+    before = paths.run_state_path.read_bytes()
+    expected = cold_state(paths)
+    observed = cold(paths)
+    assert observed["payload"] == expected
+    assert observed["origins"]
+    projected = cold(paths, include_payload=False)
+    assert projected == {
+        key: value for key, value in observed.items() if key != "payload"
+    }
+    assert paths.run_state_path.read_bytes() == before
