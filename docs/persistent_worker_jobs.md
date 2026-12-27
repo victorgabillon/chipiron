@@ -83,6 +83,21 @@ validated device/job sequence and distinguish startup from restore, reader,
 preparation, training and activation costs. Raw validation evidence stays outside
 Git; final qualification and review remain with integration.
 
+## Transaction-local validation reuse
+
+For a closed v3 capsule, `DurableGenerationPublication.validate_state` can use its
+authenticated descriptor to resolve the committed evaluator without validating the
+same capsule a second time. Reuse lasts only for that call. Existing artifact
+identity checks bind membership, device/inode, mode, size, mtime and ctime before
+and after authentication; the head and descriptor contents must also match.
+Changed inputs require full validation, and corruption still refuses acceptance.
+Independent `committed_evaluator` readers always validate their own source.
+
+This does not cache trust across jobs. Prediction evidence, receipt validation,
+export-source verification and both model-switch certificate boundaries retain
+their existing checks. Avoid inferring a wall-time speedup from the reduced call
+count alone: the remaining complete scans and the identity checks still cost work.
+
 ## Queued reevaluation throughput
 
 New queue configurations use 2,048 rows per chunk. Existing recorded chunk sizes

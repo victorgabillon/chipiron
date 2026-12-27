@@ -27,6 +27,7 @@ from .generation_publication_io import (
     file_digest,
     generation_read_pin,
     growth_receipt_ownership,
+    object_digest,
     publication_namespace,
     publication_records,
     publish_directory_if_absent,
@@ -350,15 +351,35 @@ class DurableGenerationPublication:
             and head["tree_snapshot_path"] == state.latest_tree_snapshot_path,
             "Run state differs from its committed publication head.",
         )
+        # Only a closed capsule contains every dependency of the binding below.
+        # Reuse is local to this call, with the same change fence used for private
+        # preparation. A changed inode/membership falls back to actual byte checks.
+        root = capsule_path(self.paths.work_dir, head["id"], self.version)
+        before = artifact_stat_identity(root) if self.version == 3 else None
+        record_digest = object_digest(head)
         descriptor = validate_capsule(self.paths.work_dir, head)
+        checked = artifact_stat_identity(root) if before is not None else None
+        descriptor_digest = object_digest(descriptor)
         if "prediction_lineage" in descriptor:
             from .prediction_origin_publication import read_prediction_evidence
 
             read_prediction_evidence(self.paths.work_dir, head, descriptor)
         if state.metadata[PUBLICATION_KEY].get("evaluator_contract") is not None:
-            from .generation_publication_io import committed_evaluator
+            from .generation_publication_io import (
+                _committed_evaluator_from_descriptor,
+            )
 
-            model, _ = committed_evaluator(self.paths.work_dir, state)
+            if not (
+                before is not None
+                and checked == before
+                and object_digest(head) == record_digest
+                and object_digest(descriptor) == descriptor_digest
+                and artifact_stat_identity(root) == checked
+            ):
+                descriptor = validate_capsule(self.paths.work_dir, head)
+            model, _ = _committed_evaluator_from_descriptor(
+                self.paths.work_dir, state, descriptor
+            )
             require(self.version == 3, "Evaluator binding requires closed publication.")
             self.evaluator_contract = True
             if self.activation is None:
