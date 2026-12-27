@@ -8,8 +8,6 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from chipiron.environments.morpion.bootstrap import launcher
-from chipiron.environments.morpion.bootstrap import prepared_dataset as prepared
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
 )
@@ -17,8 +15,6 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     growth_receipt_ownership,
     growth_tree_ownership,
 )
-from chipiron.environments.morpion.bootstrap.pipeline import stages
-from tests.environments import dataset_admission_workload
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -45,6 +41,11 @@ def main() -> int:
             (signals / "owned").touch()
             wait(signals / "release")
         return 0
+
+    from chipiron.environments.morpion.bootstrap import launcher
+    from chipiron.environments.morpion.bootstrap import prepared_dataset as prepared
+    from chipiron.environments.morpion.bootstrap.pipeline import stages
+    from tests.environments import dataset_admission_workload
 
     publish = stages.publish_dataset
     extract = stages._run_pipeline_dataset_stage
