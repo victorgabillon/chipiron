@@ -1,7 +1,11 @@
 """Verify raw shard coverage against authenticated, complete installed sources."""
 
+import argparse
 import json
+import subprocess
+import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +54,29 @@ def read_coverage(data: Path, receipt: Path) -> tuple[Coverage, dict[str, Any]]:
     return coverage, actual
 
 
+def reconstruct_part(folder: Path) -> dict[str, Any]:
+    """Validate one shard in a fresh interpreter, then read its checked receipt."""
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--verify-part", str(folder)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    require(
+        result.returncode == 0,
+        f"Coverage reconstruction failed for {folder}: {result.stderr.strip()}",
+    )
+    return dict(json.loads((folder / "full-coverage.json").read_text()))
+
+
 def verify_union(
-    parts: list[Path], combined: Path, receipt: Path, installed: Path, checkout: Path
+    parts: list[Path],
+    combined: Path,
+    receipt: Path,
+    installed: Path,
+    checkout: Path,
+    *,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Add only proven unexecuted sources; retain exact line/branch/subprocess union.
 
@@ -59,6 +84,7 @@ def verify_union(
     membership against the candidate before entering here. Distinct checkout
     paths remain distinct coverage entries, as in the original unsharded report.
     """
+    require(workers in {1, 2}, "Coverage reconstruction workers must be 1 or 2")
     sources = {str(p) for p in installed.rglob("*.py")}
     require(
         all(Path(p).resolve() == Path(p) for p in sources),
@@ -66,7 +92,6 @@ def verify_union(
     )
     require(bool(sources), "Missing installed coverage sources")
     raw_parts: list[CoverageData] = []
-    reports = []
     allowed = set(sources)
     # Validate names before asking coverage to open any source named in an artifact.
     for folder in parts:
@@ -88,11 +113,17 @@ def verify_union(
                     "Checkout coverage bytes changed",
                 )
                 allowed.add(name)
-        coverage, fragment = read_coverage(
-            folder / ".coverage", folder / "full-coverage.json"
-        )
-        raw_parts.append(coverage.get_data())
-        reports.append(fragment)
+        raw_parts.append(data)
+    if workers == 1:
+        reports = [
+            read_coverage(folder / ".coverage", folder / "full-coverage.json")[1]
+            for folder in parts
+        ]
+    else:
+        # Threads only launch fresh interpreters; coverage analysis never shares
+        # interpreter state or forks the application's loaded native libraries.
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            reports = list(executor.map(reconstruct_part, parts))
     raw_union = set().union(*(raw.measured_files() for raw in raw_parts))
     # coverage combine is still performed by the existing workflow. Check its
     # exact raw union as well as its JSON; equal report percentages are insufficient.
@@ -147,3 +178,10 @@ def verify_union(
             "Coverage exclusions changed",
         )
     return final
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-part", type=Path, required=True)
+    folder = parser.parse_args().verify_part
+    read_coverage(folder / ".coverage", folder / "full-coverage.json")
