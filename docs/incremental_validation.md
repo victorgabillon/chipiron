@@ -1,5 +1,11 @@
 # Incremental validation: prototype and implementation proposal
 
+This is the investigation baseline retained at `2c816294`. The subsequent local
+implementation of same-candidate retries is described in
+[CI scope and evidence](ci_validation.md#evidence-and-operational-limits).
+Reduced authoritative selection remains a proposal; the historical projections
+below are not measurements of that implementation.
+
 Prefer the existing evidence verifier and shadow selector, adding authenticated
 reuse of successful jobs before introducing authoritative test selection. Keep
 NORMAL and release qualification unchanged. Static imports and coverage contexts

@@ -157,6 +157,37 @@ adds exact membership and hashes, including raw coverage. The aggregate produces
 Scope artifacts retain the decision, tested candidate/run and qualification digest.
 Read-only GitHub credentials are stripped on artifact storage redirects.
 
+For unchanged-candidate failures, prefer GitHub's **Re-run failed jobs**. Successful
+producer-job outputs preserve the original distribution and scope artifact names;
+consumers must not substitute the retry's attempt number. No result or artifact is
+renamed, overwritten or represented as a fresh execution.
+
+The aggregate resolves one original artifact per latest runtime execution, then
+uses the standard download action with explicit IDs and its existing read-only
+permission. GitHub changes inherited job IDs, attempt fields and sometimes runner
+group metadata. Origins instead follow contiguous matching execution facts: name,
+status/outcome, start/end times, steps and runner identity. Resolution examines at
+most ten attempts; a complete rerun establishes new origins if that window is
+exhausted. Missing, ambiguous, expired or changed evidence fails closed. A newer
+failed execution never falls back to an older passing one.
+
+Schema-2 qualification preserves each original lane attempt and authenticated job
+origin. In addition to existing source/dependency/selection/seal checks, all lanes
+must match tested wheel/sdist hashes, their build producer and interpreter/runner
+image identity. The retained distributions must match those hashes. Exact profile
+membership and raw line/branch/subprocess coverage reconstruction are unchanged.
+Post-merge reuse reauthenticates these producer origins. Historical schema-1
+qualifications retain their original same-attempt restriction.
+
+PR194 provides the observed retention case: partial-rerun internal discovery saw
+earlier artifacts, but the old workflow requested current-attempt names and failed.
+After its complete third attempt, sampled older artifacts returned 404 both in
+metadata and direct ZIP access. Therefore neither the existence of successful
+jobs nor a remembered artifact ID establishes availability. A complete rerun can
+make old bytes unavailable; this mechanism does not promise recovery of them.
+Failed attempts remain visible in GitHub's run history. The integration CI owner
+checks the final exact source and aggregate once; others use that receipt.
+
 Nine runtime environments remain: six suite shards, FAST, serial dashboard and
 integration. Suite shards, FAST and integration retain two workers. There is no shared
 mutable environment, G100 fixture cache or test-result cache. Queue capacity,
@@ -193,8 +224,9 @@ are retained in Git history, not active installation instructions.
 ## Build reuse and cost drift
 
 The quality job runs inexpensive tooling/style checks first, then builds one wheel
-and sdist for runtime validation. Each runtime downloads only that candidate/run/
-attempt artifact and installs its wheel through Tox's `--installpkg --notest` path.
+and sdist for runtime validation. Each runtime downloads that candidate/run's
+successful producer artifact, including its original attempt, and installs its
+wheel through Tox's `--installpkg --notest` path.
 Candidate source and dependency checks still run before and after tests. The
 reference and covered execution call the same installed reporter directly with
 Tox's test arguments; they do not rebuild or reinstall the application. Standalone
