@@ -206,9 +206,23 @@ units remain selected. Every metrics file records their identities and observed
 phase-cost share in `duration_drift`, including null when no cost was measured.
 `python -m scripts.ci_latency EVIDENCE --runs RUN_IDS --output REPORT` compares
 observed verdict/runner seconds with fixed-cost 4/6/8-shard replays. `--write-plan`
-requires successful complete evidence for both profiles. Review drift using ordinary
+requires successful complete evidence for both profiles by default. To refresh only
+NORMAL, add `--write-plan .github/ci-test-durations.json --profile normal` and supply
+only successful complete NORMAL runs. This preserves the committed pedantic costs,
+their provenance and the reviewed split cases; mixed-profile receipts are rejected.
+The NORMAL costs now use retained run `52013438265`, with its exact candidate and
+artifact identities in the plan. Placement changes neither selected tests nor the
+six-shard coverage and installed-source checks. A replay fitted to that same run is
+an in-sample scheduling estimate, not a measured improvement. Review drift using ordinary
 required runs; do not launch a separate benchmark campaign merely to refresh costs.
 Six shards are the first candidate; eight is a later measured latency/cost decision.
+
+Coverage aggregation authenticates every shard and validates all source paths
+before reconstructing reports in at most two fresh Python interpreters. These
+workers use the same installed coverage version and configuration as the caller;
+any failed reconstruction fails the aggregate. Exact raw arc union, complete-source
+membership, exclusions and totals remain checked in the coordinator. The serial
+verification path remains available for focused tooling tests and comparisons.
 
 ## Risk selection stays observational
 

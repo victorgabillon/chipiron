@@ -152,6 +152,8 @@ def test_replay_rejects_failed_or_ambiguous_evidence(history: Path, fault: str) 
         write(path, data)
     with pytest.raises((ValueError, KeyError)):
         latency.run_metrics(history / "11")
+    with pytest.raises((ValueError, KeyError)):
+        latency.build_plan(history, [11], profile="normal")
 
 
 def test_refresh_requires_both_profiles_and_keeps_distinct_costs(history: Path) -> None:
@@ -165,6 +167,68 @@ def test_refresh_requires_both_profiles_and_keeps_distinct_costs(history: Path) 
     assert plan["profiles"]["pedantic"]["seconds_by_unit"][unit] == 6
     assert "test_expensive.py" not in plan["profiles"]["normal"]["seconds_by_unit"]
     assert plan["profiles"]["pedantic"]["seconds_by_unit"]["test_expensive.py"] == 6
+
+
+@pytest.mark.parametrize("profile,run", [("normal", 11), ("pedantic", 12)])
+def test_explicit_refresh_preserves_other_profile_and_selection(
+    history: Path, monkeypatch: pytest.MonkeyPatch, profile: str, run: int
+) -> None:
+    """Refresh placement costs without changing another profile or membership."""
+    previous = latency.read(latency.PLAN_PATH)
+    plan = latency.build_plan(history, [run], profile=profile)
+    other = "pedantic" if profile == "normal" else "normal"
+    assert plan["split_nodeids"] == previous["split_nodeids"]
+    assert plan["profiles"][other] == previous["profiles"][other]
+    assert plan["profiles"][profile]["training_runs"][0]["run_id"] == run
+    _, selected, _ = latency.run_metrics(history / str(run))
+    monkeypatch.setattr(
+        metrics,
+        "duration_plan",
+        lambda profile="pedantic": {
+            **plan["profiles"][profile],
+            "split_nodeids": plan["split_nodeids"],
+        },
+    )
+    groups = [metrics.select_shard(selected, i, 6, profile) for i in range(6)]
+    assert Counter(n for group in groups for n in group) == Counter(selected)
+    assert metrics.assign_shards(selected, 6, profile) == metrics.assign_shards(
+        list(reversed(selected)), 6, profile
+    )
+
+
+@pytest.mark.parametrize("runs", [[], [12], [11, 12]])
+def test_explicit_refresh_rejects_missing_or_other_profile(
+    history: Path, runs: list[int]
+) -> None:
+    """Explicit NORMAL refresh cannot consume pedantic or absent evidence."""
+    with pytest.raises(ValueError, match="profile"):
+        latency.build_plan(history, runs, profile="normal")
+
+
+def test_refresh_cli_rejects_wrong_profile_before_writing(
+    history: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The explicit CLI cannot publish a report or plan from another profile."""
+    report, plan = history / "report.json", history / "plan.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ci_latency",
+            str(history),
+            "--runs",
+            "12",
+            "--output",
+            str(report),
+            "--write-plan",
+            str(plan),
+            "--profile",
+            "normal",
+        ],
+    )
+    with pytest.raises(ValueError, match="requested refresh profile"):
+        latency.main()
+    assert not report.exists() and not plan.exists()
 
 
 @pytest.mark.parametrize("run", [11, 12])

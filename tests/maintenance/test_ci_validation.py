@@ -1087,6 +1087,28 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
     parts = [inputs / lane for lane in gate.FULL_LANES]
     final = coverage_gate.verify_union(parts, data, combined, source, tmp_path / "src")
     assert any(f["executed_branches"] for f in final["files"].values())
+    parallel = coverage_gate.verify_union(
+        parts, data, combined, source, tmp_path / "src", workers=2
+    )
+    parallel["meta"]["timestamp"] = final["meta"]["timestamp"]
+    assert parallel == final
+    for workers in (0, 3):
+        with pytest.raises(ValueError, match="workers must be 1 or 2"):
+            coverage_gate.verify_union(
+                parts, data, combined, source, tmp_path / "src", workers=workers
+            )
+    fragment = parts[-1] / "full-coverage.json"
+    saved = fragment.read_bytes()
+    broken = gate.read_json(fragment)
+    broken["files"].clear()
+    gate.write_json(fragment, broken)
+    with pytest.raises(
+        ValueError, match=r"(?s)Coverage reconstruction failed.*raw/source"
+    ):
+        coverage_gate.verify_union(
+            parts, data, combined, source, tmp_path / "src", workers=2
+        )
+    fragment.write_bytes(saved)
     for fault in ("lines", "branches", "membership", "exclusions", "branch_mode"):
         broken = copy.deepcopy(final)
         file = next(iter(broken["files"].values()))
@@ -1376,14 +1398,22 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     combined = tmp_path / "combined.json"
     cov.json_report(outfile=str(combined))
 
-    def verify() -> dict[str, Any]:
+    def verify(*, workers: int = 1) -> dict[str, Any]:
         return dict(
             coverage_gate.verify_union(
-                parts, tmp_path / ".coverage", combined, installed, checkout
+                parts,
+                tmp_path / ".coverage",
+                combined,
+                installed,
+                checkout,
+                workers=workers,
             )
         )
 
     final = verify()
+    parallel = verify(workers=2)
+    parallel["meta"]["timestamp"] = final["meta"]["timestamp"]
+    assert parallel == final
     sets = [set(gate.read_json(p / "full-coverage.json")["files"]) for p in parts]
     assert len(set.union(*sets) - set.intersection(*sets)) == 7
     never = final["files"]["site/chipiron/never_imported.py"]
@@ -1451,6 +1481,13 @@ def test_coverage_membership_requires_raw_evidence_and_complete_sources(
     alias.write_text(code + "changed = True\n")
     with pytest.raises(ValueError, match="bytes changed"):
         verify()
+    monkeypatch.setattr(
+        coverage_gate,
+        "reconstruct_part",
+        lambda _folder: pytest.fail("Dispatched before validating all sources"),
+    )
+    with pytest.raises(ValueError, match="bytes changed"):
+        verify(workers=2)
 
 
 @pytest.mark.parametrize("fault", ["source", "execution", "artifact"])
