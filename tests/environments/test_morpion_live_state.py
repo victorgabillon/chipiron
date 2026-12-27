@@ -399,3 +399,85 @@ def test_earlier_barrier_deadline_cannot_extend_inflight_acceptance(
     with pytest.raises(ValueError):
         live.finish_job_owned(paths, incarnation, "growth", workers["growth"], "G1")
     assert live.root_path(paths).read_bytes() == before
+
+
+@pytest.mark.parametrize("role", sorted(live.ROLES))
+@pytest.mark.parametrize("operation", ["admit", "accept", "finish"])
+@pytest.mark.parametrize("deadline,cutoff", [(300.0, 300.0), (1000.0, 400.0)])
+def test_no_barrier_cannot_extend_the_recoverable_progress_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    operation: str,
+    deadline: float,
+    cutoff: float,
+) -> None:
+    """All busy roles expire at the intrinsic cutoff without a cooperative barrier."""
+    paths, workers, value, clock = _context(tmp_path, monkeypatch, deadline=deadline)
+    incarnation = value["incarnation"]
+    if operation != "admit":
+        value = live.admit_owned(paths, incarnation, role, workers[role], "job")
+    assert value["barrier"] is None and live.acceptance_deadline(value) == cutoff
+    clock[0] = cutoff
+    before = live.root_path(paths).read_bytes()
+    durable = paths.run_state_path.read_bytes()
+    with pytest.raises(ValueError):
+        if operation == "admit":
+            live.admit_owned(paths, incarnation, role, workers[role], "job")
+        elif operation == "accept":
+            live.accept_owned(
+                paths,
+                incarnation,
+                role,
+                workers[role],
+                "job",
+                value["revision"],
+                live.scientific_state(value),
+            )
+        else:
+            live.finish_job_owned(paths, incarnation, role, workers[role], "job")
+    assert live.root_path(paths).read_bytes() == before
+    assert paths.run_state_path.read_bytes() == durable
+
+
+@pytest.mark.parametrize("role", sorted(live.ROLES))
+def test_inflight_progress_still_accepts_before_intrinsic_cutoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    """Drain time is usable under the same cutoff; it never becomes a new grant."""
+    paths, workers, value, clock = _context(tmp_path, monkeypatch)
+    incarnation = value["incarnation"]
+    value = live.admit_owned(paths, incarnation, role, workers[role], "job")
+    clock[0] = live.acceptance_deadline(value) - 0.001
+    accepted = live.accept_owned(
+        paths,
+        incarnation,
+        role,
+        workers[role],
+        "job",
+        value["revision"],
+        live.scientific_state(value),
+    )
+    assert accepted["workers"][role]["job"] is None
+    assert live.acceptance_deadline(accepted) == 400.0
+
+
+def test_expired_drain_cannot_park_its_last_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missed drain deadline cannot authorize checkpoint construction."""
+    paths, workers, value, clock = _context(tmp_path, monkeypatch)
+    incarnation = value["incarnation"]
+    barrier = live.request_barrier_owned(paths, incarnation, reason="periodic")
+    roles = sorted(live.ROLES)
+    for role in roles[:-1]:
+        live.park_owned(
+            paths, incarnation, role, workers[role], barrier["barrier"]["id"]
+        )
+    clock[0] = barrier["barrier"]["deadline"]
+    before = live.root_path(paths).read_bytes()
+    with pytest.raises(ValueError, match="Cannot park"):
+        live.park_owned(
+            paths, incarnation, roles[-1], workers[roles[-1]], barrier["barrier"]["id"]
+        )
+    assert live.root_path(paths).read_bytes() == before

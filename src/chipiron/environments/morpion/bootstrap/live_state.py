@@ -14,9 +14,10 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from . import live_source
 from .derived.provenance import atomic_json
-from .generation_publication_io import read_object, require
 from .persistent_worker_state import STAGES
+from .publication_integrity import read_object, require
 from .run_state import (
     MorpionBootstrapRunState,
     _run_state_from_dict,
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 
     from .bootstrap_paths import MorpionBootstrapPaths
 
-KEY = "live_checkpoint_v1"
+KEY = live_source.KEY
 ROLES = STAGES
 
 
@@ -58,7 +59,7 @@ def read_owned(paths: MorpionBootstrapPaths, incarnation: str) -> dict[str, Any]
         and value["state"]["metadata"][KEY].get("incarnation") == incarnation
         and value.get("work_dir") == str(paths.work_dir.resolve())
         and value.get("phase") in {"RUNNING", "DRAINING", "FROZEN", "PAUSED"}
-        and set(value.get("workers", {})) == ROLES,
+        and frozenset(value.get("workers", {})) == ROLES,
         "Live authority missing, failed or belongs to another incarnation.",
     )
     if value["phase"] != "PAUSED":
@@ -151,7 +152,7 @@ def create_owned(
         "Invalid original deadline or construction-inclusive checkpoint target.",
     )
     require(
-        set(workers) == ROLES,
+        frozenset(workers) == ROLES,
         "Every scientific participant must select live authority.",
     )
     require(
@@ -213,7 +214,7 @@ def admit_owned(
     worker = _worker(value, role, identity)
     require(
         value["phase"] == "RUNNING"
-        and time.monotonic() < value["deadline"]
+        and time.monotonic() < acceptance_deadline(value)
         and worker["job"] is None
         and worker["parked"] is None
         and isinstance(job_id, str)
@@ -387,11 +388,13 @@ def finish_job_owned(
 
 
 def acceptance_deadline(value: dict[str, Any]) -> float:
-    """Never grant fresh time to in-flight work during a cut."""
+    """Bound accepted progress even if busy participants have not requested a cut."""
     barrier = value["barrier"]
-    end: float = (
-        min(value["deadline"], barrier["deadline"]) if barrier else value["deadline"]
+    end: float = min(
+        value["deadline"], value["last_cut_started"] + value["max_loss_seconds"]
     )
+    if barrier is not None:
+        end = min(end, barrier["deadline"])
     return end
 
 
@@ -513,6 +516,7 @@ def commit_cut_owned(
     require_live_participants({
         role: w["identity"] for role, w in value["workers"].items()
     })
+    assert isinstance(barrier, dict)
     frozen = scientific_state(value)
     previous_root = paths.run_state_path.read_bytes()
     value["phase"] = "SAVING"

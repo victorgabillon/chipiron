@@ -1054,16 +1054,12 @@ def _acceptance_deadline(
     admission = _proposal(paths, reference)["admission"]
     if publication_record(state, admission["generation"]).get(ACCEPTED) == reference:
         return None
+    from .continuous_lifecycle import reader_deadline
     from .continuous_training import admitted
-
-    # Deferred runtime import: preparation already uses Training admission types.
-    from .prepared_dataset import (  # pylint: disable=cyclic-import
-        _continuous_reader_deadline,
-    )
 
     job = admitted(paths, state, admission)
     authenticate_job(paths, state, job)
-    return _continuous_reader_deadline(paths, job)
+    return reader_deadline(paths, job)
 
 
 def accept_training_owned(
@@ -1099,11 +1095,9 @@ def accept_training_owned(
             from .continuous_training import admitted
 
             authenticate_job(paths, state, admitted(paths, state, admission))
-            from .prepared_dataset import _continuous_reader_deadline
+            from .continuous_lifecycle import reader_deadline
 
-            deadline = _continuous_reader_deadline(
-                paths, admitted(paths, state, admission)
-            )
+            deadline = reader_deadline(paths, admitted(paths, state, admission))
             require(
                 time.monotonic() < deadline,
                 "Original Training acceptance deadline exhausted.",

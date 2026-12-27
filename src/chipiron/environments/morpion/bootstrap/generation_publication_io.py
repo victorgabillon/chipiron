@@ -17,6 +17,7 @@ from contextvars import ContextVar
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from . import publication_integrity
 from .cycle_timing import timestamp_utc_from_unix_s
 from .derived.provenance import inside, sync_checkpoint
 from .pipeline_artifacts import DISCOVERY_METADATA_KEY, MorpionPipelineActiveModel
@@ -44,6 +45,13 @@ ROLLOUT_OUTCOMES_PATH = "metrics/rollout_outcomes.json"
 
 PUBLICATION_KEY = "durable_generation_publication_v1"
 RETIRED_PAYLOAD_KEY = "retired_payload_v1"
+GenerationPublicationError = publication_integrity.GenerationPublicationError
+file_digest = publication_integrity.file_digest
+object_digest = publication_integrity.object_digest
+read_object = publication_integrity.read_object
+require = publication_integrity.require
+sync_directory = publication_integrity.sync_directory
+
 LOGGER = logging.getLogger(__name__)
 PUBLICATION_NAMESPACE = "generation_publications_v1"
 CAPSULE_SEAL = ".generation_publication_v1.json"
@@ -85,10 +93,6 @@ def private_generation_validation(staging: Path) -> Iterator[None]:
         _PRIVATE_VALIDATION.reset(token)
 
 
-class GenerationPublicationError(ValueError):
-    """Missing transaction evidence or a conflicting immutable artifact."""
-
-
 class GrowthSourceChangedError(GenerationPublicationError):
     """A private computation lost its prerequisite; retry from current authority."""
 
@@ -97,26 +101,6 @@ def require_growth_source(condition: bool, message: str) -> None:
     """Distinguish an invalidated computation from corrupt scientific evidence."""
     if not condition:
         raise GrowthSourceChangedError(message)
-
-
-def require(condition: bool, message: str) -> None:
-    """Reject ambiguity before applying, acknowledging or deleting scientific data."""
-    if not condition:
-        raise GenerationPublicationError(message)
-
-
-def read_object(path: Path) -> dict[str, Any]:
-    """Read a required object without supplying transaction defaults."""
-    value = json.loads(path.read_bytes())
-    require(isinstance(value, dict), f"Expected transaction object: {path}")
-    assert isinstance(value, dict)
-    return value
-
-
-def file_digest(path: Path) -> str:
-    """Hash bytes with bounded RAM."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def artifact_stat_identity(path: Path) -> dict[str, tuple[int, ...]]:
@@ -290,15 +274,6 @@ def artifact_digest(path: Path) -> str:
     ).hexdigest()
 
 
-def sync_directory(path: Path) -> None:
-    """Require local POSIX directory durability; never silently skip a failure."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
 def sync_artifact(path: Path, work_dir: Path) -> None:
     """Persist all payload files and namespace entries through the existing run root."""
     require(
@@ -463,7 +438,6 @@ def committed_evaluator(
     from . import live_source
     from .bootstrap_paths import MorpionBootstrapPaths
     from .continuous_contract import Ref, Source
-    from .worker_result_io import read_ref
 
     if "sources" in state.metadata.get("live_checkpoint_v1", {}):
         paths = MorpionBootstrapPaths.from_work_dir(work_dir)
@@ -472,7 +446,9 @@ def committed_evaluator(
             paths, state, Source.from_metadata(record["source"])
         )
         model = descriptor["model"]
-        donor = read_ref(paths, Ref.from_metadata(descriptor["inputs"]["model_bundle"]))
+        donor = live_source.read_ref(
+            paths, Ref.from_metadata(descriptor["inputs"]["model_bundle"])
+        )
         bundle = inside(work_dir, donor["path"])
         require(
             donor["sha256"] == model["sha256"] == artifact_digest(bundle),
@@ -1051,15 +1027,6 @@ def audit_generation_publications(work_dir: Path) -> None:
             inside(work_dir, record["descriptor_path"]), retired_evidence=True
         ):
             pass
-
-
-def object_digest(value: object) -> str:
-    """Bind an explicit JSON identity without discarding any provenance fields."""
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, separators=(",", ":"), allow_nan=False
-        ).encode()
-    ).hexdigest()
 
 
 def copy_artifact(source: Path, destination: Path, *, link: bool = False) -> None:

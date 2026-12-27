@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from chipiron.environments.morpion.bootstrap import live_recovery as recovery
-from chipiron.environments.morpion.bootstrap import managed_sessions
+from chipiron.environments.morpion.bootstrap import managed_sessions, worker_result_io
 from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
@@ -254,7 +254,7 @@ def test_explicit_payload_does_not_replace_pre_hash_fence(
     cut: MorpionBootstrapPaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A direct root payload changed after hashing cannot establish a fresh fence."""
-    original = recovery.reference
+    original = worker_result_io.file_reference
 
     def change_after_hash(paths: MorpionBootstrapPaths, path: Path) -> Any:
         ref = original(paths, path)
@@ -262,7 +262,7 @@ def test_explicit_payload_does_not_replace_pre_hash_fence(
             path.write_text("future targets")
         return ref
 
-    monkeypatch.setattr(recovery, "reference", change_after_hash)
+    monkeypatch.setattr(worker_result_io, "file_reference", change_after_hash)
     with pytest.raises(ValueError, match="dependency changed"):
         load(cut)
 

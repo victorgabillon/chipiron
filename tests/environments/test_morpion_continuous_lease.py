@@ -422,15 +422,21 @@ def test_launch_and_original_clock_bounds(
     }
     monkeypatch.setattr(continuous_lifecycle, "remaining", lambda *args: budget)
     monkeypatch.setattr(publication, "read_ref", lambda *args: {})
-    monkeypatch.setattr(prepared, "_remaining", lambda *args: job_end)
+    monkeypatch.setattr(
+        continuous_lifecycle, "preparation_deadline", lambda *args: job_end
+    )
     monkeypatch.setattr(managed_sessions, "_read", lambda *args: launch)
-    monkeypatch.setattr(prepared, "time", SimpleNamespace(monotonic=lambda: 1000))
+    monkeypatch.setattr(
+        continuous_lifecycle, "time", SimpleNamespace(monotonic=lambda: 1000)
+    )
     if expected is None:
         with pytest.raises(ValueError):
             prepared._continuous_reader_deadline(None, job)
     else:
         assert prepared._continuous_reader_deadline(None, job) == expected
-        monkeypatch.setattr(prepared, "time", SimpleNamespace(monotonic=lambda: 1001))
+        monkeypatch.setattr(
+            continuous_lifecycle, "time", SimpleNamespace(monotonic=lambda: 1001)
+        )
         assert prepared._continuous_reader_deadline(None, job) == expected
 
 

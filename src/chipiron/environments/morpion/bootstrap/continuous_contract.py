@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 if TYPE_CHECKING:
     from .bootstrap_args import MorpionBootstrapArgs
 
-from .generation_publication_io import object_digest
+from .publication_integrity import object_digest
 
 
 class ContractError(ValueError):

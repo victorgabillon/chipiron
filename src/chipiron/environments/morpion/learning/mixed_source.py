@@ -59,7 +59,7 @@ def _sha(value: object) -> bool:
 def validate_live_source_context(context: object) -> None:
     """Check explicit live identity shape, never confer scientific authority."""
     require(
-        isinstance(context, dict) and set(context) == LIVE_CONTEXT_FIELDS,
+        isinstance(context, dict) and frozenset(context) == LIVE_CONTEXT_FIELDS,
         "Incomplete live source context.",
     )
     assert isinstance(context, dict)

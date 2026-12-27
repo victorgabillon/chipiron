@@ -31,10 +31,91 @@ from chipiron.environments.morpion.bootstrap.run_state import (
     load_bootstrap_run_state,
     save_bootstrap_run_state,
 )
+from tests.environments.test_morpion_live_state import _context
 from tests.environments.test_morpion_unique_node_budget import payload, runner
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+@pytest.mark.parametrize("boundary", ["prepare", "verify", "sync", "interrupted"])
+def test_cut_failure_never_retries_or_claims_late_durability(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str
+) -> None:
+    """Retain the old root before replacement and the uncertain new root after it."""
+    paths, workers, value, clock = _context(tmp_path, monkeypatch)
+    incarnation = value["incarnation"]
+    barrier = live.request_barrier_owned(paths, incarnation, reason="periodic")
+    for role in live.ROLES:
+        live.park_owned(
+            paths, incarnation, role, workers[role], barrier["barrier"]["id"]
+        )
+    old_root = paths.run_state_path.read_bytes()
+    writes = []
+
+    def prepare(state: Any) -> Any:
+        if boundary == "interrupted":
+            message = "interrupted checkpoint construction"
+            raise OSError(message)
+        if boundary == "prepare":
+            clock[0] = barrier["barrier"]["deadline"]
+        return replace(state, latest_runtime_checkpoint_path="complete-fixture-cut")
+
+    def verify(_state: Any) -> None:
+        if boundary == "verify":
+            clock[0] = barrier["barrier"]["deadline"]
+
+    def save(state: Any, path: Any, *, durable: bool) -> None:
+        save_bootstrap_run_state(state, path, durable=durable)
+        writes.append(state)
+        if boundary == "sync":
+            clock[0] = barrier["barrier"]["deadline"]
+
+    monkeypatch.setattr(live, "save_bootstrap_run_state", save)
+    with pytest.raises((ValueError, OSError)):
+        live.commit_cut_owned(paths, incarnation, workers["growth"], prepare, verify)
+    assert read_object(live.root_path(paths))["phase"] == "FAILED"
+    if boundary == "sync":
+        assert len(writes) == 1
+        assert load_bootstrap_run_state(paths.run_state_path) == writes[0]
+    else:
+        assert not writes and paths.run_state_path.read_bytes() == old_root
+    with pytest.raises(ValueError, match="failed"):
+        live.commit_cut_owned(paths, incarnation, workers["growth"], prepare, verify)
+    assert len(writes) == int(boundary == "sync")
+
+
+def test_periodic_cut_anchor_includes_previous_drain_and_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two completed cuts cannot extend the window by their own construction costs."""
+    paths, workers, value, clock = _context(tmp_path, monkeypatch)
+    incarnation = value["incarnation"]
+    for requested, complete_by, completed in (
+        (360.0, 400.0, 380.0),
+        (620.0, 660.0, 640.0),
+    ):
+        clock[0] = requested
+        barrier = live.request_barrier_owned(paths, incarnation, reason="periodic")
+        assert barrier["barrier"]["deadline"] == complete_by
+        for role in live.ROLES:
+            live.park_owned(
+                paths, incarnation, role, workers[role], barrier["barrier"]["id"]
+            )
+
+        def prepare(
+            state: Any, *, finish: float = completed, start: float = requested
+        ) -> Any:
+            clock[0] = finish
+            return replace(state, latest_runtime_checkpoint_path=f"cut-{start}")
+
+        live.commit_cut_owned(
+            paths, incarnation, workers["growth"], prepare, lambda _: None
+        )
+        saved = live.read_owned(paths, incarnation)
+        assert saved["last_cut_started"] == requested
+        assert saved["last_cut_completed"] == completed
+        assert live.acceptance_deadline(saved) == requested + 300.0
 
 
 def test_native_graph_and_worker_state_recover_one_cut(

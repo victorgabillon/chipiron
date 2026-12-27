@@ -16,6 +16,7 @@ from chipiron.environments.morpion.learning.tree_to_dataset import (
     load_morpion_supervised_rows_metadata,
 )
 
+from . import prepared_dataset_recipe as _dataset_recipe
 from .derived.provenance import atomic_json, inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
@@ -63,32 +64,8 @@ if TYPE_CHECKING:
 KEY = "fenced_dataset"
 ACCEPTED = "accepted_dataset"
 CONTRACT = {"schema_version": 1}
-OPTIONS = (
-    "min_depth",
-    "min_visit_count",
-    "max_rows",
-    "use_backed_up_value",
-    "require_exact_or_terminal",
-    "dataset_family_target_policy",
-    "dataset_family_prediction_blend",
-    "dataset_confidence_policy",
-)
-
-
-def dataset_options(args: MorpionBootstrapArgs) -> dict[str, Any]:
-    """One exact extraction recipe for admission and source-owned live inputs."""
-    options = {key: getattr(args, key) for key in OPTIONS}
-    if args.dataset_target_source is not None:
-        options["dataset_target_source"] = args.dataset_target_source
-    if args.value_supervision_policy is not None:
-        options["value_supervision_policy"] = args.value_supervision_policy
-    if args.dataset_sampling_policy is not None:
-        options.update(
-            dataset_sampling_policy=args.dataset_sampling_policy,
-            validation_fraction=args.validation_fraction,
-            validation_seed=args.validation_seed,
-        )
-    return options
+OPTIONS = _dataset_recipe.OPTIONS
+dataset_options = _dataset_recipe.dataset_options
 
 
 def enabled(state: MorpionBootstrapRunState) -> bool:

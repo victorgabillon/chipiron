@@ -15,7 +15,7 @@ import uuid
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
-from . import live_prediction_origins, live_source
+from . import live_prediction_origins, live_source, worker_result_io
 from .config import bootstrap_config_sha256, load_bootstrap_config
 from .continuous_contract import Ref, Source
 from .continuous_publication import reference
@@ -48,64 +48,11 @@ if TYPE_CHECKING:
     from .run_state import MorpionBootstrapRunState
     from .runtime.runner import AnemoneMorpionSearchRunner
 
-KEY = "live_checkpoint_v1"
-CUT = "native_live_cut_v1"
-ORIGINS = "prediction_origins.json"
-
-
-def _check_declared_closure(
-    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
-) -> dict[Path, dict[str, tuple[int, ...]]]:
-    """Check every declared byte and coverage of the root's explicit payloads."""
-    mode = state.metadata.get(KEY)
-    require(
-        isinstance(mode, dict) and mode.get("mode") == "live",
-        "Not a live recovery cut.",
-    )
-    assert isinstance(mode, dict)
-    raw = mode.get("closure")
-    require(isinstance(raw, list) and bool(raw), "Missing complete recovery closure.")
-    assert isinstance(raw, list)
-    refs = [Ref.from_metadata(item) for item in raw]
-    names = [ref.path for ref in refs]
-    require(names == sorted(set(names)), "Recovery closure must be sorted and unique.")
-    require("run_state.json" not in names, "Recovery root cannot include itself.")
-    fences = {}
-    for ref in refs:
-        target = inside(paths.work_dir, ref.path)
-        fences[target] = artifact_stat_identity(target)
-        require(
-            reference(paths, inside(paths.work_dir, ref.path)) == ref,
-            "Recovery dependency bytes changed.",
-        )
-    require(
-        state.latest_runtime_checkpoint_path is not None,
-        "Recovery cut has no native checkpoint.",
-    )
-    artifacts = [
-        state.latest_runtime_checkpoint_path,
-        state.latest_tree_snapshot_path,
-        state.latest_rows_path,
-        *(state.latest_model_bundle_paths or {}).values(),
-    ]
-    declared = set(names)
-    for relative in artifacts:
-        if relative is None:
-            continue
-        path = inside(paths.work_dir, relative)
-        fences.setdefault(path, artifact_stat_identity(path))
-        candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
-        found = False
-        for candidate in candidates:
-            checked = inside(paths.work_dir, paths.relative_to_work_dir(candidate))
-            if checked.is_file():
-                found = True
-                require(
-                    paths.relative_to_work_dir(checked) in declared,
-                    "Recovery closure omits a root payload.",
-                )
-        require(found, "Empty recovery payload.")
-    return fences
+KEY = live_source.KEY
+CUT = worker_result_io.CUT
+ORIGINS = worker_result_io.ORIGINS
+_check_declared_closure = worker_result_io.check_declared_closure
+_scientific_identity = worker_result_io.scientific_identity
 
 
 def validate_recovery_closure(
@@ -132,22 +79,6 @@ def validate_recovery_closure(
         all(artifact_stat_identity(path) == before for path, before in fences.items()),
         "Recovery dependency changed during validation.",
     )
-
-
-def _scientific_identity(state: MorpionBootstrapRunState) -> str:
-    """Physical save observations cannot alter the accepted scientific frame."""
-    value = asdict(state)
-    for key in (
-        "latest_runtime_checkpoint_path",
-        "latest_tree_snapshot_path",
-        "tree_size_at_last_save",
-        "last_save_unix_s",
-    ):
-        value.pop(key)
-    value["metadata"][KEY].pop("closure", None)
-    # Admission and close update their independently authenticated credit chain.
-    value["metadata"].pop("managed_sessions_v1", None)
-    return object_digest(value)
 
 
 def _mutable_paths(paths: MorpionBootstrapPaths) -> list[Path]:

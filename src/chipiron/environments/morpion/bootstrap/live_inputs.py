@@ -26,9 +26,9 @@ from chipiron.environments.morpion.learning.tree_to_dataset import (
 from .compact_dataset import compact_dataset_stream
 from .continuous_contract import Ref
 from .continuous_publication import reference
-from .dataset_publication import dataset_options
 from .derived.provenance import inside
 from .generation_publication_io import require
+from .prepared_dataset_recipe import dataset_options
 from .sharded_training_v2_contract import MIXED_SOURCE_CONTRACT
 
 if TYPE_CHECKING:
@@ -71,6 +71,7 @@ def prepare_native_dataset_input(
     runtime = runner.scientific_runtime()
     tracker = runner.prediction_origins()
     require(tracker is not None and tracker.valid, "Missing observed native origins.")
+    assert tracker is not None
     nodes = tuple(runner.iter_scientific_nodes())
     by_id = {str(node.id): node for node in nodes}
     require(len(by_id) == len(nodes), "Duplicate native node identity.")

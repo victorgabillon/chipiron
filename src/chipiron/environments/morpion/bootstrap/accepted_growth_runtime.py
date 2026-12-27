@@ -516,8 +516,7 @@ class AcceptedGrowthRuntime:
                     )
                     raise failure
             finally:
-                if self._live is not None:
-                    self._dispose()
+                self._dispose()
 
     def _dispose(self) -> None:
         runner, self.runner = self.runner, None

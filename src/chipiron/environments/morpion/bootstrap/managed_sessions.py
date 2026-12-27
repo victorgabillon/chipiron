@@ -1127,15 +1127,15 @@ def validate_scientific_termination(
     require(isinstance(terminal, dict), "Missing scientific termination.")
     assert isinstance(terminal, dict)
     if state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live":
-        from .live_recovery import (
+        from .live_state import KEY as LIVE
+        from .worker_result_io import (
             CUT,
             ORIGINS,
-            _check_declared_closure,
-            _scientific_identity,
+            check_declared_closure,
+            scientific_identity,
         )
-        from .live_recovery import KEY as LIVE
 
-        _check_declared_closure(paths, state)
+        check_declared_closure(paths, state)
         assert state.latest_runtime_checkpoint_path is not None
         checkpoint = inside(paths.work_dir, state.latest_runtime_checkpoint_path)
         sidecar_path = inside(
@@ -1153,7 +1153,7 @@ def validate_scientific_termination(
         payload = sidecar["origins"]
         require(
             sidecar["contract"] == CUT
-            and sidecar["scientific_sha256"] == _scientific_identity(state)
+            and sidecar["scientific_sha256"] == scientific_identity(state)
             and payload["checkpoint_sha256"] == artifact_digest(checkpoint)
             and payload["next_generation"] == state.generation + 1
             and len(payload["creation"]) == state.tree_size_at_last_save
@@ -1328,8 +1328,8 @@ def load_recovery_owned(
     Caller remains responsible for all-participant fencing and restoring this
     entire returned closure before new admission. Uncertain accounting refuses.
     """
-    from .live_recovery import _check_declared_closure
     from .run_state import _run_state_from_dict
+    from .worker_result_io import check_declared_closure
 
     root = inside(paths.work_dir, paths.relative_to_work_dir(paths.run_state_path))
     raw = root.read_bytes()
@@ -1340,7 +1340,7 @@ def load_recovery_owned(
     )
     state = _run_state_from_dict(json.loads(raw))
     identity = object_digest(asdict(state))
-    fences = _check_declared_closure(paths, state)
+    fences = check_declared_closure(paths, state)
     validate_scientific(state)
     require(
         object_digest(asdict(state)) == identity,

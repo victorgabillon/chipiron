@@ -210,7 +210,7 @@ def prepare_live_nodes(
 
     from .derived.provenance import inside
     from .generation_publication_io import require, sync_artifact
-    from .worker_result_io import file_reference
+    from .live_source import file_reference
 
     require(
         isinstance(node_count, int)
@@ -270,8 +270,7 @@ def live_node_window(
     from .continuous_contract import Ref, Source
     from .derived.provenance import inside
     from .generation_publication_io import require
-    from .live_source import read_source, record_at
-    from .worker_result_io import file_reference
+    from .live_source import file_reference, read_source, record_at
 
     require(
         isinstance(maximum, int) and not isinstance(maximum, bool) and maximum > 0,

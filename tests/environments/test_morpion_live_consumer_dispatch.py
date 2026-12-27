@@ -12,11 +12,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from chipiron.environments.morpion.bootstrap import (
-    continuous_dataset,
     continuous_publication,
-    continuous_training,
     dataset_publication,
     live_state,
+    live_worker,
     managed_sessions,
     prepared_dataset,
     run_state,
@@ -112,18 +111,12 @@ def test_live_dispatch_prepares_trains_and_accepts_without_recovery(
     ):
         monkeypatch.setattr(module, "load_bootstrap_run_state", no_recovery)
     _running(f, "training_worker")
-    assert not continuous_training.run_live_training(
-        f.args, f.paths, f.incarnation, f.identity
-    )
+    assert not live_worker.run_live_training(f.args, f.paths, f.incarnation, f.identity)
     _running(f, "dataset_worker")
-    assert continuous_dataset.run_live_dataset(
-        f.args, f.paths, f.incarnation, f.identity
-    )
+    assert live_worker.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
     assert not f.paths.pipeline_dataset_claim_path_for_generation(2).exists()
     _running(f, "training_worker")
-    assert continuous_training.run_live_training(
-        f.args, f.paths, f.incarnation, f.identity
-    )
+    assert live_worker.run_live_training(f.args, f.paths, f.incarnation, f.identity)
     assert not f.paths.pipeline_training_claim_path_for_generation(2).exists()
     with growth_receipt_ownership(f.paths):
         root = live_state.read_owned(f.paths, f.incarnation)
@@ -156,7 +149,7 @@ def test_live_dispatch_does_not_readmit_an_uncertain_publication(
 
     monkeypatch.setattr(dataset_publication, "publish_dataset", uncertain)
     with pytest.raises(OSError, match="publication response lost"):
-        continuous_dataset.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
+        live_worker.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
     with growth_receipt_ownership(f.paths):
         root = live_state.read_owned(f.paths, f.incarnation)
         assert root["workers"]["dataset_worker"]["job"] is not None
@@ -164,7 +157,7 @@ def test_live_dispatch_does_not_readmit_an_uncertain_publication(
         assert "accepted_dataset" not in publication_record(state, 2)
     assert not f.paths.pipeline_dataset_claim_path_for_generation(2).exists()
     with pytest.raises(ValueError, match="already has a live job"):
-        continuous_dataset.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
+        live_worker.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
     assert f.paths.run_state_path.read_bytes() == f.recovery
 
 
@@ -175,12 +168,8 @@ def test_live_dispatch_obeys_closed_barrier_before_creating_a_claim(
     f = consumer
     with growth_receipt_ownership(f.paths):
         live_state.request_barrier_owned(f.paths, f.incarnation, reason="periodic")
-    assert not continuous_dataset.run_live_dataset(
-        f.args, f.paths, f.incarnation, f.identity
-    )
-    assert not continuous_training.run_live_training(
-        f.args, f.paths, f.incarnation, f.identity
-    )
+    assert not live_worker.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
+    assert not live_worker.run_live_training(f.args, f.paths, f.incarnation, f.identity)
     assert not f.paths.pipeline_dataset_claim_path_for_generation(2).exists()
     assert not f.paths.pipeline_training_claim_path_for_generation(2).exists()
     assert f.paths.run_state_path.read_bytes() == f.recovery

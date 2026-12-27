@@ -6,7 +6,6 @@ waits occur outside Growth ownership; owned paths never wait for artifact leases
 """
 
 import logging
-import math
 import os
 import shutil
 import sys
@@ -97,26 +96,10 @@ def _read_unowned(
 
 
 def _remaining(record: dict[str, Any]) -> float:
-    """Reject expired/rebooted or inconsistent clocks rather than extending a job."""
-    current = monitored_identity()
-    require(
-        record["owner"]["boot"] == current["boot"],
-        "Preparation clock predates this boot",
-    )
-    end, wall = record["deadline"], record["utc_deadline"]
-    require(
-        all(
-            isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v)
-            for v in (end, wall)
-        ),
-        "Invalid preparation deadline",
-    )
-    left = end - time.monotonic()
-    require(
-        abs(left - (wall - time.time())) < 5 and left > 0,
-        "Preparation allowance exhausted or clock changed",
-    )
-    return float(end)
+    """Retain the preparation API over the shared original-clock validator."""
+    from .continuous_lifecycle import preparation_deadline
+
+    return preparation_deadline(record)
 
 
 def _checked(
@@ -673,21 +656,10 @@ def _continuous_reader_state(
 
 
 def _continuous_reader_deadline(paths: MorpionBootstrapPaths, job: JobRecord) -> float:
-    """Cap the immutable admission clock by the original managed launch allowance."""
-    from .continuous_lifecycle import remaining
-    from .continuous_publication import read_ref
-    from .managed_sessions import _number, _read, _reader
+    """Retain the preparation API over the shared admitted reader deadline."""
+    from .continuous_lifecycle import reader_deadline
 
-    budget = remaining(paths, job)
-    end = _remaining(read_ref(paths, budget.clock_evidence))
-    launch = _read(paths, read_ref(paths, job.payload.managed_launch), _reader())
-    allowance = min(
-        _number(launch["authorized_seconds"]) - _number(launch["consumed_seconds"]),
-        _number(launch["supervisor_limit_seconds"]),
-    )
-    deadline = min(end, _number(launch["started_monotonic_s"]) + allowance)
-    require(time.monotonic() < deadline, "Continuous reader allowance exhausted.")
-    return deadline
+    return reader_deadline(paths, job)
 
 
 @contextmanager

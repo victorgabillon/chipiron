@@ -5,33 +5,34 @@ hold existing Growth ownership before attaching a reference to run_state.
 """
 
 import json
-import os
-import stat
-import uuid
-from contextlib import suppress
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from chipiron.bootstrap import result_reference
 
+from . import live_source
 from .continuous_contract import Ref
-from .continuous_contract import require as contract_require
 from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
     GenerationPublicationError,
-    file_digest,
+    artifact_stat_identity,
     object_digest,
     publication_records,
-    read_object,
     require,
-    sync_directory,
 )
-from .live_state import KEY as LIVE_KEY
+from .live_source import KEY as LIVE_KEY
 from .reevaluation_transaction import transaction_state
+
+MAX_RECORD_BYTES = live_source.MAX_RECORD_BYTES
+file_reference = live_source.file_reference
+put_proof = live_source.put_proof
+read_ref = live_source.read_ref
 
 DATASET_NAMESPACE = "dataset_publications_v1"
 TRAINING_NAMESPACE = "training_publications_v1"
+CUT = "native_live_cut_v1"
+ORIGINS = "prediction_origins.json"
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -40,60 +41,75 @@ if TYPE_CHECKING:
     from .run_state import MorpionBootstrapRunState
 
 
-MAX_RECORD_BYTES = 2**20
-
-
-def file_reference(paths: MorpionBootstrapPaths, path: Path) -> Ref:
-    """Bind an existing contained regular file, without creating new authority."""
-    relative = paths.relative_to_work_dir(path)
-    checked = inside(paths.work_dir, relative)
-    contract_require(
-        stat.S_ISREG(checked.lstat().st_mode), "Expected regular evidence file."
+def check_declared_closure(
+    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
+) -> dict[Path, dict[str, tuple[int, ...]]]:
+    """Check every declared byte and coverage of the root's explicit payloads."""
+    mode = state.metadata.get(LIVE_KEY)
+    require(
+        isinstance(mode, dict) and mode.get("mode") == "live",
+        "Not a live recovery cut.",
     )
-    return Ref(relative, file_digest(checked), checked.stat().st_size)
+    assert isinstance(mode, dict)
+    raw = mode.get("closure")
+    require(isinstance(raw, list) and bool(raw), "Missing complete recovery closure.")
+    assert isinstance(raw, list)
+    refs = [Ref.from_metadata(item) for item in raw]
+    names = [ref.path for ref in refs]
+    require(names == sorted(set(names)), "Recovery closure must be sorted and unique.")
+    require("run_state.json" not in names, "Recovery root cannot include itself.")
+    fences = {}
+    for ref in refs:
+        target = inside(paths.work_dir, ref.path)
+        fences[target] = artifact_stat_identity(target)
+        require(
+            file_reference(paths, inside(paths.work_dir, ref.path)) == ref,
+            "Recovery dependency bytes changed.",
+        )
+    require(
+        state.latest_runtime_checkpoint_path is not None,
+        "Recovery cut has no native checkpoint.",
+    )
+    artifacts = [
+        state.latest_runtime_checkpoint_path,
+        state.latest_tree_snapshot_path,
+        state.latest_rows_path,
+        *(state.latest_model_bundle_paths or {}).values(),
+    ]
+    declared = set(names)
+    for relative in artifacts:
+        if relative is None:
+            continue
+        path = inside(paths.work_dir, relative)
+        fences.setdefault(path, artifact_stat_identity(path))
+        candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
+        found = False
+        for candidate in candidates:
+            checked = inside(paths.work_dir, paths.relative_to_work_dir(candidate))
+            if checked.is_file():
+                found = True
+                require(
+                    paths.relative_to_work_dir(checked) in declared,
+                    "Recovery closure omits a root payload.",
+                )
+        require(found, "Empty recovery payload.")
+    return fences
 
 
-def read_ref(paths: MorpionBootstrapPaths, ref: Ref) -> dict[str, Any]:
-    """Authenticate bounded descriptor bytes and reject symlinks."""
-    contract_require(
-        ref.bytes <= MAX_RECORD_BYTES, "Continuous descriptor exceeds bound."
-    )
-    path = inside(paths.work_dir, ref.path)
-    contract_require(
-        file_reference(paths, path) == ref, "Continuous evidence bytes changed."
-    )
-    return read_object(path)
-
-
-def put_proof(paths: MorpionBootstrapPaths, value: dict[str, Any]) -> Ref:
-    """Freeze existing native proof shapes without giving them selection authority."""
-    body = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode()
-    contract_require(len(body) <= MAX_RECORD_BYTES, "Continuous proof exceeds bound.")
-    digest = object_digest(value)
-    ref = Ref(f"pipeline/continuous_v1/proofs/{digest}.json", digest, len(body))
-    path = paths.work_dir / ref.path
-    contract_require(
-        not any(p.is_symlink() for p in (path, *path.parents)), "Symlinked proof path."
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        temporary = path.parent / (".pending-" + uuid.uuid4().hex)
-        try:
-            with temporary.open("xb") as stream:
-                stream.write(body)
-                stream.flush()
-                os.fsync(stream.fileno())
-            with suppress(FileExistsError):
-                os.link(temporary, path)
-            sync_directory(path.parent)
-        finally:
-            temporary.unlink(missing_ok=True)
-    contract_require(
-        file_reference(paths, path) == ref, "Conflicting continuous proof."
-    )
-    return ref
+def scientific_identity(state: MorpionBootstrapRunState) -> str:
+    """Physical save observations cannot alter the accepted scientific frame."""
+    value = asdict(state)
+    for key in (
+        "latest_runtime_checkpoint_path",
+        "latest_tree_snapshot_path",
+        "tree_size_at_last_save",
+        "last_save_unix_s",
+    ):
+        value.pop(key)
+    value["metadata"][LIVE_KEY].pop("closure", None)
+    # Admission and close update their independently authenticated credit chain.
+    value["metadata"].pop("managed_sessions_v1", None)
+    return object_digest(value)
 
 
 def publication_record(

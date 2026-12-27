@@ -136,7 +136,10 @@ incarnation is not supported.
 
 The interval is a **completion target**, including drain, construction, validation
 and synchronization. The reserve starts that work early; it is not evidence of a
-hard hourly guarantee. A missed deadline or resource limit fails closed. Unexpected
+hard bound on filesystem latency. Admissions and accepted results expire at the
+earlier of the original session deadline and the last checkpoint's conservative
+start plus this interval, even if busy workers have not requested a barrier yet.
+A missed deadline or resource limit fails closed. Unexpected
 failure can roll ordinary progress and observations back to the last complete cut.
 Independently certified improved legal records survive that rollback. A successful
 voluntary pause or normal termination first saves all accepted progress in a complete
@@ -151,6 +154,32 @@ Use the same `status`, `pause` and `start --mode resume` commands above. This op
 does not migrate historical workspaces, install a runtime or authorize an experiment.
 Scientific counters in ordinary `status` describe the last completed global
 checkpoint; uncheckpointed live progress is not presented as durable progress.
+
+### Proposed first live run: B3
+
+This is a fresh-run proposal for owner review, not a launch command or a migration.
+Keep the reviewed B2 scientific controls: the nine-evaluator family, batch size
+eight, continued candidate-specific Adam, D supervision, EMA alpha 0.1, model-only
+activation, queued reevaluation and one naturally terminal allocated continuation
+with all initial openings. Keep representative sampling and the native 5,000-node
+/ 30-second soft Growth package. Opt into the one-hour interval and five-minute
+reserve above; the native operator enables all four persistent roles.
+
+Retain the existing resource ceilings pending measured acceptance: 8 GiB group RSS,
+32 GiB workspace including at most 8 GiB managed scratch, 40 GiB aggregate experiment
+retention, 20 GiB minimum free space and the conservative 60 GiB launch preflight.
+The 500,000-node ceiling is a cap, not evidence that the full graph fits in memory.
+The monitor waits for the coherent cut within the checkpoint reserve before
+stopping the workers. Retain the separate 30-second process-shutdown grace; it is
+not the checkpoint-construction budget. All elapsed work remains charged to the
+original allowance. Checkpoint completion at the largest intended graph remains
+a launch acceptance condition.
+
+Fixed-work acceptance compares graph, numerical, optimizer, RNG and feedback
+effects. Faster concurrent workers can change feedback interleaving in wall time;
+the new runtime identity records that software change rather than promising a
+bit-identical repeat of an old timed experiment. Use the existing readable recipe
+and absolute installed executable; runtime preparation is a one-time software task.
 
 
 ## Five-year architectural direction
