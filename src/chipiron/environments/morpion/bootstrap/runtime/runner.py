@@ -579,6 +579,59 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             self._prediction_origins.audit(self._require_runtime())
         return self._prediction_origins
 
+    def load_live_checkpoint(
+        self,
+        checkpoint: Path,
+        model: Path,
+        effective: MorpionBootstrapEffectiveRuntimeConfig,
+        *,
+        checkpoint_sha256: str,
+        model_sha256: str,
+        restore_origins: Callable[[Any], GrowthPredictionOrigins],
+    ) -> None:
+        """Reconstruct an explicitly authenticated complete live recovery cut.
+
+        The recovery owner selects the root and validates its complete closure.
+        Its mandatory callback authenticates origins against that root and the
+        actual restored nodes. Reconstruction binds the incumbent once, preserving
+        the saved evaluator version; this is neither activation nor ordinary resume.
+        No partially restored runtime survives a failed callback.
+        """
+        require(
+            self._runtime is None
+            and self._args.prediction_origin_tracking
+            and locate_capsule(checkpoint) is None
+            and artifact_digest(checkpoint) == checkpoint_sha256
+            and artifact_digest(model) == model_sha256,
+            "Live restore requires exact complete-cut inputs and tracked origins.",
+        )
+        self.discard_uncommitted_runtime()
+        try:
+            runtime = self._load_runtime_from_checkpoint(
+                checkpoint, search_args=self._args.search_args, model_bundle_path=model
+            )
+            self._runtime = runtime
+            self._last_applied_runtime_config = effective
+            apply_runtime_config_to_runtime(runtime, effective)
+            self._install_state_rematerialization_phase_hooks(runtime)
+            origins = restore_origins(runtime)
+            require(
+                origins.parent_checkpoint == checkpoint_sha256
+                and origins.model_sha256 == model_sha256,
+                "Restored origin authority differs from the native cut/model.",
+            )
+            origins.require_blend_config(effective.reevaluation_blend_alpha)
+            origins.bind_model(
+                model,
+                self._require_runtime().tree_manager.node_evaluator.master_state_value_evaluator,
+            )
+            origins.audit(runtime)
+            self._prediction_origins = origins
+            self._current_evaluator_bundle_path = model
+        except BaseException:
+            self.discard_uncommitted_runtime()
+            raise
+
     def last_prediction_patch_disposition(self) -> PatchDisposition | None:
         """Expose actual native outcomes without changing the historical count API."""
         return (

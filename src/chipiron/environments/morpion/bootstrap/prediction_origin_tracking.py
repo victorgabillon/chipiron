@@ -25,11 +25,15 @@ class GrowthPredictionOrigins:
     generation: int = 1
     ema_alpha: float | None = None
     parent_checkpoint: str | None = None
+    live_source: dict[str, Any] | None = None
+    live_bindings: dict[str, dict[str, Any]] = field(default_factory=dict)
+    live_applications: dict[str, dict[str, Any]] = field(default_factory=dict)
     creation: dict[str, int] = field(default_factory=dict)
     current: dict[str, PredictionOrigin] = field(default_factory=dict)
     evidence: dict[str, dict[str, Any]] = field(default_factory=dict)
     patch_bytes: dict[str, bytes] = field(default_factory=dict)
     writes: dict[str, tuple[str, str]] = field(default_factory=dict)
+    scope_nodes: set[str] = field(default_factory=set)
     expected_values: dict[str, object] = field(default_factory=dict)
     model_sha256: str | None = None
     inference_sha256: str | None = None
@@ -62,18 +66,31 @@ class GrowthPredictionOrigins:
         )
         self.generation = generation + 1
         self.parent_checkpoint = checkpoint_sha256
+        self.finish_accepted_observations()
+
+    def finish_accepted_observations(self, *, prune: bool = True) -> None:
+        """Clear one authenticated observation scope without rebasing a checkpoint.
+
+        The caller must finalize observed origins and authenticate acceptance first.
+        Native values, current origins and actual checkpoint identity stay intact.
+        """
         # A cold reader retains only current event evidence. Warm jobs must not
         # accumulate superseded writes/patch payloads over the worker lifetime.
         # Historical evidence remains in the immutable accepted capsules.
-        needed = {origin.evidence_sha256 for origin in self.current.values()}
-        self.evidence = {sha: self.evidence[sha] for sha in needed}
-        patches = {
-            event["receipt"]["content_sha256"]
-            for event in self.evidence.values()
-            if event["kind"] in {"accepted_patch", "ema_patch_v1"}
-        }
-        self.patch_bytes = {sha: self.patch_bytes[sha] for sha in patches}
+        if prune:
+            needed = {origin.evidence_sha256 for origin in self.current.values()}
+            self.evidence = {sha: self.evidence[sha] for sha in needed}
+            patches = {
+                event["application" if "application" in event else "receipt"][
+                    "content_sha256"
+                ]
+                for event in self.evidence.values()
+                if event["kind"] in {"accepted_patch", "ema_patch_v1"}
+            }
+            patches.update(self.live_applications)
+            self.patch_bytes = {sha: self.patch_bytes[sha] for sha in patches}
         self.writes.clear()
+        self.scope_nodes.clear()
         self.patch = None
         self.disposition = None
         self.blend_evidence = None
@@ -81,6 +98,7 @@ class GrowthPredictionOrigins:
         self.repeated = ()
         self.saved = None
         self.operation = "growth_birth"
+        self.live_source = None
 
     def require_blend_config(self, alpha: float) -> None:
         """EMA is fixed at genesis; old tracked runs are not silently migrated."""
@@ -103,6 +121,7 @@ class GrowthPredictionOrigins:
         key = str(node.id)
         self.revision += 1
         self.expected_values[key] = value
+        self.scope_nodes.add(key)
         if value is not None and value.certainty == Certainty.ESTIMATE:
             require(self.model_sha256 is not None, "Neural write has no loaded model.")
             assert self.model_sha256 is not None
@@ -242,6 +261,7 @@ class GrowthPredictionOrigins:
                 self.current.pop(row.node_id, None)
                 self.writes.pop(row.node_id, None)
             self.expected_values[row.node_id] = value
+            self.scope_nodes.add(row.node_id)
             self.revision += 1
         disposition = PatchDisposition(
             tuple(applied),
@@ -403,7 +423,12 @@ class GrowthPredictionOrigins:
                 assert origin_sha is not None
                 predecessors[origin_sha] = asdict(origin)
             commitment = predecessor(
-                key, self.parent_checkpoint, origin, previous, count
+                key,
+                self.parent_checkpoint,
+                origin,
+                previous,
+                count,
+                live_source=self.live_source,
             )
             if previous_observation == identity:
                 repeated[key] = {
@@ -430,6 +455,11 @@ class GrowthPredictionOrigins:
             "predecessors": predecessors,
             "updates": updates,
             "repeated": repeated,
+            **(
+                {"live_source": self.live_source}
+                if self.live_source is not None
+                else {}
+            ),
         }
 
         self.blend_sha256 = object_digest(self.blend_evidence)
@@ -476,8 +506,14 @@ class GrowthPredictionOrigins:
             current=dict(self.current),
             evidence=dict(self.evidence),
             patch_bytes=dict(self.patch_bytes),
+            live_bindings=dict(self.live_bindings),
+            live_applications=dict(self.live_applications),
             writes=dict(self.writes),
+            scope_nodes=set(self.scope_nodes),
             expected_values=dict(self.expected_values),
+            live_source=None
+            if self.live_source is None
+            else {**self.live_source, "source": dict(self.live_source["source"])},
             blend_evidence=None
             if self.blend_evidence is None
             else dict(self.blend_evidence),

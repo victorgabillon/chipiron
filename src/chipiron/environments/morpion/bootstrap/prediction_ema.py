@@ -100,6 +100,8 @@ def predecessor(
     origin: PredictionOrigin | dict[str, Any] | None,
     value: float | None,
     observations: int,
+    *,
+    live_source: dict[str, Any] | None = None,
 ) -> str:
     """Bind the actual committed predecessor without retaining a recursive chain."""
     return object_digest({
@@ -112,6 +114,7 @@ def predecessor(
         else asdict(origin),
         "value": value,
         "observations": observations,
+        **({"live_source": live_source} if live_source is not None else {}),
     })
 
 
@@ -124,6 +127,7 @@ def validate_blend(
     predictions: dict[str, float],
     applied: tuple[str, ...],
     repeated: tuple[str, ...],
+    live_source: dict[str, Any] | None = None,
 ) -> None:
     """Validate complete outcomes and independently recompute the last EMA step."""
     require(finite(alpha) and 0 < alpha < 1, "EMA evidence requires 0 < alpha < 1.")
@@ -138,10 +142,23 @@ def validate_blend(
             "updates",
             "repeated",
         }
+        | ({"live_source"} if live_source is not None else set())
         and evidence["contract"] == CONTRACT,
         "Invalid EMA evidence contract.",
     )
     _digest(evidence["parent_checkpoint"])
+    if live_source is not None:
+        from .continuous_contract import Source
+
+        require(
+            isinstance(live_source, dict)
+            and set(live_source) == {"incarnation", "source"}
+            and isinstance(live_source["incarnation"], str)
+            and bool(live_source["incarnation"])
+            and evidence["live_source"] == live_source,
+            "EMA logical predecessor source differs.",
+        )
+        Source.from_metadata(live_source["source"])
     require(
         isinstance(evidence["updates"], dict)
         and set(evidence["updates"]) == set(applied)
@@ -237,6 +254,7 @@ def validate_blend(
                 evidence["predecessors"].get(entry["previous_origin"]),
                 entry["previous"],
                 count - 1,
+                live_source=live_source,
             ),
             "EMA predecessor binding differs.",
         )
@@ -280,7 +298,12 @@ def validate_blend(
             == identity
             and entry["predecessor"]
             == predecessor(
-                node, evidence["parent_checkpoint"], origin, entry["value"], count
+                node,
+                evidence["parent_checkpoint"],
+                origin,
+                entry["value"],
+                count,
+                live_source=live_source,
             ),
             "Repeated observation differs from its predecessor.",
         )
