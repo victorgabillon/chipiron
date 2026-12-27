@@ -251,7 +251,8 @@ def test_uncertain_root_replacement_is_never_retried(
 
         monkeypatch.setattr(live, "save_bootstrap_run_state", uncertain)
         prepared = replace(
-            initial, latest_runtime_checkpoint_path="complete-fixture-cut"
+            live.scientific_state(value),
+            latest_runtime_checkpoint_path="complete-fixture-cut",
         )
         with pytest.raises(OSError, match="uncertain directory sync"):
             live.commit_cut_owned(

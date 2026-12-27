@@ -69,9 +69,15 @@ publication requires `publish_dataset(..., state=current_state)`; omission refus
 rather than loading the last recovery checkpoint. Training captures the admitted
 model and accepted candidate lineage, including each candidate's own parent.
 
-These primitives require the live owner's shared record annotations and transition
-fences. They do not make durable worker dispatch or prepared-input borrowing live
-aware. The existing Training deadline still includes the original managed launch
+Logical-source annotations now use the same result and admission helpers as durable
+sources. The caller commits admission and its job together in the live root, with
+an expected revision. Continuous transitions reread that incarnation's live authority;
+they do not read the older recovery head. Source/descriptor identities remain immutable,
+accepted results cannot be reassigned, and admission/disposition history is append-only.
+Dataset may retain its admitted job while accepted rows proceed to native preparation.
+
+These internal primitives do not enable live worker dispatch or prepared-input borrowing.
+The existing Training deadline still includes the original managed launch
 allowance, and continuous cohort acceptance does not require the incumbent epoch
 to remain unchanged during learning. No new scientific defaults are selected here.
 

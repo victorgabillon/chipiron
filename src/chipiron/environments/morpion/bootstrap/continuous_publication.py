@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from . import continuous_transitions as transitions
-from . import live_source
+from . import live_source, live_state
 from . import worker_result_io as _worker_io
 from .continuous_contract import (
     Budget,
@@ -41,7 +41,13 @@ from .generation_publication_io import (
 )
 from .live_state import KEY as LIVE_KEY
 from .run_state import load_bootstrap_run_state
-from .worker_result_io import publication_record, workspace_epoch
+from .worker_result_io import (
+    publication_record,
+    scientific_records,
+    with_accepted_result,
+    with_source_reference,
+    workspace_epoch,
+)
 
 if TYPE_CHECKING:
     from .bootstrap_paths import MorpionBootstrapPaths
@@ -715,7 +721,16 @@ def apply_owned(
     A proposed state may already contain the related accepted Dataset/Training
     reference. Its continuous revision must still equal the persisted revision.
     """
-    persisted = load_bootstrap_run_state(paths.run_state_path)
+    if state.metadata.get(LIVE_KEY, {}).get("mode") == "live":
+        root = live_state.read_owned(paths, state.metadata[LIVE_KEY]["incarnation"])
+        require(
+            root["phase"] in {"RUNNING", "DRAINING"}
+            and time.monotonic() < live_state.acceptance_deadline(root),
+            "Live scientific acceptance is fenced or expired.",
+        )
+        persisted = live_state.scientific_state(root)
+    else:
+        persisted = load_bootstrap_run_state(paths.run_state_path)
     frame = load_frame(paths, state)
     require(
         persisted.metadata.get(KEY) == state.metadata.get(KEY),
@@ -811,21 +826,11 @@ def apply_owned(
         state, metadata={**state.metadata, KEY: result.frame.state.to_metadata()}
     )
     if isinstance(action, transitions.PublishReady):
-        from .generation_publication_io import PUBLICATION_KEY
-
-        data = updated.metadata[PUBLICATION_KEY]
-        generations = [
-            {**r, "continuous_ready": record_ref(action.ready).to_metadata()}
-            if r["generation"] == action.job.payload.source.generation
-            else r
-            for r in data["generations"]
-        ]
-        updated = replace(
+        updated = with_accepted_result(
             updated,
-            metadata={
-                **updated.metadata,
-                PUBLICATION_KEY: {**data, "generations": generations},
-            },
+            action.job.payload.source.generation,
+            "continuous_ready",
+            record_ref(action.ready).to_metadata(),
         )
     if result.displacement is not None:
         value = result.displacement
@@ -866,28 +871,10 @@ def attach_disposition(
     disposition: Disposition,
 ) -> MorpionBootstrapRunState:
     """Attach mandatory proof to its source record, in the same owned save."""
-    from .generation_publication_io import PUBLICATION_KEY
-
     frame = load_frame(paths, state)
     generation = disposition_generation(paths, frame, disposition)
     ref = put_record(paths, ControlRecord(frame.context, disposition)).to_metadata()
-    publication = state.metadata[PUBLICATION_KEY]
-    records = []
-    for old in publication["generations"]:
-        if old["generation"] == generation:
-            refs = old.get("continuous_dispositions", [])
-            old = {
-                **old,
-                "continuous_dispositions": refs if ref in refs else [*refs, ref],
-            }
-        records.append(old)
-    return replace(
-        state,
-        metadata={
-            **state.metadata,
-            PUBLICATION_KEY: {**publication, "generations": records},
-        },
-    )
+    return with_source_reference(state, generation, "continuous_dispositions", ref)
 
 
 def next_learning_debt(
@@ -909,7 +896,7 @@ def next_learning_debt(
     ancestors = set(sources)
     # Receipts are ordered by source generation; reverse order follows a chain
     # from its newest still-outstanding successor back to the original offer.
-    for record in reversed(publication_records(state.metadata)):
+    for record in reversed(scientific_records(state)):
         for raw in reversed(record.get("continuous_dispositions", [])):
             envelope = read_record(paths, Ref.from_metadata(raw), frame.context)
             assert isinstance(envelope, ControlRecord) and isinstance(

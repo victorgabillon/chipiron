@@ -412,19 +412,11 @@ def remember_admission(
     admission: dict[str, Any],
 ) -> MorpionBootstrapRunState:
     """Keep the exact retry recipe in its source receipt, before the single save."""
-    from .generation_publication_io import PUBLICATION_KEY
+    from .worker_result_io import with_source_reference
 
     proof = publication.put_proof(paths, admission).to_metadata()
-    data = state.metadata[PUBLICATION_KEY]
-    records = [
-        {**r, "continuous_admissions": [*r.get("continuous_admissions", []), proof]}
-        if r["generation"] == admission["generation"]
-        else r
-        for r in data["generations"]
-    ]
-    return replace(
-        state,
-        metadata={**state.metadata, PUBLICATION_KEY: {**data, "generations": records}},
+    return with_source_reference(
+        state, admission["generation"], "continuous_admissions", proof
     )
 
 

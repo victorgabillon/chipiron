@@ -27,6 +27,7 @@ from .generation_publication_io import (
     require,
     sync_directory,
 )
+from .live_state import KEY as LIVE_KEY
 from .reevaluation_transaction import transaction_state
 
 DATASET_NAMESPACE = "dataset_publications_v1"
@@ -99,11 +100,64 @@ def publication_record(
     state: MorpionBootstrapRunState, generation: int
 ) -> dict[str, Any]:
     """Require a unique committed scientific generation."""
+    live = state.metadata.get(LIVE_KEY, {}).get("mode") == "live"
     records = [
-        r for r in publication_records(state.metadata) if r["generation"] == generation
+        r
+        for r in scientific_records(state)
+        if (r["source"]["generation"] if live else r["generation"]) == generation
     ]
     require(len(records) == 1, "Worker result source is not a committed generation.")
     return records[0]
+
+
+def scientific_records(state: MorpionBootstrapRunState) -> list[dict[str, Any]]:
+    """Select the explicit authority's existing records, never combine histories."""
+    marker = state.metadata.get(LIVE_KEY, {})
+    if marker.get("mode") == "live":
+        records: list[dict[str, Any]] = marker.get("sources", [])
+        require(isinstance(records, list), "Malformed live source records.")
+        return records
+    return publication_records(state.metadata)
+
+
+def _annotate_record(
+    state: MorpionBootstrapRunState, generation: int, key: str, value: Any
+) -> MorpionBootstrapRunState:
+    """Update annotations in the selected existing history; source identities stay fixed."""
+    selected = publication_record(state, generation)
+    live = state.metadata.get(LIVE_KEY, {}).get("mode") == "live"
+    marker, field = (LIVE_KEY, "sources") if live else (PUBLICATION_KEY, "generations")
+    data = state.metadata[marker]
+    return replace(
+        state,
+        metadata={
+            **state.metadata,
+            marker: {
+                **data,
+                field: [
+                    {**record, key: value} if record is selected else record
+                    for record in scientific_records(state)
+                ],
+            },
+        },
+    )
+
+
+def with_source_reference(
+    state: MorpionBootstrapRunState,
+    generation: int,
+    key: str,
+    reference: dict[str, Any],
+) -> MorpionBootstrapRunState:
+    """Append an exact admission/disposition once to its original source."""
+    require(
+        key in {"continuous_admissions", "continuous_dispositions"},
+        "Not an append-only source annotation.",
+    )
+    references = publication_record(state, generation).get(key, [])
+    if reference in references:
+        return state
+    return _annotate_record(state, generation, key, [*references, reference])
 
 
 def workspace_epoch(state: MorpionBootstrapRunState) -> dict[str, str]:
@@ -173,22 +227,13 @@ def with_accepted_result(
     reference: dict[str, Any],
 ) -> MorpionBootstrapRunState:
     """Attach one reference to an existing entry; never create another history."""
+    require(
+        key in {"accepted_dataset", "accepted_training", "continuous_ready"},
+        "Not a worker acceptance annotation.",
+    )
     record = publication_record(state, generation)
     require(record.get(key) in (None, reference), "Conflicting accepted worker result.")
-    publication = state.metadata[PUBLICATION_KEY]
-    return replace(
-        state,
-        metadata={
-            **state.metadata,
-            PUBLICATION_KEY: {
-                **publication,
-                "generations": [
-                    {**r, key: reference} if r["generation"] == generation else r
-                    for r in publication["generations"]
-                ],
-            },
-        },
-    )
+    return _annotate_record(state, generation, key, reference)
 
 
 def result_protocol_enabled(
@@ -196,11 +241,13 @@ def result_protocol_enabled(
 ) -> bool:
     """Validate an explicit v1 result marker and prevent silent protocol downgrade."""
     if key not in state.metadata:
+        records = (
+            scientific_records(state)
+            if state.metadata.get(LIVE_KEY, {}).get("mode") == "live"
+            else state.metadata.get(PUBLICATION_KEY, {}).get("generations", [])
+        )
         require(
-            not any(
-                accepted in r
-                for r in state.metadata.get(PUBLICATION_KEY, {}).get("generations", [])
-            ),
+            not any(accepted in r for r in records),
             "Accepted worker references require their versioned protocol.",
         )
         return False

@@ -171,6 +171,77 @@ def test_barrier_closes_new_admissions_but_drains_exact_existing_jobs(
     assert paths.run_state_path.read_bytes() == durable
 
 
+@pytest.mark.parametrize("damage", ["descriptor", "history", "other_role"])
+def test_consumer_annotations_cannot_rewrite_accepted_science(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    """Domain acceptance still cannot replace the original source or another owner."""
+    paths, workers, value, _clock = _context(tmp_path, monkeypatch)
+    incarnation = value["incarnation"]
+    value = live.admit_owned(paths, incarnation, "growth", workers["growth"], "G")
+    previous = live.scientific_state(value)
+    record = {"source": {"generation": 2}, "descriptor": {"identity": "original"}}
+    proposed = replace(
+        previous,
+        generation=2,
+        metadata={
+            **previous.metadata,
+            live.KEY: {**previous.metadata[live.KEY], "sources": [record]},
+        },
+    )
+    value = live.accept_owned(
+        paths,
+        incarnation,
+        "growth",
+        workers["growth"],
+        "G",
+        value["revision"],
+        proposed,
+    )
+    previous = live.scientific_state(value)
+    record = {**record, "continuous_admissions": [{"identity": "admitted"}]}
+    admitted = replace(
+        previous,
+        metadata={
+            **previous.metadata,
+            live.KEY: {**previous.metadata[live.KEY], "sources": [record]},
+        },
+    )
+    value = live.admit_owned(
+        paths,
+        incarnation,
+        "dataset_worker",
+        workers["dataset_worker"],
+        "D",
+        proposed=admitted,
+        expected_revision=value["revision"],
+    )
+    changed = {
+        "descriptor": {**record, "descriptor": {"identity": "replaced"}},
+        "history": {**record, "continuous_admissions": []},
+        "other_role": {**record, "accepted_training": {"identity": "foreign"}},
+    }[damage]
+    proposed = replace(
+        admitted,
+        metadata={
+            **admitted.metadata,
+            live.KEY: {**admitted.metadata[live.KEY], "sources": [changed]},
+        },
+    )
+    before = live.root_path(paths).read_bytes()
+    with pytest.raises(ValueError, match="Scientific acceptance replaced"):
+        live.accept_owned(
+            paths,
+            incarnation,
+            "dataset_worker",
+            workers["dataset_worker"],
+            "D",
+            value["revision"],
+            proposed,
+        )
+    assert live.root_path(paths).read_bytes() == before
+
+
 @pytest.mark.parametrize("invalid", ["active", "identity", "incarnation", "barrier"])
 def test_park_requires_completed_job_and_current_worker_and_barrier(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid: str

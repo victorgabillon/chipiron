@@ -54,6 +54,8 @@ def read_owned(paths: MorpionBootstrapPaths, incarnation: str) -> dict[str, Any]
     require(
         value.get("schema_version") == 1
         and value.get("incarnation") == incarnation
+        and value["state"]["metadata"].get(KEY, {}).get("mode") == "live"
+        and value["state"]["metadata"][KEY].get("incarnation") == incarnation
         and value.get("work_dir") == str(paths.work_dir.resolve())
         and value.get("phase") in {"RUNNING", "DRAINING", "FROZEN", "PAUSED"}
         and set(value.get("workers", {})) == ROLES,
@@ -159,6 +161,13 @@ def create_owned(
     )
     require_live_participants(workers)
     incarnation = uuid.uuid4().hex
+    initial = replace(
+        initial,
+        metadata={
+            **initial.metadata,
+            KEY: {**initial.metadata[KEY], "incarnation": incarnation},
+        },
+    )
     value = {
         "schema_version": 1,
         "work_dir": str(paths.work_dir.resolve()),
@@ -195,6 +204,9 @@ def admit_owned(
     role: str,
     identity: dict[str, Any],
     job_id: str,
+    *,
+    proposed: MorpionBootstrapRunState | None = None,
+    expected_revision: int | None = None,
 ) -> dict[str, Any]:
     """Bind an already domain-admitted job; close only new work during a barrier."""
     value = read_owned(paths, incarnation)
@@ -208,6 +220,15 @@ def admit_owned(
         and bool(job_id),
         "Live job admission is closed, occupied or expired.",
     )
+    if proposed is not None:
+        previous = scientific_state(value)
+        require(
+            value["revision"] == expected_revision
+            and replace(proposed, metadata=previous.metadata) == previous,
+            "Live admission changed scientific execution state or lost its revision.",
+        )
+        _validate_proposal(previous, proposed, role)
+        value["state"] = asdict(proposed)
     worker["job"] = job_id
     _write(paths, value)
     return value
@@ -221,6 +242,8 @@ def accept_owned(
     job_id: str,
     expected_revision: int,
     proposed: MorpionBootstrapRunState,
+    *,
+    finish: bool = True,
 ) -> dict[str, Any]:
     """Accept a domain-validated result without making it crash recoverable.
 
@@ -239,25 +262,29 @@ def accept_owned(
         and worker["parked"] is None,
         "Live acceptance lost its job, revision, deadline or unparked ownership.",
     )
+    _validate_proposal(previous, proposed, role)
+    value["state"] = asdict(proposed)
+    if finish:
+        worker["job"] = None
+    _write(paths, value)
+    return value
+
+
+def _validate_proposal(
+    previous: MorpionBootstrapRunState,
+    proposed: MorpionBootstrapRunState,
+    role: str,
+) -> None:
+    """Keep the accepted graph owner, source identities and immutable recovery mode."""
     previous_mode = dict(previous.metadata[KEY])
     proposed_mode = dict(proposed.metadata[KEY])
-    if role == "growth":
-        old_sources = previous_mode.pop("sources", [])
-        new_sources = proposed_mode.pop("sources", [])
-        require(
-            isinstance(old_sources, list)
-            and isinstance(new_sources, list)
-            and new_sources[: len(old_sources)] == old_sources
-            and len(old_sources) <= len(new_sources) <= len(old_sources) + 1,
-            "Growth cannot replace or drop accepted input identities.",
-        )
-        if len(new_sources) > len(old_sources):
-            require(
-                new_sources[-1]["source"]["generation"]
-                == proposed.generation
-                == previous.generation + 1,
-                "Input descriptor differs from the accepted logical generation.",
-            )
+    _validate_sources(
+        previous_mode.pop("sources", []),
+        proposed_mode.pop("sources", []),
+        role,
+        previous.generation,
+        proposed.generation,
+    )
     require(
         previous_mode == proposed_mode,
         "Scientific acceptance cannot change recovery mode or original authority.",
@@ -275,10 +302,62 @@ def accept_owned(
             <= previous.cycle_index + 1,
             "Live scientific clocks moved backward or skipped a boundary.",
         )
-    value["state"] = asdict(proposed)
-    worker["job"] = None
-    _write(paths, value)
-    return value
+
+
+def _validate_sources(
+    previous: list[dict[str, Any]],
+    proposed: list[dict[str, Any]],
+    role: str,
+    previous_generation: int,
+    generation: int,
+) -> None:
+    """Keep source identity immutable while domain owners attach validated results."""
+    require(
+        isinstance(previous, list)
+        and isinstance(proposed, list)
+        and len(previous) <= len(proposed) <= len(previous) + (role == "growth"),
+        "Scientific acceptance cannot replace or drop accepted input identities.",
+    )
+    singles = {
+        "accepted_dataset": "dataset_worker",
+        "accepted_training": "training_worker",
+        "continuous_ready": "dataset_worker",
+    }
+    lists = {"continuous_admissions", "continuous_dispositions"}
+    annotations = set(singles) | lists
+    for old, new in zip(previous, proposed, strict=False):
+        require(
+            {k: v for k, v in old.items() if k not in annotations}
+            == {k: v for k, v in new.items() if k not in annotations},
+            "Scientific acceptance replaced an immutable input identity.",
+        )
+        for key, owner in singles.items():
+            require(
+                new.get(key) == old.get(key)
+                or (role == owner and key not in old and key in new),
+                "Scientific acceptance replaced or reassigned an accepted result.",
+            )
+        for key in lists:
+            before, after = old.get(key, []), new.get(key, [])
+            require(
+                isinstance(before, list)
+                and isinstance(after, list)
+                and after[: len(before)] == before
+                and (
+                    before == after
+                    or key == "continuous_dispositions"
+                    or role in {"dataset_worker", "training_worker"}
+                ),
+                "Scientific acceptance replaced an admission/disposition history.",
+            )
+    if len(proposed) > len(previous):
+        require(
+            set(proposed[-1]) == {"source", "descriptor"}
+            and proposed[-1]["source"]["generation"]
+            == generation
+            == previous_generation + 1,
+            "Input descriptor differs from the accepted logical generation.",
+        )
 
 
 def finish_job_owned(
