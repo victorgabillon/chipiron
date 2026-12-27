@@ -171,7 +171,9 @@ def test_barrier_closes_new_admissions_but_drains_exact_existing_jobs(
     assert paths.run_state_path.read_bytes() == durable
 
 
-@pytest.mark.parametrize("damage", ["descriptor", "history", "other_role"])
+@pytest.mark.parametrize(
+    "damage", ["descriptor", "history", "other_role", "foreign_consumption"]
+)
 def test_consumer_annotations_cannot_rewrite_accepted_science(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
@@ -220,6 +222,10 @@ def test_consumer_annotations_cannot_rewrite_accepted_science(
         "descriptor": {**record, "descriptor": {"identity": "replaced"}},
         "history": {**record, "continuous_admissions": []},
         "other_role": {**record, "accepted_training": {"identity": "foreign"}},
+        "foreign_consumption": {
+            **record,
+            "continuous_consumed": [{"identity": "not-a-Training-reader"}],
+        },
     }[damage]
     proposed = replace(
         admitted,

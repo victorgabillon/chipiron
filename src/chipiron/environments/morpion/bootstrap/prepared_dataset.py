@@ -12,7 +12,7 @@ import shutil
 import sys
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +27,7 @@ from .generation_publication_io import (
     sync_artifact,
 )
 from .learning_worker import require_quiescent
+from .live_state import KEY as LIVE_KEY
 from .managed_sessions import require_managed_execution
 from .persistent_worker_state import monitored_identity
 from .prepared_dataset_recipe import dataset_recipe
@@ -36,7 +37,7 @@ from .worker_result_io import publication_record
 LOGGER = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from chipiron.environments.morpion.players.evaluators.neural_networks.training.shared_preparation import (
@@ -47,6 +48,52 @@ if TYPE_CHECKING:
     from .bootstrap_paths import MorpionBootstrapPaths
     from .continuous_contract import JobRecord, ReadyRecord
     from .run_state import MorpionBootstrapRunState
+
+
+def _state_access(
+    paths: MorpionBootstrapPaths,
+    read_current: Callable[[], MorpionBootstrapRunState] | None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None,
+) -> tuple[
+    Callable[[], MorpionBootstrapRunState],
+    Callable[[MorpionBootstrapRunState], None],
+]:
+    """Select callbacks called only under publication ownership, without acquiring it."""
+    require(
+        (read_current is None) == (publish_owned is None),
+        "Preparation authority callbacks must be supplied together.",
+    )
+    if read_current is not None:
+        assert publish_owned is not None
+        return read_current, publish_owned
+
+    def read_durable() -> MorpionBootstrapRunState:
+        state = load_bootstrap_run_state(paths.run_state_path)
+        require(
+            state.metadata.get(LIVE_KEY, {}).get("mode") != "live",
+            "Live inputs require explicit caller-owned authority.",
+        )
+        return state
+
+    def publish_durable(state: MorpionBootstrapRunState) -> None:
+        require(
+            state.metadata.get(LIVE_KEY, {}).get("mode") != "live",
+            "Live inputs cannot replace the recovery root.",
+        )
+        save_bootstrap_run_state(state, paths.run_state_path, durable=True)
+
+    return read_durable, publish_durable
+
+
+def _read_unowned(
+    paths: MorpionBootstrapPaths,
+    read_current: Callable[[], MorpionBootstrapRunState],
+    *,
+    deadline: float | None = None,
+) -> MorpionBootstrapRunState:
+    """Take short ownership for a fresh read; callers hold no publication lease."""
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
+        return read_current()
 
 
 def _remaining(record: dict[str, Any]) -> float:
@@ -107,6 +154,8 @@ def _save(
     key: str,
     record: dict[str, Any],
     ready: ReadyRecord | None = None,
+    *,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> None:
     data = storage.entries(state)
     data[key] = record
@@ -123,25 +172,52 @@ def _save(
         require(ready is not None, "Missing verified Ready publication.")
         assert ready is not None
         proposed = ready_owned(paths, proposed, record, ready)
-    save_bootstrap_run_state(proposed, paths.run_state_path, durable=True)
+    if publish_owned is None:
+        require(
+            proposed.metadata.get(LIVE_KEY, {}).get("mode") != "live",
+            "Live preparation requires caller-owned acceptance.",
+        )
+        save_bootstrap_run_state(proposed, paths.run_state_path, durable=True)
+    else:
+        publish_owned(proposed)
 
 
 def prepare_accepted(
-    paths: MorpionBootstrapPaths, args: MorpionBootstrapArgs, generation: int
+    paths: MorpionBootstrapPaths,
+    args: MorpionBootstrapArgs,
+    generation: int,
+    *,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> None:
-    """Complete or recover only the already accepted Dataset's recorded intent."""
+    """Complete accepted intent; live callers retain authenticated input lifetimes.
+
+    Callbacks select one authority for every fresh read and owned proposal. Live
+    work may not adopt another producer or repair a suspended incarnation. Its
+    caller keeps the immutable source/accepted rows pinned through this return.
+    Enter without publication ownership: callbacks do not acquire locks themselves.
+    """
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
     if os.environ.get("CHIPIRON_SHARED_PREPARATION", "0") == "0":
         return
     from .continuous_lifecycle import recover_preparation
 
-    recover_preparation(paths)
-    state = load_bootstrap_run_state(paths.run_state_path)
+    state = _read_unowned(paths, read_current)
+    live = state.metadata.get(LIVE_KEY, {}).get("mode") == "live"
+    if not live:
+        recover_preparation(paths)
+        state = _read_unowned(paths, read_current)
     selected = [
         r for r in storage.entries(state).values() if r["generation"] == generation
     ]
     if not selected or selected[0]["phase"] in {"COMPLETE", "CONSUMING", "RETIRED"}:
         return
     record: dict[str, Any] = selected[0]
+    require(
+        not live
+        or (record["phase"] == "PREPARING" and record["owner"] == monitored_identity()),
+        "Live preparation cannot take over or resume a suspended producer.",
+    )
     key = record["accepted"]["descriptor_sha256"]
     recipe = dataset_recipe(args, storage.directory(paths, key) / "rows.jsonl")
     require(
@@ -152,17 +228,20 @@ def prepare_accepted(
     deadline = _remaining(record)
     scientific = publication_record(state, generation)
     with (
-        generation_read_pin(paths.work_dir / scientific["tree_snapshot_path"]),
+        nullcontext()
+        if live
+        else generation_read_pin(paths.work_dir / scientific["tree_snapshot_path"]),
         storage.lease(paths, key, deadline=deadline) as root,
     ):
         # Both owned transitions spend the original admitted allowance, never
         # a new admission timeout. Recheck the budget after acquiring ownership.
         with growth_receipt_ownership(paths, wait=True, wait_until=_remaining(record)):
             _remaining(record)
-            state = load_bootstrap_run_state(paths.run_state_path)
+            state = read_current()
             _checked(paths, state, key, record)
             current = monitored_identity()
             if current != record["owner"]:
+                require(not live, "Live preparation producer changed.")
                 require_quiescent(record["owner"], current)
             record = {
                 **record,
@@ -170,7 +249,7 @@ def prepare_accepted(
                 "token": uuid.uuid4().hex,
                 "phase": "PREPARING",
             }
-            _save(paths, state, key, record)
+            _save(paths, state, key, record, publish_owned=publish_owned)
         from chipiron.environments.morpion.players.evaluators.neural_networks.training.shared_preparation import (
             _Budget,
             prepare_shared_inputs,
@@ -289,7 +368,7 @@ def prepare_accepted(
         from .continuous_publication import enabled, load_frame, read_record
 
         ready_evidence = None
-        snapshot = load_bootstrap_run_state(paths.run_state_path)
+        snapshot = _read_unowned(paths, read_current, deadline=_remaining(record))
         if enabled(snapshot):
             frame = load_frame(paths, snapshot)
             assert frame.state.dataset_job is not None
@@ -301,7 +380,7 @@ def prepare_accepted(
             preserve_recovery_metadata(paths, ready_evidence)
         with growth_receipt_ownership(paths, wait=True, wait_until=_remaining(record)):
             _remaining(record)
-            state = load_bootstrap_run_state(paths.run_state_path)
+            state = read_current()
             _checked(paths, state, key, record)
             _save(
                 paths,
@@ -309,19 +388,27 @@ def prepare_accepted(
                 key,
                 {**finished, "reserved_bytes": actual_bytes},
                 ready_evidence,
+                publish_owned=publish_owned,
             )
 
 
 @contextmanager
 def borrow(
-    paths: MorpionBootstrapPaths, args: MorpionBootstrapArgs, admission: dict[str, Any]
+    paths: MorpionBootstrapPaths,
+    args: MorpionBootstrapArgs,
+    admission: dict[str, Any],
+    *,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> Iterator[tuple[Path, _PreparedInputs] | None]:
     """Borrow only the admission's complete input; keep lease through every reader."""
+    explicit_authority = read_current is not None
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
     if "continuous_admission" in admission:
         from .continuous_contract import JobRecord, ReadyRecord, Ref
         from .continuous_publication import load_frame, read_record
 
-        current_state = load_bootstrap_run_state(paths.run_state_path)
+        current_state = _read_unowned(paths, read_current)
         frame = load_frame(paths, current_state)
         job = read_record(
             paths, Ref.from_metadata(admission["continuous_admission"]), frame.context
@@ -334,9 +421,25 @@ def borrow(
         ready = read_record(paths, job.payload.ready, frame.context)
         require(isinstance(ready, ReadyRecord), "Missing authoritative Ready.")
         assert isinstance(ready, ReadyRecord)
-        with borrow_continuous(paths, args, job, ready) as borrowed:
+        borrowing = (
+            borrow_continuous(
+                paths,
+                args,
+                job,
+                ready,
+                read_current=read_current,
+                publish_owned=publish_owned,
+            )
+            if explicit_authority
+            else borrow_continuous(paths, args, job, ready)
+        )
+        with borrowing as borrowed:
             yield borrowed
         return
+    require(
+        not explicit_authority,
+        "Caller-owned inputs require the continuous admitted reader path.",
+    )
     key = admission["dataset"]["reference"]["descriptor_sha256"]
     recipe = dataset_recipe(args, storage.directory(paths, key) / "rows.jsonl")
     if recipe is None:
@@ -482,18 +585,31 @@ def borrow(
 
 
 def prepare_continuous(
-    paths: MorpionBootstrapPaths, args: MorpionBootstrapArgs, job: JobRecord
+    paths: MorpionBootstrapPaths,
+    args: MorpionBootstrapArgs,
+    job: JobRecord,
+    *,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> ReadyRecord:
     """Complete only the authoritative admitted PREPARE, retaining its stable path."""
     from .continuous_contract import ReadyRecord, record_ref
     from .continuous_publication import authenticate_job, load_frame, read_record
 
-    state = load_bootstrap_run_state(paths.run_state_path)
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
+    deadline = _continuous_reader_deadline(paths, job)
+    state = _read_unowned(paths, read_current, deadline=deadline)
     frame = load_frame(paths, state)
     require(frame.state.dataset_job == record_ref(job), "Preparation job was replaced.")
     authenticate_job(paths, state, job)
-    prepare_accepted(paths, args, job.payload.source.generation)
-    state = load_bootstrap_run_state(paths.run_state_path)
+    prepare_accepted(
+        paths,
+        args,
+        job.payload.source.generation,
+        read_current=read_current,
+        publish_owned=publish_owned,
+    )
+    state = _read_unowned(paths, read_current, deadline=deadline)
     frame = load_frame(paths, state)
     require(frame.state.ready is not None, "Preparation did not commit Ready.")
     assert frame.state.ready is not None
@@ -513,13 +629,16 @@ def _continuous_reader_state(
     ready: ReadyRecord,
     *,
     deadline: float | None = None,
+    state: MorpionBootstrapRunState | None = None,
 ) -> MorpionBootstrapRunState:
     """Fence a reader again after every wait, including the consumption commit."""
     from .continuous_contract import record_ref
     from .continuous_publication import authenticate_job, load_frame
 
     require(job.payload.ready == record_ref(ready), "Reader Ready binding changed.")
-    state = load_bootstrap_run_state(paths.run_state_path)
+    if state is None:
+        read_current, _ = _state_access(paths, None, None)
+        state = read_current()
     frame = load_frame(paths, state)
     if job.payload.stage == "COMPARE":
         from .continuous_contract import Reservation
@@ -577,16 +696,31 @@ def borrow_continuous(
     args: MorpionBootstrapArgs,
     job: JobRecord,
     ready: ReadyRecord,
+    *,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> Iterator[tuple[Path, _PreparedInputs]]:
     """Wait outside Growth, then retain exclusive stable/native leases for this job."""
-    _continuous_reader_state(paths, job, ready)
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
     deadline = _continuous_reader_deadline(paths, job)
+    _continuous_reader_state(
+        paths,
+        job,
+        ready,
+        state=_read_unowned(paths, read_current, deadline=deadline),
+    )
     key = ready.payload.accepted_dataset.descriptor_sha256
     recipe = dataset_recipe(args, storage.directory(paths, key) / "rows.jsonl")
     require(recipe is not None, "Continuous preparation recipe unavailable.")
     assert recipe is not None
     with storage.lease(paths, key, deadline=deadline) as root:
-        state = _continuous_reader_state(paths, job, ready, deadline=deadline)
+        state = _continuous_reader_state(
+            paths,
+            job,
+            ready,
+            deadline=deadline,
+            state=_read_unowned(paths, read_current, deadline=deadline),
+        )
         record = storage.entries(state).get(key)
         require(
             record is not None and record["phase"] == "COMPLETE",
@@ -612,7 +746,15 @@ def borrow_continuous(
         from .continuous_inputs import recover_before_consumption
 
         recover_before_consumption(
-            paths, args, job, ready, record, root, deadline=deadline
+            paths,
+            args,
+            job,
+            ready,
+            record,
+            root,
+            deadline=deadline,
+            read_current=read_current,
+            publish_owned=publish_owned,
         )
         require(
             ready_record(paths, state, record, producer) == ready,
@@ -639,8 +781,22 @@ def borrow_continuous(
             assert prepared is not None
             from .continuous_inputs import consumed_owned
 
-            consumed_owned(paths, job, ready, deadline=deadline)
+            consumed_owned(
+                paths,
+                job,
+                ready,
+                deadline=deadline,
+                read_current=read_current,
+                publish_owned=publish_owned,
+            )
             yield rows, prepared
+            state = _continuous_reader_state(
+                paths,
+                job,
+                ready,
+                deadline=deadline,
+                state=_read_unowned(paths, read_current, deadline=deadline),
+            )
             require(
                 ready_record(paths, state, record, producer) == ready,
                 "Inputs changed after consumption.",
@@ -743,6 +899,8 @@ def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
 
 def retire(paths: MorpionBootstrapPaths, key: str) -> bool:
     """Record retirement then remove only reconstructible payloads under exclusive leases."""
+    read_current, _ = _state_access(paths, None, None)
+    _read_unowned(paths, read_current)
     try:
         with storage.lease(paths, key) as root:
             return _retire_leased(paths, key, root)
@@ -754,7 +912,8 @@ def reconcile(paths: MorpionBootstrapPaths, args: MorpionBootstrapArgs) -> None:
     """Service recorded accepted work only, without changing scientific discovery."""
     if os.environ.get("CHIPIRON_SHARED_PREPARATION", "0") == "0":
         return
-    state = load_bootstrap_run_state(paths.run_state_path)
+    read_current, _ = _state_access(paths, None, None)
+    state = _read_unowned(paths, read_current)
     for key, record in storage.entries(state).items():
         if record["phase"] in {"PREPARING", "SUSPENDED"}:
             prepare_accepted(paths, args, record["generation"])

@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING, Any
 from . import continuous_publication as publication
 from . import prepared_dataset_storage as storage
 from .continuous_contract import Budget, ControlRecord, JobRecord, Reservation, require
+from .live_state import KEY as LIVE_KEY
 from .pipeline_memory import directory_disk_usage, native_scratch_root
+from .worker_result_io import scientific_records
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -33,7 +35,9 @@ def logical_bytes(path: Path) -> int:
     return int(directory_disk_usage(path)["logical_bytes"]) if path.exists() else 0
 
 
-def require_reader_disk_headroom() -> None:
+def require_reader_disk_headroom(
+    *, state: MorpionBootstrapRunState | None = None
+) -> None:
     """Check the existing floor and outstanding reservations before a managed build.
 
     The native sampler owns aggregate ongoing limits, including concurrent builds
@@ -56,7 +60,12 @@ def require_reader_disk_headroom() -> None:
     )
     require(policy is not None, "Managed reader requires the native disk policy.")
     assert policy is not None
-    state = load_bootstrap_run_state(paths.run_state_path)
+    if state is None:
+        state = load_bootstrap_run_state(paths.run_state_path)
+        require(
+            state.metadata.get(LIVE_KEY, {}).get("mode") != "live",
+            "Live reader accounting requires explicit current authority.",
+        )
     output, scratch = (
         outstanding(paths, state) if publication.enabled(state) else (0, 0)
     )
@@ -197,16 +206,23 @@ def reserve(
 
 
 def output_remaining(
-    paths: MorpionBootstrapPaths, admission: dict[str, Any]
+    paths: MorpionBootstrapPaths,
+    admission: dict[str, Any],
+    *,
+    state: MorpionBootstrapRunState | None = None,
 ) -> int | None:
     """Retain the original output cap across retries and permanent attempt history."""
     from .continuous_contract import Ref
-    from .generation_publication_io import publication_records
     from .run_state import load_bootstrap_run_state
 
     if "continuous_admission" not in admission:
         return None
-    state = load_bootstrap_run_state(paths.run_state_path)
+    if state is None:
+        state = load_bootstrap_run_state(paths.run_state_path)
+        require(
+            state.metadata.get(LIVE_KEY, {}).get("mode") != "live",
+            "Live output accounting requires explicit current authority.",
+        )
     frame = publication.load_frame(paths, state)
     job = publication.read_record(
         paths, Ref.from_metadata(admission["continuous_admission"]), frame.context
@@ -220,8 +236,10 @@ def output_remaining(
         else "dataset_publications_v1"
     )
     spent = 0
-    for source in publication_records(state.metadata):
-        if source["generation"] != job.payload.source.generation:
+    live = state.metadata.get(LIVE_KEY, {}).get("mode") == "live"
+    for source in scientific_records(state):
+        generation = source["source"]["generation"] if live else source["generation"]
+        if generation != job.payload.source.generation:
             continue
         for ref in source.get("continuous_admissions", []):
             previous = publication.read_ref(paths, Ref.from_metadata(ref))

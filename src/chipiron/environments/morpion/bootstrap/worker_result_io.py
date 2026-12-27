@@ -149,9 +149,10 @@ def with_source_reference(
     key: str,
     reference: dict[str, Any],
 ) -> MorpionBootstrapRunState:
-    """Append an exact admission/disposition once to its original source."""
+    """Append an exact worker observation once to its original source."""
     require(
-        key in {"continuous_admissions", "continuous_dispositions"},
+        key
+        in {"continuous_admissions", "continuous_dispositions", "continuous_consumed"},
         "Not an append-only source annotation.",
     )
     references = publication_record(state, generation).get(key, [])

@@ -215,7 +215,22 @@ def test_two_round_same_parent_numeric_reference(
     from tests.environments.test_morpion_candidate_execution import assert_state_equal
 
     train = cycle_training.train_and_select_evaluators_streaming
+    compute = training.compute_training_status
     rounds = 0
+
+    def compute_without_recovery(*args: Any, **kwargs: Any) -> Any:
+        """Train from explicitly admitted state, even when disk selection is unavailable."""
+        with monkeypatch.context() as scope:
+            scope.setattr(
+                training,
+                "load_bootstrap_run_state",
+                lambda *_args, **_kwargs: pytest.fail(
+                    "Private Training computation reloaded recovery authority"
+                ),
+            )
+            return compute(*args, **kwargs)
+
+    monkeypatch.setattr(training, "compute_training_status", compute_without_recovery)
 
     def compare(**kwargs: Any) -> Any:
         nonlocal rounds

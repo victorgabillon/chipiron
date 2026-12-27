@@ -61,10 +61,15 @@ from .worker_result_io import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from chipiron.environments.morpion.players.evaluators.neural_networks.training.shared_preparation import (
+        _PreparedInputs,
+    )
+
     from .bootstrap_args import MorpionBootstrapArgs
     from .bootstrap_paths import MorpionBootstrapPaths
     from .control import MorpionBootstrapControl
     from .evaluator_config import MorpionEvaluatorsConfig
+    from .performance import StageMeasurement
     from .pipeline_artifacts import (
         MorpionPipelineStageClaim,
         MorpionPipelineTrainingStatusArtifact,
@@ -1168,6 +1173,152 @@ def accept_training(
         return manifest
 
 
+def compute_training_status(
+    args: MorpionBootstrapArgs,
+    paths: MorpionBootstrapPaths,
+    manifest: MorpionPipelineGenerationManifest,
+    attempt: TrainingAttempt,
+    *,
+    admitted_state: MorpionBootstrapRunState,
+    borrowed_inputs: tuple[Path, _PreparedInputs] | None,
+    evaluators: MorpionEvaluatorsConfig,
+    control: MorpionBootstrapControl,
+    round_measurement: StageMeasurement | None = None,
+) -> MorpionPipelineTrainingStatusArtifact:
+    """Compute from admitted state under caller-held input/model and output leases.
+
+    This is the same private numerical body used by the durable wrapper. The
+    explicit live caller keeps the exact Ready input lease and candidate donors
+    until publication/acceptance; this body neither reads nor saves recovery state.
+    """
+    from datetime import UTC, datetime
+
+    from chipiron.environments.morpion.learning import (
+        morpion_supervised_rows_source_from_path,
+    )
+
+    from .bootstrap_memory import (
+        log_after_cycle_gc,
+        memory_diagnostics_config_from_args,
+    )
+    from .bootstrap_paths import MorpionBootstrapPaths
+    from .cycle_training import (
+        train_and_select_evaluators_streaming,
+    )
+    from .execution_profile import require_args_profile
+    from .performance import StageMeasurement
+    from .pipeline_artifacts import MorpionPipelineTrainingStatusArtifact
+    from .profiling.memory_diagnostics import MemoryDiagnostics
+
+    require_args_profile(args, stage="training")
+    require(
+        configuration(args, evaluators, control) == attempt.admission["configuration"],
+        "Training computation differs from its admitted recipe.",
+    )
+    if round_measurement is None:
+        round_measurement = StageMeasurement(cuda_device=args.training_device)
+    borrowed = borrowed_inputs
+    # Existing trainers put their caches beside rows. A private byte-for-byte copy
+    # keeps those existing transient caches out of the immutable accepted Dataset.
+    assert manifest.rows_path is not None
+    rows = (
+        attempt.directory / "input" / "rows.jsonl" if borrowed is None else borrowed[0]
+    )
+    if borrowed is None:
+        copy_artifact(inside(paths.work_dir, manifest.rows_path), rows)
+    require(
+        file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
+        "Training input copy changed.",
+    )
+    private_paths = MorpionBootstrapPaths.from_work_dir(attempt.directory)
+    state = admitted_state
+    state = replace(
+        state,
+        latest_model_bundle_paths={
+            name: str(paths.resolve_work_dir_path(parent["model"]["path"]))
+            for name, parent in attempt.admission["parents"].items()
+            if parent is not None
+        }
+        if "parents" in attempt.admission
+        else {
+            name: str(paths.resolve_work_dir_path(path))
+            for name, path in (state.latest_model_bundle_paths or {}).items()
+        },
+        metadata={
+            **state.metadata,
+            "candidate_training_parents": attempt.admission["parents"],
+        }
+        if "parents" in attempt.admission
+        else state.metadata,
+    )
+    memory = MemoryDiagnostics(memory_diagnostics_config_from_args(args))
+    try:
+        result = train_and_select_evaluators_streaming(
+            args=args,
+            paths=private_paths,
+            run_state=state,
+            rows_path=rows,
+            rows_source=morpion_supervised_rows_source_from_path(rows),
+            generation=manifest.generation,
+            timestamp_utc=datetime.now(UTC).isoformat(),
+            resolved_evaluators_config=evaluators,
+            resolved_control=control,
+            memory=memory,
+            max_rows=args.training_max_rows,
+            chunk_size=args.training_row_chunk_size,
+            prepared_inputs=None if borrowed is None else borrowed[1],
+        )
+    finally:
+        log_after_cycle_gc(memory)
+        memory.close()
+    require(
+        file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
+        "Training input changed during computation.",
+    )
+    cohort = None
+    if "continuous_admission" in attempt.admission:
+        from .continuous_training import learned
+
+        cohort = learned(paths, state, attempt.admission, result, private_paths)
+        selection = None
+    else:
+        selection = (
+            _compare_incumbent(paths, private_paths, args, attempt, result, rows)
+            if "parents" in attempt.admission
+            else None
+        )
+    # The synchronous trainer has returned; only this attempt owned these
+    # inputs/caches. Keep the accepted Dataset as the sole durable row source.
+    if borrowed is None:
+        shutil.rmtree(rows.parent)
+    return MorpionPipelineTrainingStatusArtifact(
+        generation=manifest.generation,
+        status="done",
+        updated_at_utc=datetime.now(UTC).isoformat(),
+        selected_evaluator_name=result.selected_evaluator_name,
+        selection_policy=result.selection_policy,
+        evaluator_results=result.evaluator_results,
+        metadata={
+            "training_evaluator_names": list(evaluators.evaluators),
+            "training_duration_s": result.training_duration_s,
+            "round_performance": round_measurement.finish(),
+            **(
+                {
+                    "candidate_execution": read_object(
+                        attempt.directory / "candidate_execution" / "execution.json"
+                    )
+                }
+                if (
+                    attempt.directory / "candidate_execution" / "execution.json"
+                ).exists()
+                else {}
+            ),
+            **({"continual_selection": selection} if selection is not None else {}),
+            **({"learned_cohort_v1": cohort} if cohort is not None else {}),
+        },
+    )
+
+
 def run_training(
     args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,
@@ -1180,25 +1331,9 @@ def run_training(
     from .execution_profile import require_args_profile
 
     require_args_profile(args, stage="training")
-    from datetime import UTC, datetime
-
-    from chipiron.environments.morpion.learning import (
-        morpion_supervised_rows_source_from_path,
-    )
-
-    from .bootstrap_memory import (
-        log_after_cycle_gc,
-        memory_diagnostics_config_from_args,
-    )
-    from .bootstrap_paths import MorpionBootstrapPaths
     from .control import load_bootstrap_control
-    from .cycle_training import (
-        restrict_evaluators_config,
-        train_and_select_evaluators_streaming,
-    )
+    from .cycle_training import restrict_evaluators_config
     from .performance import StageMeasurement
-    from .pipeline_artifacts import MorpionPipelineTrainingStatusArtifact
-    from .profiling.memory_diagnostics import MemoryDiagnostics
 
     round_measurement = StageMeasurement(cuda_device=args.training_device)
 
@@ -1226,109 +1361,17 @@ def run_training(
             ),
             borrow(paths, args, attempt.admission) as borrowed,
         ):
-            # Existing trainers put their caches beside rows. A private byte-for-byte copy
-            # keeps those existing transient caches out of the immutable accepted Dataset.
-            assert manifest.rows_path is not None
-            rows = (
-                attempt.directory / "input" / "rows.jsonl"
-                if borrowed is None
-                else borrowed[0]
+            return compute_training_status(
+                args,
+                paths,
+                manifest,
+                attempt,
+                admitted_state=load_bootstrap_run_state(paths.run_state_path),
+                borrowed_inputs=borrowed,
+                evaluators=evaluators,
+                control=control,
+                round_measurement=round_measurement,
             )
-            if borrowed is None:
-                copy_artifact(inside(paths.work_dir, manifest.rows_path), rows)
-            require(
-                file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
-                "Training input copy changed.",
-            )
-            private_paths = MorpionBootstrapPaths.from_work_dir(attempt.directory)
-            state = load_bootstrap_run_state(paths.run_state_path)
-            state = replace(
-                state,
-                latest_model_bundle_paths={
-                    name: str(paths.resolve_work_dir_path(parent["model"]["path"]))
-                    for name, parent in attempt.admission["parents"].items()
-                    if parent is not None
-                }
-                if "parents" in attempt.admission
-                else {
-                    name: str(paths.resolve_work_dir_path(path))
-                    for name, path in (state.latest_model_bundle_paths or {}).items()
-                },
-                metadata={
-                    **state.metadata,
-                    "candidate_training_parents": attempt.admission["parents"],
-                }
-                if "parents" in attempt.admission
-                else state.metadata,
-            )
-            memory = MemoryDiagnostics(memory_diagnostics_config_from_args(args))
-            try:
-                result = train_and_select_evaluators_streaming(
-                    args=args,
-                    paths=private_paths,
-                    run_state=state,
-                    rows_path=rows,
-                    rows_source=morpion_supervised_rows_source_from_path(rows),
-                    generation=manifest.generation,
-                    timestamp_utc=datetime.now(UTC).isoformat(),
-                    resolved_evaluators_config=evaluators,
-                    resolved_control=control,
-                    memory=memory,
-                    max_rows=args.training_max_rows,
-                    chunk_size=args.training_row_chunk_size,
-                    prepared_inputs=None if borrowed is None else borrowed[1],
-                )
-            finally:
-                log_after_cycle_gc(memory)
-                memory.close()
-            require(
-                file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
-                "Training input changed during computation.",
-            )
-            cohort = None
-            if "continuous_admission" in attempt.admission:
-                from .continuous_training import learned
-
-                cohort = learned(paths, state, attempt.admission, result, private_paths)
-                selection = None
-            else:
-                selection = (
-                    _compare_incumbent(
-                        paths, private_paths, args, attempt, result, rows
-                    )
-                    if "parents" in attempt.admission
-                    else None
-                )
-            # The synchronous trainer has returned; only this attempt owned these
-            # inputs/caches. Keep the accepted Dataset as the sole durable row source.
-            if borrowed is None:
-                shutil.rmtree(rows.parent)
-        return MorpionPipelineTrainingStatusArtifact(
-            generation=manifest.generation,
-            status="done",
-            updated_at_utc=datetime.now(UTC).isoformat(),
-            selected_evaluator_name=result.selected_evaluator_name,
-            selection_policy=result.selection_policy,
-            evaluator_results=result.evaluator_results,
-            metadata={
-                "training_evaluator_names": list(evaluators.evaluators),
-                "training_duration_s": result.training_duration_s,
-                "round_performance": round_measurement.finish(),
-                **(
-                    {
-                        "candidate_execution": read_object(
-                            attempt.directory / "candidate_execution" / "execution.json"
-                        )
-                    }
-                    if (
-                        attempt.directory / "candidate_execution" / "execution.json"
-                    ).exists()
-                    else {}
-                ),
-                **({"continual_selection": selection} if selection is not None else {}),
-                **({"learned_cohort_v1": cohort} if cohort is not None else {}),
-            },
-        )
 
     @contextmanager
     def _admission() -> Iterator[

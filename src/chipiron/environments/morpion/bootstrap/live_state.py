@@ -323,7 +323,7 @@ def _validate_sources(
         "accepted_training": "training_worker",
         "continuous_ready": "dataset_worker",
     }
-    lists = {"continuous_admissions", "continuous_dispositions"}
+    lists = {"continuous_admissions", "continuous_dispositions", "continuous_consumed"}
     annotations = set(singles) | lists
     for old, new in zip(previous, proposed, strict=False):
         require(
@@ -346,7 +346,11 @@ def _validate_sources(
                 and (
                     before == after
                     or key == "continuous_dispositions"
-                    or role in {"dataset_worker", "training_worker"}
+                    or (key == "continuous_consumed" and role == "training_worker")
+                    or (
+                        key == "continuous_admissions"
+                        and role in {"dataset_worker", "training_worker"}
+                    )
                 ),
                 "Scientific acceptance replaced an admission/disposition history.",
             )

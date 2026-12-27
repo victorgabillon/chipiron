@@ -9,14 +9,12 @@ from . import continuous_publication as publication
 from . import prepared_dataset_storage as storage
 from .continuous_contract import JobRecord, ReadyRecord, Ref, record_ref, require
 from .continuous_lifecycle import remaining
-from .generation_publication_io import (
-    PUBLICATION_KEY,
-    growth_receipt_ownership,
-    publication_records,
-)
-from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
+from .generation_publication_io import growth_receipt_ownership
+from .live_state import KEY as LIVE_KEY
+from .worker_result_io import publication_record, with_source_reference
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from .bootstrap_args import MorpionBootstrapArgs
@@ -59,54 +57,64 @@ def has_consumed(
     job: JobRecord | None = None,
 ) -> bool:
     """Read authenticated compact evidence without requiring retired tensor payloads."""
-    for record in publication_records(state.metadata):
-        if record["generation"] == ready.payload.source.generation:
-            for raw in record.get("continuous_consumed", []):
-                proof = publication.read_ref(paths, Ref.from_metadata(raw))
-                if proof["ready"] == record_ref(ready).to_metadata() and (
-                    job is None or proof["job_id"] == job.payload.id
-                ):
-                    return True
+    record = publication_record(state, ready.payload.source.generation)
+    for raw in record.get("continuous_consumed", []):
+        proof = publication.read_ref(paths, Ref.from_metadata(raw))
+        if proof["ready"] == record_ref(ready).to_metadata() and (
+            job is None or proof["job_id"] == job.payload.id
+        ):
+            return True
     return False
 
 
+def consumed_update(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    job: JobRecord,
+    ready: ReadyRecord,
+) -> MorpionBootstrapRunState:
+    """Propose a proof after the caller validates its active, leased reader."""
+    require(job.payload.ready == record_ref(ready), "Reader Ready binding changed.")
+    publication.authenticate_job(paths, state, job)
+    if has_consumed(paths, state, ready, job):
+        return state
+    proof = publication.put_proof(
+        paths,
+        {
+            "job_id": job.payload.id,
+            "job": record_ref(job).to_metadata(),
+            "ready": record_ref(ready).to_metadata(),
+        },
+    ).to_metadata()
+    return with_source_reference(
+        state, job.payload.source.generation, "continuous_consumed", proof
+    )
+
+
 def consumed_owned(
-    paths: MorpionBootstrapPaths, job: JobRecord, ready: ReadyRecord, *, deadline: float
+    paths: MorpionBootstrapPaths,
+    job: JobRecord,
+    ready: ReadyRecord,
+    *,
+    deadline: float,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> None:
     """Commit before yielding a native reader; caller already holds artifact/native leases."""
     # Deferred runtime import: both modules are initialized before consumption.
-    from .prepared_dataset import _continuous_reader_state  # pylint: disable=cyclic-import
+    from .prepared_dataset import (  # pylint: disable=cyclic-import
+        _continuous_reader_state,
+        _state_access,
+    )
 
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
     with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
-        state = _continuous_reader_state(paths, job, ready, deadline=deadline)
-        if has_consumed(paths, state, ready, job):
-            return
-        proof = publication.put_proof(
-            paths,
-            {
-                "job_id": job.payload.id,
-                "job": record_ref(job).to_metadata(),
-                "ready": record_ref(ready).to_metadata(),
-            },
-        ).to_metadata()
-        data = state.metadata[PUBLICATION_KEY]
-        records = [
-            {**r, "continuous_consumed": [*r.get("continuous_consumed", []), proof]}
-            if r["generation"] == job.payload.source.generation
-            else r
-            for r in data["generations"]
-        ]
-        save_bootstrap_run_state(
-            replace(
-                state,
-                metadata={
-                    **state.metadata,
-                    PUBLICATION_KEY: {**data, "generations": records},
-                },
-            ),
-            paths.run_state_path,
-            durable=True,
+        state = _continuous_reader_state(
+            paths, job, ready, deadline=deadline, state=read_current()
         )
+        proposed = consumed_update(paths, state, job, ready)
+        if proposed is not state:
+            publish_owned(proposed)
 
 
 def recover_before_consumption(
@@ -118,6 +126,8 @@ def recover_before_consumption(
     root: Path,
     *,
     deadline: float,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> None:
     """Rebuild only disposable bytes at the same stable path, under the reader allowance."""
     from chipiron.environments.morpion.players.evaluators.neural_networks.training import (
@@ -130,11 +140,13 @@ def recover_before_consumption(
     )
 
     from .generation_publication_io import file_digest, sync_artifact
+    from .prepared_dataset import _read_unowned, _state_access
     from .prepared_dataset_recipe import dataset_recipe
 
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
     # Accepted rows are permanent scientific evidence, never a repair target.
     source = storage.verify_reference(paths, ready.payload.accepted_rows.to_metadata())
-    state = load_bootstrap_run_state(paths.run_state_path)
+    state = _read_unowned(paths, read_current, deadline=deadline)
     native = root / ".rows.jsonl.shared-preparation-v1"
     expected = (
         ready.payload.rows,
@@ -156,13 +168,17 @@ def recover_before_consumption(
             invalid = True
     if not invalid:
         return
+    require(
+        state.metadata.get(LIVE_KEY, {}).get("mode") != "live",
+        "Corrupt live inputs fence the incarnation; legacy input repair is unsupported.",
+    )
     consumed = has_consumed(paths, state, ready)
     # Record the failed disposable input before repair or refusal. Scientific
     # acceptance and the admitted job remain unchanged and pinned.
     from .continuous_contract import Disposition
 
     with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
-        current = load_bootstrap_run_state(paths.run_state_path)
+        current = read_current()
         publication.authenticate_job(paths, current, job)
         current = publication.attach_disposition(
             paths,
@@ -174,7 +190,7 @@ def recover_before_consumption(
                 publication.load_frame(paths, current).state.learning_debt,
             ),
         )
-        save_bootstrap_run_state(current, paths.run_state_path, durable=True)
+        publish_owned(current)
     require(not consumed, "Corrupt input after consumption is not recoverable.")
     # Never reconstruct timestamps/timings or replace the immutable Ready record.
     # Missing or altered backups fail closed before deleting any disposable input.
@@ -197,7 +213,7 @@ def recover_before_consumption(
     assert args.continual_learning is not None
     key = ready.payload.accepted_dataset.descriptor_sha256
     with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
-        current = load_bootstrap_run_state(paths.run_state_path)
+        current = read_current()
         publication.authenticate_job(paths, current, job)
         require(
             not has_consumed(paths, current, ready),
@@ -205,7 +221,7 @@ def recover_before_consumption(
         )
         current = reserve_recovery(paths, current, args.continual_learning, key)
         record = storage.entries(current)[key]
-        save_bootstrap_run_state(current, paths.run_state_path, durable=True)
+        publish_owned(current)
     native.mkdir(exist_ok=True)
     with _ownership(native, deadline=deadline):
         entry = native / "entry"
@@ -279,10 +295,8 @@ def recover_before_consumption(
     materialized = logical_bytes(root) + COMMIT_HEADROOM
     require(materialized <= record["reserved_bytes"], "Recovery exceeded reservation.")
     with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
-        current = load_bootstrap_run_state(paths.run_state_path)
+        current = read_current()
         publication.authenticate_job(paths, current, job)
         data = storage.entries(current)
         data[key] = {**data[key], "reserved_bytes": materialized}
-        save_bootstrap_run_state(
-            storage.updated(current, data), paths.run_state_path, durable=True
-        )
+        publish_owned(storage.updated(current, data))

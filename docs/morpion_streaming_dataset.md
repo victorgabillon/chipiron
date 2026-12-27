@@ -76,7 +76,20 @@ they do not read the older recovery head. Source/descriptor identities remain im
 accepted results cannot be reassigned, and admission/disposition history is append-only.
 Dataset may retain its admitted job while accepted rows proceed to native preparation.
 
-These internal primitives do not enable live worker dispatch or prepared-input borrowing.
+Native preparation and borrowing can use an explicit operation-local pair of
+current-state and publication callbacks. Both callbacks execute under existing
+publication ownership; native construction and input lease waits remain outside
+that ownership. Each boundary rechecks the current incarnation and original
+deadline. Live preparation cannot take over an abandoned durable job or silently
+repair uncertain inputs from the older recovery head. First consumption attaches
+to the selected source history before Training receives the native inputs.
+
+`compute_training_status` uses the caller's admitted scientific state, candidate
+parents and borrowed native inputs. The durable wrapper uses this same numerical
+body; computation does not select or save a recovery head. The caller retains
+input/model leases and the original output allowance until acceptance.
+
+These internal primitives do not enable live worker dispatch.
 The existing Training deadline still includes the original managed launch
 allowance, and continuous cohort acceptance does not require the incumbent epoch
 to remain unchanged during learning. No new scientific defaults are selected here.
