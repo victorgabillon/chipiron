@@ -111,12 +111,17 @@ def _retired_input_files(
     from .continuous_contract import ControlRecord, ReadyRecord, Retirement
     from .continuous_publication import load_frame, prepared_roots, read_record
 
+    records = [
+        record
+        for record in state.metadata[KEY].get("sources", [])
+        if "continuous_retirement" in record
+    ]
+    if not records:
+        return set()
     context = load_frame(paths, state).context
     roots = prepared_roots(paths, state)
     result: set[str] = set()
-    for record in state.metadata[KEY].get("sources", []):
-        if "continuous_retirement" not in record:
-            continue
+    for record in records:
         proof = read_record(
             paths, Ref.from_metadata(record["continuous_retirement"]), context
         )
