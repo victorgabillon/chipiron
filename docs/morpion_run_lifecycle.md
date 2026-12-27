@@ -149,6 +149,8 @@ a successful shutdown receipt or grant a new time allowance.
 
 Use the same `status`, `pause` and `start --mode resume` commands above. This option
 does not migrate historical workspaces, install a runtime or authorize an experiment.
+Scientific counters in ordinary `status` describe the last completed global
+checkpoint; uncheckpointed live progress is not presented as durable progress.
 
 
 ## Five-year architectural direction
