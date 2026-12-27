@@ -49,9 +49,10 @@ def test_real_mixed_origin_refusals(
     """The production mixed path cannot replace genuine sidecar authentication."""
     from tests.environments import test_morpion_prediction_origin_writes as origins
 
-    monkeypatch.setattr(origins, "setup_activation", model_only_factory)
+    origins.local_leaderboard(monkeypatch, tmp_path)
+    prepared = model_only_factory(tmp_path / "work", prediction_origin_tracking=True)
     origins.test_committed_reader_refuses_broken_or_uncommitted_evidence(
-        tmp_path, monkeypatch, damage
+        tmp_path, monkeypatch, damage, prepared
     )
 
 
