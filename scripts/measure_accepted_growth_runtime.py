@@ -408,6 +408,8 @@ def bounded(
     started = time.monotonic()
     cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     peak = 0
+    peak_disk = 0
+    minimum_free = shutil.disk_usage(root).free
     sample: dict[str, Any] = {}
     roots = (root,) if args.reuse_from is None else (root, args.reuse_from)
     with (
@@ -438,6 +440,8 @@ def bounded(
                     "retained_disk_bytes": sum(retained_bytes(p) for p in roots),
                     "free_bytes": shutil.disk_usage(root).free,
                 }
+                peak_disk = max(peak_disk, sample["retained_disk_bytes"])
+                minimum_free = min(minimum_free, sample["free_bytes"])
                 guards = [
                     name
                     for name, exceeded in (
@@ -476,6 +480,10 @@ def bounded(
                 ),
                 "process_wall_s": time.monotonic() - started,
                 "sampled_peak_rss_bytes": peak,
+                "sampled_peak_retained_disk_bytes": max(
+                    peak_disk, sum(retained_bytes(p) for p in roots)
+                ),
+                "minimum_free_bytes": min(minimum_free, shutil.disk_usage(root).free),
                 "retained_disk_bytes": sum(retained_bytes(p) for p in roots),
                 "last_sample": sample,
                 "error": failure,

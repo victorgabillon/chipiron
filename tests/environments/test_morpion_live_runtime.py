@@ -29,6 +29,7 @@ from chipiron.environments.morpion.bootstrap import (
 )
 from chipiron.environments.morpion.bootstrap.accepted_growth_runtime import (
     AcceptedGrowthRuntime,
+    persistent_growth_runtime,
 )
 from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
@@ -45,6 +46,7 @@ from chipiron.environments.morpion.bootstrap.continuous_contract import (
     ControlRecord,
     Policy,
     Reservation,
+    record_ref,
 )
 from chipiron.environments.morpion.bootstrap.evaluator_config import (
     MorpionEvaluatorsConfig,
@@ -59,6 +61,7 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
 )
 from chipiron.environments.morpion.bootstrap.launcher import (
     MorpionBootstrapLauncherArgs,
+    _run_launcher_cli,
     _scientific_args,
 )
 from chipiron.environments.morpion.bootstrap.learning_policy import (
@@ -68,6 +71,7 @@ from chipiron.environments.morpion.bootstrap.live_growth import initialize_live_
 from chipiron.environments.morpion.bootstrap.live_worker import LiveWorker
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
     WorkerJobState,
+    monitored_identity,
 )
 from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
     TRANSACTION_KEY,
@@ -96,7 +100,8 @@ if TYPE_CHECKING:
 # IPC selects which real serial service runs next; it replaces no scientific
 # function, process identity, clock, resource reservation or authority check.
 _CHILD = """
-import json,sys,time
+import json,sys,time,os
+from contextlib import ExitStack
 from pathlib import Path
 import chipiron
 import torch
@@ -105,37 +110,58 @@ from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootst
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import MorpionBootstrapPaths
 from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
 from chipiron.environments.morpion.bootstrap.execution_profile import bootstrap_execution
-from chipiron.environments.morpion.bootstrap.launcher import MorpionBootstrapLauncherArgs,_scientific_args
+from chipiron.environments.morpion.bootstrap.launcher import MorpionBootstrapLauncherArgs,_run_launcher_cli,_scientific_args
 from chipiron.environments.morpion.bootstrap.live_worker import LiveWorker
-from chipiron.environments.morpion.bootstrap.persistent_worker_state import WorkerJobState
+from chipiron.environments.morpion.bootstrap.persistent_worker_state import WorkerJobState,monitored_identity
 paths=MorpionBootstrapPaths.from_work_dir(Path(sys.argv[1]))
 role=sys.argv[2]
+live=len(sys.argv)<4 or sys.argv[3]=='live'
 args=_scientific_args(MorpionBootstrapArgs(paths.work_dir),load_bootstrap_config(paths.bootstrap_config_path))
 launcher=MorpionBootstrapLauncherArgs(args,pipeline_stage=role,scientific=True,reevaluation_max_nodes_per_patch=2)
 with bootstrap_execution(args,process_start=True):
     status=WorkerJobState(paths.work_dir,role)
+    instrumentation=ExitStack()
+    operations=None
+    if os.environ.get('CHIPIRON_BENCHMARK_OPERATION_TIMINGS')=='1':
+        import pytest,importlib.util
+        source=Path(chipiron.__file__).resolve().parents[2]
+        spec=importlib.util.spec_from_file_location('operation_probe',source/'scripts/measure_accepted_growth_runtime.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        patch=instrumentation.enter_context(pytest.MonkeyPatch.context())
+        operations=instrumentation.enter_context(module.measured(patch,reuse=True))
     try:
-        worker=LiveWorker(launcher,paths,None)
-        print('LIVE_FIXTURE:'+json.dumps({'identity':worker.identity,'module':chipiron.__file__}),flush=True)
+        worker=LiveWorker(launcher,paths,None) if live else None
+        identity=worker.identity if live else monitored_identity()
+        print('LIVE_FIXTURE:'+json.dumps({'identity':identity,'module':chipiron.__file__}),flush=True)
         for number,line in enumerate(sys.stdin,1):
             operation=line.strip()
             if operation=='stop':break
             if operation=='park':
+                assert worker is not None
                 result=not worker.boundary()
             else:
-                assert operation=='run' and worker.boundary()
+                assert operation=='run'
+                if worker is not None:assert worker.boundary()
                 status.update('running',job_id=number,job_started_monotonic_s=time.monotonic())
-                result=worker.dispatch(launcher)
+                result=worker.dispatch(launcher) if worker is not None else _run_launcher_cli(launcher,_job_id=number)==0
                 status.update('idle')
+            if operations is not None:
+                module.write(paths.work_dir.parent/(role+'-operations.json'),dict(operations))
             print('LIVE_FIXTURE:'+json.dumps({'result':result}),flush=True)
-    finally:status.close()
+    finally:
+        instrumentation.close()
+        status.close()
 """
 
 
-def _reply(child: subprocess.Popen[str]) -> dict[str, Any]:
+def _reply(
+    child: subprocess.Popen[str], *, timeout_seconds: float = 15.0
+) -> dict[str, Any]:
     """Keep every child interaction bounded, including a failed worker startup."""
     assert child.stdout is not None
-    end = time.monotonic() + 15
+    assert 0 < timeout_seconds <= 7200
+    end = time.monotonic() + timeout_seconds
     buffered = b""
     while time.monotonic() < end:
         readable, _, _ = select.select(
@@ -154,11 +180,16 @@ def _reply(child: subprocess.Popen[str]) -> dict[str, Any]:
     raise AssertionError(message)
 
 
-def _run(child: subprocess.Popen[str], operation: str = "run") -> bool:
+def _run(
+    child: subprocess.Popen[str],
+    operation: str = "run",
+    *,
+    timeout_seconds: float = 15.0,
+) -> bool:
     assert child.stdin is not None
     child.stdin.write(operation + "\n")
     child.stdin.flush()
-    return _reply(child)["result"]
+    return _reply(child, timeout_seconds=timeout_seconds)["result"]
 
 
 def _prepare(
@@ -170,6 +201,8 @@ def _prepare(
     scratch_mb: int = 256,
     growth_steps: int = 1,
     growth_batch_new_nodes: int | None = None,
+    live_checkpoint_enabled: bool = True,
+    seed_model: Path | None = None,
 ) -> tuple[MorpionBootstrapArgs, MorpionBootstrapPaths]:
     """Seal a genuine deliberately pessimistic incumbent before any live work."""
     limits = MorpionContinualLearningPolicy(
@@ -185,7 +218,9 @@ def _prepare(
         root,
         continual_learning=limits,
         learning_schedule=Policy(),
-        live_checkpoint_seconds=max(300, seconds),
+        live_checkpoint_seconds=min(3600, max(300, seconds))
+        if live_checkpoint_enabled
+        else None,
         live_checkpoint_reserve_seconds=30,
         execution_profile="strict_math",
         torch_intra_op_threads=1,
@@ -238,16 +273,21 @@ def _prepare(
             managed_sessions.KEY: managed_sessions.capability(root),
         },
     )
-    model_args = MorpionRegressorArgs(
-        model_kind="linear", feature_subset_name="zero_moves", feature_names=("moves",)
-    )
-    model = build_morpion_regressor(model_args)
-    with torch.no_grad():
-        for parameter in model.parameters():
-            parameter.zero_()
-        list(model.parameters())[-1].fill_(-100.0)
-    seed = root.with_name(root.name + "-seed")
-    save_morpion_model_bundle(model, seed, model_args=model_args)
+    if seed_model is None:
+        model_args = MorpionRegressorArgs(
+            model_kind="linear",
+            feature_subset_name="zero_moves",
+            feature_names=("moves",),
+        )
+        model = build_morpion_regressor(model_args)
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.zero_()
+            list(model.parameters())[-1].fill_(-100.0)
+        seed = root.with_name(root.name + "-seed")
+        save_morpion_model_bundle(model, seed, model_args=model_args)
+    else:
+        seed = seed_model
     initialize_scientific_experiment(
         args, config, seed_model=seed, initial_nodes=1, model_only_activation=True
     )
@@ -266,13 +306,18 @@ def native_runtime(
     growth_batch_new_nodes: int | None = None,
     resume: bool = False,
     terminated_roles: set[str] | None = None,
+    seed_model: Path | None = None,
+    live_checkpoint_enabled: bool = True,
+    _ordinary_cache: AcceptedGrowthRuntime | None = None,
 ) -> Iterator[tuple[Any, ...]]:
     """Enroll four real roles; callers choose only the serial interaction schedule."""
     tmp_path = root.parent
     local_leaderboard(monkeypatch, tmp_path)
     children: dict[str, subprocess.Popen[str]] = {}
     logs = []
-    owner = AcceptedGrowthRuntime()
+    assert _ordinary_cache is None or not live_checkpoint_enabled
+    assert live_checkpoint_enabled or not resume
+    owner = _ordinary_cache if _ordinary_cache is not None else AcceptedGrowthRuntime()
     status = None
     for key in ("MORPION_RESOURCE_MONITOR_PID", "MORPION_RESOURCE_MONITOR_START_TICKS"):
         monkeypatch.delenv(key, raising=False)
@@ -304,6 +349,8 @@ def native_runtime(
                 scratch_mb=min(256, workspace_mb // 4),
                 growth_steps=growth_steps,
                 growth_batch_new_nodes=growth_batch_new_nodes,
+                live_checkpoint_enabled=live_checkpoint_enabled,
+                seed_model=seed_model,
             )
             original_deadline = time.monotonic() + seconds
         ticks = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
@@ -330,13 +377,27 @@ def native_runtime(
         )
         try:
             status = WorkerJobState(root, "growth")
-            growth = LiveWorker(launcher, paths, owner)
-            identities = {"growth": growth.identity}
+            growth = (
+                LiveWorker(launcher, paths, owner) if live_checkpoint_enabled else None
+            )
+            identities = {
+                "growth": growth.identity
+                if growth is not None
+                else monitored_identity()
+            }
             for role in sorted(live_state.ROLES - {"growth"}):
                 log = (tmp_path / f"{role}.log").open("w")
                 logs.append(log)
                 children[role] = subprocess.Popen(
-                    [sys.executable, "-B", "-c", _CHILD, str(root), role],
+                    [
+                        sys.executable,
+                        "-B",
+                        "-c",
+                        _CHILD,
+                        str(root),
+                        role,
+                        "live" if live_checkpoint_enabled else "ordinary",
+                    ],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=log,
@@ -354,14 +415,33 @@ def native_runtime(
                 )
             assert len({identity["pid"] for identity in identities.values()}) == 4
 
+            ordinary_jobs = 0
+
             def advance() -> bool:
-                status.update("running", job_started_monotonic_s=time.monotonic())
-                result = growth.dispatch(launcher)
+                nonlocal ordinary_jobs
+                assert status is not None
+                if growth is not None:
+                    status.update("running", job_started_monotonic_s=time.monotonic())
+                    result = growth.dispatch(launcher)
+                else:
+                    ordinary_jobs += 1
+                    before = load_bootstrap_run_state(paths.run_state_path)
+                    status.update(
+                        "running",
+                        job_id=ordinary_jobs,
+                        job_started_monotonic_s=time.monotonic(),
+                    )
+                    assert _run_launcher_cli(launcher, _job_id=ordinary_jobs) == 0
+                    result = (
+                        load_bootstrap_run_state(paths.run_state_path).generation
+                        > before.generation
+                    )
                 status.update("idle")
                 return result
 
-            assert growth.boundary()
-            assert growth.incarnation is not None
+            if growth is not None:
+                assert growth.boundary()
+                assert growth.incarnation is not None
             yield args, paths, growth, children, owner, advance
         finally:
             for role, child in children.items():
@@ -379,6 +459,110 @@ def native_runtime(
                 status.close()
             for log in logs:
                 log.close()
+
+
+@contextmanager
+def ordinary_runtime(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    seconds: int = 600,
+    nodes: int = 5000,
+    workspace_mb: int = 1024,
+    growth_steps: int = 1,
+    growth_batch_new_nodes: int | None = None,
+    seed_model: Path | None = None,
+) -> Iterator[tuple[Any, ...]]:
+    """Use ordinary durable jobs with the same four real roles and native recipe."""
+    with (
+        persistent_growth_runtime() as cache,
+        native_runtime(
+            root,
+            monkeypatch,
+            seconds=seconds,
+            nodes=nodes,
+            workspace_mb=workspace_mb,
+            growth_steps=growth_steps,
+            growth_batch_new_nodes=growth_batch_new_nodes,
+            seed_model=seed_model,
+            live_checkpoint_enabled=False,
+            _ordinary_cache=cache,
+        ) as runtime,
+    ):
+        args, paths, _, children, _, advance = runtime
+        yield args, paths, cache, children, advance
+
+
+def ordinary_interactions(
+    runtime: tuple[Any, ...],
+    completed: Callable[[str], None] = lambda _: None,
+    *,
+    growth_jobs: int = 2,
+    response_timeout_seconds: float = 600.0,
+) -> dict[str, Any]:
+    """Complete real durable learning and one combined drain/activation Growth job.
+
+    Capture comparison proofs while their reservation still owns them. The final
+    cutover checkpoint is already durable: no extra synthetic publication exists.
+    Caller owns the aggregate campaign deadline; IPC waits grant no science time.
+    """
+    from chipiron.environments.morpion.bootstrap.promotion import reservation
+
+    assert 2 <= growth_jobs <= 4
+    _, paths, _, children, advance = runtime
+    events = []
+
+    def done(name: str, result: bool) -> None:
+        assert result, f"Ordinary fixed-work interaction did not complete: {name}"
+        events.append(name)
+        completed(name)
+
+    def role(name: str) -> bool:
+        return _run(children[name], timeout_seconds=response_timeout_seconds)
+
+    for number in range(1, growth_jobs + 1):
+        done(f"growth{number}", advance())
+    done("dataset", role("dataset_worker"))
+    done("training", role("training_worker"))
+    done("comparison", role("training_worker"))
+    with growth_receipt_ownership(paths):
+        state = load_bootstrap_run_state(paths.run_state_path)
+        reserved = reservation(paths, state)
+        assert reserved is not None and isinstance(reserved.payload, Reservation)
+        assert reserved.payload.phase == "VERIFIED"
+        assert reserved.payload.comparison is not None
+        comparison = continuous_publication.read_record(
+            paths, reserved.payload.comparison, reserved.context
+        )
+        assert isinstance(comparison, ControlRecord)
+        assert isinstance(comparison.payload, Comparison)
+        assert comparison.payload.decision == "promote"
+        proofs = {
+            name: {
+                "reference": ref.to_metadata(),
+                "body": continuous_publication.read_ref(paths, ref),
+            }
+            for name, ref in (
+                ("reservation", record_ref(reserved)),
+                ("comparison", reserved.payload.comparison),
+                ("opportunity", reserved.payload.opportunity),
+            )
+        }
+        before_epoch = continuous_publication.load_frame(
+            paths, state
+        ).state.incumbent_epoch
+    done("reevaluation", role("reevaluation"))
+    before = load_bootstrap_run_state(paths.run_state_path)
+    done("drain_and_activation", advance())
+    after = load_bootstrap_run_state(paths.run_state_path)
+    assert after.generation == before.generation + 2
+    assert after.cycle_index == before.cycle_index
+    frame = continuous_publication.load_frame(paths, after)
+    assert frame.state.incumbent_epoch == before_epoch + 1
+    assert frame.state.last_accepted_round == 1
+    assert frame.state.reserved_promotion is None
+    assert after.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
+    return {"events": events, "proofs": proofs}
 
 
 def native_cut(runtime: tuple[Any, ...], *, reason: str = "periodic") -> None:

@@ -68,6 +68,734 @@ def observe_science(
         )
 
 
+def scientific_projection(
+    paths: Any, state: Any, runner: Any, evaluator_names: list[str]
+) -> dict[str, Any]:
+    """Project a completed, independently restorable arm without faking authority.
+
+    Compare ``science`` only and retain ``raw_evidence`` from both arms. The driver
+    also compares the actual comparison/population record captured before cutover
+    and the next cold-restored expansion. Unknown identities remain visible rather
+    than being discarded. This is a fixed-fixture oracle, not a production codec.
+    """
+    from dataclasses import replace
+
+    import torch
+
+    from chipiron.environments.morpion.bootstrap import (
+        continuous_publication,
+        dataset_publication,
+        live_recovery,
+        live_source,
+        reevaluation_queue,
+        training_publication,
+    )
+    from chipiron.environments.morpion.bootstrap.checkpoint_patch_receipts import (
+        CheckpointPatchReceipt,
+        PendingPatch,
+        receipt_ledger,
+    )
+    from chipiron.environments.morpion.bootstrap.config import (
+        bootstrap_config_to_dict,
+        load_bootstrap_config,
+    )
+    from chipiron.environments.morpion.bootstrap.continuous_contract import Ref, Source
+    from chipiron.environments.morpion.bootstrap.derived.provenance import inside
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        artifact_digest,
+        capsule_path,
+        committed_evaluator,
+        file_digest,
+        object_digest,
+        publication_records,
+        read_committed_descriptor,
+        validate_capsule,
+    )
+    from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
+        reevaluation_patch_from_dict,
+    )
+    from chipiron.environments.morpion.bootstrap.prediction_lineage import (
+        LiveApplication,
+        PatchDisposition,
+        PredictionOrigin,
+    )
+    from chipiron.environments.morpion.bootstrap.prediction_origin_publication import (
+        EVIDENCE,
+        _accepted_blend,
+        _origin,
+        read_prediction_evidence,
+    )
+    from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
+        complete_cursor,
+        cursor_digest,
+        source_identity,
+    )
+    from chipiron.environments.morpion.bootstrap.sharded_training_v2 import _producer
+    from chipiron.environments.morpion.bootstrap.worker_result_io import (
+        DATASET_NAMESPACE,
+        read_proposal,
+        read_ref,
+        scientific_records,
+    )
+    from chipiron.environments.morpion.learning.target_policy import (
+        training_source_binding,
+    )
+    from chipiron.environments.morpion.players.evaluators.neural_networks.training import (
+        state_split,
+    )
+    from tests.environments.test_morpion_committed_evaluator_restore import (
+        fingerprint,
+        link_iteration_digest,
+    )
+    from tests.environments.test_morpion_unique_node_budget import payload
+
+    tracker = runner.prediction_origins()
+    assert tracker is not None
+    live = state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live"
+    records = publication_records(state.metadata)
+    raw: dict[str, Any] = {
+        "authority": "live" if live else "durable",
+        "state": asdict(state),
+        "events": json.loads(json.dumps(tracker.evidence)),
+        "patches": {sha: json.loads(body) for sha, body in tracker.patch_bytes.items()},
+        "capsules": [],
+        "models": {},
+    }
+    if live:
+        # The driver has independently cold-restored this runner through
+        # initialize_live_growth/restore_runtime_cut. The hot pre-commit validator
+        # requires tracker.saved, deliberately cleared after acceptance/restoration.
+        live_recovery._check_declared_closure(paths, state)
+        checkpoint = inside(paths.work_dir, state.latest_runtime_checkpoint_path)
+        assert tracker.parent_checkpoint == artifact_digest(checkpoint)
+        assert tracker.valid and tracker.live_source is None and not tracker.writes
+        assert tracker.patch is None
+        tracker.audit(runner.scientific_runtime())
+        sources = state.metadata["live_checkpoint_v1"]["sources"]
+        raw["sources"] = [
+            live_source.read_source(paths, state, Source.from_metadata(r["source"]))
+            for r in sources
+        ]
+    else:
+        assert records[-1]["generation"] == state.generation
+        descriptor = validate_capsule(paths.work_dir, records[-1])
+        restored = read_prediction_evidence(paths.work_dir, records[-1], descriptor)
+        assert restored is not None
+        assert (tracker.current, tracker.creation, tracker.ema_alpha) == (
+            restored.current,
+            restored.creation,
+            restored.ema_alpha,
+        )
+    # Historical event bytes remain authenticated by their committed descriptor
+    # inventory. They are used only to interpret already qualified predecessors.
+    events = dict(tracker.evidence)
+    physical: dict[str, Path] = {}
+    bundle_paths: dict[str, str] = {}
+    patch_bytes = dict(tracker.patch_bytes)
+    accepted_patches: dict[str, dict[str, Any]] = dict(tracker.live_applications)
+    for record in records:
+        descriptor = read_committed_descriptor(paths.work_dir, record)
+        root = capsule_path(paths.work_dir, record["id"], record["publication_version"])
+        raw["capsules"].append(descriptor)
+        inventory = {entry["path"]: entry["sha256"] for entry in descriptor["files"]}
+        if EVIDENCE in inventory and (root / EVIDENCE).is_file():
+            body = (root / EVIDENCE).read_bytes()
+            assert hashlib.sha256(body).hexdigest() == inventory[EVIDENCE]
+            for sha, event in json.loads(body)["events"].items():
+                assert _origin(event).evidence_sha256 == sha
+                assert events.get(sha, event) == event
+                events[sha] = event
+            for sha, relative in json.loads(body)["patches"].items():
+                assert inventory[relative] == sha
+                original = inside(root, relative).read_bytes()
+                assert hashlib.sha256(original).hexdigest() == sha
+                assert patch_bytes.get(sha, original) == original
+                patch_bytes[sha] = original
+            accepted = json.loads(body).get("accepted_patch")
+            if accepted is not None:
+                sha = accepted["receipt"]["content_sha256"]
+                assert accepted_patches.get(sha, accepted) == accepted
+                accepted_patches[sha] = accepted
+        for pin in descriptor["model_pins"]:
+            physical.setdefault(pin["sha256"], inside(root, pin["path"]))
+            if "origin" in pin:
+                bundle_paths[pin["origin"]] = pin["sha256"]
+    if live:
+        for descriptor in raw["sources"]:
+            donor = read_ref(
+                paths, Ref.from_metadata(descriptor["inputs"]["model_bundle"])
+            )
+            assert donor["sha256"] == descriptor["model"]["sha256"]
+            physical[donor["sha256"]] = inside(paths.work_dir, donor["path"])
+            bundle_paths[descriptor["model"]["path"]] = donor["sha256"]
+    parents = training_publication.latest_candidate_parents(
+        paths, state, evaluator_names
+    )
+    incumbent, incumbent_path = committed_evaluator(paths.work_dir, state)
+    assert incumbent is not None and incumbent_path is not None
+    physical[incumbent["sha256"]] = incumbent_path
+    bundle_paths[incumbent["path"]] = incumbent["sha256"]
+
+    def numerical(value: Any) -> Any:
+        if isinstance(value, torch.Tensor):
+            tensor = value.detach().cpu().contiguous()
+            return {
+                "dtype": str(tensor.dtype),
+                "shape": list(tensor.shape),
+                "bytes": hashlib.sha256(
+                    tensor.reshape(-1).view(torch.uint8).numpy().tobytes()
+                ).hexdigest(),
+            }
+        if isinstance(value, dict):
+            return {str(k): numerical(v) for k, v in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [numerical(v) for v in value]
+        return value
+
+    labels: dict[str, str] = {}
+    models: dict[str, Any] = {}
+    named = [(incumbent["name"], incumbent["generation"], incumbent)]
+    for name, parent in parents.items():
+        assert parent is not None, f"Missing accepted candidate: {name}"
+        model = parent["model"]
+        physical[model["sha256"]] = inside(paths.work_dir, model["path"])
+        bundle_paths[model["path"]] = model["sha256"]
+        named.append((name, parent["generation"], model))
+    # Unnamed historical models still receive a numerical identity. Named model
+    # identity also includes its complete parameter/Adam state, never just a name.
+    for sha, bundle in physical.items():
+        assert artifact_digest(bundle) == sha
+        files = {}
+        for path in sorted(bundle.rglob("*")):
+            assert not path.is_symlink()
+            if path.is_file() and path.suffix == ".pt":
+                files[path.relative_to(bundle).as_posix()] = numerical(
+                    torch.load(path, map_location="cpu", weights_only=True)
+                )
+        assert "param.pt" in files
+        model_args = json.loads((bundle / "morpion_regressor_args.json").read_text())
+        identity = object_digest({"files": files, "args": model_args})
+        labels[sha] = "model-state:" + identity
+        models[labels[sha]] = {"files": files, "args": model_args}
+        raw["models"][sha] = {
+            "path": str(bundle),
+            "manifest": json.loads((bundle / "morpion_manifest.json").read_text()),
+        }
+    raw["model_labels"] = labels
+    # Training continuation records contain the actual three RNG snapshots and
+    # measured optimizer/example counts. Keep them alongside, not just the seed.
+    training = {}
+    for sha, model in raw["models"].items():
+        metadata = model["manifest"]["metadata"]
+        continuation = json.loads(json.dumps(metadata.get("continuation")))
+        if continuation is not None:
+            parent_sha = continuation.get("parent_bundle_sha256")
+            if parent_sha in labels:
+                continuation["parent_bundle_sha256"] = labels[parent_sha]
+        training[labels[sha]] = {
+            "continuation": continuation,
+            "state_split": metadata.get("state_split"),
+        }
+    candidates = {}
+    for name, generation, model in named:
+        key = f"{name}:{generation}"
+        candidates[key] = labels[model["sha256"]]
+        if name in parents and parents[name]["model"] == model:
+            assert "optimizer.pt" in models[labels[model["sha256"]]]["files"]
+
+    event_cache: dict[str, Any] = {}
+    event_ids: dict[str, str] = {}
+    projected_events: dict[str, Any] = {}
+    validated_origins: dict[str, dict[str, Any]] = {}
+    visiting: set[str] = set()
+    patch_keys: dict[str, str] = {}
+
+    def producer_science(identity: dict[str, Any]) -> dict[str, Any]:
+        result = dict(identity)
+        assert result["config_sha256"] == state.metadata["bootstrap_config_hash"]
+        result["config_sha256"] = "<compared-configuration>"
+        result["evaluator"] = labels[result["evaluator"]]
+        return result
+
+    def source_science(value: dict[str, Any]) -> dict[str, Any]:
+        if "source" in value:
+            source = Source.from_metadata(value["source"])
+            assert value == source_identity(state, source.generation)
+            descriptor = live_source.read_source(paths, state, source)
+            generation, producer = source.generation, descriptor["producer"]
+        else:
+            identity = value["scientific_identity"]
+            generation = identity["source_generation"]
+            assert value == source_identity(state, generation)
+            producer = identity["producer"]["identity"]
+        return {"generation": generation, "producer": producer_science(producer)}
+
+    def cursor_science(
+        value: dict[str, Any], this_patch: str | None = None
+    ) -> dict[str, Any]:
+        complete_cursor(value)
+        result = json.loads(json.dumps(value))
+        result.pop("updated_at_utc")
+        metadata = result["metadata"]
+        metadata["rolling_source"] = source_science(metadata["rolling_source"])
+        model_sha = artifact_digest(inside(paths.work_dir, result["model_bundle_path"]))
+        result["model_bundle_path"] = labels[model_sha]
+        if this_patch is not None:
+            assert result["last_patch_id"] == this_patch
+            result["last_patch_id"] = "<this-typed-patch>"
+        else:
+            result["last_patch_id"] = patch_keys[result["last_patch_id"]]
+        return result
+
+    projected_patches = {}
+    for sha, body in patch_bytes.items():
+        assert hashlib.sha256(body).hexdigest() == sha
+        original = json.loads(body)
+        typed = reevaluation_patch_from_dict(original)
+        projected = json.loads(body)
+        model_sha = artifact_digest(inside(paths.work_dir, typed.model_bundle_path))
+        projected["model_bundle_path"] = labels[model_sha]
+        projected["patch_id"] = "<this-typed-patch>"
+        projected["created_at_utc"] = "<recorded-utc>"
+        for row in projected["rows"]:
+            model_path = row["metadata"].get("model_bundle_path")
+            if model_path is not None:
+                physical_model = Path(model_path)
+                assert physical_model.is_absolute() and physical_model.is_relative_to(
+                    paths.work_dir
+                )
+                assert artifact_digest(physical_model) == model_sha
+                row["metadata"]["model_bundle_path"] = labels[model_sha]
+        publication = projected["metadata"].pop("scientific_publication", None)
+        if publication is not None:
+            source = original["metadata"]["atomic_reevaluation"]["source"]
+            assert publication == {
+                "capsule_id": source["id"],
+                "scientific_identity": source["scientific_identity"],
+            }
+        envelope = projected["metadata"]["atomic_reevaluation"]
+        for field in ("workspace_id", "epoch_id", "producer_id"):
+            assert envelope[field] == state.metadata["atomic_reevaluation"][field]
+            envelope[field] = "<authenticated-" + field + ">"
+        # The approved fixed trace produces one initial two-row chunk. A longer
+        # cursor chain needs an explicit proof adapter, never a dropped hash.
+        assert envelope["expected_cursor_sha256"] == cursor_digest(None)
+        envelope["expected_cursor_sha256"] = "<genesis-null-cursor>"
+        envelope["source"] = source_science(envelope["source"])
+        model = envelope["model"]
+        assert model["sha256"] == model_sha and model["path"] == typed.model_bundle_path
+        model["sha256"], model["path"] = labels[model_sha], labels[model_sha]
+        envelope["next_cursor"] = cursor_science(
+            envelope["next_cursor"], typed.patch_id
+        )
+        group = original["metadata"].get("reevaluation_queue_group_v1")
+        if group is not None:
+            assert len(group) == 1 and group[0]["id"] == typed.patch_id
+            chunk = {**original, "metadata": dict(original["metadata"])}
+            chunk["metadata"].pop("reevaluation_queue_group_v1")
+            assert (
+                group[0]["sha256"]
+                == hashlib.sha256(
+                    (json.dumps(chunk, indent=2, sort_keys=True) + "\n").encode()
+                ).hexdigest()
+            )
+            projected["metadata"]["reevaluation_queue_group_v1"] = [
+                {"id": "<this-typed-patch>", "sha256": "<verified-unwrapped-chunk>"}
+            ]
+        key = object_digest(projected)
+        assert projected_patches.get(key, projected) == projected
+        projected_patches[key] = projected
+        patch_keys[typed.patch_id] = key
+
+    def origin_science(origin: dict[str, Any] | None) -> Any:
+        if origin is None:
+            return None
+        sha = origin["evidence_sha256"]
+        if sha not in events:
+            # Do not silently equate unavailable historic observations.
+            return {**origin, "unresolved_evidence": sha}
+        event = events[sha]
+        if sha not in validated_origins:
+            validated_origins[sha] = asdict(_origin(event))
+        assert validated_origins[sha] == origin
+        if sha not in event_ids:
+            body = event_science(sha)
+            identity = object_digest(body)
+            assert projected_events.get(identity, body) == body
+            projected_events[identity] = body
+            event_ids[sha] = identity
+        return event_ids[sha]
+
+    def event_science(sha: str) -> Any:
+        if sha in event_cache:
+            return event_cache[sha]
+        assert sha not in visiting, "Cyclic prediction evidence"
+        visiting.add(sha)
+        event = events[sha]
+        assert _origin(event).evidence_sha256 == sha
+        result = {
+            key: event[key]
+            for key in ("kind", "generation", "numeric_recipe_sha256", "written")
+        }
+        result["model"] = labels[event["model_sha256"]]
+        result["inference_sha256"] = event.get("inference_sha256")
+        producer = json.loads(json.dumps(event["producer"]))
+        assert (
+            producer["identity"]["config_sha256"]
+            == state.metadata["bootstrap_config_hash"]
+        )
+        producer["identity"]["config_sha256"] = "<compared-configuration>"
+        producer["identity"]["evaluator"] = labels[producer["identity"]["evaluator"]]
+        result["producer"] = producer
+        if "disposition" in event:
+            result["disposition"] = event["disposition"]
+            accepted = event.get("application", event.get("receipt"))
+            assert accepted is not None
+            result["acceptance"] = {
+                key: accepted[key]
+                for key in (
+                    "tree_generation",
+                    "evaluator_generation",
+                    "evaluator_name",
+                    "rows_requested",
+                    "rows_applied",
+                    "blend_alpha",
+                )
+            }
+            patch_body = patch_bytes[accepted["content_sha256"]]
+            assert hashlib.sha256(patch_body).hexdigest() == accepted["content_sha256"]
+            patch = json.loads(patch_body)
+            result["patch"] = patch_keys[patch["patch_id"]]
+        if "blend" in event:
+            result["ema"] = blend_science(event["blend"])
+        visiting.remove(sha)
+        event_cache[sha] = result
+        return result
+
+    def blend_science(blend: dict[str, Any]) -> dict[str, Any]:
+        result = {
+            "contract": blend["contract"],
+            "models": {labels[k]: v for k, v in blend["models"].items()},
+        }
+        for group in ("updates", "repeated"):
+            projected = {}
+            for node, entry in blend[group].items():
+                previous = blend["predecessors"].get(entry["previous_origin"])
+                if previous is not None:
+                    assert object_digest(previous) == entry["previous_origin"]
+                projected[node] = {
+                    **{
+                        key: value
+                        for key, value in entry.items()
+                        if key not in {"predecessor", "previous_origin"}
+                    },
+                    "previous_origin": origin_science(previous),
+                }
+            result[group] = projected
+        return result
+
+    applications = {}
+    for sha, accepted in accepted_patches.items():
+        assert sha in patch_bytes
+        typed = reevaluation_patch_from_dict(json.loads(patch_bytes[sha]))
+        pending = PendingPatch(typed, sha)
+        disposition = PatchDisposition(**{
+            key: tuple(value) for key, value in accepted["disposition"].items()
+        })
+        blend = _accepted_blend(accepted, events)
+        if "application" in accepted:
+            authority = LiveApplication.from_metadata(accepted["application"])
+            descriptor = live_source.read_source(paths, state, authority.source)
+            producer = _producer(descriptor["producer"])
+        else:
+            authority = CheckpointPatchReceipt(**accepted["receipt"])
+            assert receipt_ledger(state)[authority.patch_id] == authority
+            descriptor = next(
+                value
+                for value in raw["capsules"]
+                if value["generation"] == authority.committed_generation
+            )
+            producer = descriptor["scientific_identity"]["producer"]
+        assert authority.content_sha256 == sha and authority.patch_id == typed.patch_id
+        origin = PredictionOrigin(
+            "accepted_patch" if authority.blend_alpha == 1 else "ema_patch_v1",
+            authority.model_sha256,
+            object_digest(producer),
+            producer["identity"]["config_sha256"],
+            tracker.native_recipe(),
+            disposition.evidence_sha256(authority, blend),
+        )
+        if isinstance(authority, LiveApplication):
+            disposition.validate_application(pending, authority, origin, blend)
+            generation = authority.accepted_generation
+        else:
+            disposition.validate_receipt(pending, authority, origin, blend)
+            generation = authority.committed_generation
+        key = patch_keys[typed.patch_id]
+        assert key not in applications
+        applications[key] = {
+            "generation": generation,
+            "model": labels[authority.model_sha256],
+            "rows_requested": authority.rows_requested,
+            "rows_applied": authority.rows_applied,
+            "blend_alpha": authority.blend_alpha,
+            "disposition": asdict(disposition),
+            "blend": None if blend is None else blend_science(blend),
+        }
+    assert len(applications) == len(projected_patches), (
+        "Unaccepted typed patch in fixed trace"
+    )
+    raw["accepted_patches"] = accepted_patches
+
+    current = {
+        node: origin_science(asdict(origin)) for node, origin in tracker.current.items()
+    }
+    datasets = []
+    dataset_bindings: dict[str, dict[str, Any]] = {}
+    raw["datasets"] = []
+    for record in scientific_records(state):
+        reference = record.get("accepted_dataset")
+        if reference is None:
+            continue
+        generation = record["source"]["generation"] if live else record["generation"]
+        identity = dataset_publication.accepted_dataset_identity(
+            paths, state, generation
+        )
+        assert identity["reference"] == reference
+        proposal = read_proposal(paths, reference, namespace=DATASET_NAMESPACE)
+        rows_path = inside(paths.work_dir, proposal["manifest"]["rows_path"])
+        original_rows = [
+            json.loads(line) for line in rows_path.read_text().splitlines()
+        ]
+        assert original_rows[0]["kind"] == "morpion_scientific_supervised_rows_metadata"
+        raw["datasets"].append({"proposal": proposal, "rows": original_rows})
+        rows = json.loads(json.dumps(original_rows))
+        metadata = rows[0]["metadata"]
+        original_metadata = original_rows[0]["metadata"]
+        original_binding = training_source_binding(original_metadata)
+        assert original_binding is not None
+        assert original_binding["scientific_source_sha256"] == object_digest(
+            original_metadata["scientific_source_provenance"]
+        )
+        assert (
+            metadata.get("source_format_kind"),
+            metadata.get("source_format_version"),
+        ) in (("training_tree_snapshot", 1), (None, None))
+        # Both accepted Dataset validators already proved the original source.
+        # This header label describes its serialized carrier, not target science.
+        metadata["source_format_kind"] = "<authenticated-native-values>"
+        metadata["source_format_version"] = 1
+        extraction = metadata.pop("dataset_extraction_identity")
+        assert (
+            extraction
+            == hashlib.sha256(
+                json.dumps(
+                    {
+                        key: value
+                        for key, value in original_metadata.items()
+                        if key != "dataset_extraction_identity"
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
+        )
+        provenance = metadata["scientific_source_provenance"]
+        original_provenance = object_digest(provenance)
+        origins = [origin_science(value) for value in provenance["prediction_origins"]]
+        counts = provenance["direct_origin_counts"]
+        assert len(origins) == len(counts)
+        # These fields encode the two independently authenticated carriers. Exact
+        # sampled rows, options, source clock and observed origin distribution stay.
+        carrier = {
+            "source_format_kind",
+            "source_format_version",
+            "storage_layout_version",
+            "source_context",
+            "extraction_options",
+            "capsule_id",
+            "capsule_descriptor_sha256",
+            "checkpoint_sha256",
+            "generation_descriptor_sha256",
+            "catalog_sha256",
+            "prediction_lineage",
+            "producer",
+            "producer_sha256",
+            "growth_generation",
+            "generation_mapping",
+        }
+        common_provenance = {
+            key: value
+            for key, value in provenance.items()
+            if key not in carrier | {"prediction_origins", "direct_origin_counts"}
+        }
+        common_provenance["origin_distribution"] = sorted(
+            zip(origins, counts, strict=True),
+            key=lambda item: json.dumps(item[0], sort_keys=True),
+        )
+        metadata["scientific_source_provenance"] = common_provenance
+        replacements = {
+            original_provenance: object_digest(common_provenance),
+            extraction: "<authenticated-extraction>",
+        }
+
+        def row_references(
+            value: Any, replacements: dict[str, str] = replacements
+        ) -> Any:
+            if isinstance(value, str):
+                return replacements.get(value, value)
+            if isinstance(value, dict):
+                return {key: row_references(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [row_references(item) for item in value]
+            return value
+
+        for item in rows[1:]:
+            assert item["kind"] == "morpion_supervised_row"
+            confidence = item["row"]["metadata"]["target_confidence"]
+            index = confidence["direct_prediction_origin"]
+            if index is not None:
+                assert type(index) is int and 0 <= index < len(origins)
+                confidence["direct_prediction_origin"] = origins[index]
+            selected = confidence["raw_target_origin"]
+            if "origin_index" in selected:
+                index = selected["origin_index"]
+                assert type(index) is int and 0 <= index < len(origins)
+                selected["origin_index"] = origins[index]
+        dataset_science = {
+            "generation": generation,
+            "options": proposal["admission"]["options"],
+            "rows": row_references(rows),
+        }
+        datasets.append(dataset_science)
+        dataset_bindings[extraction] = {
+            "original": original_binding,
+            "semantic": {
+                "dataset_extraction_identity": object_digest(dataset_science),
+                "scientific_source_sha256": object_digest(common_provenance),
+            },
+            "path": rows_path,
+            "rows_sha256": identity["rows_sha256"],
+            "rows": dataset_science["rows"],
+        }
+    population_cache = {}
+    for sha, model in raw["models"].items():
+        metadata = model["manifest"]["metadata"]
+        continuation = metadata.get("continuation")
+        if continuation is None:
+            continue
+        binding = continuation.get("dataset_source_binding")
+        assert binding is not None
+        accepted = dataset_bindings[binding["dataset_extraction_identity"]]
+        assert binding == accepted["original"]
+        training_rows = Path(metadata["dataset_file"])
+        assert training_rows.is_absolute() and training_rows.is_relative_to(
+            paths.work_dir
+        )
+        assert file_digest(training_rows) == accepted["rows_sha256"]
+        split = metadata["state_split"]
+        key = (binding["dataset_extraction_identity"], split["fraction"], split["seed"])
+        if key not in population_cache:
+            identified = list(
+                state_split._native_identified_rows(str(training_rows), None)
+            )
+            original_split = state_split._split_identified_rows(
+                identified, fraction=split["fraction"], seed=split["seed"]
+            )
+            assert original_split.row_count == len(accepted["rows"]) - 1
+            semantic_rows = [
+                (
+                    replace(
+                        row, metadata=accepted["rows"][index + 1]["row"]["metadata"]
+                    ),
+                    canonical,
+                )
+                for index, (row, canonical) in enumerate(identified)
+            ]
+            semantic_split = state_split._split_identified_rows(
+                semantic_rows, fraction=split["fraction"], seed=split["seed"]
+            )
+            assert (
+                original_split.validation_indices == semantic_split.validation_indices
+            )
+            population_cache[key] = (original_split, semantic_split)
+        original_split, semantic_split = population_cache[key]
+        assert (
+            split["validation_population_sha256"]
+            == original_split.validation_population_sha256
+        )
+        assert split["row_count"] == original_split.row_count
+        assert split["validation_count"] == len(original_split.validation_indices)
+        assert split["train_count"] == original_split.row_count - len(
+            original_split.validation_indices
+        )
+        training[labels[sha]]["continuation"]["dataset_source_binding"] = accepted[
+            "semantic"
+        ]
+        # Copy: raw manifest remains an unchanged independent proof.
+        training[labels[sha]]["state_split"] = {
+            **split,
+            "validation_population_sha256": semantic_split.validation_population_sha256,
+        }
+    config = bootstrap_config_to_dict(
+        load_bootstrap_config(paths.bootstrap_config_path)
+    )
+    raw["configuration"] = json.loads(json.dumps(config))
+    # These are the declared architecture/cadence difference, not science knobs.
+    for key in ("live_checkpoint_seconds", "live_checkpoint_reserve_seconds"):
+        config["runtime"].pop(key, None)
+    config["metadata"].pop("managed_sessions_v1", None)
+    frame = continuous_publication.load_frame(paths, state).state
+    queued = reevaluation_queue.plan(paths, state)
+    assert not queued.chunks, "Fixed trace left unapplied queue work"
+    cursor = state.metadata["atomic_reevaluation"]["accepted_cursor"]
+    if cursor is not None:
+        cursor = cursor_science(cursor)
+    raw["events"] = events
+    raw["patches"] = {sha: json.loads(body) for sha, body in patch_bytes.items()}
+    return {
+        "science": {
+            "graph": fingerprint(runner),
+            "link_order": link_iteration_digest(runner),
+            "native": payload(runner),
+            "python_rng": numerical(runner._random_generator.getstate()),
+            "configuration": config,
+            "generation": state.generation,
+            "cycle": state.cycle_index,
+            "incumbent": labels[incumbent["sha256"]],
+            "candidates": candidates,
+            "models": models,
+            "training": training,
+            "creation": tracker.creation,
+            "current_origins": current,
+            "events": projected_events,
+            "patches": projected_patches,
+            "applications": applications,
+            "datasets": datasets,
+            "ema_alpha": tracker.ema_alpha,
+            "cursor": cursor,
+            "queue_policy": state.metadata.get(reevaluation_queue.KEY),
+            "queue": {
+                "unapplied_chunks": len(queued.chunks),
+                "unapplied_rows": sum(len(chunk.patch.rows) for chunk in queued.chunks),
+                "reason": queued.reason,
+            },
+            "feedback": {
+                "incumbent_epoch": frame.incumbent_epoch,
+                "last_accepted_round": frame.last_accepted_round,
+                "last_consumed_generation": frame.last_consumed_generation,
+                "learning_debt": None
+                if frame.learning_debt is None
+                else asdict(frame.learning_debt),
+                "promotion_debt": None
+                if frame.promotion_debt is None
+                else asdict(frame.promotion_debt),
+            },
+        },
+        "raw_evidence": raw,
+    }
+
+
 def scientific_oracle(
     runtime: tuple[Any, ...], history: dict[str, Any]
 ) -> dict[str, Any]:
