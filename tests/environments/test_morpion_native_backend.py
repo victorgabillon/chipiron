@@ -700,7 +700,9 @@ def test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation(
     not os.environ.get("ANEMONE_NATIVE_EXTENSION"),
     reason="installed optional native backend and real operator supervisor required",
 )
-def test_installed_rust_real_operator_pause_and_remaining_credit(tmp_path: Path) -> None:
+def test_installed_rust_real_operator_pause_and_remaining_credit(
+    tmp_path: Path,
+) -> None:
     """Reuse actual operator acceptance in a fresh installed-boundary process."""
     command = """
 from pathlib import Path

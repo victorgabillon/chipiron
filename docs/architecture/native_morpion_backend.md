@@ -149,8 +149,9 @@ trainings, comparison, activation, EMA, publication, checkpoint, cold restoratio
 and finalization in application elapsed time. Measure backends in separate processes
 so native memory does not include a retained Python oracle.
 
-Capacity stages are small, 10k, 50k, then 100k only after correctness and remaining
-resource admission. Preserve node/edge/token/snapshot limits; report honest refusal
+Capacity stages are small, 10k and 50k. A 100k target reaches the current hard
+node cap and leaves no headroom for required subsequent Growth; distinguish a
+capacity/refusal probe from a complete learning/continuation comparison. Preserve node/edge/token/snapshot limits; report honest refusal
 rather than silently increasing them. Analyze 500k from graph payloads, topology,
 snapshot duplication, observation inventories and feature memory. Linear size/time
 projections are hypotheses, not measurements.

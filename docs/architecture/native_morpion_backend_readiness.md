@@ -1,7 +1,7 @@
 # Native Morpion Bootstrap backend readiness
 
 The native ecosystem has an optional, explicitly selectable Morpion application
-runner. Python remains Chipiron's default. The supported all-child profile reuses
+runner. Python remains Chipiron's default. The explicit one-ply and selective-natural profiles reuse
 the existing four-worker application, scientific authority and recovery closure;
 local bounded learning/cold-continuation evidence is available. Installed, hosted,
 platform/model-matrix qualification and production activation remain separate.
@@ -72,8 +72,9 @@ changes on recovery and authenticate the native binary, model, input mode and AB
 
 The next gate is qualification of the supported profile: independent Python
 installation, real Transformer Training, larger populations and the actual
-operator supervisor/platform matrix. Selective scientific outcome evidence,
-full-refresh activation and Python eviction are not admitted by this application
+operator supervisor/platform matrix. The selective-natural profile now projects existing source-fenced scientific
+outcomes, including honest interruption and passive K64. Full-refresh activation,
+actor comparison and Python eviction remain outside the admitted application
 profile. Do not equate the broader native search library's capabilities with the
 narrower qualified application surface. The [backend guide](native_morpion_backend.md)
 records the concrete R27–R28 sequence and local evidence limits.
