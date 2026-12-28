@@ -23,6 +23,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.training.c
     MorpionTrainingContinuation,
     candidate_training_seed,
 )
+from chipiron.learning.selection import best_validation_candidate
 from chipiron.learning.training_timing import bootstrap_training_timing_options
 
 from .bootstrap_errors import (
@@ -279,12 +280,9 @@ def select_active_evaluator_name(
             selectable_losses.append((evaluator_name, selection_loss))
     if not selectable_losses:
         raise NoSelectableMorpionEvaluatorError
-    return min(
-        selectable_losses,
-        key=(lambda item: (item[1], item[0]))
-        if validation_only
-        else (lambda item: (item[1],)),
-    )[0]
+    if validation_only:
+        return best_validation_candidate(dict(selectable_losses))
+    return min(selectable_losses, key=lambda item: (item[1],))[0]
 
 
 def _required_metric_float(value: float | None, *, key: str) -> float:

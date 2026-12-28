@@ -1,13 +1,9 @@
 """Strict weight continuation inside ordinary, immutable Morpion model bundles."""
 
-import hashlib
-import json
-import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import torch
 
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
@@ -26,27 +22,19 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.bundle imp
 from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
     build_morpion_regressor,
 )
+from chipiron.learning.continuation import (
+    candidate_training_seed as candidate_training_seed,
+)
+from chipiron.learning.continuation import optimizer_step_count as optimizer_step_count
+from chipiron.learning.continuation import restore_adam, seed_training
+from chipiron.learning.continuation import rng_state as rng_state
+from chipiron.learning.continuation import weights_digest as weights_digest
 from chipiron.learning.torch_runtime import validate_torch_execution_profile
 
 if TYPE_CHECKING:
     from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
         MorpionRegressor,
         MorpionRegressorArgs,
-    )
-
-
-def candidate_training_seed(
-    base_seed: int, name: str, generation: int, *, paired_initial: bool = False
-) -> int:
-    """Keep retry seeds stable; explicit paired genesis ignores scheduling generation."""
-    if paired_initial:
-        generation = 0
-    return (
-        int.from_bytes(
-            hashlib.sha256(f"{base_seed}:{name}:{generation}".encode()).digest()[:8],
-            "big",
-        )
-        % 2**63
     )
 
 
@@ -85,33 +73,6 @@ class MorpionTrainingContinuation:
         )
 
 
-def weights_digest(model: torch.nn.Module) -> str:
-    """Hash actual named tensor values independently of Torch archive serialization."""
-    digest = hashlib.sha256()
-    for name, tensor in sorted(model.state_dict().items()):
-        value = tensor.detach().cpu().contiguous()
-        digest.update(json.dumps([name, str(value.dtype), list(value.shape)]).encode())
-        digest.update(value.reshape(-1).view(torch.uint8).numpy().tobytes())
-    return digest.hexdigest()
-
-
-def rng_state(*, cuda: bool = True) -> dict[str, Any]:
-    """Record all RNGs used by these trainers without claiming cross-round replay."""
-    # The seeded global RandomState returns MT19937 state; NumPy stubs disagree
-    # on the no-argument overload, so retain its observed runtime tuple explicitly.
-    numpy_state: Any = np.random.get_state()
-    return {
-        "python": random.getstate(),
-        "numpy": [numpy_state[0], numpy_state[1].tolist(), *numpy_state[2:]],
-        "torch_cpu_hex": bytes(torch.get_rng_state().tolist()).hex(),
-        "torch_cuda_hex": [
-            bytes(s.tolist()).hex() for s in torch.cuda.get_rng_state_all()
-        ]
-        if cuda and torch.cuda.is_available()
-        else [],
-    }
-
-
 def initialize_training(
     model_args: MorpionRegressorArgs,
     continuation: MorpionTrainingContinuation | None,
@@ -127,15 +88,7 @@ def initialize_training(
     provenance: dict[str, Any] = {}
     parent_metadata: dict[str, Any] = {}
     if continuation is not None:
-        random.seed(continuation.seed)
-        np.random.seed(continuation.seed % 2**32)
-        if device.type == "cpu":
-            # torch.manual_seed also dispatches to accelerator generators.
-            torch.default_generator.manual_seed(continuation.seed)
-        else:
-            torch.manual_seed(continuation.seed)
-        if device.type == "cuda" and torch.cuda.is_available():
-            torch.cuda.manual_seed_all(continuation.seed)
+        seed_training(continuation.seed, device)
         provenance = {
             "candidate_name": continuation.candidate_name,
             "training_policy": continuation.training_policy,
@@ -226,9 +179,7 @@ def initialize_training(
                 map_location=device,
                 weights_only=True,
             )
-            optimizer.load_state_dict(checkpoint)
-            for group in optimizer.param_groups:
-                group["lr"] = learning_rate
+            restore_adam(optimizer, checkpoint, learning_rate=learning_rate)
         if not inherits:
             initial = Path(output_dir) / "initial"
             require(
@@ -257,18 +208,6 @@ def initialize_training(
         provenance["rng_before_training"] = rng_state(cuda=device.type == "cuda")
         provenance["starting_optimizer_step_count"] = optimizer_step_count(optimizer)
     return model, optimizer, provenance
-
-
-def optimizer_step_count(optimizer: torch.optim.Adam) -> int:
-    """Observe Adam's actual update counter, distinct from cumulative round work."""
-    return max(
-        (
-            int(state["step"].item())
-            for state in optimizer.state.values()
-            if "step" in state
-        ),
-        default=0,
-    )
 
 
 def finish_training(

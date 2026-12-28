@@ -35,6 +35,7 @@ def file_reference(root: Path, path: Path) -> Ref:
         and not any(p.is_symlink() for p in (path, *path.parents)),
         "Symlinked or escaping publication path.",
     )
+    require(path.is_file(), "Expected regular evidence file.")
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return Ref(path.relative_to(root).as_posix(), digest, path.stat().st_size)
@@ -43,8 +44,16 @@ def file_reference(root: Path, path: Path) -> Ref:
 def put_record(root: Path, record: Record, *, max_bytes: int) -> Ref:
     """Fsync and install the existing canonical envelope without overwriting."""
     ref = record_ref(record)
-    body = encode_record(record)
+    return publish_bytes(root, ref, encode_record(record), max_bytes=max_bytes)
+
+
+def publish_bytes(root: Path, ref: Ref, body: bytes, *, max_bytes: int) -> Ref:
+    """Install exactly referenced immutable bytes before any authority is saved."""
     require(len(body) <= max_bytes, "Continuous descriptor exceeds bound.")
+    require(
+        len(body) == ref.bytes and hashlib.sha256(body).hexdigest() == ref.sha256,
+        "Proposed publication bytes differ from reference.",
+    )
     final = root / ref.path
     require(
         not any(p.is_symlink() for p in (final, *final.parents)),

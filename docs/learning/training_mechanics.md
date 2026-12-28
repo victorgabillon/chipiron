@@ -93,3 +93,12 @@ Integer Reduction exports real observations through
 and Anemone's nonterminal depth scaling. The small partial-search regression
 checks terminal and proved targets against an independent dynamic-programming
 oracle, without using that oracle to construct targets.
+
+Candidate numerical identity, seed initialization, Adam restoration and actual
+step counting live in `chipiron.learning.continuation`. Morpion keeps its accepted
+bundle checks and deterministic seed reset each round. The Integer adapter instead
+continues each candidate's Python/Torch streams, isolates them from its peer and
+stores both candidates after comparison, including the loser. These policies are
+explicitly different; sharing numerical operations does not change RNG semantics.
+`best_validation_candidate` ranks finite held-out losses by loss then candidate
+name. Incumbent comparison remains strict: equality retains the incumbent.
