@@ -662,7 +662,6 @@ def _qualification_phase(root: Path, phase: str) -> None:
         _close(paths, failed=False)
 
 
-@pytest.mark.pedantic
 @pytest.mark.skipif(
     not os.environ.get("ANEMONE_NATIVE_EXTENSION"),
     reason="explicit installed optional-backend qualification only",
@@ -697,7 +696,6 @@ def test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation(
     )
 
 
-@pytest.mark.pedantic
 @pytest.mark.skipif(
     not os.environ.get("ANEMONE_NATIVE_EXTENSION"),
     reason="installed optional native backend and real operator supervisor required",
