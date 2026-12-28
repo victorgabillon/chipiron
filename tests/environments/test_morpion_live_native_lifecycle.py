@@ -210,9 +210,45 @@ def _initialize(root: Path, *, backend: str = "python") -> MorpionBootstrapPaths
         ),
     )
     with bootstrap_execution(args, process_start=True):
-        prepare_continual_experiment(
-            args, policy, managed_sessions=True, model_only_activation=True
-        )
+        if backend == "rust":
+            import torch
+
+            from chipiron.environments.morpion.bootstrap.evaluator_family import (
+                canonical_value_v1_morpion_evaluator_family_config,
+            )
+            from chipiron.environments.morpion.players.evaluators.neural_networks import (
+                build_morpion_regressor,
+                morpion_evaluator_v1_model_args,
+                save_morpion_model_bundle,
+            )
+            from tests.environments.test_morpion_live_runtime import _prepare
+
+            # A zero incumbent can legitimately beat a tiny learned candidate.
+            # Use an explicit poor seed so this witness can require real promotion;
+            # never mock the common-population comparison or relax its decision.
+            model_args = morpion_evaluator_v1_model_args()
+            model = build_morpion_regressor(model_args)
+            with torch.no_grad():
+                for parameter in model.parameters():
+                    parameter.zero_()
+                list(model.parameters())[-1].fill_(-100.0)
+            seed = root.with_name(root.name + "-transformer-seed")
+            save_morpion_model_bundle(model, seed, model_args=model_args)
+            _prepare(
+                root,
+                seconds=TOTAL_SECONDS,
+                nodes=100_000,
+                workspace_mb=2048,
+                growth_steps=2,
+                evaluators_config=canonical_value_v1_morpion_evaluator_family_config(
+                    preserve_legacy_subsets=True
+                ),
+                seed_model=seed,
+            )
+        else:
+            prepare_continual_experiment(
+                args, policy, managed_sessions=True, model_only_activation=True
+            )
     return MorpionBootstrapPaths.from_work_dir(root)
 
 

@@ -722,4 +722,6 @@ with pytest.MonkeyPatch.context() as patch:
         text=True,
         timeout=300,
     )
+    (tmp_path / "operator.stdout.log").write_text(result.stdout)
+    (tmp_path / "operator.stderr.log").write_text(result.stderr)
     assert result.returncode == 0, (result.stdout + result.stderr)[-10000:]
