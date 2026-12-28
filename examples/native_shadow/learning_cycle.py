@@ -9,11 +9,13 @@ import json
 import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from examples.native_shadow.support import reference_source
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from chipiron.environments.morpion.bootstrap.bootstrap_args import (
         MorpionBootstrapArgs,
     )
@@ -115,13 +117,14 @@ def dataset(
 
 
 def train_round(
-    search: LearningSearch,
+    search: Any,
     paths: MorpionBootstrapPaths,
     args: MorpionBootstrapArgs,
     evaluators: MorpionEvaluatorsConfig,
     parents: dict[str, str],
     number: int,
     private_paths: MorpionBootstrapPaths | None = None,
+    prepare_rows: Callable[..., Path] = dataset,
 ) -> tuple[dict[str, str], dict]:
     """Train every candidate from its own parent and compare on one held-out set."""
     from chipiron.environments.morpion.bootstrap.control import MorpionBootstrapControl
@@ -149,9 +152,11 @@ def train_round(
 
     private_paths = private_paths or paths
     private_paths.ensure_directories()
-    started = time.perf_counter()
-    rows_path = dataset(search, private_paths, args, number)
+    cpu_seconds = {}
+    started, cpu_started = time.perf_counter(), time.process_time()
+    rows_path = prepare_rows(search, private_paths, args, number)
     dataset_s = time.perf_counter() - started
+    cpu_seconds["dataset"] = time.process_time() - cpu_started
     run_state = MorpionBootstrapRunState(
         number,
         number,
@@ -159,7 +164,7 @@ def train_round(
         str(rows_path),
         parents,
         None,
-        len(search.source),
+        search.node_count,
         None,
         metadata={
             "candidate_training_parents": {
@@ -173,7 +178,7 @@ def train_round(
             }
         },
     )
-    started = time.perf_counter()
+    started, cpu_started = time.perf_counter(), time.process_time()
     result = train_and_select_evaluators(
         args=args,
         paths=private_paths,
@@ -187,7 +192,8 @@ def train_round(
         memory=MemoryDiagnostics(MemoryDiagnosticsConfig()),
     )
     training_s = time.perf_counter() - started
-    started = time.perf_counter()
+    cpu_seconds["training"] = time.process_time() - cpu_started
+    started, cpu_started = time.perf_counter(), time.process_time()
     comparison = _compare_incumbent(
         paths,
         private_paths,
@@ -196,8 +202,8 @@ def train_round(
             {
                 "round_number": number,
                 "incumbent": {
-                    "path": paths.relative_to_work_dir(search.peer.bundle),
-                    "sha256": artifact_digest(search.peer.bundle),
+                    "path": paths.relative_to_work_dir(search.bundle),
+                    "sha256": artifact_digest(search.bundle),
                 },
             },
             private_paths.work_dir / f"comparison-{number}",
@@ -206,6 +212,7 @@ def train_round(
         rows_path,
     )
     comparison_s = time.perf_counter() - started
+    cpu_seconds["comparison"] = time.process_time() - cpu_started
     parents = {
         name: str(private_paths.resolve_work_dir_path(path))
         for name, path in result.model_bundle_paths.items()
@@ -216,13 +223,19 @@ def train_round(
         ]["continuation"]
         for name, path in parents.items()
     }
+    started, cpu_started = time.perf_counter(), time.process_time()
     if comparison["decision"] == "candidate":
         search.activate(Path(parents[comparison["candidate"]]))
+    activation_s = time.perf_counter() - started
+    cpu_seconds["activation"] = time.process_time() - cpu_started
+    started, cpu_started = time.perf_counter(), time.process_time()
     patch = search.proposal()
     refresh = search.apply(patch)
+    reevaluation_s = time.perf_counter() - started
+    cpu_seconds["reevaluation_and_finalization"] = time.process_time() - cpu_started
     return parents, {
         "round": number,
-        "nodes": len(search.source),
+        "nodes": search.node_count,
         "comparison": comparison,
         "continuations": continuations,
         "reevaluation": refresh,
@@ -230,7 +243,10 @@ def train_round(
             "dataset": dataset_s,
             "training": training_s,
             "comparison": comparison_s,
+            "activation": activation_s,
+            "reevaluation_and_finalization": reevaluation_s,
         },
+        "cpu_seconds": cpu_seconds,
     }
 
 
@@ -286,16 +302,31 @@ def continuation(
     return result
 
 
-def certified(search: LearningSearch) -> list[dict]:
+def certified(search: Any) -> list[dict]:
     """Use the production certificate decoder, with an explicit game variant."""
+    from types import SimpleNamespace
+
     from chipiron.environments.morpion.bootstrap.record_status import (
         iter_certified_record_candidates,
     )
 
+    source = (
+        search.source
+        if hasattr(search, "source")
+        else SimpleNamespace(
+            nodes=(
+                search.runner.training_node_snapshot(node)
+                for node in sorted(
+                    search.runner.iter_scientific_nodes(),
+                    key=lambda node: (node.tree_depth, node.id),
+                )
+            )
+        )
+    )
     return [
         asdict(candidate)
         for candidate in iter_certified_record_candidates(
-            search.source,
+            source,
             variant=search.recipe.variant,
         )
     ]
@@ -433,7 +464,7 @@ def main() -> None:
         print(
             json.dumps({
                 "output": str(paths.work_dir),
-                "nodes": len(search.source),
+                "nodes": search.node_count,
                 "cold_equivalent": True,
             })
         )

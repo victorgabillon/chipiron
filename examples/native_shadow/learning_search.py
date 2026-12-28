@@ -77,6 +77,16 @@ class LearningSearch:
         ).hexdigest()
         self.seal()
 
+    @property
+    def bundle(self) -> Path:
+        """Return the active application model artifact."""
+        return self.peer.bundle
+
+    @property
+    def node_count(self) -> int:
+        """Report graph size without detaching its population."""
+        return self.peer.transport.call("metrics")["nodes"]
+
     def population(self) -> NativeObservations:
         """Project bounded windows; no Python nodes or whole-graph JSON export."""
         return NativeObservations(self.peer.transport.search)
@@ -134,39 +144,7 @@ class LearningSearch:
         self.tracker.audit_direct(
             self.directs(self.source), epoch=self.source.fence["epoch"]
         )
-        pending = application = None
-        if patch is not None:
-            pending = PendingPatch(patch, object_digest(asdict(patch)))
-            assert self.tracker.disposition is not None
-            assert self.tracker.live_source is not None
-            source = Source.from_metadata(self.tracker.live_source["source"])
-            application = LiveApplication(
-                patch.patch_id,
-                pending.content_sha256,
-                patch.tree_generation,
-                patch.evaluator_generation,
-                patch.evaluator_name,
-                patch.model_bundle_path,
-                self.tracker.model_sha256,
-                len(patch.rows),
-                len(self.tracker.disposition.applied),
-                0.1,
-                self.tracker.live_source["incarnation"],
-                source,
-                source.generation + 1,
-            )
-            self.tracker.patch_bytes[pending.content_sha256] = json.dumps(
-                asdict(patch)
-            ).encode()
-        _finalize_observed_origins(
-            self.tracker,
-            producer=self.producer,
-            model_pins=[{"sha256": sha} for sha in self.model_pins.values()],
-            pending=pending,
-            application=application,
-        )
-        self.tracker.generation += 1
-        self.tracker.finish_accepted_observations()
+        finalize_observations(self.tracker, self.producer, self.model_pins, patch)
 
     def activate(self, bundle: Path) -> None:
         """Bind future predictions; old direct revisions and values stay unchanged."""
@@ -288,13 +266,65 @@ class LearningSearch:
 
     def context(self) -> dict[str, Any]:
         """Supply the existing Dataset identity shape, explicitly experimental."""
-        return {
-            "contract": "live_scientific_v1",
-            "incarnation": "isolated-native-bootstrap",
-            "generation": self.tracker.generation - 1,
-            "cycle": self.tracker.generation - 1,
-            "incumbent_epoch": self.source.fence["generation"],
-            "producer": self.producer["identity"],
-            "bootstrap_config_hash": self.producer["identity"]["config_sha256"],
-            "model": {"sha256": artifact_digest(self.peer.bundle)},
-        }
+        return scientific_context(
+            self.tracker, self.producer, self.source.fence["generation"], self.bundle
+        )
+
+
+def finalize_observations(
+    tracker: GrowthPredictionOrigins,
+    producer: dict,
+    model_pins: dict[str, str],
+    patch: MorpionReevaluationPatch | None = None,
+) -> None:
+    """Share experimental finalization after each backend audits actual writes."""
+    pending = application = None
+    if patch is not None:
+        pending = PendingPatch(patch, object_digest(asdict(patch)))
+        assert tracker.disposition is not None
+        assert tracker.live_source is not None
+        source = Source.from_metadata(tracker.live_source["source"])
+        application = LiveApplication(
+            patch.patch_id,
+            pending.content_sha256,
+            patch.tree_generation,
+            patch.evaluator_generation,
+            patch.evaluator_name,
+            patch.model_bundle_path,
+            tracker.model_sha256,
+            len(patch.rows),
+            len(tracker.disposition.applied),
+            0.1,
+            tracker.live_source["incarnation"],
+            source,
+            source.generation + 1,
+        )
+        tracker.patch_bytes[pending.content_sha256] = json.dumps(asdict(patch)).encode()
+    _finalize_observed_origins(
+        tracker,
+        producer=producer,
+        model_pins=[{"sha256": sha} for sha in model_pins.values()],
+        pending=pending,
+        application=application,
+    )
+    tracker.generation += 1
+    tracker.finish_accepted_observations()
+
+
+def scientific_context(
+    tracker: GrowthPredictionOrigins,
+    producer: dict,
+    generation: int,
+    bundle: Path,
+) -> dict[str, Any]:
+    """Supply the existing interpretation context without granting acceptance."""
+    return {
+        "contract": "live_scientific_v1",
+        "incarnation": "isolated-native-bootstrap",
+        "generation": tracker.generation - 1,
+        "cycle": tracker.generation - 1,
+        "incumbent_epoch": generation,
+        "producer": producer["identity"],
+        "bootstrap_config_hash": producer["identity"]["config_sha256"],
+        "model": {"sha256": artifact_digest(bundle)},
+    }

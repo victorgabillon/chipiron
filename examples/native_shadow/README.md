@@ -196,3 +196,46 @@ scheduler, acceptance ledger or certified publication path. It creates no live
 run-state, never registers a backend and cannot activate production search. The
 ordinary Python backend and dependencies are unchanged. `result.json` includes
 stage timings as development evidence, not a statistically qualified speedup.
+
+## Controlled learning comparison (R23)
+
+```bash
+python -m examples.native_shadow.learning_compare \
+  --anemone-source /path/to/anemone \
+  --extension /path/to/libanemone_native_consumer.so \
+  --output /new/development/comparison \
+  --variant 5T --opening all_children
+```
+
+Use the source imports, existing environment and externally authorized resource
+limits described above. `--opening selective_natural` exercises terminal records;
+`--variant 5D` selects the disjoint rule. Each backend runs in a separate process,
+then a second process restores its settled cut and repeats Growth and the next
+learning interaction. Python supplies typed decision tapes for native replay.
+This is a controlled comparison, not equivalence between independently seeded
+searches. Neither backend creates a second graph.
+
+Both call the same application Dataset, two-candidate Training, comparison,
+activation, EMA and origin finalization functions. Python uses its actual runner
+and compact population source; native uses bounded observation windows. Timings
+include finalization, certificate extraction, checkpoint closure and recovery.
+Full graph diagnostics are separately timed. Process wall time includes imports
+and diagnostic output; peak RSS includes Torch and diagnostics and is not graph
+metadata memory. The small default workload is a functional, inexpensive
+comparison, not a statistically qualified application-scale benchmark.
+
+`comparison.json` requires matching topology, physical Dataset frames, ordered
+samples, descendant-derived supervision, confidence, partition membership,
+values, candidate weights/Adam, selection, certificates and origin meaning.
+The original evidence retains actual producer/model/checkpoint hashes. The
+comparison translates model artifacts to their exact weight hashes and compares
+origin kind/numerical recipe/creation generation per node. Backend-specific source
+and event hashes cannot be identical. Dataset extraction hashes are verified
+against their complete original metadata before comparison. Native-only edge
+witness metadata is compared through graph diagnostics instead. No numerical
+field is dropped; the inherited R8 tolerance is absolute `1e-12`.
+
+A failed comparison retains every worker log and artifact. `--compare-only`
+rechecks existing evidence without running Growth or Training. Source or artifact
+changes still refuse checkpoint restoration. Cold recovery is an explicitly
+experimental format, not admission to the production continuous scheduler.
