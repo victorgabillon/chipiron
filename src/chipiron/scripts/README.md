@@ -25,8 +25,11 @@ constructing the final objects. For example, this only parses configuration:
 from parsley import create_parsley
 from chipiron.players.player_ids import PlayerConfigTag
 from chipiron.scripts.one_match.one_match import MatchScriptArgs
+from chipiron.utils.small_tools import get_package_root_path
 
-args = create_parsley(MatchScriptArgs).parse_arguments(
+args = create_parsley(
+    MatchScriptArgs, package_name=get_package_root_path("chipiron")
+).parse_arguments(
     argv=[],
     extra_args={
         "gui": False,
@@ -35,6 +38,15 @@ args = create_parsley(MatchScriptArgs).parse_arguments(
     },
 )
 ```
+
+For local diagnosis with Parsley 0.5.0, use the same schema and inputs with
+`parse_result(..., inspect=True)`, then `result.explain()` or `result.as_dict()`.
+The [Parsley inspection guide](https://github.com/victorgabillon/parsley/blob/v0.5.0/docs/configuration_inspection.md)
+includes a runnable real GUI/preset example with nested strength overrides and
+origins. Inspection returns a raw typed `result.configuration`; its text/data views
+redact sensitive fields. It starts no script or match manager and is separate from
+scientific provenance. Omitted input, explicit null, false, zero and empty values
+keep their existing meaning. Public partial helpers remain compatibility APIs.
 
 `Script.initiate` owns that composition and constructor validation. The one-match
 script passes its result to
