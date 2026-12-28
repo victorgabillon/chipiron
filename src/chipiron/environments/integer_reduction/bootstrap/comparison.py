@@ -50,6 +50,21 @@ def _row_without_id(row: dict[str, Any]) -> dict[str, Any]:
 
 def comparison_observations(run: IntegerBootstrap) -> dict[str, Any]:
     """Expose actual ordered inputs and candidate continuation independently of codecs."""
+    observed = [asdict(row) for row in run.search.observe(limit=512)]
+    states = {row["node_id"]: list(row["state_ref_payload"]) for row in observed}
+    updates: dict[str, list[dict[str, Any]]] = {}
+    for kind, references in (("pending", run.pending), ("applied", run.applied)):
+        updates[kind] = []
+        for ref in references:
+            payload = read_json(run.root, ref)
+            updates[kind].append({
+                "epoch": payload["epoch"],
+                "sequence": payload["sequence"],
+                "rows": [
+                    {**_row_without_id(row), "state": states[row["node_id"]]}
+                    for row in payload["updates"]
+                ],
+            })
     datasets = []
     for entry in run.history:
         dataset = read_json(run.root, Ref.from_metadata(entry["dataset"]))
@@ -89,16 +104,16 @@ def comparison_observations(run: IntegerBootstrap) -> dict[str, Any]:
         "validation_loss",
     )
     candidates = {}
-    for name, ref in run.parents.items():
-        if ref is not None:
-            manifest = read_json(run.root, ref)
+    for name, parent_ref in run.parents.items():
+        if parent_ref is not None:
+            manifest = read_json(run.root, parent_ref)
             candidates[name] = {key: manifest[key] for key in candidate_keys}
     return {
-        "graph": canonical_observations([
-            asdict(row) for row in run.search.observe(limit=512)
-        ]),
+        "graph": canonical_observations(observed),
         "datasets": datasets,
         "candidates": candidates,
+        "comparisons": [entry["comparison"] for entry in run.history],
+        "updates": updates,
         "generation": run.search.generation,
         "recommendation_rng": object_digest(run.recommendation_rng.getstate()),
         "recommendations": [
@@ -130,6 +145,8 @@ def compare(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
         left_graphs = [a["graph"], *(d["observations"] for d in a["datasets"])]
         right_graphs = [b["graph"], *(d["observations"] for d in b["datasets"])]
         semantic &= len(left_graphs) == len(right_graphs)
+        exact_numeric &= len(left_graphs) == len(right_graphs)
+        close_numeric &= len(left_graphs) == len(right_graphs)
         for lhs, rhs in zip(left_graphs, right_graphs, strict=False):
             semantic &= [
                 {key: value for key, value in row.items() if key != "values"}
@@ -152,6 +169,8 @@ def compare(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
                             value, other, rel_tol=1e-12, abs_tol=1e-12
                         )
         exact_learning &= a["candidates"] == b["candidates"]
+        exact_learning &= a["comparisons"] == b["comparisons"]
+        exact_learning &= a["updates"] == b["updates"]
         exact_learning &= [
             {key: value for key, value in d.items() if key != "observations"}
             for d in a["datasets"]

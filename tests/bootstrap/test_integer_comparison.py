@@ -68,6 +68,14 @@ def test_comparison_distinguishes_semantics_arithmetic_and_learning(
     changed = copy.deepcopy(control)
     changed["first"]["comparison_observations"]["graph"][0]["edges"].reverse()
     assert not compare(control, changed)["semantic_and_order_equivalence"]
+    changed = copy.deepcopy(control)
+    changed["second"]["comparison_observations"]["comparisons"][0]["promoted"] = False
+    assert not compare(control, changed)["exact_rows_weights_adam_rng"]
+    changed = copy.deepcopy(control)
+    changed["second"]["comparison_observations"]["updates"]["pending"][0][
+        "rows"
+    ].reverse()
+    assert not compare(control, changed)["exact_rows_weights_adam_rng"]
 
 
 def test_recommendation_profiles_preserve_rng_ownership_and_refuse_resume_change(
