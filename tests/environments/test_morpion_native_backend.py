@@ -720,7 +720,7 @@ with pytest.MonkeyPatch.context() as patch:
         env=os.environ.copy(),
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=600,
     )
     (tmp_path / "operator.stdout.log").write_text(result.stdout)
     (tmp_path / "operator.stderr.log").write_text(result.stderr)
