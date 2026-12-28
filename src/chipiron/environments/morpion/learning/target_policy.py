@@ -7,8 +7,8 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from chipiron.learning.targets import TargetSource as TargetSource  # noqa: TC001
-from chipiron.learning.targets import select_exported_target as select_exported_target
+from chipiron.learning.targets import TargetSource as TargetSource  # noqa: TC001  # pylint: disable=useless-import-alias,unused-import
+from chipiron.learning.targets import select_exported_target as select_exported_target  # pylint: disable=useless-import-alias,unused-import
 
 from .mixed_source import validate_source_policy
 from .target_confidence import (

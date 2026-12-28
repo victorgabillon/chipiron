@@ -698,5 +698,4 @@ class IntegerBootstrap:
         except BaseException:
             self.failed = True
             raise
-        else:
-            return evidence
+        return evidence

@@ -22,13 +22,13 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.bundle imp
 from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
     build_morpion_regressor,
 )
-from chipiron.learning.continuation import (
+from chipiron.learning.continuation import (  # pylint: disable=useless-import-alias,unused-import
     candidate_training_seed as candidate_training_seed,
 )
-from chipiron.learning.continuation import optimizer_step_count as optimizer_step_count
+from chipiron.learning.continuation import optimizer_step_count as optimizer_step_count  # pylint: disable=useless-import-alias,unused-import
 from chipiron.learning.continuation import restore_adam, seed_training
-from chipiron.learning.continuation import rng_state as rng_state
-from chipiron.learning.continuation import weights_digest as weights_digest
+from chipiron.learning.continuation import rng_state as rng_state  # pylint: disable=useless-import-alias,unused-import
+from chipiron.learning.continuation import weights_digest as weights_digest  # pylint: disable=useless-import-alias,unused-import
 from chipiron.learning.torch_runtime import validate_torch_execution_profile
 
 if TYPE_CHECKING:

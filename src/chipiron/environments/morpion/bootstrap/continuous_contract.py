@@ -7,28 +7,28 @@ Wire encoding, scheduling and all non-game records have one shared implementatio
 from typing import TYPE_CHECKING, Self
 
 from chipiron.bootstrap import bounded_contract as core
-from chipiron.bootstrap.bounded_contract import Accepted as Accepted
-from chipiron.bootstrap.bounded_contract import Budget as Budget
-from chipiron.bootstrap.bounded_contract import Comparison as Comparison
-from chipiron.bootstrap.bounded_contract import Context as Context
-from chipiron.bootstrap.bounded_contract import ContractError as ContractError
-from chipiron.bootstrap.bounded_contract import ControlRecord as ControlRecord
-from chipiron.bootstrap.bounded_contract import Debt as Debt
-from chipiron.bootstrap.bounded_contract import Disposition as Disposition
-from chipiron.bootstrap.bounded_contract import Job as Job
-from chipiron.bootstrap.bounded_contract import JobRecord as JobRecord
-from chipiron.bootstrap.bounded_contract import Opportunity as Opportunity
-from chipiron.bootstrap.bounded_contract import Population as Population
-from chipiron.bootstrap.bounded_contract import Record as Record
-from chipiron.bootstrap.bounded_contract import Ref as Ref
-from chipiron.bootstrap.bounded_contract import Reservation as Reservation
-from chipiron.bootstrap.bounded_contract import Retirement as Retirement
-from chipiron.bootstrap.bounded_contract import Source as Source
-from chipiron.bootstrap.bounded_contract import State as State
-from chipiron.bootstrap.bounded_contract import encode_record as encode_record
-from chipiron.bootstrap.bounded_contract import integer as integer
-from chipiron.bootstrap.bounded_contract import record_ref as record_ref
-from chipiron.bootstrap.bounded_contract import require as require
+from chipiron.bootstrap.bounded_contract import Accepted as Accepted  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Budget as Budget  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Comparison as Comparison  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Context as Context  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import ContractError as ContractError  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import ControlRecord as ControlRecord  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Debt as Debt  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Disposition as Disposition  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Job as Job  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import JobRecord as JobRecord  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Opportunity as Opportunity  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Population as Population  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Record as Record  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Ref as Ref  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Reservation as Reservation  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Retirement as Retirement  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import Source as Source  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import State as State  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import encode_record as encode_record  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import integer as integer  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import record_ref as record_ref  # pylint: disable=useless-import-alias,unused-import
+from chipiron.bootstrap.bounded_contract import require as require  # pylint: disable=useless-import-alias,unused-import
 
 if TYPE_CHECKING:
     from .bootstrap_args import MorpionBootstrapArgs
@@ -41,7 +41,8 @@ class Policy(core.Policy):
 
     def validate_supported(self, args: MorpionBootstrapArgs) -> None:
         """Validate the supported Morpion science without changing core policy."""
-        from .learning_schedule import validate_supported
+        # Deferred import: both policy and schedule are initialized at call time.
+        from .learning_schedule import validate_supported  # pylint: disable=cyclic-import
 
         validate_supported(args)
 

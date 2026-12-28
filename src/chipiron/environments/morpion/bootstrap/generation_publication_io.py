@@ -17,7 +17,7 @@ from contextvars import ContextVar
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from chipiron.bootstrap.recovery import artifact_stat_identity as artifact_stat_identity
+from chipiron.bootstrap.recovery import artifact_stat_identity as artifact_stat_identity  # pylint: disable=useless-import-alias,unused-import
 
 from . import publication_integrity
 from .cycle_timing import timestamp_utc_from_unix_s
