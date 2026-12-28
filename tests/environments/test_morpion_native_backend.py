@@ -700,16 +700,24 @@ def test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation(
     not os.environ.get("ANEMONE_NATIVE_EXTENSION"),
     reason="installed optional native backend and real operator supervisor required",
 )
-def test_installed_rust_real_operator_pause_and_remaining_credit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Reuse actual operator/cluster/monitor acceptance with Rust selected."""
-    from scripts.check_installed_distribution import require_installed_package
-    from tests.environments.test_morpion_live_native_lifecycle import (
-        test_installed_live_four_worker_start_pause_resume_clean_termination,
+def test_installed_rust_real_operator_pause_and_remaining_credit(tmp_path: Path) -> None:
+    """Reuse actual operator acceptance in a fresh installed-boundary process."""
+    command = """
+from pathlib import Path
+import sys
+import pytest
+from scripts.check_installed_distribution import require_installed_package
+from tests.environments.test_morpion_live_native_lifecycle import test_installed_live_four_worker_start_pause_resume_clean_termination
+require_installed_package("chipiron", "chipiron")
+with pytest.MonkeyPatch.context() as patch:
+    test_installed_live_four_worker_start_pause_resume_clean_termination(Path(sys.argv[1]), patch, backend="rust")
+"""
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", command, str(tmp_path / "operator")],
+        cwd=Path(__file__).resolve().parents[2],
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        timeout=300,
     )
-
-    require_installed_package("chipiron", "chipiron")
-    test_installed_live_four_worker_start_pause_resume_clean_termination(
-        tmp_path, monkeypatch, backend="rust"
-    )
+    assert result.returncode == 0, (result.stdout + result.stderr)[-10000:]
