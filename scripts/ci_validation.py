@@ -164,7 +164,7 @@ def check_run_plan(plan: Any, profile: str) -> dict[str, Any]:
         isinstance(plan, dict)
         and set(plan) == {"covered_workers", "installer", "torch_threads"}
         and type(plan["covered_workers"]) is int
-        and plan["covered_workers"] in ({2, 4} if profile == "normal" else {2})
+        and plan["covered_workers"] in ({2, 3, 4} if profile == "normal" else {2})
         and plan["installer"] in {"pip", "uv"}
         and type(plan["torch_threads"]) is int
         and plan["torch_threads"] == 1,

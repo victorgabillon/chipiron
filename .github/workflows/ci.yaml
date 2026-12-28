@@ -16,7 +16,7 @@ on:
       covered_workers:
         description: Covered workers per existing runner (bounded comparison)
         type: choice
-        options: ["2", "4"]
+        options: ["2", "3", "4"]
         default: "2"
       installer:
         description: Installed environment builder (bounded comparison)

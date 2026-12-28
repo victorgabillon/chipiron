@@ -534,11 +534,11 @@ def test_hosted_worker_comparison_requires_a_declared_consistent_plan(
     evidence: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two/four-worker experiments preserve qualification and reject ambiguity."""
+    """Bounded worker experiments preserve qualification and reject ambiguity."""
     monkeypatch.setattr(
         gate, "fast_pr_ids", lambda: evidence["q"]["reference"]["fast_ids"]
     )
-    for workers in (2, 4):
+    for workers in (2, 3, 4):
         q = copy.deepcopy(evidence["q"])
         q.update(profile="normal", full_qualification=False)
         plan = {"covered_workers": workers, "installer": "uv", "torch_threads": 1}
