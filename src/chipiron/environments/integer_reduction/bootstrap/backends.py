@@ -47,9 +47,9 @@ def select_backend(name: str, profile: str) -> SearchFactory:
     """Select only an implemented owner; no emulated or implicit Rust backend."""
     require(name in {"python", "rust"}, "Unknown Integer search backend.")
     require(profile in PROFILES, "Unknown Integer recommendation profile.")
-    require(
-        name == "python",
-        "Rust Integer Bootstrap requires R's Integer owner and adapter; "
-        "the available MorpionSearch binding cannot execute this objective.",
-    )
+    if name == "rust":
+        # Ordinary Python use neither imports nor requires the optional bridge.
+        from .native_search import NativeBackend
+
+        return NativeBackend.selected(profile)
     return PythonBackend(profile)

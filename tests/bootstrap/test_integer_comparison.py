@@ -107,9 +107,12 @@ def test_recommendation_profiles_preserve_rng_ownership_and_refuse_resume_change
         )
 
 
-def test_unavailable_rust_refuses_before_creating_workspace(tmp_path: Path) -> None:
+def test_unavailable_rust_refuses_before_creating_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A Morpion-only bridge is never silently presented as Integer support."""
     destination = tmp_path / "absent"
-    with pytest.raises(ValueError, match="R's Integer owner"):
+    monkeypatch.delenv("ANEMONE_INTEGER_NATIVE_EXTENSION", raising=False)
+    with pytest.raises(ValueError, match="ANEMONE_INTEGER_NATIVE_EXTENSION"):
         demonstrate(destination, backend_name="rust", profile="deterministic-best-v1")
     assert not destination.exists()
