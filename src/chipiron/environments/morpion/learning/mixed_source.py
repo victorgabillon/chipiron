@@ -35,6 +35,17 @@ def require(condition: bool, message: str) -> None:
 
 
 SOURCE_POLICY = "mixed_search_targets_v1"
+LIVE_SOURCE_CONTRACT = "live_scientific_v1"
+LIVE_CONTEXT_FIELDS = frozenset({
+    "contract",
+    "incarnation",
+    "generation",
+    "cycle",
+    "incumbent_epoch",
+    "producer",
+    "bootstrap_config_hash",
+    "model",
+})
 
 
 def _sha(value: object) -> bool:
@@ -42,6 +53,63 @@ def _sha(value: object) -> bool:
         isinstance(value, str)
         and len(value) == 64
         and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def validate_live_source_context(context: object) -> None:
+    """Check explicit live identity shape, never confer scientific authority."""
+    require(
+        isinstance(context, dict) and frozenset(context) == LIVE_CONTEXT_FIELDS,
+        "Incomplete live source context.",
+    )
+    assert isinstance(context, dict)
+    require(
+        context["contract"] == LIVE_SOURCE_CONTRACT
+        and isinstance(context["incarnation"], str)
+        and bool(context["incarnation"])
+        and all(
+            type(context[key]) is int and context[key] >= minimum
+            for key, minimum in (
+                ("generation", 1),
+                ("cycle", 0),
+                ("incumbent_epoch", 0),
+            )
+        )
+        and _sha(context["bootstrap_config_hash"])
+        and isinstance(context["producer"], dict)
+        and isinstance(context["model"], dict)
+        and context["producer"].get("config_sha256") == context["bootstrap_config_hash"]
+        and _sha(context["model"].get("sha256"))
+        and context["producer"].get("evaluator") == context["model"]["sha256"],
+        "Contradictory live producer, model or scientific clocks.",
+    )
+
+
+def _validate_live_provenance(source: Mapping[str, Any]) -> None:
+    require(
+        set(source)
+        == {
+            "source_format_kind",
+            "source_format_version",
+            "scientific_contract",
+            "source_policy",
+            "source_generation",
+            "source_context",
+            "extraction_options",
+            "prediction_origins",
+            "direct_origin_counts",
+        },
+        "Live provenance must not impersonate a durable checkpoint.",
+    )
+    validate_live_source_context(source["source_context"])
+    require(
+        source["source_format_version"] == 1
+        and type(source["source_format_version"]) is int
+        and source["source_policy"] == SOURCE_POLICY
+        and source["source_generation"] == source["source_context"]["generation"]
+        and type(source["source_generation"]) is int
+        and isinstance(source["extraction_options"], dict),
+        "Live provenance contradicts its scientific context.",
     )
 
 
@@ -73,30 +141,33 @@ def validate_source_policy(metadata: Mapping[str, Any]) -> bool:
         require_historical_source_policy({
             k: v for k, v in metadata.items() if k != "scientific_source_provenance"
         })
-    require(
-        source.get("source_policy") == SOURCE_POLICY
-        and source.get("source_format_kind") == CLOSED_KIND
-        and type(source.get("source_format_version")) is int
-        and source["source_format_version"] == 2
-        and type(source.get("storage_layout_version")) is int
-        and source["storage_layout_version"] == 1
-        and type(source.get("source_generation")) is int
-        and source["source_generation"] >= 1
-        and isinstance(source.get("producer"), dict)
-        and isinstance(source.get("capsule_id"), str)
-        and len(source["capsule_id"]) == 32
-        and all(c in "0123456789abcdef" for c in source["capsule_id"])
-        and all(
-            _sha(source.get(key))
-            for key in (
-                "capsule_descriptor_sha256",
-                "checkpoint_sha256",
-                "generation_descriptor_sha256",
-            )
-        ),
-        "B4 source provenance is not admitted: incomplete mixed scientific identity.",
-    )
-    validate_mixed_reference(source.get("prediction_lineage"))
+    if source.get("source_format_kind") == LIVE_SOURCE_CONTRACT:
+        _validate_live_provenance(source)
+    else:
+        require(
+            source.get("source_policy") == SOURCE_POLICY
+            and source.get("source_format_kind") == CLOSED_KIND
+            and type(source.get("source_format_version")) is int
+            and source["source_format_version"] == 2
+            and type(source.get("storage_layout_version")) is int
+            and source["storage_layout_version"] == 1
+            and type(source.get("source_generation")) is int
+            and source["source_generation"] >= 1
+            and isinstance(source.get("producer"), dict)
+            and isinstance(source.get("capsule_id"), str)
+            and len(source["capsule_id"]) == 32
+            and all(c in "0123456789abcdef" for c in source["capsule_id"])
+            and all(
+                _sha(source.get(key))
+                for key in (
+                    "capsule_descriptor_sha256",
+                    "checkpoint_sha256",
+                    "generation_descriptor_sha256",
+                )
+            ),
+            "B4 source provenance is not admitted: incomplete mixed scientific identity.",
+        )
+        validate_mixed_reference(source.get("prediction_lineage"))
     origins = source.get("prediction_origins")
     counts = source.get("direct_origin_counts")
     require(

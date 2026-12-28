@@ -23,6 +23,7 @@ from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
 from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     GenerationPublicationError,
+    GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
     growth_receipt_ownership,
     publication_records,
@@ -260,3 +261,28 @@ def test_acceptance_rechecks_claim_after_wait(
     assert json.loads(claim_path.read_text())["claim_id"] == "replacement-claim"
     state = load_bootstrap_run_state(paths.run_state_path)
     assert not any("accepted_dataset" in r for r in publication_records(state.metadata))
+
+
+def test_live_admission_contention_never_reclassifies_owned_failure(
+    tmp_path: Path,
+) -> None:
+    """Only a failed initial acquisition may yield; an owned failure stays uncertain."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    paths.pipeline_dir.mkdir(parents=True)
+    with (paths.pipeline_dir / ".growth_patch_consumer.lock").open("a+") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (
+            pytest.raises(GrowthAdmissionContendedError),
+            growth_receipt_ownership(paths, admission=True),
+        ):
+            pytest.fail("Contended admission entered its body")
+    failure = GrowthOwnershipBlockingIOError("owned failure")
+    with (
+        pytest.raises(GrowthOwnershipBlockingIOError) as caught,
+        growth_receipt_ownership(paths, admission=True),
+    ):
+        raise failure
+    assert caught.value is failure
+    assert not isinstance(caught.value, GrowthAdmissionContendedError)
+    with growth_receipt_ownership(paths, admission=True):
+        pass

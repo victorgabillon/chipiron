@@ -259,7 +259,14 @@ class BootstrapDashboardSnapshot:
 
     @property
     def evaluator_name(self) -> object:
-        """Prefer the authoritative active-model pointer over historical events."""
+        """Live cuts own model identity; legacy publications retain their pointer."""
+        if (
+            mapping(
+                mapping(self.run_state.get("metadata")).get("live_checkpoint_v1")
+            ).get("mode")
+            == "live"
+        ):
+            return self.run_state.get("active_evaluator_name")
         return self.active_model.get(
             "evaluator_name", self.run_state.get("active_evaluator_name")
         )

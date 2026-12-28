@@ -37,7 +37,9 @@ def main() -> int:
             time.sleep(0.01)
         (signals / "attempting").touch()
 
-    def consumed(p: Any, job: Any, ready: Any, *, deadline: float) -> None:
+    def consumed(
+        p: Any, job: Any, ready: Any, *, deadline: float, **access: Any
+    ) -> None:
         state = load_bootstrap_run_state(p.run_state_path)
         reserved = promotion.reservation(p, state)
         assert reserved is not None
@@ -51,7 +53,7 @@ def main() -> int:
             })
         )
         pause("consumption")
-        consume(p, job, ready, deadline=deadline)
+        consume(p, job, ready, deadline=deadline, **access)
 
     @contextmanager
     def owned(*args: Any, **kwargs: Any) -> Any:

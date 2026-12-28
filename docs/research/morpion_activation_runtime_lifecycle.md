@@ -49,34 +49,30 @@ Regression references:
 - `test_morpion_activation_phase_timing.py`: real nonblocking publication acquisition
   during private preparation, timing hierarchy and exact retry.
 
-## Next step: one warm Growth owner (design only)
+## Accepted graph lifetime across jobs
 
-Process reuse alone is insufficient: `load_or_create` replaces RAM and successful
-ordinary receipt commits currently discard it. Extend the existing dispatcher and
-receipt session, rather than introduce another owner or runtime service.
+The ordinary persistent worker now uses
+[`AcceptedGrowthRuntime`](../../src/chipiron/environments/morpion/bootstrap/accepted_growth_runtime.py).
+Its `begin` and `accept` operations retain the runner only across positively accepted
+durable publications. Configuration, actual source, incumbent and permitted worker
+progress are checked before reuse. Original state and current model donors stay
+pinned until the graph is discarded. Ordinary invalidation can still recover from
+the authoritative checkpoint; provisional RAM never becomes recovery authority.
 
-Proposed narrow interfaces, subject to review:
+The internal live-owner extension has a different failure boundary. A caller first
+adopts a fully authenticated genesis or complete-cut runner. Each admitted job consumes
+the accepted binding; only the exact logical acceptance can retain it again. Concurrent
+Dataset/Training metadata progress is allowed, but a changed graph source, incarnation
+or configuration fences the incarnation. It cannot restore Growth alone or evict its
+authoritative graph as if it were a disposable cache. A complete paused cut is required
+before clean release. Lazy-state donors remain pinned until graph disposal.
 
-1. `session.accepted_runtime_binding()` records a successful ordinary head's exact
-   capsule/checkpoint, evaluator digest, recipe identity, cursor and origins revision.
-   Create it only after durable acceptance and successful required cleanup.
-2. `session.resume_accepted_runtime(state)` validates that binding using existing
-   source and worker-progress rules, adopts the next attempt's pins and resets its
-   observation scope. On mismatch/error, discard and use ordinary cold recovery.
-3. The existing runner remains the only graph. Its handles retain pins for every
-   source component still referenced; release them only after rebinding/materializing
-   the affected handles. Do not retain obsolete attempt directories by accident.
-4. Session/dispatcher teardown, uncertain commit, refusal and cancellation invalidate
-   the binding. Do not reuse provisional no-save results under a committed-head label.
-5. Keep full cold proof checks. Incremental proof reuse needs an explicit dependency
-   set covering terminal facts, child completeness, direct/effective values and all
-   affected parents. The current patch path already supplies all-parent propagation;
-   a separate backup implementation is unnecessary.
-
-Historical partial immutable-state copying and lazy restore already exist in the
-current exporter/native checkpoint path. Preserve these simple mechanisms and
-known recovery refusals. Do not revive older optimistic reuse based only on a
-filename, evaluator name or generation number.
+Logical acceptance does not rebase prediction origins to an imaginary checkpoint.
+The cut owner binds actual checkpoint bytes and acknowledges the complete recovery
+root separately. These are internal interfaces, not an enabled live worker mode:
+dispatch, activation, reevaluation and complete-cut materialization must share that
+authority before operator activation. Cold restoration and scientific checks remain
+complete. See the [consumer boundary](../morpion_streaming_dataset.md#caller-owned-admission-and-acceptance).
 
 ## Small evaluator-binding publications (design only)
 

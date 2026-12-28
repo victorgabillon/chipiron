@@ -279,8 +279,16 @@ def _usage(
 def _references(
     root: Path, state: Any, metadata: Metadata, *, require_dataset_rows: bool = True
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    records = publication_records(state.metadata)
-    require(0 < len(records) <= 1024, "Unsupported or oversized publication history.")
+    from .live_state import KEY as LIVE_KEY
+    from .worker_result_io import scientific_records
+
+    records = scientific_records(state)
+    if state.metadata.get(LIVE_KEY, {}).get("mode") == "live":
+        records = [
+            {**record, "generation": record["source"]["generation"]}
+            for record in records
+        ]
+    require(len(records) <= 1024, "Oversized accepted-result preview.")
     parents: dict[str, Any] = {}
     datasets = []
     for record in records:
@@ -349,6 +357,69 @@ def _references(
                 "Accepted candidate weights/Adam dependency missing.",
             )
     return parents, datasets
+
+
+def _live_head_preview(
+    root: Path, state: Any, metadata: Metadata
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Preview the complete selected cut without loading graph/tensor payloads."""
+    from .continuous_contract import Ref, Source
+    from .live_recovery import ORIGINS
+    from .live_source import CONTRACT, record_at
+    from .live_state import KEY
+
+    record = record_at(state, state.generation)
+    source = Source.from_metadata(record["source"])
+    ref = Ref.from_metadata(record["descriptor"])
+    path = inside(root, ref.path)
+    require(
+        metadata.digest(path) == ref.sha256 == source.descriptor_sha256,
+        "Live source descriptor changed.",
+    )
+    descriptor = metadata.read(path)
+    require(
+        descriptor["contract"] == CONTRACT
+        and descriptor["id"] == source.publication_id
+        and descriptor["generation"] == source.generation == state.generation
+        and descriptor["cycle"] == source.cycle == state.cycle_index + 1
+        and descriptor["bootstrap_config_hash"]
+        == state.metadata["bootstrap_config_hash"],
+        "Live recovery source differs from its logical head.",
+    )
+    closure = [Ref.from_metadata(item) for item in state.metadata[KEY]["closure"]]
+    require(0 < len(closure) <= 16384, "Live recovery preview closure bound exceeded.")
+    for dependency in closure:
+        require(
+            inside(root, dependency.path).is_file(), "Live recovery dependency missing."
+        )
+    checkpoint = inside(root, state.latest_runtime_checkpoint_path)
+    require(
+        checkpoint.is_dir()
+        and str((checkpoint.parent / ORIGINS).relative_to(root))
+        in {ref.path for ref in closure},
+        "Live recovery checkpoint/origin binding missing.",
+    )
+    donor_ref = Ref.from_metadata(descriptor["inputs"]["model_bundle"])
+    donor_path = inside(root, donor_ref.path)
+    require(
+        metadata.digest(donor_path) == donor_ref.sha256, "Live model binding changed."
+    )
+    donor = metadata.read(donor_path)
+    model = descriptor["model"]
+    require(
+        inside(root, donor["path"]).is_dir()
+        and donor["sha256"] == model["sha256"] == descriptor["producer"]["evaluator"],
+        "Live incumbent differs from the accepted donor.",
+    )
+    return (
+        {
+            "id": source.publication_id,
+            "generation": source.generation,
+            "descriptor_sha256": ref.sha256,
+        },
+        model,
+        descriptor["producer"],
+    )
 
 
 def plan_start(
@@ -460,48 +531,54 @@ def plan_start(
                 and records[-1].get("publication_version") == 3,
                 "Current closed publication protocol required.",
             )
-            head = records[-1]
-            require(
-                (
-                    state.generation,
-                    state.latest_runtime_checkpoint_path,
-                    state.latest_tree_snapshot_path,
-                )
-                == (
-                    head["generation"],
-                    head["checkpoint_path"],
-                    head["tree_snapshot_path"],
-                ),
-                "Run state differs from committed head.",
-            )
-            descriptor_path = inside(root, head["descriptor_path"])
-            require(
-                metadata.digest(descriptor_path) == head["descriptor_sha256"],
-                "Committed descriptor changed.",
-            )
-            descriptor = metadata.read(descriptor_path)
-            require(
-                descriptor["id"] == head["id"]
-                and descriptor["scientific_identity"] == head["scientific_identity"],
-                "Committed head identity differs.",
-            )
-            require(
-                len(descriptor["files"]) <= 4096,
-                "Head dependency preview bound exceeded.",
-            )
-            for entry in descriptor["files"]:
-                require(
-                    inside(descriptor_path.parent, entry["path"]).is_file(),
-                    "Committed head dependency missing.",
-                )
-            from .generation_publication_io import _active_evaluator_pin  # pylint: disable=protected-access
+            from .live_state import KEY as LIVE_KEY
 
-            active = _active_evaluator_pin(descriptor)
-            require(
-                inside(root, str(state.latest_runtime_checkpoint_path)).is_dir(),
-                "Committed runtime checkpoint missing.",
-            )
-            producer = head["scientific_identity"]["producer"]["identity"]
+            if "sources" in state.metadata.get(LIVE_KEY, {}):
+                head, active, producer = _live_head_preview(root, state, metadata)
+            else:
+                head = records[-1]
+                require(
+                    (
+                        state.generation,
+                        state.latest_runtime_checkpoint_path,
+                        state.latest_tree_snapshot_path,
+                    )
+                    == (
+                        head["generation"],
+                        head["checkpoint_path"],
+                        head["tree_snapshot_path"],
+                    ),
+                    "Run state differs from committed head.",
+                )
+                descriptor_path = inside(root, head["descriptor_path"])
+                require(
+                    metadata.digest(descriptor_path) == head["descriptor_sha256"],
+                    "Committed descriptor changed.",
+                )
+                descriptor = metadata.read(descriptor_path)
+                require(
+                    descriptor["id"] == head["id"]
+                    and descriptor["scientific_identity"]
+                    == head["scientific_identity"],
+                    "Committed head identity differs.",
+                )
+                require(
+                    len(descriptor["files"]) <= 4096,
+                    "Head dependency preview bound exceeded.",
+                )
+                for entry in descriptor["files"]:
+                    require(
+                        inside(descriptor_path.parent, entry["path"]).is_file(),
+                        "Committed head dependency missing.",
+                    )
+                from .generation_publication_io import _active_evaluator_pin  # pylint: disable=protected-access
+
+                active = _active_evaluator_pin(descriptor)
+                require(
+                    inside(root, str(state.latest_runtime_checkpoint_path)).is_dir(),
+                    "Committed runtime checkpoint missing.",
+                )
+                producer = head["scientific_identity"]["producer"]["identity"]
             _source_identity(producer, metadata)
             from .execution_policy import (
                 KEY,

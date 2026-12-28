@@ -329,6 +329,8 @@ def test_ready_rechecks_after_acquisition(
     args, paths = fixture(tmp_path / "work", supervisor_limit_seconds=180)
     generation = grow(args).generation
     ownership, save = prepared.growth_receipt_ownership, prepared._save
+    read_unowned = prepared._read_unowned
+    reading = False
     calls = 0
     before_commit = b""
     error = RuntimeError("ready publication body failure")
@@ -338,12 +340,25 @@ def test_ready_rechecks_after_acquisition(
             raise error
         save(*args, **kwargs)
 
+    def fresh_read(*args: Any, **kwargs: Any) -> Any:
+        nonlocal reading
+        previous = reading
+        reading = True
+        try:
+            return read_unowned(*args, **kwargs)
+        finally:
+            reading = previous
+
     @contextmanager
     def acquired(*args: Any, **kwargs: Any) -> Iterator[None]:
         nonlocal calls, before_commit
-        calls += 1
+        if not reading:
+            calls += 1
         with ownership(*args, **kwargs), monkeypatch.context() as clock:
-            if calls == 2:
+            if (
+                not reading
+                and (storage.directory(paths, one(paths)[0]) / "ready.json").exists()
+            ):
                 # Inject only after preparation and actual final-lock acquisition.
                 assert (storage.directory(paths, one(paths)[0]) / "ready.json").exists()
                 if failure == "claim":
@@ -365,6 +380,7 @@ def test_ready_rechecks_after_acquisition(
             yield
 
     monkeypatch.setattr(prepared, "growth_receipt_ownership", acquired)
+    monkeypatch.setattr(prepared, "_read_unowned", fresh_read)
     if failure == "body":
         monkeypatch.setattr(prepared, "_save", failing_save)
     expected = {

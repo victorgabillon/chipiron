@@ -119,6 +119,29 @@ def measured(patch: Any, *, reuse: bool) -> Any:
                 for key, value in list(vars(module).items()):
                     if value is original:
                         patch.setattr(module, key, wrapped)
+    from chipiron.environments.morpion.bootstrap import (
+        live_growth,
+        live_inputs,
+        reevaluation_reader_source,
+    )
+
+    for target, name in (
+        (live_growth, "prepare_inputs"),
+        (live_growth, "prepare_requested_inputs"),
+        (live_inputs, "prepare_native_dataset_input"),
+        (reevaluation_reader_source, "prepare_live_nodes"),
+    ):
+        if not hasattr(target, name):
+            continue
+        original = getattr(target, name)
+        wrapped = observe(original, name)
+        for module in list(sys.modules.values()):
+            if module is not None and getattr(module, "__name__", "").startswith(
+                "chipiron."
+            ):
+                for key, value in list(vars(module).items()):
+                    if value is original:
+                        patch.setattr(module, key, wrapped)
     for target, name in (
         (Runner, "load_or_create"),
         (Runner, "_load_runtime_from_checkpoint"),
@@ -408,6 +431,8 @@ def bounded(
     started = time.monotonic()
     cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     peak = 0
+    peak_disk = 0
+    minimum_free = shutil.disk_usage(root).free
     sample: dict[str, Any] = {}
     roots = (root,) if args.reuse_from is None else (root, args.reuse_from)
     with (
@@ -438,6 +463,8 @@ def bounded(
                     "retained_disk_bytes": sum(retained_bytes(p) for p in roots),
                     "free_bytes": shutil.disk_usage(root).free,
                 }
+                peak_disk = max(peak_disk, sample["retained_disk_bytes"])
+                minimum_free = min(minimum_free, sample["free_bytes"])
                 guards = [
                     name
                     for name, exceeded in (
@@ -476,6 +503,10 @@ def bounded(
                 ),
                 "process_wall_s": time.monotonic() - started,
                 "sampled_peak_rss_bytes": peak,
+                "sampled_peak_retained_disk_bytes": max(
+                    peak_disk, sum(retained_bytes(p) for p in roots)
+                ),
+                "minimum_free_bytes": min(minimum_free, shutil.disk_usage(root).free),
                 "retained_disk_bytes": sum(retained_bytes(p) for p in roots),
                 "last_sample": sample,
                 "error": failure,

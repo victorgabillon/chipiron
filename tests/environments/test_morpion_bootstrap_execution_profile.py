@@ -342,8 +342,9 @@ def test_inspect_does_not_enter_runtime_or_initialize_cuda(
 
 @pytest.mark.fast
 @pytest.mark.parametrize("mismatch", ["legacy", "build", "threads"])
+@pytest.mark.parametrize("authority", ["recovery", "supplied"])
 def test_wrong_genesis_profile_refused_before_entry(
-    tmp_path: Path, mismatch: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, mismatch: str, authority: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Persisted explicit config cannot adopt a legacy or incompatible genesis."""
     import torch
@@ -375,13 +376,23 @@ def test_wrong_genesis_profile_refused_before_entry(
             record["torch_version" if mismatch == "build" else "intra_op_threads"] = (
                 "incompatible" if mismatch == "build" else 2
             )
-        save_bootstrap_run_state(
-            replace(initialize_bootstrap_run_state(), metadata=metadata),
-            paths.run_state_path,
-        )
+        state = replace(initialize_bootstrap_run_state(), metadata=metadata)
+        save_bootstrap_run_state(state, paths.run_state_path)
         before = paths.run_state_path.read_bytes()
+        if authority == "supplied":
+            from chipiron.environments.morpion.bootstrap import run_state
+
+            monkeypatch.setattr(
+                run_state,
+                "load_bootstrap_run_state",
+                lambda *_args, **_kwargs: pytest.fail(
+                    "Supplied state fell back to disk"
+                ),
+            )
         with pytest.raises((ValueError, TorchExecutionProfileError)):
-            require_workspace_profile(paths)
+            require_workspace_profile(
+                paths, state=state if authority == "supplied" else None
+            )
         assert paths.run_state_path.read_bytes() == before
 
 

@@ -220,7 +220,9 @@ def test_error_inside_initial_ownership_remains_fatal(
         message = "inside acquired ownership"
         raise error_type(message)
 
-    monkeypatch.setattr(promotion, "load_bootstrap_run_state", fail)
+    from chipiron.environments.morpion.bootstrap import prepared_dataset
+
+    monkeypatch.setattr(prepared_dataset, "load_bootstrap_run_state", fail)
     with pytest.raises(error_type, match="inside acquired ownership"):
         pipeline_orchestrator.run_next_pipeline_training_stage_once(args)
     assert paths.run_state_path.read_bytes() == before

@@ -61,11 +61,19 @@ from .worker_result_io import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from chipiron.environments.morpion.players.evaluators.neural_networks.training.shared_preparation import (
+        _PreparedInputs,
+    )
+
     from .bootstrap_args import MorpionBootstrapArgs
     from .bootstrap_paths import MorpionBootstrapPaths
     from .control import MorpionBootstrapControl
     from .evaluator_config import MorpionEvaluatorsConfig
-    from .pipeline_artifacts import MorpionPipelineTrainingStatusArtifact
+    from .performance import StageMeasurement
+    from .pipeline_artifacts import (
+        MorpionPipelineStageClaim,
+        MorpionPipelineTrainingStatusArtifact,
+    )
     from .run_state import MorpionBootstrapRunState
 
 KEY = "durable_training"
@@ -198,17 +206,29 @@ class TrainingAttempt:
     directory: Path
 
 
+def _candidate_records(state: MorpionBootstrapRunState) -> list[dict[str, Any]]:
+    """Read accepted candidate history through existing source lookup interfaces."""
+    from .generation_publication_io import publication_records
+    from .live_source import record_at
+    from .live_state import KEY as LIVE
+
+    if not dataset.is_live(state):
+        return publication_records(state.metadata)
+    return [
+        record_at(state, record["source"]["generation"])
+        for record in state.metadata[LIVE]["sources"]
+    ]
+
+
 def latest_candidate_parents(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
     names: list[str],
 ) -> dict[str, Any]:
     """Derive candidate heads from existing accepted receipts, never model projections."""
-    from .generation_publication_io import publication_records
-
     parents: dict[str, Any] = dict.fromkeys(names)
     unresolved = set(names)
-    for record in reversed(publication_records(state.metadata)):
+    for record in reversed(_candidate_records(state)):
         if ACCEPTED not in record:
             continue
         proposal = _proposal(paths, record[ACCEPTED])
@@ -220,7 +240,9 @@ def latest_candidate_parents(
                 "Latest accepted candidate bundle is missing or changed.",
             )
             parents[name] = {
-                "generation": record["generation"],
+                "generation": record["source"]["generation"]
+                if dataset.is_live(state)
+                else record["generation"],
                 "accepted_training": record[ACCEPTED],
                 "model": model,
                 "weights_sha256": file_digest(
@@ -246,11 +268,16 @@ def _continuation_admission(
     generation: int,
 ) -> dict[str, Any]:
     """Capture parent and incumbent identities under the existing ownership fence."""
-    from .generation_publication_io import committed_evaluator, publication_records
+    from .generation_publication_io import committed_evaluator
 
     if "continual_learning" not in config:
         return {}
-    records = publication_records(state.metadata)
+    records = [
+        {**record, "generation": record["source"]["generation"]}
+        if dataset.is_live(state)
+        else record
+        for record in _candidate_records(state)
+    ]
     parents = latest_candidate_parents(
         paths, state, [c["name"] for c in config["candidates"]]
     )
@@ -263,7 +290,10 @@ def _continuation_admission(
     )
     accepted = [r for r in records if ACCEPTED in r]
     previous_generation = max((r["generation"] for r in accepted), default=0)
-    incumbent, _ = committed_evaluator(paths.work_dir, state)
+    if dataset.is_live(state):
+        incumbent = dataset.source_binding(paths, state, generation)["source_model"]
+    else:
+        incumbent, _ = committed_evaluator(paths.work_dir, state)
     from .fork_origin import KEY as FORK
 
     return {
@@ -300,6 +330,72 @@ def _proposal(
 
 class TrainingAdmissionContendedError(GrowthOwnershipBlockingIOError):
     """Initial Training ownership was not acquired; no work was admitted."""
+
+
+def admit_training_owned(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    manifest: MorpionPipelineGenerationManifest,
+    config: dict[str, Any],
+    claim: MorpionPipelineStageClaim,
+) -> tuple[MorpionBootstrapRunState, TrainingAttempt]:
+    """Capture the supplied scientific state; caller owns claim and acceptance save."""
+    from .continuous_publication import enabled as continuous_enabled
+    from .execution_profile import require_workspace_profile
+    from .learning_policy import policy_from_metadata, validate_continual_context
+    from .learning_schedule import schedule_from_metadata, validate_source
+
+    require_workspace_profile(paths, state=state)
+    validate_torch_execution_profile(config)
+    generation = manifest.generation
+    require(enabled(state), "Durable Training is not enabled.")
+    require(
+        claim.generation == generation and claim.stage == "training",
+        "Training claim source differs.",
+    )
+    require(
+        ACCEPTED not in publication_record(state, generation),
+        "Training is already accepted.",
+    )
+    if continuous_enabled(state):
+        from .continuous_training import validate_configuration
+
+        validate_configuration(paths, state, config)
+    else:
+        require(
+            not dataset.is_live(state), "Live Training requires continuous admission."
+        )
+        validate_continual_context(
+            paths, state, policy_from_metadata(config), schedule_from_metadata(config)
+        )
+        validate_source(paths, state, generation)
+    source = dataset.accepted_dataset_identity(paths, state, generation)
+    identifier = uuid.uuid4().hex
+    admission = {
+        "schema_version": 3
+        if "fork_origin_v1" in state.metadata
+        else 2
+        if "continual_learning" in config
+        else 1,
+        "attempt_id": identifier,
+        "generation": generation,
+        "identity": workspace_epoch(state),
+        "dataset": source,
+        "claim_id": claim.claim_id,
+        "configuration": config,
+        "reproducibility": reproducibility(),
+        **_continuation_admission(paths, state, config, generation),
+    }
+    if continuous_enabled(state):
+        from .continuous_lifecycle import remember_admission
+        from .continuous_training import admit_owned
+
+        state, admission = admit_owned(paths, state, admission, claim)
+        state = remember_admission(paths, state, admission)
+    staging = _directory(paths, identifier, private=True)
+    staging.mkdir(parents=True, exist_ok=False)
+    atomic_json(staging / "admission.json", admission)
+    return state, TrainingAttempt(admission, staging)
 
 
 @contextmanager
@@ -371,7 +467,6 @@ def admit_training(
             ):
                 result = manifest
             else:
-                source = dataset.accepted_dataset_identity(paths, state, generation)
                 from .learning_worker import claim_metadata
 
                 worker_metadata = claim_metadata(paths, state, generation, claim_path)
@@ -383,34 +478,17 @@ def admit_training(
                     owner=owner,
                     metadata=worker_metadata,
                 )
-                identifier = uuid.uuid4().hex
-                staging = _directory(paths, identifier, private=True)
-                staging.mkdir(parents=True, exist_ok=False)
-                admission = {
-                    "schema_version": 3
-                    if "fork_origin_v1" in state.metadata
-                    else 2
-                    if "continual_learning" in config
-                    else 1,
-                    "attempt_id": identifier,
-                    "generation": generation,
-                    "identity": workspace_epoch(state),
-                    "dataset": source,
-                    "claim_id": claim.claim_id,
-                    "configuration": config,
-                    "reproducibility": reproducibility(),
-                    **_continuation_admission(paths, state, config, generation),
-                }
+                try:
+                    state, attempt = admit_training_owned(
+                        paths, state, manifest, config, claim
+                    )
+                except BaseException:
+                    release_owned_pipeline_stage_claim(
+                        claim_path=claim_path, claim_id=claim.claim_id
+                    )
+                    raise
                 if continuous_enabled(state):
-                    from .continuous_training import admit_owned
-
-                    state, admission = admit_owned(paths, state, admission, claim)
-                    from .continuous_lifecycle import remember_admission
-
-                    state = remember_admission(paths, state, admission)
                     save_bootstrap_run_state(state, paths.run_state_path, durable=True)
-                atomic_json(staging / "admission.json", admission)
-                attempt = TrainingAttempt(admission, staging)
                 result = attempt
     try:
         yield result
@@ -521,7 +599,7 @@ def _validate(
     )
     require(
         admission["dataset"]["source"]
-        == {k: record[k] for k in ("id", "descriptor_sha256", "scientific_identity")},
+        == dataset.source_identity(state, generation, record=record),
         "Training scientific source changed.",
     )
     root = _directory(paths, admission["attempt_id"])
@@ -833,7 +911,7 @@ def project_training(
     status = _validate(
         paths, state, _proposal(paths, reference), verify=verify, record=record
     )
-    if verify:
+    if verify and not dataset.is_live(state):
         sync_artifact(paths.run_state_path, paths.work_dir)
     return replace(
         manifest,
@@ -850,11 +928,13 @@ def publish_training(
     paths: MorpionBootstrapPaths,
     attempt: TrainingAttempt,
     status: MorpionPipelineTrainingStatusArtifact,
+    *,
+    state: MorpionBootstrapRunState | None = None,
 ) -> dict[str, Any]:
     """Seal existing model bundles, then publish through the shared no-replace primitive."""
     from .execution_profile import require_workspace_profile
 
-    require_workspace_profile(paths)
+    require_workspace_profile(paths, state=state)
     from chipiron.environments.morpion.players.evaluators.neural_networks.bundle import (
         load_morpion_model_bundle,
     )
@@ -967,110 +1047,278 @@ def _acceptance_deadline(
     """
     from .continuous_publication import authenticate_job
     from .continuous_publication import enabled as continuous_enabled
+    from .managed_sessions import require_managed_execution
 
     state = load_bootstrap_run_state(paths.run_state_path)
+    require_managed_execution(paths, state)
     if not continuous_enabled(state):
         return None
     admission = _proposal(paths, reference)["admission"]
     if publication_record(state, admission["generation"]).get(ACCEPTED) == reference:
         return None
+    from .continuous_lifecycle import reader_deadline
     from .continuous_training import admitted
-
-    # Deferred runtime import: preparation already uses Training admission types.
-    from .prepared_dataset import _continuous_reader_deadline  # pylint: disable=cyclic-import
 
     job = admitted(paths, state, admission)
     authenticate_job(paths, state, job)
-    return _continuous_reader_deadline(paths, job)
+    return reader_deadline(paths, job)
+
+
+def accept_training_owned(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    reference: dict[str, Any],
+) -> MorpionBootstrapRunState:
+    """Validate supplied current authority; caller retains source pins and saves once."""
+    from .checkpoint_patch_receipts import receipt_ledger
+    from .execution_profile import require_workspace_profile
+
+    require_workspace_profile(paths, state=state)
+    from .managed_sessions import require_managed_execution
+
+    require_managed_execution(paths, state)
+    # An accepted live cursor need not yet have a durable checkpoint receipt.
+    # _validate authenticates the current source, transaction and result instead.
+    if not dataset.is_live(state):
+        receipt_ledger(state)
+    proposal = _proposal(paths, reference)
+    admission = proposal["admission"]
+    generation = admission["generation"]
+    record = publication_record(state, generation)
+    _validate(paths, state, proposal, verify=True)
+    previous = record.get(ACCEPTED)
+    require(previous in (None, reference), "Conflicting accepted Training attempt.")
+    if previous is None:
+        from .continuous_publication import enabled as continuous_enabled
+        from .learning_schedule import validate_source
+
+        if continuous_enabled(state):
+            from .continuous_publication import authenticate_job
+            from .continuous_training import admitted
+
+            authenticate_job(paths, state, admitted(paths, state, admission))
+            from .continuous_lifecycle import reader_deadline
+
+            deadline = reader_deadline(paths, admitted(paths, state, admission))
+            require(
+                time.monotonic() < deadline,
+                "Original Training acceptance deadline exhausted.",
+            )
+        else:
+            validate_source(paths, state, generation)
+        if "parents" in admission:
+            require(
+                latest_candidate_parents(paths, state, list(admission["parents"]))
+                == admission["parents"],
+                "Stale Training parents: another accepted update advanced a candidate lineage.",
+            )
+            from .generation_publication_io import committed_evaluator
+
+            if not continuous_enabled(state):
+                require(
+                    committed_evaluator(paths.work_dir, state)[0]
+                    == admission["incumbent"],
+                    "Training incumbent changed before acceptance.",
+                )
+        claim = load_pipeline_stage_claim(
+            paths.pipeline_training_claim_path_for_generation(generation)
+        )
+        require(
+            claim.claim_id == admission["claim_id"]
+            and claim.generation == generation
+            and claim.stage == "training",
+            "Stale Training claim was replaced.",
+        )
+        sync_artifact(_directory(paths, admission["attempt_id"]), paths.work_dir)
+        state = with_accepted_result(state, generation, ACCEPTED, reference)
+        if continuous_enabled(state):
+            from .continuous_training import accept_owned
+
+            state = accept_owned(paths, state, proposal, reference)
+    return state
 
 
 def accept_training(
     paths: MorpionBootstrapPaths, reference: dict[str, Any]
 ) -> MorpionPipelineGenerationManifest:
-    """Attach a result at the sole commit without changing model, checkpoint or cursor."""
+    """Retain durable ownership, original deadline, scientific save and projections."""
     from .execution_profile import require_workspace_profile
 
     require_workspace_profile(paths)
-    from .checkpoint_patch_receipts import receipt_ledger
-
     deadline = _acceptance_deadline(paths, reference)
-    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
+    with (
+        growth_receipt_ownership(paths, wait=True, wait_until=deadline),
+        ExitStack() as pins,
+    ):
         state = load_bootstrap_run_state(paths.run_state_path)
-        from .managed_sessions import require_managed_execution
-
-        require_managed_execution(paths, state)
-        receipt_ledger(state)
         proposal = _proposal(paths, reference)
-        admission = proposal["admission"]
-        generation = admission["generation"]
+        generation = proposal["admission"]["generation"]
         record = publication_record(state, generation)
-        with generation_read_pin(paths.work_dir / record["tree_snapshot_path"]):
-            _validate(paths, state, proposal, verify=True)
-            previous = record.get(ACCEPTED)
-            require(
-                previous in (None, reference), "Conflicting accepted Training attempt."
-            )
-            if previous is None:
-                from .continuous_publication import enabled as continuous_enabled
-                from .learning_schedule import validate_source
+        pins.enter_context(
+            generation_read_pin(paths.work_dir / record["tree_snapshot_path"])
+        )
+        proposed = accept_training_owned(paths, state, reference)
+        if proposed is not state:
+            save_bootstrap_run_state(proposed, paths.run_state_path, durable=True)
+        else:
+            sync_artifact(paths.run_state_path, paths.work_dir)
+        path = paths.pipeline_manifest_path_for_generation(generation)
+        manifest = dataset.project_dataset(
+            paths,
+            proposed,
+            generation,
+            load_pipeline_manifest(path) if path.exists() else None,
+        )
+        manifest = project_training(paths, proposed, manifest)
+        _repair(paths, manifest, proposal)
+        return manifest
 
-                if continuous_enabled(state):
-                    from .continuous_publication import authenticate_job
-                    from .continuous_training import admitted
 
-                    authenticate_job(paths, state, admitted(paths, state, admission))
-                    require(
-                        deadline is not None and time.monotonic() < deadline,
-                        "Original Training acceptance deadline exhausted.",
+def compute_training_status(
+    args: MorpionBootstrapArgs,
+    paths: MorpionBootstrapPaths,
+    manifest: MorpionPipelineGenerationManifest,
+    attempt: TrainingAttempt,
+    *,
+    admitted_state: MorpionBootstrapRunState,
+    borrowed_inputs: tuple[Path, _PreparedInputs] | None,
+    evaluators: MorpionEvaluatorsConfig,
+    control: MorpionBootstrapControl,
+    round_measurement: StageMeasurement | None = None,
+) -> MorpionPipelineTrainingStatusArtifact:
+    """Compute from admitted state under caller-held input/model and output leases.
+
+    This is the same private numerical body used by the durable wrapper. The
+    explicit live caller keeps the exact Ready input lease and candidate donors
+    during computation and protects Ready/model lifetimes through acceptance;
+    this body neither reads nor saves recovery state.
+    """
+    from datetime import UTC, datetime
+
+    from chipiron.environments.morpion.learning import (
+        morpion_supervised_rows_source_from_path,
+    )
+
+    from .bootstrap_memory import (
+        log_after_cycle_gc,
+        memory_diagnostics_config_from_args,
+    )
+    from .bootstrap_paths import MorpionBootstrapPaths
+    from .cycle_training import (
+        train_and_select_evaluators_streaming,
+    )
+    from .execution_profile import require_args_profile
+    from .performance import StageMeasurement
+    from .pipeline_artifacts import MorpionPipelineTrainingStatusArtifact
+    from .profiling.memory_diagnostics import MemoryDiagnostics
+
+    require_args_profile(args, stage="training", state=admitted_state)
+    require(
+        configuration(args, evaluators, control) == attempt.admission["configuration"],
+        "Training computation differs from its admitted recipe.",
+    )
+    if round_measurement is None:
+        round_measurement = StageMeasurement(cuda_device=args.training_device)
+    borrowed = borrowed_inputs
+    # Existing trainers put their caches beside rows. A private byte-for-byte copy
+    # keeps those existing transient caches out of the immutable accepted Dataset.
+    assert manifest.rows_path is not None
+    rows = (
+        attempt.directory / "input" / "rows.jsonl" if borrowed is None else borrowed[0]
+    )
+    if borrowed is None:
+        copy_artifact(inside(paths.work_dir, manifest.rows_path), rows)
+    require(
+        file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
+        "Training input copy changed.",
+    )
+    private_paths = MorpionBootstrapPaths.from_work_dir(attempt.directory)
+    state = admitted_state
+    state = replace(
+        state,
+        latest_model_bundle_paths={
+            name: str(paths.resolve_work_dir_path(parent["model"]["path"]))
+            for name, parent in attempt.admission["parents"].items()
+            if parent is not None
+        }
+        if "parents" in attempt.admission
+        else {
+            name: str(paths.resolve_work_dir_path(path))
+            for name, path in (state.latest_model_bundle_paths or {}).items()
+        },
+        metadata={
+            **state.metadata,
+            "candidate_training_parents": attempt.admission["parents"],
+        }
+        if "parents" in attempt.admission
+        else state.metadata,
+    )
+    memory = MemoryDiagnostics(memory_diagnostics_config_from_args(args))
+    try:
+        result = train_and_select_evaluators_streaming(
+            args=args,
+            paths=private_paths,
+            run_state=state,
+            rows_path=rows,
+            rows_source=morpion_supervised_rows_source_from_path(rows),
+            generation=manifest.generation,
+            timestamp_utc=datetime.now(UTC).isoformat(),
+            resolved_evaluators_config=evaluators,
+            resolved_control=control,
+            memory=memory,
+            max_rows=args.training_max_rows,
+            chunk_size=args.training_row_chunk_size,
+            prepared_inputs=None if borrowed is None else borrowed[1],
+        )
+    finally:
+        log_after_cycle_gc(memory)
+        memory.close()
+    require(
+        file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
+        "Training input changed during computation.",
+    )
+    cohort = None
+    if "continuous_admission" in attempt.admission:
+        from .continuous_training import learned
+
+        cohort = learned(paths, state, attempt.admission, result, private_paths)
+        selection = None
+    else:
+        selection = (
+            _compare_incumbent(paths, private_paths, args, attempt, result, rows)
+            if "parents" in attempt.admission
+            else None
+        )
+    # The synchronous trainer has returned; only this attempt owned these
+    # inputs/caches. Keep the accepted Dataset as the sole durable row source.
+    if borrowed is None:
+        shutil.rmtree(rows.parent)
+    return MorpionPipelineTrainingStatusArtifact(
+        generation=manifest.generation,
+        status="done",
+        updated_at_utc=datetime.now(UTC).isoformat(),
+        selected_evaluator_name=result.selected_evaluator_name,
+        selection_policy=result.selection_policy,
+        evaluator_results=result.evaluator_results,
+        metadata={
+            "training_evaluator_names": list(evaluators.evaluators),
+            "training_duration_s": result.training_duration_s,
+            "round_performance": round_measurement.finish(),
+            **(
+                {
+                    "candidate_execution": read_object(
+                        attempt.directory / "candidate_execution" / "execution.json"
                     )
-                else:
-                    validate_source(paths, state, generation)
-                if "parents" in admission:
-                    require(
-                        latest_candidate_parents(
-                            paths, state, list(admission["parents"])
-                        )
-                        == admission["parents"],
-                        "Stale Training parents: another accepted update advanced a candidate lineage.",
-                    )
-                    from .generation_publication_io import committed_evaluator
-
-                    if not continuous_enabled(state):
-                        require(
-                            committed_evaluator(paths.work_dir, state)[0]
-                            == admission["incumbent"],
-                            "Training incumbent changed before acceptance.",
-                        )
-                claim = load_pipeline_stage_claim(
-                    paths.pipeline_training_claim_path_for_generation(generation)
-                )
-                require(
-                    claim.claim_id == admission["claim_id"]
-                    and claim.generation == generation
-                    and claim.stage == "training",
-                    "Stale Training claim was replaced.",
-                )
-                sync_artifact(
-                    _directory(paths, admission["attempt_id"]), paths.work_dir
-                )
-                state = with_accepted_result(state, generation, ACCEPTED, reference)
-                if continuous_enabled(state):
-                    from .continuous_training import accept_owned
-
-                    state = accept_owned(paths, state, proposal, reference)
-                save_bootstrap_run_state(state, paths.run_state_path, durable=True)
-            else:
-                sync_artifact(paths.run_state_path, paths.work_dir)
-            path = paths.pipeline_manifest_path_for_generation(generation)
-            manifest = dataset.project_dataset(
-                paths,
-                state,
-                generation,
-                load_pipeline_manifest(path) if path.exists() else None,
-            )
-            manifest = project_training(paths, state, manifest)
-            _repair(paths, manifest, proposal)
-            return manifest
+                }
+                if (
+                    attempt.directory / "candidate_execution" / "execution.json"
+                ).exists()
+                else {}
+            ),
+            **({"continual_selection": selection} if selection is not None else {}),
+            **({"learned_cohort_v1": cohort} if cohort is not None else {}),
+        },
+    )
 
 
 def run_training(
@@ -1085,25 +1333,9 @@ def run_training(
     from .execution_profile import require_args_profile
 
     require_args_profile(args, stage="training")
-    from datetime import UTC, datetime
-
-    from chipiron.environments.morpion.learning import (
-        morpion_supervised_rows_source_from_path,
-    )
-
-    from .bootstrap_memory import (
-        log_after_cycle_gc,
-        memory_diagnostics_config_from_args,
-    )
-    from .bootstrap_paths import MorpionBootstrapPaths
     from .control import load_bootstrap_control
-    from .cycle_training import (
-        restrict_evaluators_config,
-        train_and_select_evaluators_streaming,
-    )
+    from .cycle_training import restrict_evaluators_config
     from .performance import StageMeasurement
-    from .pipeline_artifacts import MorpionPipelineTrainingStatusArtifact
-    from .profiling.memory_diagnostics import MemoryDiagnostics
 
     round_measurement = StageMeasurement(cuda_device=args.training_device)
 
@@ -1131,109 +1363,17 @@ def run_training(
             ),
             borrow(paths, args, attempt.admission) as borrowed,
         ):
-            # Existing trainers put their caches beside rows. A private byte-for-byte copy
-            # keeps those existing transient caches out of the immutable accepted Dataset.
-            assert manifest.rows_path is not None
-            rows = (
-                attempt.directory / "input" / "rows.jsonl"
-                if borrowed is None
-                else borrowed[0]
+            return compute_training_status(
+                args,
+                paths,
+                manifest,
+                attempt,
+                admitted_state=load_bootstrap_run_state(paths.run_state_path),
+                borrowed_inputs=borrowed,
+                evaluators=evaluators,
+                control=control,
+                round_measurement=round_measurement,
             )
-            if borrowed is None:
-                copy_artifact(inside(paths.work_dir, manifest.rows_path), rows)
-            require(
-                file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
-                "Training input copy changed.",
-            )
-            private_paths = MorpionBootstrapPaths.from_work_dir(attempt.directory)
-            state = load_bootstrap_run_state(paths.run_state_path)
-            state = replace(
-                state,
-                latest_model_bundle_paths={
-                    name: str(paths.resolve_work_dir_path(parent["model"]["path"]))
-                    for name, parent in attempt.admission["parents"].items()
-                    if parent is not None
-                }
-                if "parents" in attempt.admission
-                else {
-                    name: str(paths.resolve_work_dir_path(path))
-                    for name, path in (state.latest_model_bundle_paths or {}).items()
-                },
-                metadata={
-                    **state.metadata,
-                    "candidate_training_parents": attempt.admission["parents"],
-                }
-                if "parents" in attempt.admission
-                else state.metadata,
-            )
-            memory = MemoryDiagnostics(memory_diagnostics_config_from_args(args))
-            try:
-                result = train_and_select_evaluators_streaming(
-                    args=args,
-                    paths=private_paths,
-                    run_state=state,
-                    rows_path=rows,
-                    rows_source=morpion_supervised_rows_source_from_path(rows),
-                    generation=manifest.generation,
-                    timestamp_utc=datetime.now(UTC).isoformat(),
-                    resolved_evaluators_config=evaluators,
-                    resolved_control=control,
-                    memory=memory,
-                    max_rows=args.training_max_rows,
-                    chunk_size=args.training_row_chunk_size,
-                    prepared_inputs=None if borrowed is None else borrowed[1],
-                )
-            finally:
-                log_after_cycle_gc(memory)
-                memory.close()
-            require(
-                file_digest(rows) == attempt.admission["dataset"]["rows_sha256"],
-                "Training input changed during computation.",
-            )
-            cohort = None
-            if "continuous_admission" in attempt.admission:
-                from .continuous_training import learned
-
-                cohort = learned(paths, state, attempt.admission, result, private_paths)
-                selection = None
-            else:
-                selection = (
-                    _compare_incumbent(
-                        paths, private_paths, args, attempt, result, rows
-                    )
-                    if "parents" in attempt.admission
-                    else None
-                )
-            # The synchronous trainer has returned; only this attempt owned these
-            # inputs/caches. Keep the accepted Dataset as the sole durable row source.
-            if borrowed is None:
-                shutil.rmtree(rows.parent)
-        return MorpionPipelineTrainingStatusArtifact(
-            generation=manifest.generation,
-            status="done",
-            updated_at_utc=datetime.now(UTC).isoformat(),
-            selected_evaluator_name=result.selected_evaluator_name,
-            selection_policy=result.selection_policy,
-            evaluator_results=result.evaluator_results,
-            metadata={
-                "training_evaluator_names": list(evaluators.evaluators),
-                "training_duration_s": result.training_duration_s,
-                "round_performance": round_measurement.finish(),
-                **(
-                    {
-                        "candidate_execution": read_object(
-                            attempt.directory / "candidate_execution" / "execution.json"
-                        )
-                    }
-                    if (
-                        attempt.directory / "candidate_execution" / "execution.json"
-                    ).exists()
-                    else {}
-                ),
-                **({"continual_selection": selection} if selection is not None else {}),
-                **({"learned_cohort_v1": cohort} if cohort is not None else {}),
-            },
-        )
 
     @contextmanager
     def _admission() -> Iterator[

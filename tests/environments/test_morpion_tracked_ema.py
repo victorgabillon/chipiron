@@ -857,6 +857,7 @@ def test_mixed_dataset_values_and_blend_origins(
         paths,
         rows_path,
         {
+            "schema_version": 1,
             "generation": record["generation"],
             "options": {},
             "source": {

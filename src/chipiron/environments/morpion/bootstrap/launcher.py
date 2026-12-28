@@ -220,6 +220,7 @@ class MorpionBootstrapLauncherArgs:
     print_dashboard_hint: bool = True
     quiet_worker_startup: bool = False
     persistent_worker: bool = False
+    live_checkpoint_explicit: bool = False
     worker_poll_seconds: int = 5
     worker_max_jobs: int | None = None
 
@@ -770,6 +771,16 @@ def _collect_launcher_startup_status(
                 replace(bootstrap_config, search=requested_bootstrap_args.search),
             )
         if launcher_args.scientific:
+            if launcher_args.live_checkpoint_explicit:
+                from .generation_publication_io import require
+
+                require(
+                    requested_bootstrap_args.live_checkpoint_seconds
+                    == bootstrap_config.runtime.live_checkpoint_seconds
+                    and requested_bootstrap_args.live_checkpoint_reserve_seconds
+                    == bootstrap_config.runtime.live_checkpoint_reserve_seconds,
+                    "Live checkpoint mode is fresh-only; ordinary resume preserves the saved recipe.",
+                )
             validate_explicit_epoch_requests(
                 launcher_args.bootstrap_args, bootstrap_config
             )
@@ -1046,6 +1057,8 @@ def _bootstrap_args_with_persisted_config(
         pipeline_mode=persisted_config.pipeline_mode,
         training_export_mode=persisted_config.training_export_mode,
         runtime_checkpoint_format=persisted_config.runtime.runtime_checkpoint_format,
+        live_checkpoint_seconds=persisted_config.runtime.live_checkpoint_seconds,
+        live_checkpoint_reserve_seconds=persisted_config.runtime.live_checkpoint_reserve_seconds,
         growth_state_eviction_policy=(
             persisted_config.runtime.growth_state_eviction_policy
         ),
@@ -1075,58 +1088,67 @@ def _bootstrap_args_with_persisted_config(
 
 def _build_launcher_runner(
     startup_status: _LauncherStartupStatus,
+    *,
+    prediction_origin_tracking: bool = False,
+) -> AnemoneMorpionSearchRunner:
+    """Construct the canonical real Anemone runner for the experiment."""
+    return build_search_runner(
+        startup_status.resolved_bootstrap_args,
+        startup_status.bootstrap_config,
+        startup_status.control,
+        prediction_origin_tracking=prediction_origin_tracking,
+    )
+
+
+def build_search_runner(
+    args: MorpionBootstrapArgs,
+    config: MorpionBootstrapConfig,
+    control: MorpionBootstrapControl,
+    *,
+    prediction_origin_tracking: bool = False,
 ) -> AnemoneMorpionSearchRunner:
     """Construct the canonical real Anemone runner for the experiment."""
     effective_runtime_config = effective_runtime_config_from_config_and_control(
-        startup_status.bootstrap_config,
-        startup_status.control,
+        config,
+        control,
     )
-    if startup_status.control.runtime.tree_branch_limit is None:
+    if control.runtime.tree_branch_limit is None:
         effective_runtime_config = replace(
             effective_runtime_config,
-            tree_branch_limit=startup_status.resolved_bootstrap_args.tree_branch_limit,
+            tree_branch_limit=args.tree_branch_limit,
         )
     runner_args = apply_runtime_control_to_runner_args(
         AnemoneMorpionSearchRunnerArgs(
-            search_args=default_search_args(
-                rollout=startup_status.bootstrap_config.search.rollout
-            ),
-            rollout_evidence_mode=startup_status.bootstrap_config.search.rollout.evidence_mode,
-            restore_memory_profile=(
-                startup_status.resolved_bootstrap_args.growth_memory_profile
-            ),
-            restore_memory_profile_recursive=(
-                startup_status.resolved_bootstrap_args.growth_memory_profile_recursive
-            ),
+            prediction_origin_tracking=prediction_origin_tracking,
+            search_args=default_search_args(rollout=config.search.rollout),
+            rollout_evidence_mode=config.search.rollout.evidence_mode,
+            restore_memory_profile=(args.growth_memory_profile),
+            restore_memory_profile_recursive=(args.growth_memory_profile_recursive),
             restore_memory_profile_recursive_max_objects=(
-                startup_status.resolved_bootstrap_args.growth_memory_profile_recursive_max_objects
+                args.growth_memory_profile_recursive_max_objects
             ),
             restore_memory_profile_recursive_max_depth=(
-                startup_status.resolved_bootstrap_args.growth_memory_profile_recursive_max_depth
+                args.growth_memory_profile_recursive_max_depth
             ),
-            runtime_checkpoint_format=(
-                startup_status.resolved_bootstrap_args.runtime_checkpoint_format
-            ),
-            growth_state_eviction_policy=(
-                startup_status.resolved_bootstrap_args.growth_state_eviction_policy
-            ),
+            runtime_checkpoint_format=(args.runtime_checkpoint_format),
+            growth_state_eviction_policy=(args.growth_state_eviction_policy),
             growth_state_eviction_recent_window=(
-                startup_status.resolved_bootstrap_args.growth_state_eviction_recent_window
+                args.growth_state_eviction_recent_window
             ),
             growth_state_rematerialization_cache_size=(
-                startup_status.resolved_bootstrap_args.growth_state_rematerialization_cache_size
+                args.growth_state_rematerialization_cache_size
             ),
             growth_state_eviction_scan_interval_steps=(
-                startup_status.resolved_bootstrap_args.growth_state_eviction_scan_interval_steps
+                args.growth_state_eviction_scan_interval_steps
             ),
             growth_state_eviction_scan_node_limit=(
-                startup_status.resolved_bootstrap_args.growth_state_eviction_scan_node_limit
+                args.growth_state_eviction_scan_node_limit
             ),
             growth_state_eviction_payload_mode=(
-                startup_status.resolved_bootstrap_args.growth_state_eviction_payload_mode
+                args.growth_state_eviction_payload_mode
             ),
             growth_state_eviction_delta_chain_max_depth=(
-                startup_status.resolved_bootstrap_args.growth_state_eviction_delta_chain_max_depth
+                args.growth_state_eviction_delta_chain_max_depth
             ),
         ),
         effective_runtime_config,
@@ -1450,6 +1472,8 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--growth-batch-new-nodes", type=int, default=None)
     parser.add_argument("--growth-batch-seconds", type=float, default=None)
     parser.add_argument("--save-after-seconds", type=float, default=3600.0)
+    parser.add_argument("--live-checkpoint-seconds", type=int, default=None)
+    parser.add_argument("--live-checkpoint-reserve-seconds", type=int, default=300)
     parser.add_argument(
         "--save-after-tree-growth-factor",
         type=float,
@@ -2071,6 +2095,8 @@ def launcher_args_from_cli(
         max_growth_steps_per_cycle=parsed.max_growth_steps_per_cycle,
         growth_batch_new_nodes=parsed.growth_batch_new_nodes,
         growth_batch_seconds=parsed.growth_batch_seconds,
+        live_checkpoint_seconds=parsed.live_checkpoint_seconds,
+        live_checkpoint_reserve_seconds=parsed.live_checkpoint_reserve_seconds,
         save_after_seconds=parsed.save_after_seconds,
         save_after_tree_growth_factor=parsed.save_after_tree_growth_factor,
         require_exact_or_terminal=parsed.require_exact_or_terminal,
@@ -2218,6 +2244,13 @@ def launcher_args_from_cli(
         else parsed.print_dashboard_hint,
         quiet_worker_startup=quiet_worker_startup,
         persistent_worker=parsed.persistent_worker,
+        live_checkpoint_explicit=any(
+            argument.startswith((
+                "--live-checkpoint-seconds",
+                "--live-checkpoint-reserve-seconds",
+            ))
+            for argument in argv_list
+        ),
         worker_poll_seconds=parsed.worker_poll_seconds,
         worker_max_jobs=parsed.worker_max_jobs,
     )

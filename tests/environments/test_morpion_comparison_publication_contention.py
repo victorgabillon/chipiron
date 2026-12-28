@@ -244,9 +244,11 @@ def test_comparison_original_expiry_is_not_renewed(
         )
         return replace(job, payload=replace(job.payload, budget=budget))
 
-    def expired(p: Any, job: Any, ready: Any, *, deadline: float) -> None:
+    def expired(
+        p: Any, job: Any, ready: Any, *, deadline: float, **access: Any
+    ) -> None:
         if boundary != "consumption":
-            consume(p, job, ready, deadline=deadline)
+            consume(p, job, ready, deadline=deadline, **access)
             return
         before = paths.run_state_path.read_bytes()
         with holder(
@@ -255,7 +257,7 @@ def test_comparison_original_expiry_is_not_renewed(
             until_exit=True,
         ):
             with pytest.raises(GrowthOwnershipBlockingIOError) as error:
-                consume(p, job, ready, deadline=deadline)
+                consume(p, job, ready, deadline=deadline, **access)
             assert time.monotonic() >= deadline
             assert paths.run_state_path.read_bytes() == before
             assert consumed_proofs(paths, job) == []
@@ -306,7 +308,9 @@ def test_training_reader_uses_same_admitted_deadline(
     consume = continuous_inputs.consumed_owned
     jobs = []
 
-    def contended(p: Any, job: Any, ready: Any, *, deadline: float) -> None:
+    def contended(
+        p: Any, job: Any, ready: Any, *, deadline: float, **access: Any
+    ) -> None:
         assert job.payload.stage == "TRAIN"
         clock = (paths.work_dir / job.payload.budget.path).read_bytes()
         with holder(
@@ -315,7 +319,7 @@ def test_training_reader_uses_same_admitted_deadline(
             seconds=0.3,
         ):
             started = time.monotonic()
-            consume(p, job, ready, deadline=deadline)
+            consume(p, job, ready, deadline=deadline, **access)
             assert time.monotonic() - started >= 0.3
         assert (paths.work_dir / job.payload.budget.path).read_bytes() == clock
         assert len(consumed_proofs(paths, job)) == 1

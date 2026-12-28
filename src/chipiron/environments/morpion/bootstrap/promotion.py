@@ -44,6 +44,7 @@ from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
 LOGGER = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from .bootstrap_args import MorpionBootstrapArgs
@@ -129,6 +130,8 @@ def _evaluate(
     rows: Path,
     model_ref: Ref,
     expected_population: dict[str, Any],
+    *,
+    physical_bundle: Path | None = None,
 ) -> float:
     """Run both frozen models with the same explicit evaluation recipe and population."""
     import torch
@@ -148,7 +151,7 @@ def _evaluate(
     from chipiron.learning.torch_runtime import resolve_torch_device
 
     model = publication.read_ref(paths, model_ref)
-    bundle = paths.resolve_work_dir_path(model["path"])
+    bundle = physical_bundle or paths.resolve_work_dir_path(model["path"])
     require(
         bundle is not None and artifact_digest(bundle) == model["sha256"],
         "Comparison model bytes changed.",
@@ -210,6 +213,10 @@ def service(
     *,
     ttl_seconds: float,
     owner: str | None,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
+    live_job_id: str | None = None,
+    ownership_deadline: float | None = None,
 ) -> int | None:
     """Run one reserved comparison before admitting any new Training cohort."""
     from .continuous_training import (
@@ -226,25 +233,32 @@ def service(
     from .prepared_dataset import (
         _continuous_reader_deadline,
         _continuous_reader_state,
+        _state_access,
         borrow_continuous,
     )
     from .training_publication import _proposal
 
+    explicit_authority = read_current is not None
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
     with ExitStack() as admission_stack:
         try:
-            admission_stack.enter_context(growth_receipt_ownership(paths, wait=True))
+            admission_stack.enter_context(
+                growth_receipt_ownership(
+                    paths, wait=True, wait_until=ownership_deadline
+                )
+            )
         except GrowthOwnershipBlockingIOError as exc:
             # Only __enter__ is deferred. Errors in owned work, comparison,
             # acceptance or claim cleanup retain their existing fatal behavior.
             raise PromotionAdmissionContendedError(*exc.args) from exc
-        state = load_bootstrap_run_state(paths.run_state_path)
+        state = read_current()
         frame = publication.load_frame(paths, state)
         if not frame.state.admission_open or frame.state.cohort is not None:
             return None
         previous = state
         state = reserve_owned(paths, state)
         if state != previous:
-            save_bootstrap_run_state(state, paths.run_state_path, durable=True)
+            publish_owned(state)
         record = reservation(paths, state)
         if record is None:
             return None
@@ -319,7 +333,7 @@ def service(
             job = reader_job(
                 paths,
                 state,
-                {**admission, "attempt_id": uuid.uuid4().hex},
+                {**admission, "attempt_id": live_job_id or uuid.uuid4().hex},
                 claim,
                 ready,
                 reserved_id=value.opportunity.sha256,
@@ -353,15 +367,37 @@ def service(
                 )
                 job = JobRecord(job.context, replace(job.payload, budget=inherited))
             state = _apply(paths, state, transitions.StartComparison(record, job))
-        save_bootstrap_run_state(state, paths.run_state_path, durable=True)
+        publish_owned(state)
+        incumbent_bundle = None
+        if explicit_authority:
+            incumbent, incumbent_bundle = committed_evaluator(paths.work_dir, state)
+            require(
+                incumbent == publication.read_ref(paths, value.incumbent)
+                and incumbent_bundle is not None,
+                "Live comparison incumbent binding changed.",
+            )
     deadline = None
     try:
         deadline = _continuous_reader_deadline(paths, job)
-        with borrow_continuous(paths, args, job, ready) as (rows, _prepared):
+        with borrow_continuous(
+            paths,
+            args,
+            job,
+            ready,
+            read_current=read_current,
+            publish_owned=publish_owned,
+        ) as (rows, _prepared):
             candidate_loss = _evaluate(
                 paths, args, rows, opportunity.candidate, expected
             )
-            incumbent_loss = _evaluate(paths, args, rows, value.incumbent, expected)
+            incumbent_loss = _evaluate(
+                paths,
+                args,
+                rows,
+                value.incumbent,
+                expected,
+                physical_bundle=incumbent_bundle,
+            )
         comparison = ControlRecord(
             record.context,
             Comparison(
@@ -377,13 +413,15 @@ def service(
             ),
         )
         with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
-            state = _continuous_reader_state(paths, job, ready, deadline=deadline)
+            state = _continuous_reader_state(
+                paths, job, ready, deadline=deadline, state=read_current()
+            )
             current = reservation(paths, state)
             assert current is not None
             state = _apply(
                 paths, state, transitions.VerifyComparison(current, comparison)
             )
-            save_bootstrap_run_state(state, paths.run_state_path, durable=True)
+            publish_owned(state)
         return generation
     finally:
         primary = sys.exc_info()[1]
@@ -623,3 +661,80 @@ def validate_completion(
         },
         "Activation cycle/epoch changed more than once.",
     )
+
+
+def run_live_service(
+    args: MorpionBootstrapArgs,
+    paths: MorpionBootstrapPaths,
+    incarnation: str,
+    identity: dict[str, Any],
+) -> bool:
+    """Use the existing comparison service before admitting another live cohort."""
+    from . import live_state
+
+    with growth_receipt_ownership(paths, admission=True):
+        root = live_state.read_owned(paths, incarnation)
+        worker = root["workers"]["training_worker"]
+        require(worker["identity"] == identity, "Comparison worker identity changed.")
+        require(worker["job"] is None, "Training worker already has a live job.")
+        if root["phase"] != "RUNNING":
+            return False
+        state = live_state.scientific_state(root)
+        frame = publication.load_frame(paths, state)
+        if not frame.state.admission_open or frame.state.cohort is not None:
+            return False
+        reserved = reservation(paths, state)
+        if reserved is None:
+            if frame.state.pending_promotion is None:
+                return False
+            job_id = uuid.uuid4().hex
+        else:
+            assert isinstance(reserved.payload, Reservation)
+            if reserved.payload.phase in {"VERIFIED", "CUTOVER"}:
+                return False
+            if reserved.payload.comparison_job is not None:
+                prior = publication.read_record(
+                    paths, reserved.payload.comparison_job, reserved.context
+                )
+                assert isinstance(prior, JobRecord)
+                job_id = prior.payload.id
+            else:
+                job_id = uuid.uuid4().hex
+        require(args.continual_learning is not None, "Missing continuous budgets.")
+        assert args.continual_learning is not None
+        root = live_state.admit_owned(
+            paths, incarnation, "training_worker", identity, job_id
+        )
+        deadline = live_state.acceptance_deadline(root)
+
+    def read_current() -> MorpionBootstrapRunState:
+        return live_state.scientific_state(live_state.read_owned(paths, incarnation))
+
+    def publish_owned(proposed: MorpionBootstrapRunState) -> None:
+        latest = live_state.read_owned(paths, incarnation)
+        live_state.accept_owned(
+            paths,
+            incarnation,
+            "training_worker",
+            identity,
+            job_id,
+            latest["revision"],
+            proposed,
+            finish=False,
+        )
+
+    generation = service(
+        paths,
+        args,
+        ttl_seconds=args.continual_learning.job_budget_seconds,
+        owner=None,
+        read_current=read_current,
+        publish_owned=publish_owned,
+        live_job_id=job_id,
+        ownership_deadline=deadline,
+    )
+    with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
+        live_state.finish_job_owned(
+            paths, incarnation, "training_worker", identity, job_id
+        )
+    return generation is not None

@@ -69,6 +69,20 @@ def _empty_metadata() -> dict[str, object]:
     return {}
 
 
+def validate_live_checkpoint(seconds: int | None, reserve: int) -> None:
+    """Explicit operational opt-in with a construction-inclusive target, not a guarantee."""
+    if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve <= 0:
+        message = "live_checkpoint_reserve_seconds must be a positive integer."
+        raise ValueError(message)
+    if seconds is not None and (
+        not isinstance(seconds, int)
+        or isinstance(seconds, bool)
+        or not 0 < reserve < seconds <= 3600
+    ):
+        message = "live_checkpoint_seconds must exceed its reserve and be at most 3600."
+        raise ValueError(message)
+
+
 def validate_growth_batch(new_nodes: int | None, seconds: float | None) -> None:
     """Soft publication targets never limit an individual rollout."""
     # Exact JSON numeric types exclude booleans and custom numeric subclasses.
@@ -93,6 +107,8 @@ class MorpionBootstrapRuntimeConfig:
     tree_branch_limit: int
     growth_batch_new_nodes: int | None = None
     growth_batch_seconds: float | None = None
+    live_checkpoint_seconds: int | None = None
+    live_checkpoint_reserve_seconds: int = 300
     reevaluation_blend_alpha: float = 1.0
     min_available_ram_mb: int | None = None
     candidate_checkpoint_load_headroom_factor: float = 60.0
@@ -112,6 +128,9 @@ class MorpionBootstrapRuntimeConfig:
     def __post_init__(self) -> None:
         """Validate runtime scalar controls."""
         validate_growth_batch(self.growth_batch_new_nodes, self.growth_batch_seconds)
+        validate_live_checkpoint(
+            self.live_checkpoint_seconds, self.live_checkpoint_reserve_seconds
+        )
         if isinstance(self.reevaluation_blend_alpha, bool) or not (
             0.0 <= self.reevaluation_blend_alpha <= 1.0
         ):
@@ -579,6 +598,23 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
     from .reevaluation_queue import KEY as QUEUE_KEY
 
     validate_execution_policy(args)
+    if args.live_checkpoint_seconds is not None:
+        from .continuous_contract import Policy
+
+        if not (
+            args.continual_learning is not None
+            and isinstance(args.learning_schedule, Policy)
+            and args.learning_schedule.activation == "owned_cold_model_only_v1"
+            and args.queued_reevaluation
+            and args.runtime_checkpoint_format == "sharded"
+            and args.search.rollout.evidence_mode == "value_only"
+            and args.dataset_sampling_policy is not None
+            and args.max_rows is not None
+            and args.max_rows > 0
+            and args.training_max_rows is None
+        ):
+            message = "Live checkpoints require explicit continuous model-only activation, queued value-only rollout, representative sampling and a finite Dataset cap without a Training prefix."
+            raise ValueError(message)
     if args.learning_schedule is not None:
         args.learning_schedule.validate_supported(args)
 
@@ -595,6 +631,8 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
             max_growth_steps_per_cycle=args.max_growth_steps_per_cycle,
             growth_batch_new_nodes=args.growth_batch_new_nodes,
             growth_batch_seconds=args.growth_batch_seconds,
+            live_checkpoint_seconds=args.live_checkpoint_seconds,
+            live_checkpoint_reserve_seconds=args.live_checkpoint_reserve_seconds,
             tree_branch_limit=args.tree_branch_limit,
             reevaluation_blend_alpha=args.reevaluation_blend_alpha,
             min_available_ram_mb=args.min_available_ram_mb,
@@ -684,6 +722,14 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
         "runtime": {
             "save_after_tree_growth_factor": config.runtime.save_after_tree_growth_factor,
             "save_after_seconds": config.runtime.save_after_seconds,
+            **(
+                {
+                    "live_checkpoint_seconds": config.runtime.live_checkpoint_seconds,
+                    "live_checkpoint_reserve_seconds": config.runtime.live_checkpoint_reserve_seconds,
+                }
+                if config.runtime.live_checkpoint_seconds is not None
+                else {}
+            ),
             "max_growth_steps_per_cycle": config.runtime.max_growth_steps_per_cycle,
             **{
                 name: value
@@ -851,6 +897,12 @@ def bootstrap_config_from_dict(data: object) -> MorpionBootstrapConfig:
             ),
             growth_batch_seconds=cast(
                 "float | None", runtime.get("growth_batch_seconds")
+            ),
+            live_checkpoint_seconds=cast(
+                "int | None", runtime.get("live_checkpoint_seconds")
+            ),
+            live_checkpoint_reserve_seconds=cast(
+                "int", runtime.get("live_checkpoint_reserve_seconds", 300)
             ),
             tree_branch_limit=_coerce_int(
                 runtime.get(
@@ -1270,6 +1322,8 @@ def growth_stage_owned_bootstrap_fields() -> tuple[str, ...]:
         "max_growth_steps_per_cycle",
         "growth_batch_new_nodes",
         "growth_batch_seconds",
+        "live_checkpoint_seconds",
+        "live_checkpoint_reserve_seconds",
         "save_after_tree_growth_factor",
         "save_after_seconds",
         "tree_branch_limit",
@@ -1412,6 +1466,8 @@ def _stage_bootstrap_config_field_values(
         "max_growth_steps_per_cycle": config.runtime.max_growth_steps_per_cycle,
         "growth_batch_new_nodes": config.runtime.growth_batch_new_nodes,
         "growth_batch_seconds": config.runtime.growth_batch_seconds,
+        "live_checkpoint_seconds": config.runtime.live_checkpoint_seconds,
+        "live_checkpoint_reserve_seconds": config.runtime.live_checkpoint_reserve_seconds,
         "save_after_tree_growth_factor": config.runtime.save_after_tree_growth_factor,
         "save_after_seconds": config.runtime.save_after_seconds,
         "tree_branch_limit": config.runtime.tree_branch_limit,

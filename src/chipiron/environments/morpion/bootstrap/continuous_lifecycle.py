@@ -21,7 +21,6 @@ from .continuous_contract import (
     record_ref,
     require,
 )
-from .continuous_dataset import boundary
 from .generation_publication_io import (
     GrowthOwnershipBlockingIOError,
     growth_receipt_ownership,
@@ -66,6 +65,48 @@ def remaining(paths: MorpionBootstrapPaths, job: JobRecord) -> Budget:
         "Original job allowance exhausted or clocks disagree.",
     )
     return budget
+
+
+def preparation_deadline(record: dict[str, Any]) -> float:
+    """Reject expired/rebooted or inconsistent clocks rather than extending a job."""
+    from .persistent_worker_state import monitored_identity
+
+    current = monitored_identity()
+    require(
+        record["owner"]["boot"] == current["boot"],
+        "Preparation clock predates this boot",
+    )
+    end, wall = record["deadline"], record["utc_deadline"]
+    require(
+        all(
+            isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v)
+            for v in (end, wall)
+        ),
+        "Invalid preparation deadline",
+    )
+    left = end - time.monotonic()
+    require(
+        abs(left - (wall - time.time())) < 5 and left > 0,
+        "Preparation allowance exhausted or clock changed",
+    )
+    return float(end)
+
+
+def reader_deadline(paths: MorpionBootstrapPaths, job: JobRecord) -> float:
+    """Cap the immutable admission clock by the original managed launch allowance."""
+    from .continuous_publication import read_ref
+    from .managed_sessions import _number, _read, _reader
+
+    budget = remaining(paths, job)
+    end = preparation_deadline(read_ref(paths, budget.clock_evidence))
+    launch = _read(paths, read_ref(paths, job.payload.managed_launch), _reader())
+    allowance = min(
+        _number(launch["authorized_seconds"]) - _number(launch["consumed_seconds"]),
+        _number(launch["supervisor_limit_seconds"]),
+    )
+    deadline = min(end, _number(launch["started_monotonic_s"]) + allowance)
+    require(time.monotonic() < deadline, "Continuous reader allowance exhausted.")
+    return deadline
 
 
 def dead(paths: MorpionBootstrapPaths, job: JobRecord) -> None:
@@ -129,7 +170,11 @@ def apply(
     action: transitions.Transition,
 ) -> MorpionBootstrapRunState:
     """Propose one lifecycle transition for the caller's existing durable save."""
-    updated = publication.apply_owned(paths, state, boundary(paths, state), action)
+    frame = publication.load_frame(paths, state)
+    current = transitions.Boundary(
+        frame.context, frame.state.revision, publication.cycle(state)
+    )
+    updated = publication.apply_owned(paths, state, current, action)
     require(
         not isinstance(updated, transitions.NoWork), "Lifecycle transition refused."
     )
@@ -412,19 +457,11 @@ def remember_admission(
     admission: dict[str, Any],
 ) -> MorpionBootstrapRunState:
     """Keep the exact retry recipe in its source receipt, before the single save."""
-    from .generation_publication_io import PUBLICATION_KEY
+    from .worker_result_io import with_source_reference
 
     proof = publication.put_proof(paths, admission).to_metadata()
-    data = state.metadata[PUBLICATION_KEY]
-    records = [
-        {**r, "continuous_admissions": [*r.get("continuous_admissions", []), proof]}
-        if r["generation"] == admission["generation"]
-        else r
-        for r in data["generations"]
-    ]
-    return replace(
-        state,
-        metadata={**state.metadata, PUBLICATION_KEY: {**data, "generations": records}},
+    return with_source_reference(
+        state, admission["generation"], "continuous_admissions", proof
     )
 
 
@@ -481,12 +518,14 @@ def recover_preparation(paths: MorpionBootstrapPaths) -> None:
             metadata={"learning_worker": monitored_identity()},
         )
         state, retried = retry_owned(paths, state, job, claim)
-        from .dataset_publication import _proposal
+        from .worker_result_io import DATASET_NAMESPACE, read_proposal
 
         assert retried.payload.accepted_dataset is not None
-        original = _proposal(paths, retried.payload.accepted_dataset.to_metadata())[
-            "admission"
-        ]
+        original = read_proposal(
+            paths,
+            retried.payload.accepted_dataset.to_metadata(),
+            namespace=DATASET_NAMESPACE,
+        )["admission"]
         state = remember_admission(
             paths,
             state,

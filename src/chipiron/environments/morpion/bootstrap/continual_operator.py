@@ -19,7 +19,7 @@ from argparse import BooleanOptionalAction
 from contextlib import ExitStack, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
@@ -56,6 +56,7 @@ from .pipeline_memory import (
     validate_managed_cache_overrides,
 )
 from .run_state import load_bootstrap_run_state
+from .worker_result_io import scientific_records
 
 if TYPE_CHECKING:
     from argparse import ArgumentParser
@@ -540,9 +541,49 @@ def run_monitored_continual_experiment(
             "Additional time cannot override scientific termination.",
         )
         return state
-    producer = publication_records(state.metadata)[-1]["scientific_identity"][
-        "producer"
-    ]["identity"]
+    marker = state.metadata.get("live_checkpoint_v1", {})
+    if marker.get("sources"):
+        from . import live_source
+        from .continuous_contract import Ref, Source
+        from .live_recovery import (
+            CUT,
+            ORIGINS,
+            _check_declared_closure,
+            _scientific_identity,
+        )
+
+        selected = live_source.record_at(state, state.generation)
+        descriptor = live_source.read_source(
+            paths, state, Source.from_metadata(selected["source"])
+        )
+        producer = descriptor["producer"]
+        _check_declared_closure(paths, state)
+        assert state.latest_runtime_checkpoint_path is not None
+        sidecar_path = paths.work_dir / state.latest_runtime_checkpoint_path
+        sidecar_path = sidecar_path.parent / ORIGINS
+        ref = Ref.from_metadata(
+            next(
+                item
+                for item in marker["closure"]
+                if item["path"] == paths.relative_to_work_dir(sidecar_path)
+            )
+        )
+        require(
+            file_digest(sidecar_path) == ref.sha256,
+            "Live recovery sidecar differs from selected root.",
+        )
+        cut = read_object(sidecar_path)
+        require(
+            cut["contract"] == CUT
+            and cut["scientific_sha256"] == _scientific_identity(state)
+            and cut["origins"]["next_generation"] == state.generation + 1
+            and cut["origins"]["model_sha256"] == descriptor["model"]["sha256"],
+            "Live recovery authority differs from its accepted source.",
+        )
+    else:
+        producer = publication_records(state.metadata)[-1]["scientific_identity"][
+            "producer"
+        ]["identity"]
     from platform import python_version
 
     require(
@@ -737,7 +778,58 @@ def _run_monitored(
     ordinary_age = 0.0
     ordinary_pid: int | None = None
     current: dict[str, Any] = {}
+    live_runtime = load_bootstrap_config(paths.bootstrap_config_path).runtime
+    live_enabled = live_runtime.live_checkpoint_seconds is not None
+    live_deadline = min(
+        started + supervisor_limit,
+        started
+        + (policy.max_elapsed_seconds if managed_ceiling is None else managed_ceiling)
+        - consumed,
+    )
+    if live_enabled:
+        require(
+            live_deadline - started > live_runtime.live_checkpoint_reserve_seconds,
+            "Remaining native credit cannot fit the explicit live checkpoint reserve.",
+        )
     environment: dict[str, str] = {}
+
+    def live_stop_ready(kind: Literal["pause", "termination"]) -> bool:
+        """Request a cut in the existing worker authority, never stop its owner early."""
+        from . import live_state
+        from .generation_publication_io import (
+            GrowthOwnershipBlockingIOError,
+            growth_receipt_ownership,
+        )
+
+        path = live_state.root_path(paths)
+        if not path.exists():
+            return False
+        try:
+            with growth_receipt_ownership(paths):
+                raw = read_object(path)
+                registered = raw["workers"]["growth"]["identity"]
+                if registered["monitor_pid"] != os.getpid() or registered[
+                    "monitor_start_ticks"
+                ] != environment.get("MORPION_RESOURCE_MONITOR_START_TICKS"):
+                    return False
+                root = live_state.read_owned(paths, raw["incarnation"])
+                if root["phase"] == "PAUSED":
+                    return True
+                barrier = root.get("barrier")
+                if barrier is None or barrier["reason"] in {"periodic", kind}:
+                    live_state.request_barrier_owned(
+                        paths,
+                        root["incarnation"],
+                        reason=kind,
+                        deadline=min(
+                            root["deadline"], time.monotonic() + root["reserve_seconds"]
+                        ),
+                    )
+                return False
+        except GrowthOwnershipBlockingIOError:
+            # The next ordinary monitor sample continues resource supervision.
+            # An in-progress cut owns publication; never block its monitor.
+            return False
 
     def runtime_limited(reading: WorkerJobStatus) -> bool:
         """Apply an opted-in cap, respecting the verified persistent Growth exemption."""
@@ -903,7 +995,9 @@ def _run_monitored(
             if shutdown is not None
             else now + policy.shutdown_grace_seconds
         )
-        admission_closed = close_admission(paths)
+        # Live role admission is already closed by the barrier or by native
+        # group shutdown. Never mutate the older durable frame after a cut.
+        admission_closed = True if live_enabled else close_admission(paths)
         if control is not None and (
             shutdown is not None or control_failure is not None
         ):
@@ -1161,6 +1255,16 @@ def _run_monitored(
             persistent_mode = environment.setdefault(
                 "MORPION_PERSISTENT_WORKERS", "growth"
             )
+            if live_enabled:
+                # The explicit recipe requires four real persistent participants;
+                # ordinary and historical runs retain their existing environment.
+                environment.update(
+                    MORPION_PERSISTENT_WORKERS="1",
+                    MORPION_PERSISTENT_REEVALUATION="1",
+                    MORPION_LIVE_DEADLINE=str(live_deadline),
+                    MORPION_LIVE_STARTED=str(started),
+                )
+                persistent_mode = "1"
             if (
                 load_bootstrap_config(
                     paths.bootstrap_config_path
@@ -1241,6 +1345,24 @@ def _run_monitored(
                         else resource_reason
                         or ("operator_pause" if pause_request is not None else None)
                     ) or ""
+                    if (
+                        live_enabled
+                        and reason
+                        and (
+                            reason == "operator_pause"
+                            or termination is not None
+                            or reason in {"maximum_elapsed_time", "supervisor_deadline"}
+                        )
+                    ):
+                        ready = live_stop_ready(
+                            "pause" if reason == "operator_pause" else "termination"
+                        )
+                        if not ready:
+                            reason = (
+                                "live_checkpoint_deadline_exhausted"
+                                if decisive_now >= live_deadline
+                                else ""
+                            )
                     atomic_json(
                         usage_path,
                         {
@@ -1451,6 +1573,7 @@ def _run_monitored(
             "invalid_supervisor_shutdown",
             "supervisor_failed_during_shutdown",
             "supervisor_shutdown_grace_expired",
+            "live_checkpoint_deadline_exhausted",
         },
         "Persistent worker group failed; all owned groups stopped before restart.",
     )
@@ -1482,7 +1605,7 @@ def _run_monitored(
             "reason": reason,
             "unique_nodes": result.tree_size_at_last_save,
             "completed_learning_rounds": sum(
-                "accepted_training" in r for r in publication_records(result.metadata)
+                "accepted_training" in r for r in scientific_records(result)
             ),
             "resource_usage": str(usage_path),
         })
