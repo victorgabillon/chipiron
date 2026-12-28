@@ -1,0 +1,111 @@
+"""Publish bounded-policy proposals under a caller's existing state owner.
+
+Records precede the accepted-state save. Publishing a record grants no authority;
+the adapter authenticates inputs and commits the proposed frame with its science.
+"""
+
+import hashlib
+import os
+import uuid
+from typing import TYPE_CHECKING
+
+from . import bounded_transitions as transitions
+from .bounded_contract import (
+    JobRecord,
+    Opportunity,
+    Population,
+    ReadyRecord,
+    Ref,
+    encode_record,
+    record_ref,
+    require,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+    from pathlib import Path
+
+    from .bounded_contract import Record
+
+
+def file_reference(root: Path, path: Path) -> Ref:
+    """Describe a contained file; reject symlinked paths before opening."""
+    require(
+        path.is_relative_to(root)
+        and not any(p.is_symlink() for p in (path, *path.parents)),
+        "Symlinked or escaping publication path.",
+    )
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return Ref(path.relative_to(root).as_posix(), digest, path.stat().st_size)
+
+
+def put_record(root: Path, record: Record, *, max_bytes: int) -> Ref:
+    """Fsync and install the existing canonical envelope without overwriting."""
+    ref = record_ref(record)
+    body = encode_record(record)
+    require(len(body) <= max_bytes, "Continuous descriptor exceeds bound.")
+    final = root / ref.path
+    require(
+        not any(p.is_symlink() for p in (final, *final.parents)),
+        "Symlinked continuous publication path.",
+    )
+    final.parent.mkdir(parents=True, exist_ok=True)
+    if final.exists():
+        require(file_reference(root, final) == ref, "Conflicting continuous object.")
+        return ref
+    temporary = final.parent / (".pending-" + uuid.uuid4().hex)
+    try:
+        with temporary.open("xb") as output:
+            output.write(body)
+            output.flush()
+            os.fsync(output.fileno())
+        try:
+            os.link(temporary, final)
+        except FileExistsError:
+            require(
+                file_reference(root, final) == ref, "Conflicting continuous object."
+            )
+        descriptor = os.open(final.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return ref
+
+
+def publish_transition(
+    root: Path,
+    frame: transitions.Frame,
+    boundary: transitions.Boundary,
+    action: transitions.Transition,
+    records: Mapping[Ref, Record],
+    *,
+    max_bytes: int,
+) -> transitions.Change | transitions.NoWork:
+    """Apply the shared transition and durably publish its immutable records."""
+    result = transitions.transition(frame, boundary, action, records)
+    if isinstance(result, transitions.Change):
+        for record in result.records:
+            put_record(root, record, max_bytes=max_bytes)
+    return result
+
+
+def prepared_dataset_roots(records: Iterable[Record]) -> frozenset[str]:
+    """Retain admitted readers and pending/reserved comparison populations.
+
+    Historical acceptance alone is not an operational reader. Recovery cuts may
+    independently retain bytes after these roots disappear (Morpion PR199).
+    """
+    roots: set[str] = set()
+    for record in records:
+        payload = record.payload
+        if isinstance(record, (JobRecord, ReadyRecord)):
+            accepted = record.payload.accepted_dataset
+            if accepted is not None:
+                roots.add(accepted.descriptor_sha256)
+        elif isinstance(payload, (Opportunity, Population)):
+            roots.add(payload.accepted_dataset.descriptor_sha256)
+    return frozenset(roots)

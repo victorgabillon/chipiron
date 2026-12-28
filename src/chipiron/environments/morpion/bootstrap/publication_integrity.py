@@ -5,6 +5,8 @@ import json
 import os
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.identity import object_digest as object_digest
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -40,12 +42,3 @@ def sync_directory(path: Path) -> None:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
-
-
-def object_digest(value: object) -> str:
-    """Bind an explicit JSON identity without discarding any provenance fields."""
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, separators=(",", ":"), allow_nan=False
-        ).encode()
-    ).hexdigest()
