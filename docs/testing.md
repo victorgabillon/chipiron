@@ -111,6 +111,10 @@ workspace. Corruption and parent-resume cases still prepare private parents.
 Keep the installed-origin guards and the real fork, continuation, lock, death and
 reaping assertions when changing this preparation. Source-only runs cannot qualify
 these installed witnesses.
+Hosted NORMAL keeps each transition parent mode and its two descendants on one
+shard. Only refusal/race cases that already earn completely private parents or
+activation runs are split independently. This changes placement without copying
+managed enrollments or repeating shared preparation; pedantic placement is retained.
 Pending-patch, activation and staging fork refusals exercise the existing settlement
 validator on independent copies of one earned parent. An undamaged copy must pass
 first; exact refusal messages and byte/inode isolation remain checked. These copies

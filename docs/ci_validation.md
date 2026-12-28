@@ -61,7 +61,13 @@ virtual worker slots (two per runner); lexical and slot ties are deterministic.
 Unknown files cost one second per collected case. Shard-placement costs never select, skip or recreate tests. The separate pedantic
 classification controls the explicitly requested profile. The duration plan is part of the authenticated source inputs.
 
-Files remain intact except the two G100 publication-order parameters and three expensive EMA parameters. Each split case already prepares its own independent history. Cases sharing a file within one shard retain `loadfile` worker locality. Each shard
+Pedantic retains the original two G100 publication-order and three expensive EMA
+splits. NORMAL additionally places two transition-parent mode groups independently;
+each keeps its earned parent control and both dependent descendant cases together.
+Eleven fork refusal/activation-crossing cases with completely private preparation
+may move independently. The literal groups, splits, green PR198/199 median costs
+and original artifact provenance live in the normal duration plan. No test is
+selected or omitted by these data. Every independent split retains its full history. Cases sharing a file within one shard retain `loadfile` worker locality. Each shard
 starts its expensive files first, preserving the original order within each file.
 `--no-loadscope-reorder` prevents xdist 3.9 from replacing that order with test-count
 order. The independent unsharded reference retains the original collection order;
@@ -76,7 +82,9 @@ against the current candidate, without freezing a historical test count.
 
 Each shard retains original line/branch/subprocess coverage and its raw database.
 The aggregate installs the tested wheel at the original environment path and
-combines the six databases. It checks identical source and statement/branch
+combines the six databases. Four fresh analysis processes reconstruct the original
+shard reports; serial, two-process and four-process verification must agree exactly.
+It checks identical source and statement/branch
 universes, exclusions, and the exact union of executed lines and branches. Coverage is complete only for its declared profile; normal coverage is not FULL. Every runtime lane preserves its original
 before/after installed scientific verification, origin check and `pip check`.
 Every runtime shard also retains strict distribution checks.
