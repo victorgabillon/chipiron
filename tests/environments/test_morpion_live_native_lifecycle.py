@@ -157,7 +157,7 @@ def _command(paths: MorpionBootstrapPaths, action: str) -> list[str]:
     ]
 
 
-def _initialize(root: Path) -> MorpionBootstrapPaths:
+def _initialize(root: Path, *, backend: str = "python") -> MorpionBootstrapPaths:
     """Prepare genuine tiny native science once; routine launch needs no activation."""
     policy = MorpionContinualLearningPolicy(
         automatic_activation=True,
@@ -192,13 +192,14 @@ def _initialize(root: Path) -> MorpionBootstrapPaths:
         dataset_target_source="effective",
         use_backed_up_value=None,
         search=MorpionBootstrapSearchConfig(
+            backend=backend,
             rollout=MorpionBootstrapRolloutConfig(
                 enabled=True,
                 allocation_count=1,
                 allocation_random_seed=29,
                 random_seed=19,
                 evidence_mode="value_only",
-            )
+            ),
         ),
         evaluators_config=MorpionEvaluatorsConfig(
             evaluators={
@@ -272,7 +273,7 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
 
 
 def test_installed_live_four_worker_start_pause_resume_clean_termination(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, backend: str = "python"
 ) -> None:
     """Real accepted Growth, Ready, cohort, rolling patch and promotion survive pause."""
     for key in (
@@ -284,7 +285,7 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
     monkeypatch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")
-    paths = _initialize(tmp_path / "native-live")
+    paths = _initialize(tmp_path / "native-live", backend=backend)
     script = (
         Path(__file__).resolve().parents[2] / "scripts/launch_morpion_gnome_cluster.sh"
     )

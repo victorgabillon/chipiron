@@ -274,6 +274,7 @@ jobs:
           tests/environments/test_native_rollout_reports.py
           tests/environments/test_morpion_native_backend.py::test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation
           tests/environments/test_morpion_native_backend.py::test_rust_worker_death_fences_and_cold_restore_preserves_credit
+          tests/environments/test_morpion_native_backend.py::test_installed_rust_real_operator_pause_and_remaining_credit
           --junitxml=.ci-reports/native-scientific.xml
       - name: Target native recovery when numerical pins change
         if: matrix.lane == 'integration' && env.CHIPIRON_CI_PROFILE == 'normal'

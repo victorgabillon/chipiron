@@ -685,3 +685,23 @@ def test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation(
             "full_platform_supervision": False,
         }),
     )
+
+
+@pytest.mark.pedantic
+@pytest.mark.skipif(
+    not os.environ.get("ANEMONE_NATIVE_EXTENSION"),
+    reason="installed optional native backend and real operator supervisor required",
+)
+def test_installed_rust_real_operator_pause_and_remaining_credit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reuse actual operator/cluster/monitor acceptance with Rust selected."""
+    from scripts.check_installed_distribution import require_installed_package
+    from tests.environments.test_morpion_live_native_lifecycle import (
+        test_installed_live_four_worker_start_pause_resume_clean_termination,
+    )
+
+    require_installed_package("chipiron", "chipiron")
+    test_installed_live_four_worker_start_pause_resume_clean_termination(
+        tmp_path, monkeypatch, backend="rust"
+    )
