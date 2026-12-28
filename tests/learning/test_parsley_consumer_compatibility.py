@@ -1,4 +1,4 @@
-"""Consumer contracts for the published Parsley 0.3 construction semantics."""
+"""Consumer contracts for Parsley composition and construction semantics."""
 
 from dataclasses import FrozenInstanceError, asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -7,7 +7,7 @@ import pytest
 import yaml
 from anemone.tree_manager.opening_expansion_config import OpeningExpansionConfig
 from dacite import MissingValueError
-from parsley import create_parsley, make_partial_dataclass_with_optional_paths
+from parsley import create_parsley
 from parsley.logger import get_parsley_logger
 
 from chipiron.environments.chess.players.evaluators.boardevaluators.datasets.datasets import (
@@ -143,8 +143,9 @@ def test_explicit_dataset_preserves_scientific_selection(
         config.write_text(yaml.safe_dump({"dataset_args": asdict(dataset)}))
         args = parser.parse_arguments(config_file_path=str(config), argv=[])
     else:
-        partial = make_partial_dataclass_with_optional_paths(LearnNNScriptArgs)
-        args = parser.parse_arguments(extra_args=partial(dataset_args=dataset), argv=[])
+        args = parser.parse_arguments(
+            extra_args={"dataset_args": asdict(dataset)}, argv=[]
+        )
     assert args.dataset_args == dataset
 
 
@@ -172,10 +173,9 @@ def test_general_script_source_precedence(tmp_path: Path) -> None:
     """Programmatic overrides win over CLI, YAML and declared defaults."""
     config = tmp_path / "options.yaml"
     config.write_text("seed: 11\nprofiling: true\n")
-    partial = make_partial_dataclass_with_optional_paths(BaseScriptArgs)
     args = _parser(BaseScriptArgs).parse_arguments(
         config_file_path=str(config),
-        extra_args=partial(seed=23),
+        extra_args={"seed": 23},
         argv=["--seed", "19", "--profiling", "false"],
         strict=True,
     )

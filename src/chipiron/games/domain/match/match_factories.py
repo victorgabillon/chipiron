@@ -28,9 +28,9 @@ from chipiron.environments.deps import (
 )
 from chipiron.environments.environment import make_environment
 from chipiron.environments.types import GameKind
+from chipiron.games.domain.game.game_args import GameArgs
 from chipiron.games.domain.game.game_args_factory import GameArgsFactory
 from chipiron.games.domain.game.game_manager_factory import GameManagerFactory
-from chipiron.games.domain.game.game_tag import GameConfigTag
 from chipiron.games.domain.match.match_args import MatchArgs
 from chipiron.games.domain.match.match_manager import MatchManager
 from chipiron.games.domain.match.match_results_factory import MatchResultsFactory
@@ -44,7 +44,6 @@ from .match_settings_args import MatchSettingsArgs
 if TYPE_CHECKING:
     import queue
 
-    from chipiron.games.domain.game.game_args import GameArgs
     from chipiron.scripts.chipiron_args import ImplementationArgs
     from chipiron.scripts.script_args import BaseScriptArgs
     from chipiron.utils import MyPath
@@ -186,7 +185,10 @@ def create_match_manager_from_args(
     implementation_args: ImplementationArgs,
     gui: bool = False,
 ) -> MatchManager:
-    """Create a match manager from the given arguments.
+    """Resolve direct inputs, including nested presets, then assemble a manager.
+
+    Callers that already received final configuration from Parsley should use
+    ``create_match_manager_from_resolved_args`` to preserve that construction.
 
     Args:
         implementation_args(ImplementationArgs): The implementation args
@@ -199,7 +201,27 @@ def create_match_manager_from_args(
 
     """
     match_args = resolve_extended_object(extended_obj=match_args, base_cls=MatchArgs)
+    return create_match_manager_from_resolved_args(
+        match_args,
+        base_script_args,
+        implementation_args,
+        gui,
+    )
 
+
+def create_match_manager_from_resolved_args(
+    match_args: MatchArgs,
+    base_script_args: BaseScriptArgs,
+    implementation_args: ImplementationArgs,
+    gui: bool = False,
+) -> MatchManager:
+    """Assemble from final Parsley configuration without reconstructing it.
+
+    ``Script.initiate`` owns composition, type validation and constructor hooks.
+    Its result must contain resolved players, match settings and game settings.
+    Direct callers with presets must use ``create_match_manager_from_args``.
+    Topology and schedule validation still run in ``create_match_manager``.
+    """
     assert isinstance(match_args.player_one, players.PlayerArgs)
 
     player_one_args: players.PlayerArgs = match_args.player_one
@@ -211,11 +233,8 @@ def create_match_manager_from_args(
         player_two_args = match_args.player_two
 
     assert isinstance(match_args.match_setting, MatchSettingsArgs)
-    game_args: GameArgs
-    if isinstance(match_args.match_setting.game_args, GameConfigTag):
-        game_args = match_args.match_setting.game_args.get_match_settings_args()
-    else:
-        game_args = match_args.match_setting.game_args
+    assert isinstance(match_args.match_setting.game_args, GameArgs)
+    game_args = match_args.match_setting.game_args
 
     assert (
         player_one_args.name != "Command_Line_Human.yaml"

@@ -8,22 +8,20 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from anemone import TreeAndValuePlayerArgs
 from anemone.progress_monitor.progress_monitor import (
     StoppingCriterionTypes,
     TreeBranchLimitArgs,
 )
 from anemone.utils.logger import anemone_logger
-from parsley import (
-    make_partial_dataclass_with_optional_paths,
-    resolve_extended_object,
-)
+from parsley import create_parsley
 
 import chipiron as ch
 import chipiron.scripts as scripts
 from chipiron.games.domain.game.game_args import GameArgs
 from chipiron.games.domain.match.match_args import MatchArgs
-from chipiron.games.domain.match.match_factories import create_match_manager_from_args
+from chipiron.games.domain.match.match_factories import (
+    create_match_manager_from_resolved_args,
+)
 from chipiron.games.domain.match.match_settings_args import MatchSettingsArgs
 from chipiron.games.domain.match.match_tag import MatchConfigTag
 from chipiron.models import model_bundle
@@ -80,52 +78,32 @@ def _reuse_downloaded_bundle_paths() -> Iterator[None]:
 
 start_time = time.time()
 
-PartialOpMatchScriptArgs = make_partial_dataclass_with_optional_paths(
-    cls=MatchScriptArgs
-)
-PartialOpMatchArgs = make_partial_dataclass_with_optional_paths(cls=MatchArgs)
-PartialOpMatchSettingsArgs = make_partial_dataclass_with_optional_paths(
-    cls=MatchSettingsArgs
-)
-PartialOpGameArgs = make_partial_dataclass_with_optional_paths(cls=GameArgs)
-PartialOpBaseScriptArgs = make_partial_dataclass_with_optional_paths(cls=BaseScriptArgs)
-PartialOpPlayerArgs = make_partial_dataclass_with_optional_paths(cls=PlayerArgs)
-PartialOpTreeAndValuePlayerArgs = make_partial_dataclass_with_optional_paths(
-    cls=TreeAndValuePlayerArgs
-)
-PartialOpTreeAndValueAppArgs = make_partial_dataclass_with_optional_paths(
-    cls=TreeAndValueAppArgs
-)
-PartialOpTreeBranchLimitArgs = make_partial_dataclass_with_optional_paths(
-    cls=TreeBranchLimitArgs
-)
-
 
 # Keep the dedicated determinism/equivalence tests at their original limits.
 TEST_TREE_BRANCH_LIMIT = 100
 TEST_MAX_HALF_MOVES = 10
 MATCH_MATRIX_TREE_BRANCH_LIMIT = 50
 MATCH_MATRIX_MAX_HALF_MOVES = 6
-test_player_overwrite = PartialOpPlayerArgs(
-    main_move_selector=PartialOpTreeAndValueAppArgs(
-        type=MoveSelectorTypes.TREE_AND_VALUE,
-        anemone_args=PartialOpTreeAndValuePlayerArgs(
-            type=MoveSelectorTypes.TREE_AND_VALUE,
-            stopping_criterion=PartialOpTreeBranchLimitArgs(
-                type=StoppingCriterionTypes.TREE_BRANCH_LIMIT,
-                tree_branch_limit=TEST_TREE_BRANCH_LIMIT,
-            ),
-        ),
-    )
-)
+test_player_overwrite = {
+    "main_move_selector": {
+        "type": MoveSelectorTypes.TREE_AND_VALUE,
+        "anemone_args": {
+            "type": MoveSelectorTypes.TREE_AND_VALUE,
+            "stopping_criterion": {
+                "type": StoppingCriterionTypes.TREE_BRANCH_LIMIT,
+                "tree_branch_limit": TEST_TREE_BRANCH_LIMIT,
+            },
+        },
+    }
+}
 
 
 def _resolve_match_args_with_max_half_moves(
-    match_args: MatchArgs, max_half_moves: int
+    match_args: dict[str, Any], max_half_moves: int
 ) -> MatchArgs:
     """Resolve and enforce a max-half-moves cap on match game args."""
-    resolved_match_args = resolve_extended_object(
-        extended_obj=match_args, base_cls=MatchArgs
+    resolved_match_args = create_parsley(MatchArgs).parse_arguments(
+        extra_args=match_args, argv=[]
     )
     assert isinstance(resolved_match_args.match_setting, MatchSettingsArgs)
     assert isinstance(resolved_match_args.match_setting.game_args, GameArgs)
@@ -133,161 +111,160 @@ def _resolve_match_args_with_max_half_moves(
     return resolved_match_args
 
 
-def _build_base_configs() -> list[Any]:
+def _build_base_configs() -> list[dict[str, Any]]:
     """Build the base configurations, including Stockfish test only if available."""
     # Shorten the broad smoke matrix without changing the dedicated comparisons.
     matrix_player_overwrite = copy.deepcopy(test_player_overwrite)
-    matrix_stopping_criterion = (
-        matrix_player_overwrite.main_move_selector.anemone_args.stopping_criterion
-    )
-    matrix_stopping_criterion.tree_branch_limit = MATCH_MATRIX_TREE_BRANCH_LIMIT
+    matrix_player_overwrite["main_move_selector"]["anemone_args"]["stopping_criterion"][
+        "tree_branch_limit"
+    ] = MATCH_MATRIX_TREE_BRANCH_LIMIT
     configs = [
         # random Player first to have a fast game
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.SEQUOOL,
-                player_two=PlayerConfigTag.RANDOM,
-                match_setting=MatchConfigTag.CUBO,
-                player_one_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=False, testing=True, seed=11
-            ),
-        ),
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.SEQUOOL,
-                player_two=PlayerConfigTag.RECUR_ZIPF_BASE_3,
-                match_setting=MatchConfigTag.CUBO,
-                player_one_overwrite=matrix_player_overwrite,
-                player_two_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=False, testing=True, seed=11
-            ),
-        ),
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.RECUR_ZIPF_BASE_4,
-                player_two=PlayerConfigTag.RECUR_ZIPF_BASE_3,
-                match_setting=MatchConfigTag.CUBO,
-                player_one_overwrite=matrix_player_overwrite,
-                player_two_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=False, testing=True, seed=11
-            ),
-        ),
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.UNIFORM,
-                player_two=PlayerConfigTag.RECUR_ZIPF_BASE_3,
-                match_setting=MatchConfigTag.CUBO,
-                player_one_overwrite=matrix_player_overwrite,
-                player_two_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=False, testing=True, seed=11
-            ),
-        ),
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.RECUR_ZIPF_BASE_3,
-                player_two=PlayerConfigTag.RECUR_ZIPF_BASE_3,
-                match_setting=MatchConfigTag.CUBO,
-                player_one_overwrite=matrix_player_overwrite,
-                player_two_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=False, testing=True, seed=11
-            ),
-        ),
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.SEQUOOL,
+                "player_two": PlayerConfigTag.RANDOM,
+                "match_setting": MatchConfigTag.CUBO,
+                "player_one_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": False, "testing": True, "seed": 11},
+        },
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.SEQUOOL,
+                "player_two": PlayerConfigTag.RECUR_ZIPF_BASE_3,
+                "match_setting": MatchConfigTag.CUBO,
+                "player_one_overwrite": matrix_player_overwrite,
+                "player_two_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": False, "testing": True, "seed": 11},
+        },
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.RECUR_ZIPF_BASE_4,
+                "player_two": PlayerConfigTag.RECUR_ZIPF_BASE_3,
+                "match_setting": MatchConfigTag.CUBO,
+                "player_one_overwrite": matrix_player_overwrite,
+                "player_two_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": False, "testing": True, "seed": 11},
+        },
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.UNIFORM,
+                "player_two": PlayerConfigTag.RECUR_ZIPF_BASE_3,
+                "match_setting": MatchConfigTag.CUBO,
+                "player_one_overwrite": matrix_player_overwrite,
+                "player_two_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": False, "testing": True, "seed": 11},
+        },
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.RECUR_ZIPF_BASE_3,
+                "player_two": PlayerConfigTag.RECUR_ZIPF_BASE_3,
+                "match_setting": MatchConfigTag.CUBO,
+                "player_one_overwrite": matrix_player_overwrite,
+                "player_two_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": False, "testing": True, "seed": 11},
+        },
         # checking profiling
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.SEQUOOL,
-                player_two=PlayerConfigTag.RANDOM,
-                match_setting=MatchConfigTag.CUBO,
-                player_one_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=True, testing=True, seed=11
-            ),
-        ),
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.SEQUOOL,
+                "player_two": PlayerConfigTag.RANDOM,
+                "match_setting": MatchConfigTag.CUBO,
+                "player_one_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": True, "testing": True, "seed": 11},
+        },
         # checking another seed haha
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.SEQUOOL,
-                player_two=PlayerConfigTag.RANDOM,
-                match_setting=MatchConfigTag.CUBO,
-                player_one_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=False, testing=True, seed=12
-            ),
-        ),
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.SEQUOOL,
+                "player_two": PlayerConfigTag.RANDOM,
+                "match_setting": MatchConfigTag.CUBO,
+                "player_one_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": False, "testing": True, "seed": 12},
+        },
     ]
 
     # Only add Stockfish test if it's properly installed
     if StockfishSelector.is_stockfish_available():
         configs.append(
             # checking stockfish
-            PartialOpMatchScriptArgs(
-                gui=False,
-                match_args=PartialOpMatchArgs(
-                    player_one=PlayerConfigTag.RANDOM,
-                    player_two=PlayerConfigTag.STOCKFISH,
-                    match_setting=MatchConfigTag.CUBO,
-                ),
-                base_script_args=PartialOpBaseScriptArgs(
-                    profiling=False, testing=True, seed=12
-                ),
-            )
+            {
+                "gui": False,
+                "match_args": {
+                    "player_one": PlayerConfigTag.RANDOM,
+                    "player_two": PlayerConfigTag.STOCKFISH,
+                    "match_setting": MatchConfigTag.CUBO,
+                },
+                "base_script_args": {"profiling": False, "testing": True, "seed": 12},
+            }
         )
 
     # Add remaining configs
     configs.extend([
         # need a check with two games
-        PartialOpMatchScriptArgs(
-            gui=False,
-            match_args=PartialOpMatchArgs(
-                player_one=PlayerConfigTag.SEQUOOL,
-                player_two=PlayerConfigTag.RANDOM,
-                match_setting=MatchConfigTag.TRON,
-                player_one_overwrite=matrix_player_overwrite,
-            ),
-            base_script_args=PartialOpBaseScriptArgs(
-                profiling=False, testing=True, seed=11
-            ),
-        ),
+        {
+            "gui": False,
+            "match_args": {
+                "player_one": PlayerConfigTag.SEQUOOL,
+                "player_two": PlayerConfigTag.RANDOM,
+                "match_setting": MatchConfigTag.TRON,
+                "player_one_overwrite": matrix_player_overwrite,
+            },
+            "base_script_args": {"profiling": False, "testing": True, "seed": 11},
+        },
         # TODO: add basic eval (no neural nets)
     ])
 
     return configs
 
 
-configs_base: list[Any] = _build_base_configs()
+configs_base: list[dict[str, Any]] = _build_base_configs()
 
-PartialOpImplementationArgs = make_partial_dataclass_with_optional_paths(
-    cls=ImplementationArgs
-)
+
 configs_implementation = [
-    PartialOpImplementationArgs(use_board_modification=False, use_rust_boards=False),
-    PartialOpImplementationArgs(use_board_modification=True, use_rust_boards=False),
-    PartialOpImplementationArgs(use_board_modification=False, use_rust_boards=True),
-    PartialOpImplementationArgs(use_board_modification=True, use_rust_boards=True),
+    {"use_board_modification": False, "use_rust_boards": False},
+    {"use_board_modification": True, "use_rust_boards": False},
+    {"use_board_modification": False, "use_rust_boards": True},
+    {"use_board_modification": True, "use_rust_boards": True},
 ]
 
 
+@pytest.mark.parametrize("config", configs_base)
+def test_sparse_match_config_preserves_presets(config: dict[str, Any]) -> None:
+    """Resolve real integration inputs without starting games or loading models."""
+    before = copy.deepcopy(config)
+    args = create_parsley(MatchScriptArgs).parse_arguments(argv=[], extra_args=config)
+    assert args.gui is False
+    assert args.base_script_args.seed == config["base_script_args"]["seed"]
+    for field in ("player_one", "player_two"):
+        player = getattr(args.match_args, field)
+        assert isinstance(player, PlayerArgs)
+        expected = config["match_args"][field].get_players_args()
+        assert player.name == expected.name
+        if f"{field}_overwrite" in config["match_args"]:
+            assert isinstance(player.main_move_selector, TreeAndValueAppArgs)
+            criterion = player.main_move_selector.anemone_args.stopping_criterion
+            assert isinstance(criterion, TreeBranchLimitArgs)
+            assert criterion.tree_branch_limit == MATCH_MATRIX_TREE_BRANCH_LIMIT
+    assert config == before
+
+
 def test_one_matches(
-    configs: list[Any] | None = None, log_level: int = logging.ERROR
+    configs: list[dict[str, Any]] | None = None, log_level: int = logging.ERROR
 ) -> None:
     """Run integration tests for one match using provided configurations.
 
@@ -313,8 +290,8 @@ def test_one_matches(
     for config in configs:
         for config_implementation in configs_implementation:
             index += 1
-            total_config = copy.copy(config)
-            total_config.implementation_args = config_implementation
+            total_config = copy.deepcopy(config)
+            total_config["implementation_args"] = config_implementation
             chipiron_logger.info(
                 "Running the test #%d/%d with SCRIPT with config %s",
                 index,
@@ -325,13 +302,11 @@ def test_one_matches(
             with suppress_logging(
                 chipiron_logger, level=log_level
             ):  # logging level depends on how the function is called
-                total_config.match_args.match_setting_overwrite = (
-                    PartialOpMatchSettingsArgs(
-                        game_args_overwrite=PartialOpGameArgs(
-                            max_half_moves=MATCH_MATRIX_MAX_HALF_MOVES
-                        )
-                    )
-                )
+                total_config["match_args"]["match_setting_overwrite"] = {
+                    "game_args_overwrite": {
+                        "max_half_moves": MATCH_MATRIX_MAX_HALF_MOVES
+                    }
+                }
 
                 script_object: scripts.IScript = create_script(
                     script_type=scripts.ScriptType.ONE_MATCH,
@@ -358,18 +333,14 @@ def test_randomness(log_level: int = logging.ERROR) -> None:
     # test randomness: just two time the same script anf nothing should change!! the seed is fixed to the same on both
     # cases
 
-    match_args: MatchArgs = MatchArgs()
-    match_args.player_one = PlayerConfigTag.UNIFORM.get_players_args()
-    match_args.player_two = PlayerConfigTag.RANDOM.get_players_args()
-    match_args.match_setting = MatchConfigTag.TRON.get_match_settings_args()
-    match_args.player_one = PlayerConfigTag.UNIFORM.get_players_args()
-    match_args.player_two = PlayerConfigTag.RANDOM.get_players_args()
-    match_args.match_setting = MatchConfigTag.TRON.get_match_settings_args()
-
-    # Override player two with test tree move limit using parsley.
-    match_args.player_one_overwrite = test_player_overwrite
+    match_inputs = {
+        "player_one": PlayerConfigTag.UNIFORM,
+        "player_two": PlayerConfigTag.RANDOM,
+        "match_setting": MatchConfigTag.TRON,
+        "player_one_overwrite": test_player_overwrite,
+    }
     match_args = _resolve_match_args_with_max_half_moves(
-        match_args,
+        match_inputs,
         TEST_MAX_HALF_MOVES,
     )
 
@@ -398,7 +369,7 @@ def test_randomness(log_level: int = logging.ERROR) -> None:
     with suppress_logging(
         chipiron_logger, level=log_level
     ):  # logging level depends on how the function is called
-        match_manager: ch.game.MatchManager = create_match_manager_from_args(
+        match_manager: ch.game.MatchManager = create_match_manager_from_resolved_args(
             match_args=match_args,
             implementation_args=implementation_args,
             base_script_args=base_script_args,
@@ -411,10 +382,12 @@ def test_randomness(log_level: int = logging.ERROR) -> None:
         with suppress_logging(
             chipiron_logger, level=log_level
         ):  # logging level depends on how the function is called
-            match_manager: ch.game.MatchManager = create_match_manager_from_args(
-                match_args=match_args,
-                implementation_args=implementation_args,
-                base_script_args=base_script_args,
+            match_manager: ch.game.MatchManager = (
+                create_match_manager_from_resolved_args(
+                    match_args=match_args,
+                    implementation_args=implementation_args,
+                    base_script_args=base_script_args,
+                )
             )
             match_report: MatchReport = match_manager.play_one_match()
 
@@ -439,19 +412,14 @@ def test_same_game_with_or_without_rust(log_level: int = logging.ERROR) -> None:
         log_level: Logging level to use during test execution (ERROR for pytest, INFO for main)
 
     """
-    match_args: MatchArgs = MatchArgs()
-
-    match_args.player_one = PlayerConfigTag.UNIFORM.get_players_args()
-
-    match_args.player_two = PlayerConfigTag.RANDOM.get_players_args()
-    match_args.match_setting = MatchConfigTag.TRON.get_match_settings_args()
-    match_args.player_one_overwrite = (
-        test_player_overwrite  # Override player one with test tree move limit
-    )
-
-    # Override player two with test tree move limit using parsley.
+    match_inputs = {
+        "player_one": PlayerConfigTag.UNIFORM,
+        "player_two": PlayerConfigTag.RANDOM,
+        "match_setting": MatchConfigTag.TRON,
+        "player_one_overwrite": test_player_overwrite,
+    }
     match_args = _resolve_match_args_with_max_half_moves(
-        match_args,
+        match_inputs,
         TEST_MAX_HALF_MOVES,
     )
 
@@ -482,7 +450,7 @@ def test_same_game_with_or_without_rust(log_level: int = logging.ERROR) -> None:
     with suppress_logging(
         chipiron_logger, level=log_level
     ):  # logging level depends on how the function is called
-        match_manager: ch.game.MatchManager = create_match_manager_from_args(
+        match_manager: ch.game.MatchManager = create_match_manager_from_resolved_args(
             match_args=match_args,
             implementation_args=implementation_args,
             base_script_args=base_script_args,
@@ -499,10 +467,12 @@ def test_same_game_with_or_without_rust(log_level: int = logging.ERROR) -> None:
         with suppress_logging(
             chipiron_logger, level=log_level
         ):  # logging level depends on how the function is called
-            match_manager: ch.game.MatchManager = create_match_manager_from_args(
-                match_args=match_args,
-                implementation_args=implementation_args,
-                base_script_args=base_script_args,
+            match_manager: ch.game.MatchManager = (
+                create_match_manager_from_resolved_args(
+                    match_args=match_args,
+                    implementation_args=implementation_args,
+                    base_script_args=base_script_args,
+                )
             )
 
             match_report: MatchReport = match_manager.play_one_match()
