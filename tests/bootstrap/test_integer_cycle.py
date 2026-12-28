@@ -193,10 +193,10 @@ def test_missing_adam_never_reinitializes_and_duplicate_patch_is_inert(
         manifest["state"] = put_bytes(root, buffer.getvalue(), "pt").to_metadata()
         with pytest.raises(ValueError, match="Missing optimizer state"):
             load_candidate(root, put_json(root, manifest), CANDIDATES[0])
-        before = run.search.snapshot()
+        before = run.search.fingerprint()
         with pytest.raises(ValueError, match="Duplicate"):
             run.apply_reevaluation(run.applied[0])
-        assert run.search.snapshot() == before
+        assert run.search.fingerprint() == before
 
 
 def test_interrupted_publication_never_accepts_orphans(
@@ -215,7 +215,7 @@ def test_interrupted_publication_never_accepts_orphans(
     with ownership(root):
         run = restore(root)
         previous = root_digest(root)
-        before = run.search.snapshot()
+        before = run.search.fingerprint()
         monkeypatch.setattr(IntegerBootstrap, "publish_training", interrupt)
         with pytest.raises(RuntimeError, match="interrupted"):
             run.run_round()
@@ -224,7 +224,7 @@ def test_interrupted_publication_never_accepts_orphans(
             save(run)
         restored = restore(root)
         assert restored.frame.state.last_accepted_round == 1
-        assert restored.search.snapshot() == before
+        assert restored.search.fingerprint() == before
 
 
 def test_uncertain_commit_fences_until_cold_restore(
@@ -250,4 +250,4 @@ def test_uncertain_commit_fences_until_cold_restore(
             run.run_round()
         restored = restore(root)
         assert restored.pending == run.pending
-        assert restored.search.snapshot() == run.search.snapshot()
+        assert restored.search.fingerprint() == run.search.fingerprint()
