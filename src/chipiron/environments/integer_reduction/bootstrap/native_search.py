@@ -4,6 +4,9 @@ Only detached transport records cross this boundary. The existing application
 retains training, acceptance, candidate RNG/Adam and the complete recovery root.
 """
 
+# Receipt/count primitives reject bool-as-int and coercing subclasses.
+# pylint: disable=unidiomatic-typecheck
+
 import hashlib
 import importlib.util
 import json

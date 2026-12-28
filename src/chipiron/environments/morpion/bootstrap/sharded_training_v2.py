@@ -140,7 +140,7 @@ def _value_contract(
     evaluation = getattr(node, "tree_evaluation", None)
     _require(evaluation is not None, "v2 requires tree_evaluation")
     values = snapshot_node_values(cast("NodeValueSnapshotAccess", evaluation))
-    opening = getattr(evaluation, "all_branches_generated", None)
+    opening = cast("bool", getattr(evaluation, "all_branches_generated", None))
     return observed_value_contract(snapshot, values, opening, target_source)
 
 

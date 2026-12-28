@@ -4,6 +4,9 @@ This is volatile transaction state, never an acceptance ledger. Only the existin
 capsule and run-state commit authenticate its sealed form. No per-node history.
 """
 
+# Receipt/count primitives reject bool-as-int and coercing subclasses.
+# pylint: disable=unidiomatic-typecheck
+
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
