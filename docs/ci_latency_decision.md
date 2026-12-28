@@ -1,9 +1,19 @@
-# CI latency decision after PR197
+# CI latency decision and measurement baseline
 
 **Recommendation: separate immediate development feedback from a reviewed,
 explicit PR integration profile; retain broad scientific integration and complete
 nightly/release qualification. Use existing pytest/xdist and evidence machinery,
 not a distributed CI scheduler.** This is a proposal, not activated policy.
+
+Current retained NORMAL baseline after PR199 (`c5abce05`): run **52190647544**,
+**6,323 covered IDs**, first-job to final-job **20m52**, **107.75 runner-minutes**.
+The critical full-5 test step took **14m56**; its complete job took **18m18**.
+PR198 run 52159094214 took **21m27** and **108.62 runner-minutes**. Both are
+measurements, not projections. The four-worker/uv candidate retains all required
+selection and awaits hosted measurement; it does not activate the proposed core.
+
+The remaining tables and profile counts below describe the historical PR197
+study and its original uncertainty. They are not current suite inventories.
 
 Baseline: merged PR197 `1203435e`, tested tree `fb4bb6b9`. Its unchanged-source
 merge and authenticated post-merge reuse passed in 45s; no FULL was launched.

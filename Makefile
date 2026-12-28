@@ -77,7 +77,11 @@ TEST_ARGS?=
 TEST_PROFILE?=normal
 CHIPIRON_TEST_WORKERS?=2
 TEST_COMMON=-n $(CHIPIRON_TEST_WORKERS) --dist=loadfile --strict-markers
-.PHONY: test-fast test-pr test-normal test-full test-pedantic
+.PHONY: test-focused test-fast test-pr test-normal test-full test-pedantic
+test-focused:
+	@test -n "$(strip $(TEST_ARGS))" || { echo 'Set TEST_ARGS to a regression file or node ID' >&2; exit 2; }
+	$(PYTHON) -m pytest -n 0 --no-cov -q -x $(TEST_ARGS)
+
 test-fast:
 	$(PYTHON) scripts/ci_test_metrics.py $(TEST_COMMON) --ci-profile=$(TEST_PROFILE) --no-cov -m 'fast and not integration and not external_data' $(TEST_ARGS)
 

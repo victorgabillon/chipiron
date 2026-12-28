@@ -45,11 +45,16 @@ required normal `test` check separate. Default manual and scheduled runs stay no
 
 ## Six validation shards and early feedback
 
-Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions, coverage, two xdist workers,
-`--dist=loadfile`, timeouts and thread limits. Local invocations can explicitly set
+Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions,
+coverage, `--dist=loadfile` and timeouts. NORMAL uses four xdist workers per covered
+runner, with one Torch thread; pedantic retains two. FAST and integration retain
+two workers and dashboard remains serial. Local invocations can explicitly set
 `CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
-The hosted aggregate still requires exactly two workers per distributed lane and
-zero for dashboard; a local override cannot weaken that check. The metrics plugin
+Every candidate declares its covered-worker count, installer and Torch thread
+limit before execution. The aggregate requires this identical plan in all lanes,
+checks observed worker collections and thread settings, and rejects ambiguity.
+Manual NORMAL comparisons may declare two or four workers; pedantic permits two.
+A local override cannot weaken that check. The metrics plugin
 partitions the **already filtered** collection using reviewed profile-specific phase durations
 in `.github/ci-test-durations.json`. Costs place units longest-first across twelve
 virtual worker slots (two per runner); lexical and slot ties are deterministic.
@@ -203,7 +208,8 @@ Failed attempts remain visible in GitHub's run history. The integration CI owner
 checks the final exact source and aggregate once; others use that receipt.
 
 Nine runtime environments remain: six suite shards, FAST, serial dashboard and
-integration. Suite shards, FAST and integration retain two workers. There is no shared
+integration. NORMAL suite shards use four workers; pedantic suite shards, FAST
+and integration use two. There is no shared
 mutable environment, G100 fixture cache or test-result cache. Queue capacity,
 runner speed, unknown/changed test costs and inter-file ordering effects limit
 realized savings. A normal authorized GitHub qualification must validate the hosted
@@ -214,6 +220,28 @@ This candidate does not make an old green PR check enforce an up-to-date merge
 candidate before merge. If main advances, the actual merged parents/tree must have
 qualifying evidence or the main push executes its requested profile. Owners must still check the latest
 integration candidate when pre-merge freshness is required.
+
+## Installed environment preparation and bounded comparisons
+
+Hosted runtime lanes use uv **0.11.29** through the existing Tox `install_command`
+override. Local Tox and static checks retain pip. Both use the same shared candidate
+wheel, CPU dependency constraints and exact scientific source verification. uv
+receives runtime and build constraints explicitly, preserves pip's combined-index
+resolution, compiles bytecode and copies independent files from its download cache.
+No cached environment is accepted as evidence. The original pip path remains
+available as the manual `installer=pip` comparison; unknown backends refuse.
+
+Manual NORMAL dispatch accepts `covered_workers=2|4` and `installer=pip|uv`;
+these inputs are authenticated in the common candidate receipt. Changing either
+requires fresh producers, never relabeling successful evidence. Dispatch retains
+the complete uncovered FAST selection, so its total runtime is not directly
+comparable to a PR's 37-case lane. Compare covered steps and preparation separately.
+
+Covered commands also retain a diagnostic `runner-resources.json`: actual CPU/quota,
+memory, kernel pressure and sampled descendant RSS/process/thread peaks. Sampling
+is scoped to the command every two seconds; unavailable fields remain unknown.
+RSS sums shared pages and is not physical memory accounting or a new resource limit.
+The wrapper streams the original output and retains a failed command's exit status.
 
 ## Review performance using ordinary CI evidence
 

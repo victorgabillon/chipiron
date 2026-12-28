@@ -1,7 +1,8 @@
 # Incremental validation: prototype and implementation proposal
 
-The current recommendation after PR197 is the short
-[CI latency decision](ci_latency_decision.md), including runner variability,
+The short
+[CI latency decision](ci_latency_decision.md) records the current baseline and the
+historical PR197 proposal, including runner variability,
 scheduling/capacity models and proposed profiles. None of those profile changes
 is active. The investigation history below retains its original scope.
 
