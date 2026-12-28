@@ -121,6 +121,8 @@ class MorpionBootstrapPaths:
         checkpoint_format: str,
     ) -> Path:
         """Return the runtime checkpoint artifact path for the selected format."""
+        if checkpoint_format == "native-v1":
+            return self.runtime_checkpoint_dir / f"generation_{generation:06d}.native"
         if checkpoint_format == "sharded":
             return self.sharded_runtime_checkpoint_path_for_generation(generation)
         return self.runtime_checkpoint_path_for_generation(generation)

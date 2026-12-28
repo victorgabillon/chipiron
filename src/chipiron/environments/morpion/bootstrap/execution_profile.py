@@ -115,10 +115,12 @@ def require_args_profile(
     state: MorpionBootstrapRunState | None = None,
 ) -> None:
     """Validate public/manual stage calls before claims, writes or model operations."""
+    from .backend_selection import validate_search_backend
     from .bootstrap_paths import MorpionBootstrapPaths
     from .config import load_bootstrap_config
 
     validate_supported(args)
+    validate_search_backend(args)
     paths = MorpionBootstrapPaths.from_work_dir(args.work_dir)
     if stage not in {
         "process",

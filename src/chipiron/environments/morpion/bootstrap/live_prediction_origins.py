@@ -121,6 +121,11 @@ def _checkpoint_fingerprint(tracker: GrowthPredictionOrigins) -> str:
     return object_digest({
         "generation": tracker.generation,
         "revision": tracker.revision,
+        **(
+            {"direct_revisions": tracker.direct_revisions}
+            if tracker.direct_epoch is not None
+            else {}
+        ),
         "checkpoint": tracker.parent_checkpoint,
         "creation": tracker.creation,
         "current": {node: asdict(origin) for node, origin in tracker.current.items()},
@@ -285,6 +290,11 @@ def bind_checkpoint(
         "checkpoint_sha256": digest,
         "observations_sha256": _checkpoint_fingerprint(tracker),
         "next_generation": tracker.generation,
+        **(
+            {"direct_revisions": dict(tracker.direct_revisions)}
+            if tracker.direct_epoch is not None
+            else {}
+        ),
         "ema_alpha": tracker.ema_alpha,
         "model_sha256": tracker.model_sha256,
         "inference_sha256": tracker.inference_sha256,
@@ -373,7 +383,7 @@ def restore_checkpoint(
     inherited durable evidence first. This reader discovers no files or roots.
     """
     require(
-        set(payload)
+        set(payload) - {"direct_revisions"}
         == {
             "contract",
             "checkpoint_sha256",
@@ -407,6 +417,7 @@ def restore_checkpoint(
         model_sha256=payload["model_sha256"],
         inference_sha256=payload["inference_sha256"],
         creation=dict(payload["creation"]),
+        direct_revisions=dict(payload.get("direct_revisions", {})),
         evidence=copy.deepcopy(payload["events"]),
         patch_bytes={
             sha: data.encode("utf-8") for sha, data in payload["patches"].items()
@@ -538,16 +549,37 @@ def restore_checkpoint(
     ).encode()
     sha = hashlib.sha256(data).hexdigest()
     lineage = read_prediction_lineage(data, sidecar_sha256=sha, capsule_file_sha256=sha)
-    nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
+    direct = getattr(runtime, "direct_observations", None)
+    if callable(direct):
+        nodes, _epoch = direct()
+        recorded = payload.get("direct_revisions")
+        require(isinstance(recorded, dict), "Missing native direct revisions.")
+        assert isinstance(recorded, dict)
+        for revision in recorded.values():
+            _integer(revision)
+        require(
+            payload.get("direct_revisions")
+            == {key: row.revision for key, row in nodes.items()},
+            "Restored native write revisions differ from the accepted cut.",
+        )
+        direct_values = {key: row.direct_value for key, row in nodes.items()}
+    else:
+        require(
+            "direct_revisions" not in payload,
+            "Python cut carries incompatible native revisions.",
+        )
+        nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
+        direct_values = {
+            key: item.tree_evaluation.direct_value for key, item in nodes.items()
+        }
     require(
         set(nodes) == set(tracker.creation),
         "Live origin inventory differs from restored native nodes.",
     )
     estimates = frozenset(
         node
-        for node, item in nodes.items()
-        if item.tree_evaluation.direct_value is not None
-        and item.tree_evaluation.direct_value.certainty == Certainty.ESTIMATE
+        for node, value in direct_values.items()
+        if value is not None and value.certainty == Certainty.ESTIMATE
     )
     lineage.validate(
         checkpoint_sha256=payload["checkpoint_sha256"],
@@ -557,9 +589,7 @@ def restore_checkpoint(
     )
     tracker.current = resolve(lineage, tracker.creation, estimates)
     values = {
-        node: item.tree_evaluation.direct_value.score
-        for node, item in nodes.items()
-        if item.tree_evaluation.direct_value is not None
+        node: value.score for node, value in direct_values.items() if value is not None
     }
     for node, origin in tracker.current.items():
         if (

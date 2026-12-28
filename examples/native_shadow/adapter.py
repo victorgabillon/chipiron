@@ -9,7 +9,7 @@ entrypoint is reachable from this demonstration.
 import copy
 import json
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +20,7 @@ from anemone.node_evaluation.tree.single_agent.factory import NodeMaxEvaluationF
 from anemone.rollouts import RandomLegalPreferOpenableActionSelector
 from atomheart.games.morpion.dynamics import _ListBranchKeyGen
 from atomheart.games.morpion.state import Variant, initial_state
-from examples.native_consumer.native_search import Extension
-from examples.native_consumer.transformer import TransformerBank, entity_tensor_rows
-from examples.native_neural.geometry import state_from_geometry
+from examples.native_consumer.transformer import TransformerBank
 from examples.native_neural.models import Models
 from tests.controlled_search.morpion import canonical, mapped_action
 from tests.controlled_search.trace import first_difference
@@ -54,6 +52,15 @@ from chipiron.environments.morpion.bootstrap.prediction_origin_tracking import (
 from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
     GROWTH_NUMERIC_POLICY,
 )
+from chipiron.environments.morpion.bootstrap.runtime.native_search import (
+    NativePeer as NativePeer,
+)
+from chipiron.environments.morpion.bootstrap.runtime.native_search import (
+    NativeRecipe as NativeRecipe,
+)
+from chipiron.environments.morpion.bootstrap.runtime.observations import (
+    state_from_geometry,
+)
 from chipiron.environments.morpion.bootstrap.runtime.rollout_resources import (
     RolloutResources,
 )
@@ -62,14 +69,8 @@ from chipiron.environments.morpion.bootstrap.runtime.runner import (
     AnemoneMorpionSearchRunnerArgs,
     default_search_args,
 )
-from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
-    load_morpion_evaluator_from_model_bundle,
-)
 from chipiron.environments.morpion.players.evaluators.neural_networks.bundle import (
     save_morpion_model_bundle,
-)
-from chipiron.environments.morpion.players.evaluators.neural_networks.feature_schema import (
-    morpion_feature_subset_from_name,
 )
 from chipiron.environments.morpion.types import MorpionDynamics, MorpionState
 
@@ -539,185 +540,6 @@ class Shadow:
         runner.apply_effective_runtime_config(runner._last_applied_runtime_config)
         runner._current_evaluator_bundle_path = bundle
         runner.bind_resources()
-        return result
-
-
-@dataclass(frozen=True)
-class NativeRecipe:
-    """Construction data for an isolated native search without a Python graph."""
-
-    variant: str
-    opening: str = "all_children"
-    root: dict | None = None
-    max_nodes: int = 10000
-
-
-class NativePeer:
-    """Use the existing optional bridge; keep no scientific ledger or EMA policy."""
-
-    def __init__(
-        self,
-        extension: Path,
-        shadow: Shadow | NativeRecipe,
-        draws: dict | None,
-        bundle: Path,
-        native_features: bool = False,
-    ) -> None:
-        """Bind the actual production model to one isolated native graph."""
-        self.transport = Extension(extension)
-        self.bundle = bundle
-        self.evaluator = load_morpion_evaluator_from_model_bundle(self.bundle)
-        self.native_features = native_features
-        self.subset = self.feature_subset(self.evaluator)
-        self.python_conversion_s = self.python_inference_s = self.python_evaluate_s = (
-            0.0
-        )
-        self.frames: dict[int, dict] = {}
-        self.transport.call(
-            "new",
-            variant=shadow.variant,
-            root=shadow.root,
-            opening=shadow.opening,
-            subset=self.subset,
-            refresh_policy="estimated_direct",
-            contract=artifact_digest(self.bundle),
-            session="experimental-native-shadow",
-            max_nodes=shadow.max_nodes,
-            max_edges=shadow.max_nodes * 10,
-            max_snapshot_bytes=(16 if shadow.max_nodes <= 10000 else 256) * 1024 * 1024,
-            max_tokens=self.evaluator.regressor.args.entity_max_tokens,
-        )
-        self.evaluate()
-        self.transport.call("configure", draws=draws)
-
-    def feature_subset(self, evaluator: Any) -> str:
-        """Admit only shipped exact schemas, independently of a convenient label."""
-        if not self.native_features:
-            return "geometry"
-        args = evaluator.regressor.args
-        if args.model_kind in {"linear", "mlp"}:
-            for name in ("handcrafted_41", "handcrafted_20_core"):
-                if (
-                    args.feature_names
-                    == morpion_feature_subset_from_name(name).feature_names
-                ):
-                    return name
-        elif (
-            args.model_kind
-            in {
-                "entity_token_transformer_value_net",
-                "relation_biased_entity_token_transformer_value_net",
-            }
-            and args.legacy_graph_tokens is None
-            and args.global_geometry_features == "none"
-            and args.edge_token_mode == "drawn_only"
-            and args.latent_window_move_features == "none"
-            and args.entity_input_feature_dim == 25
-            and args.entity_validity_feature_index == 24
-        ):
-            return (
-                "entity25_relations"
-                if args.entity_relation_schema is not None
-                else "entity25"
-            )
-        message = "Native input buffers do not support this exact model input schema"
-        raise ValueError(message)
-
-    def evaluate(self) -> None:
-        """Evaluate original physical frames with Chipiron's unchanged scalar path."""
-        request = self.transport.call("request")
-        if request is None:
-            return
-        if self.native_features:
-            started = time.perf_counter()
-            rows = (
-                entity_tensor_rows(
-                    request, relational=self.subset == "entity25_relations"
-                )
-                if self.subset.startswith("entity25")
-                else [
-                    (row,)
-                    for row in torch.frombuffer(
-                        request["data"], dtype=torch.float32
-                    ).reshape(request["rows"], request["columns"])
-                ]
-            )
-            self.python_conversion_s += time.perf_counter() - started
-            started = time.perf_counter()
-            with torch.no_grad():
-                scores = [
-                    float(
-                        self.evaluator
-                        .regressor(*row)
-                        .detach()
-                        .cpu()
-                        .reshape(-1)[0]
-                        .item()
-                    )
-                    for row in rows
-                ]
-            self.python_inference_s += time.perf_counter() - started
-            self.transport.call(
-                "apply",
-                token=request["token"],
-                nodes=request["nodes"],
-                scores=np.asarray(scores, dtype=np.float32),
-            )
-            return
-        started = time.perf_counter()
-        geometry = request["geometry"]
-        if isinstance(geometry, str):
-            geometry = json.loads(geometry)
-        scores = []
-        for key, row in zip(request["nodes"], geometry, strict=True):
-            self.frames.setdefault(key, row)
-            state = MorpionState.from_atomheart_state(
-                state_from_geometry(row["variant"], row["points"], row["lines"])
-            )
-            self.python_conversion_s += time.perf_counter() - started
-            started = time.perf_counter()
-            scores.append(self.evaluator.evaluate(state).score)
-            self.python_evaluate_s += time.perf_counter() - started
-            started = time.perf_counter()
-        self.transport.call(
-            "apply",
-            token=request["token"],
-            nodes=request["nodes"],
-            scores=np.asarray(scores, dtype=np.float32),
-        )
-
-    def grow(self) -> dict:
-        """Advance and satisfy one complete native evaluation window."""
-        report = self.transport.call("advance")
-        self.evaluate()
-        return report
-
-    def activate(self, bundle: Path) -> None:
-        """Bind future predictions only; old direct/tree values stay untouched."""
-        evaluator = load_morpion_evaluator_from_model_bundle(bundle)
-        if self.feature_subset(evaluator) != self.subset:
-            message = "Model activation changes the bound input schema"
-            raise ValueError(message)
-        self.transport.call("replace", contract=artifact_digest(bundle))
-        self.bundle = bundle
-        self.evaluator = evaluator
-
-    def patch(self, ids: list[int], values: list[float]) -> None:
-        """Apply accepted binary64 operands without another scaling or EMA step."""
-        population = self.transport.call("eligible")
-        generation = self.transport.call("metrics")["generation"]
-        self.transport.call(
-            "patch",
-            epoch=population["epoch"],
-            generation=generation,
-            nodes=ids,
-            scores=np.asarray(values, dtype=np.float64),
-        )
-
-    def observe(self) -> dict:
-        """Return untimed native conformance evidence."""
-        result = self.transport.call("observe")
-        result["edges"].sort()
         return result
 
 

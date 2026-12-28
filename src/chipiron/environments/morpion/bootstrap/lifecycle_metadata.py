@@ -94,6 +94,15 @@ def source_identity(
             name in changed_packages or producer.get(key) == actual[key],
             f"Installed {name} source differs.",
         )
+    if producer.get("search_backend") == "rust":
+        from .backend_selection import native_producer_fields
+
+        native = native_producer_fields()
+        require(
+            all(producer.get(key) == value for key, value in native.items()),
+            "Optional native bridge differs from the prepared workspace.",
+        )
+        actual.update(native)
     return actual
 
 

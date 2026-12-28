@@ -1,0 +1,155 @@
+"""Explicit optional search selection; scientific ownership stays in Bootstrap."""
+
+import os
+import sys
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .generation_publication_io import artifact_digest, require
+
+if TYPE_CHECKING:
+    from .bootstrap_args import MorpionBootstrapArgs
+    from .config import MorpionBootstrapConfig
+    from .runtime.runner import AnemoneMorpionSearchRunnerArgs
+
+
+def native_extension() -> Path:
+    """Require the operator's explicit existing bridge, without installing it."""
+    value = os.environ.get("ANEMONE_NATIVE_EXTENSION")
+    require(
+        bool(value),
+        "Rust search requires ANEMONE_NATIVE_EXTENSION pointing to its optional bridge.",
+    )
+    path = Path(value or "").resolve()
+    require(path.is_file(), "The selected native Anemone bridge does not exist.")
+    return path
+
+
+def validate_search_backend(
+    args: MorpionBootstrapArgs, config: MorpionBootstrapConfig | None = None
+) -> None:
+    """Reject unsupported native recipes before creating or mutating a workspace."""
+    search = args.search if config is None else config.search
+    if search.backend == "python":
+        require(
+            args.runtime_checkpoint_format != "native-v1",
+            "native-v1 checkpoints require Rust search.",
+        )
+        return
+    require(search.backend == "rust", "Unknown search backend.")
+    require(
+        args.runtime_checkpoint_format == "native-v1",
+        "Rust search requires explicit runtime_checkpoint_format=native-v1.",
+    )
+    if config is not None:
+        require(
+            config.pipeline_mode == "artifact_pipeline"
+            and config.training_export_mode == "sharded"
+            and config.evaluator_update_policy == "future_only",
+            "Rust application search requires the scientific artifact pipeline, closed exports and future-only model binding.",
+        )
+        require(
+            all(
+                1 <= spec.entity_max_tokens <= 1536
+                for spec in config.evaluators.evaluators.values()
+            ),
+            "Native evaluator token bounds must be in [1,1536].",
+        )
+        from .record_status import (
+            MORPION_BOOTSTRAP_INITIAL_PATTERN,
+            MORPION_BOOTSTRAP_INITIAL_POINT_COUNT,
+        )
+
+        require(
+            config.experiment.variant in {"5T", "5D"}
+            and config.experiment.initial_pattern == MORPION_BOOTSTRAP_INITIAL_PATTERN
+            and config.experiment.initial_point_count
+            == MORPION_BOOTSTRAP_INITIAL_POINT_COUNT,
+            "Native runner supports the standard rooted Morpion cross only.",
+        )
+    require(
+        not search.rollout.enabled and search.rollout.evidence_mode is None,
+        "Rust application search currently supports complete all-child openings only; rollout evidence is not supported.",
+    )
+    require(
+        args.growth_state_eviction_policy == "none",
+        "Rust application search does not support Python state eviction.",
+    )
+    require(
+        not args.growth_memory_profile and not args.growth_memory_profile_recursive,
+        "Recursive Python graph inspection is not supported by Rust search.",
+    )
+    require(
+        args.continual_learning is None
+        or (
+            args.continual_learning.max_tree_nodes is not None
+            and args.continual_learning.max_tree_nodes <= 100_000
+        ),
+        "Rust search capacity is at most 100000 nodes; choose an explicit compatible bound.",
+    )
+    from .runtime.native_search import Extension
+
+    # Verify loadability before workspace creation; this creates no graph/model.
+    extension = Extension(native_extension())
+    require(
+        getattr(extension.module, "BOOTSTRAP_CONTRACT", None) == 1
+        and getattr(extension.module, "PYTHON_ABI", None)
+        == f"{sys.version_info.major}.{sys.version_info.minor}",
+        "Optional native bridge does not support this Bootstrap contract; rebuild the selected bridge.",
+    )
+    extension.close()
+
+
+def native_producer_fields() -> dict[str, str]:
+    """Bind the actual optional binary and its explicit observation contract."""
+    return {
+        "search_backend": "rust",
+        "native_bridge_sha256": artifact_digest(native_extension()),
+        "native_search_contract": "morpion-native-bootstrap-1",
+    }
+
+
+def construct_search_runner(
+    config: MorpionBootstrapConfig, args: AnemoneMorpionSearchRunnerArgs
+) -> Any:
+    """Construct one graph owner through the existing canonical factory seam."""
+    if config.search.backend == "python":
+        from .runtime.runner import AnemoneMorpionSearchRunner
+
+        return AnemoneMorpionSearchRunner(args)
+    from .learning_policy import policy_from_metadata
+    from .runtime.native_runner import NativeMorpionSearchRunner
+    from .runtime.native_search import NativeRecipe
+
+    policy = policy_from_metadata(config.metadata)
+    maximum = (
+        args.max_tree_nodes
+        or (None if policy is None else policy.max_tree_nodes)
+        or 10_000
+    )
+    require(maximum <= 100_000, "Native graph capacity exceeds 100000 nodes.")
+    return NativeMorpionSearchRunner(
+        replace(args, prediction_origin_tracking=True),
+        extension=native_extension(),
+        recipe=NativeRecipe(
+            variant=config.experiment.variant, opening="all_children", max_nodes=maximum
+        ),
+    )
+
+
+def validate_native_model(bundle: Path) -> None:
+    """Check the existing model/schema before creating a native experiment."""
+    import torch
+
+    from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
+        load_morpion_evaluator_from_model_bundle,
+    )
+
+    with torch.random.fork_rng(devices=[]):
+        evaluator = load_morpion_evaluator_from_model_bundle(bundle)
+    maximum = evaluator.regressor.args.entity_max_tokens
+    require(
+        type(maximum) is int and 1 <= maximum <= 1536,
+        "Native model entity capacity must be in [1,1536].",
+    )

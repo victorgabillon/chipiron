@@ -388,7 +388,12 @@ def prepare_requested_inputs(
             descriptor = live_source.read_source(paths, state, source)
             prepared = {}
             if names:
-                native = tuple(runner.iter_scientific_nodes())
+                from .runtime.observations import PythonObservations
+
+                observe = getattr(runner, "observations", None)
+                population = (
+                    observe() if callable(observe) else PythonObservations(runner)
+                )
                 if "dataset_rows" in names:
                     target = (
                         paths.pipeline_dir
@@ -404,15 +409,16 @@ def prepare_requested_inputs(
                         runner,
                         {key: descriptor[key] for key in LIVE_CONTEXT_FIELDS},
                         target,
-                        nodes=native,
+                        population=population,
                     ).to_metadata()
                 if "reevaluation_nodes" in names:
-                    ordered = sorted(native, key=lambda node: str(node.id))
+                    ordered = tuple(sorted(population.ids))
                     prepared["reevaluation_nodes"] = prepare_live_nodes(
                         paths,
-                        (runner.training_node_snapshot(node) for node in ordered),
+                        population.reevaluation(ordered),
                         node_count=len(ordered),
                     ).to_metadata()
+                population.validate()
             with growth_receipt_ownership(paths, wait=True):
                 current = live_state.read_owned(paths, incarnation)
                 latest = live_state.scientific_state(current)
@@ -475,6 +481,13 @@ def _configure_outcomes(
         paths.work_dir, publication_records(state.metadata)[0]
     )
     reference = genesis.get(OUTCOMES)
+    if reference is None and descriptor["producer"].get("search_backend") == "rust":
+        require(
+            runner.rollout_outcome_policy() is None,
+            "Native all-child profile cannot claim selective outcomes.",
+        )
+        runner.bind_rollout_resources(managed_rollout_resources())
+        return object_digest(genesis)
     require(
         isinstance(reference, dict)
         and reference["policy"] == runner.rollout_outcome_policy(),
@@ -680,13 +693,13 @@ def _execute(
         run_id = _configure_outcomes(paths, runner, state, descriptor, source)
         archive = RecordArchive(paths.work_dir, run_id=run_id)
 
-        def preserve(node: Any) -> None:
+        def preserve_state(node_id: str, physical_state: Any) -> None:
             archive.observe(
-                node.state.to_atomheart_state(),
+                physical_state,
                 origin=RecordOrigin(
                     incarnation,
                     state.generation + 1,
-                    str(node.id),
+                    node_id,
                     source.descriptor_sha256,
                     model["sha256"],
                     object_digest(producer),
@@ -723,7 +736,17 @@ def _execute(
             cycle_index=cycle + 1,
             generation=state.generation,
         )
-        with runner.observe_node_creation(preserve):
+
+        def preserve(node: Any) -> None:
+            preserve_state(str(node.id), node.state.to_atomheart_state())
+
+        observe_states = getattr(runner, "observe_state_creation", None)
+        birth_scope = (
+            observe_states(preserve_state)
+            if callable(observe_states)
+            else runner.observe_node_creation(preserve)
+        )
+        with birth_scope:
             grow_runtime_batch(runner, args, stop)
         if (
             pending is None

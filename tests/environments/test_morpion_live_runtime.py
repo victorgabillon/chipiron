@@ -203,6 +203,7 @@ def _run(
 def _prepare(
     root: Path,
     *,
+    backend: str = "python",
     seconds: int = 600,
     nodes: int = 5000,
     workspace_mb: int = 1024,
@@ -235,7 +236,7 @@ def _prepare(
         torch_inter_op_threads=1,
         training_device="cpu",
         pipeline_mode="artifact_pipeline",
-        runtime_checkpoint_format="sharded",
+        runtime_checkpoint_format="native-v1" if backend == "rust" else "sharded",
         training_export_mode="sharded",
         queued_reevaluation=True,
         reevaluation_blend_alpha=0.1,
@@ -258,6 +259,7 @@ def _prepare(
         candidate_checkpoint_load_headroom_factor=0.0,
         candidate_checkpoint_load_min_headroom_mb=0,
         search=MorpionBootstrapSearchConfig(
+            backend=backend,
             rollout=MorpionBootstrapRolloutConfig(
                 enabled=True,
                 allocation_count=1,
@@ -265,6 +267,8 @@ def _prepare(
                 random_seed=19,
                 evidence_mode="value_only",
             )
+            if backend == "python"
+            else MorpionBootstrapRolloutConfig(),
         ),
         evaluators_config=MorpionEvaluatorsConfig(
             evaluators={
@@ -307,6 +311,7 @@ def native_runtime(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    backend: str = "python",
     seconds: int = 600,
     nodes: int = 5000,
     workspace_mb: int = 1024,
@@ -364,6 +369,7 @@ def native_runtime(
         else:
             args, paths = _prepare(
                 root,
+                backend=backend,
                 seconds=seconds,
                 nodes=nodes,
                 workspace_mb=workspace_mb,
@@ -781,7 +787,9 @@ def test_checkpoint_cadence_preserves_complete_scientific_oracle(
         assert object_digest(results[0][key]) == object_digest(results[1][key]), key
 
 
-def _failure_and_resume_fixture(root: Path, *, resume: bool) -> None:
+def _failure_and_resume_fixture(
+    root: Path, *, resume: bool, backend: str = "python"
+) -> None:
     """Domain recovery under the original deadline, not managed launch approval.
 
     Each invocation is a new process with three real children. The managed ledger
@@ -797,7 +805,7 @@ def _failure_and_resume_fixture(root: Path, *, resume: bool) -> None:
     with (
         pytest.MonkeyPatch.context() as patch,
         native_runtime(
-            root, patch, resume=resume, terminated_roles=terminated
+            root, patch, backend=backend, resume=resume, terminated_roles=terminated
         ) as runtime,
     ):
         _, paths, growth, children, owner, advance = runtime

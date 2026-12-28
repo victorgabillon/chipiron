@@ -212,6 +212,7 @@ class MorpionBootstrapLauncherArgs:
     reevaluation_streaming_sharded_reader: bool = False
     verbose_checkpoint_logs: bool = False
     training_export_mode_explicit: bool = False
+    search_backend_explicit: bool = False
     rollout_config_explicit: bool = False
     min_available_ram_mb_explicit: bool = False
     tree_branch_limit_explicit: bool = False
@@ -517,10 +518,11 @@ def _scientific_args(
 
     require(
         config.pipeline_mode == "artifact_pipeline"
-        and config.runtime.runtime_checkpoint_format == "sharded"
+        and config.runtime.runtime_checkpoint_format
+        == ("native-v1" if config.search.backend == "rust" else "sharded")
         and config.training_export_mode == "sharded"
         and not config.runtime.growth_skip_training_export,
-        "Scientific experiment requires sharded checkpoints and closed exports.",
+        "Scientific experiment requires backend-compatible checkpoints and closed exports.",
     )
     require(
         not config.search.rollout.enabled
@@ -767,6 +769,25 @@ def _collect_launcher_startup_status(
 
     if config_exists:
         bootstrap_config = load_bootstrap_config(paths.bootstrap_config_path)
+        if launcher_args.search_backend_explicit:
+            validate_bootstrap_config_change(
+                bootstrap_config,
+                replace(
+                    bootstrap_config,
+                    search=replace(
+                        bootstrap_config.search,
+                        backend=requested_bootstrap_args.search.backend,
+                    ),
+                ),
+            )
+        else:
+            requested_bootstrap_args = replace(
+                requested_bootstrap_args,
+                search=replace(
+                    requested_bootstrap_args.search,
+                    backend=bootstrap_config.search.backend,
+                ),
+            )
         if launcher_args.rollout_config_explicit:
             validate_bootstrap_config_change(
                 bootstrap_config,
@@ -1155,7 +1176,10 @@ def build_search_runner(
         ),
         effective_runtime_config,
     )
-    return AnemoneMorpionSearchRunner(runner_args)
+    from .backend_selection import construct_search_runner, validate_search_backend
+
+    validate_search_backend(args, config)
+    return construct_search_runner(config, runner_args)
 
 
 def _configure_anemone_checkpoint_logging(*, verbose_checkpoint_logs: bool) -> None:
@@ -1303,6 +1327,8 @@ def _render_training_export_mode_note(training_export_mode: str) -> str:
 
 def _render_runtime_checkpoint_format_note(runtime_checkpoint_format: str) -> str:
     """Return one short operator-facing note for the runtime checkpoint format."""
+    if runtime_checkpoint_format == "native-v1":
+        return "optional native graph; explicit Rust backend"
     if runtime_checkpoint_format == "sharded":
         return "experimental opt-in"
     return "default; legacy .json checkpoints still load"
@@ -1554,7 +1580,7 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--runtime-checkpoint-format",
-        choices=["json-zst", "sharded"],
+        choices=["json-zst", "sharded", "native-v1"],
         default="json-zst",
         help=(
             "Runtime checkpoint format. 'json-zst' is the default monolithic path; "
@@ -1875,6 +1901,9 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
     )
     # Presence belongs to argparse; ordinary rollout defaults belong to the
     # domain dataclass. Other option groups retain their existing defaults.
+    parser.add_argument(
+        "--search-backend", choices=("python", "rust"), default=argparse.SUPPRESS
+    )
     rollout = parser.add_argument_group("Rollout", argument_default=argparse.SUPPRESS)
     rollout.add_argument(
         "--rollout-after-opening",
@@ -2013,6 +2042,8 @@ def launcher_args_from_cli(
     )
     parser = build_launcher_argument_parser()
     parsed = parser.parse_args(argv_list)
+    search_backend = getattr(parsed, "search_backend", "python")
+    search_backend_explicit = hasattr(parsed, "search_backend")
     rollout_inputs = {
         field: vars(parsed)[destination]
         for destination, field in ROLLOUT_CONFIG_FIELDS.items()
@@ -2109,7 +2140,15 @@ def launcher_args_from_cli(
         evaluator_update_policy=parsed.evaluator_update_policy,
         pipeline_mode=parsed.pipeline_mode,
         training_export_mode=parsed.training_export_mode,
-        runtime_checkpoint_format=parsed.runtime_checkpoint_format,
+        runtime_checkpoint_format=(
+            "native-v1"
+            if search_backend == "rust"
+            and not any(
+                token.split("=", 1)[0] == "--runtime-checkpoint-format"
+                for token in argv_list
+            )
+            else parsed.runtime_checkpoint_format
+        ),
         training_evaluator_names=_parse_training_evaluator_names(
             parsed.training_evaluator_names
         ),
@@ -2191,7 +2230,8 @@ def launcher_args_from_cli(
         reevaluation_blend_alpha=parsed.reevaluation_blend_alpha,
         queued_reevaluation=parsed.queued_reevaluation,
         search=MorpionBootstrapSearchConfig(
-            rollout=MorpionBootstrapRolloutConfig(**rollout_inputs)
+            backend=search_backend,
+            rollout=MorpionBootstrapRolloutConfig(**rollout_inputs),
         ),
     )
     return MorpionBootstrapLauncherArgs(
@@ -2215,6 +2255,7 @@ def launcher_args_from_cli(
         reevaluation_streaming_sharded_reader=parsed.reevaluation_streaming_sharded_reader,
         verbose_checkpoint_logs=parsed.verbose_checkpoint_logs,
         training_export_mode_explicit=training_export_mode_explicit,
+        search_backend_explicit=search_backend_explicit,
         rollout_config_explicit=rollout_config_explicit,
         min_available_ram_mb_explicit=min_available_ram_mb_explicit,
         tree_branch_limit_explicit=tree_branch_limit_explicit,

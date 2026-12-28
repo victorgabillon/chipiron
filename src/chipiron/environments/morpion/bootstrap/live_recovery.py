@@ -663,7 +663,12 @@ def restore_runtime_cut(
     from .prediction_ema import inference_identity
 
     def restore_origins(runtime: Any) -> GrowthPredictionOrigins:
-        evaluator = runtime.tree_manager.node_evaluator.master_state_value_evaluator
+        current_evaluator = getattr(runtime, "current_evaluator", None)
+        evaluator = (
+            current_evaluator()
+            if callable(current_evaluator)
+            else runtime.tree_manager.node_evaluator.master_state_value_evaluator
+        )
         inference = (
             None
             if payload["ema_alpha"] is None

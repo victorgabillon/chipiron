@@ -301,7 +301,30 @@ def _producer(identity: Mapping[str, str]) -> dict[str, Any]:
         and versions["valanga"] == "0.3.0",
         "unsupported scientific dependency contract",
     )
+    native: dict[str, Any] = {}
+    if identity.get("search_backend") == "rust":
+        from .backend_selection import native_producer_fields
+        from .runtime import native_search, observations
+
+        _require(
+            all(
+                identity.get(key) == value
+                for key, value in native_producer_fields().items()
+            ),
+            "incompatible optional native producer identity",
+        )
+        native = {
+            "native": {
+                "contract": identity["native_search_contract"],
+                "bridge_sha256": identity["native_bridge_sha256"],
+                "api_sha256": {
+                    module.__name__: _sha(Path(inspect.getfile(module)))
+                    for module in (native_search, observations)
+                },
+            }
+        }
     return {
+        **native,
         "identity": dict(identity),
         "packages": versions,
         "api_sha256": {
