@@ -1,5 +1,6 @@
 """Installed scientific identity must follow an explicit immutable build candidate."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -424,11 +425,16 @@ def test_replay_contract_preserves_pre_e3_dependency_identities() -> None:
     assert contract["chipiron_reference"] == frozen["chipiron_reference"]
     assert contract["chipiron_reference"] == "a6987792796e21210315a2d76358aa48d71bce71"
     assert contract["packages"]["parsley-coco"]["version"] == "0.2.0"
+    assert forward["packages"]["parsley-coco"]["version"] == "0.3.0"
+    parsley = contract["candidate_package_overrides"]["parsley-coco"]
+    assert parsley["version"] == "0.4.0"
+    # Exact module/version/member hashes from the published 0.4.0 wheel:
+    # SHA256 6e02910679391b12b6627ad34814b6108b90c6ecc362445d32ec71ed073b4c15.
+    # Keep historical replay independent of the reviewed forward dependency.
     assert (
-        contract["candidate_package_overrides"]["parsley-coco"]
-        == forward["packages"]["parsley-coco"]
+        hashlib.sha256(json.dumps(parsley, sort_keys=True).encode()).hexdigest()
+        == "65b6fe448f2975335184c6868ebe922a82963c1e06a9f8d175b565e4de51d27f"
     )
-    assert contract["candidate_package_overrides"]["parsley-coco"]["version"] == "0.3.0"
     atomheart = contract["candidate_package_overrides"]["atomheart"]
     assert atomheart["version"] == "0.3.2"
     assert atomheart["module"] == "atomheart"

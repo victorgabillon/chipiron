@@ -1,8 +1,9 @@
 """Focused launcher coverage for participant-driven GUI state."""
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import yaml
+from parsley import create_parsley
 
 from chipiron.environments.types import GameKind
 from chipiron.games.domain.match.match_role_schedule import (
@@ -23,10 +24,26 @@ from chipiron.scripts.gui_launcher.registries import (
     starting_positions_for_game,
 )
 from chipiron.scripts.gui_launcher.ui_ctk import participant_row_models_for_state
-from chipiron.utils.small_tools import resolve_package_path
+from chipiron.scripts.one_match.one_match import MatchScriptArgs
+from chipiron.utils.small_tools import get_package_root_path, resolve_package_path
 
 if TYPE_CHECKING:
-    from chipiron.scripts.one_match.one_match import MatchScriptArgs
+    from chipiron.games.domain.match.match_settings_args import MatchSettingsArgs
+
+
+def _resolved_settings(gui_args: dict[str, Any]) -> MatchSettingsArgs:
+    """Check final domain types through the actual preset composition."""
+    return (
+        create_parsley(MatchScriptArgs, package_name=get_package_root_path("chipiron"))
+        .parse_arguments(
+            argv=[],
+            extra_args=gui_args,
+            config_file_path=resolve_package_path(
+                "package://scripts/one_match/inputs/gui_launcher/exp_options.yaml"
+            ),
+        )
+        .match_args.match_setting
+    )
 
 
 def test_launcher_specs_encode_participant_topology() -> None:
@@ -131,19 +148,19 @@ def test_generate_inputs_configures_integer_reduction_as_single_game_match() -> 
     )
 
     assert gui_args is not None
-    typed_gui_args = cast("MatchScriptArgs", gui_args)
-    match_args = cast("Any", typed_gui_args.match_args)
-    assert match_args.player_one is PlayerConfigTag.INTEGER_REDUCTION_TREE_BASIC
-    assert match_args.player_two is None
+    match_args = gui_args["match_args"]
+    assert match_args["player_one"] is PlayerConfigTag.INTEGER_REDUCTION_TREE_BASIC
+    assert match_args["player_two"] is None
     assert (
         config_file_name
         == "package://scripts/one_match/inputs/gui_launcher/exp_options.yaml"
     )
+    settings = _resolved_settings(gui_args)
     assert isinstance(
-        match_args.match_setting_overwrite.schedule,
+        settings.schedule,
         SoloMatchSchedule,
     )
-    assert match_args.match_setting_overwrite.schedule.number_of_games == 1
+    assert settings.schedule.number_of_games == 1
 
 
 def test_generate_inputs_configures_morpion_as_single_game_match() -> None:
@@ -160,15 +177,15 @@ def test_generate_inputs_configures_morpion_as_single_game_match() -> None:
     )
 
     assert gui_args is not None
-    typed_gui_args = cast("MatchScriptArgs", gui_args)
-    match_args = cast("Any", typed_gui_args.match_args)
-    assert match_args.player_one is PlayerConfigTag.MORPION_TREE_BASIC
-    assert match_args.player_two is None
+    match_args = gui_args["match_args"]
+    assert match_args["player_one"] is PlayerConfigTag.MORPION_TREE_BASIC
+    assert match_args["player_two"] is None
+    settings = _resolved_settings(gui_args)
     assert isinstance(
-        match_args.match_setting_overwrite.schedule,
+        settings.schedule,
         SoloMatchSchedule,
     )
-    assert match_args.match_setting_overwrite.schedule.number_of_games == 1
+    assert settings.schedule.number_of_games == 1
 
 
 def test_generate_inputs_configures_checkers_with_two_role_schedule() -> None:
@@ -186,22 +203,16 @@ def test_generate_inputs_configures_checkers_with_two_role_schedule() -> None:
     )
 
     assert gui_args is not None
-    typed_gui_args = cast("MatchScriptArgs", gui_args)
-    match_args = cast("Any", typed_gui_args.match_args)
-    assert match_args.player_one is PlayerConfigTag.GUI_HUMAN
-    assert match_args.player_two is PlayerConfigTag.RANDOM
+    match_args = gui_args["match_args"]
+    assert match_args["player_one"] is PlayerConfigTag.GUI_HUMAN
+    assert match_args["player_two"] is PlayerConfigTag.RANDOM
+    settings = _resolved_settings(gui_args)
     assert isinstance(
-        match_args.match_setting_overwrite.schedule,
+        settings.schedule,
         TwoRoleMatchSchedule,
     )
-    assert (
-        match_args.match_setting_overwrite.schedule.number_of_games_player_one_on_first_role
-        == 1
-    )
-    assert (
-        match_args.match_setting_overwrite.schedule.number_of_games_player_one_on_second_role
-        == 0
-    )
+    assert settings.schedule.number_of_games_player_one_on_first_role == 1
+    assert settings.schedule.number_of_games_player_one_on_second_role == 0
 
 
 def test_launcher_uses_neutral_one_match_base_config() -> None:
