@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import torch
+from coverage.config import CoverageConfig
 
 import chipiron
 from chipiron.environments.morpion.bootstrap import (
@@ -162,12 +163,22 @@ def _resume(root: Path, *, first: bool) -> None:
 
 
 def _child(root: Path, action: str, *, source: str | None = None) -> None:
+    environment = dict(os.environ)
+    if source is not None and "COVERAGE_PROCESS_CONFIG" in environment:
+        # The deliberately different predecessor is reference code, not the
+        # installed candidate. Retain its branch/subprocess data separately;
+        # candidate recovery and subsequent workers keep ordinary CI coverage.
+        coverage = CoverageConfig.deserialize(environment["COVERAGE_PROCESS_CONFIG"])
+        reference = root.parent / "predecessor-coverage"
+        reference.mkdir(exist_ok=True)
+        coverage.data_file = str(reference / ".coverage")
+        environment["COVERAGE_PROCESS_CONFIG"] = coverage.serialize()
     source = source or str(Path(chipiron.__file__).resolve().parents[1])
     command = "from pathlib import Path; import sys; from tests.environments.test_morpion_live_continuation import _parent,_resume; p=Path(sys.argv[1]); _parent(p) if sys.argv[2]=='parent' else _resume(p,first=sys.argv[2]=='resume')"
     completed = subprocess.run(
         [sys.executable, "-B", "-c", command, str(root), action],
         env={
-            **os.environ,
+            **environment,
             "PYTHONPATH": os.pathsep.join([
                 source,
                 str(Path(__file__).resolve().parents[2]),
