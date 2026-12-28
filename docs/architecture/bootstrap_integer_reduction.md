@@ -56,6 +56,79 @@ the graph and samples the actual Anemone recommendation. The default demonstrati
 adds the uninterrupted control; the three manual commands do not claim that
 comparison by themselves.
 
+For the H6 comparison control, select the policy explicitly:
+
+```bash
+PYTHONPATH=src python -m chipiron.environments.integer_reduction.bootstrap \
+  --backend python --profile deterministic-best-v1 \
+  --work-dir /tmp/integer-python-comparison
+```
+
+`--backend rust` is reserved for the real R-owned Integer consumer and currently
+**refuses before creating a workspace**. The available `MorpionSearch` binding
+cannot run this objective. There is no emulation or fallback. Once that adapter
+is delivered, the same command, model code and application recovery must run with
+`--backend rust`; its native artifact digest and codec contract must enter the recipe.
+Keep the same backend/profile options on each manual `first`, `second`, `next` command.
+
+The comparison command reads completed receipts without repeating training:
+
+```bash
+PYTHONPATH=src python -m chipiron.environments.integer_reduction.bootstrap.comparison \
+  /tmp/integer-python-comparison/observed.json \
+  /tmp/integer-rust-comparison/observed.json
+```
+
+The second receipt is not yet available. Comparing the Python receipt with itself
+checks the report format only; it is not cross-backend evidence. Regression tests
+deliberately change arithmetic, row order, edge order and the losing candidate's
+Adam identity to prove these differences are reported separately.
+
+### Recommendation profiles and comparison claims
+
+The default `almost_equal_logistic` retains Anemone's actual policy: uniform
+sampling among its near-equivalent best branches, with the application's saved
+`Random` stream. Despite its name, its compatibility temperature field does not
+implement a softmax. It consumes a draw even with one eligible branch.
+
+The opt-in **`deterministic-best-v1`** calls Python Anemone's child-backed
+`best_branch()` and consumes no recommendation draw. It retains semantic value
+comparison, native stable child-ID ordering and lexical branch ties. This is a
+separately named comparison policy, not a claim that deterministic native
+recommendation implements AlmostEqualLogistic. Growth remains the same seeded
+Uniform/all-children recipe. R's consumer must match its expansion/action order
+before complete learning trajectories can be compared. Legal action enumeration
+is `dec1, half`; Python's opening stack actually inserts `half, dec1`. Do not sort
+rows or alias edges to conceal that difference.
+
+The profile belongs to the accepted factory identity and search fingerprint;
+changing it on restore refuses. Candidate Python/Torch RNGs, search RNG and the
+application recommendation RNG remain distinct owners. Both candidates report
+their before/after RNG identities alongside weights and complete Adam state.
+
+| Claim | Evidence and limits |
+| --- | --- |
+| Semantic/order equivalence | `(value, steps)`, ordered observations/actions/parallel edges, slot certainty, proof status, generations and recommendations; replace only backend IDs by game identities |
+| Numerical equivalence | Report exact scalar equality separately from `rtol=atol=1e-12`; tolerance does not waive target, membership or row-order differences |
+| Exact learning continuation | Identical ordered training/validation rows, shared CPU float32 Coral computation, both candidates' weights/Adam/RNG and comparison results |
+| Exact same-backend recovery | Each demonstration independently compares complete accepted roots after two cold processes and the next pending-update/growth/recommendation interaction |
+| Checkpoint encoding | Backend-specific files and hashes; no cross-language byte equality or migration claim |
+
+`test_integer_backend_contract.py` contains independent small expected populations,
+not labels supplied to training. At offset seven, root four distinguishes returns
+−9/−10 and parallel edges. Root twelve supplies the exact first Dataset order and
+the frozen holdout. After five expansions, `(2,5)` has distinct parents `(3,4)`
+and `(4,4)`; lowering it from 40 to −6 changes both parents and all affected
+ancestors, with the root dropping from 40 to −4. Exact nodes remain unchanged,
+a mixed valid/exact batch refuses atomically, and later growth uses the replacement
+predictor. These assertions currently execute against Python only.
+
+The existing detached `TrainingNodeSnapshot.metadata["search_observation_v1"]`
+adds ordered `(action, child_id)` edges, legal-action completion (terminal states
+are vacuously complete), direct/tree/effective certainty and direct generation.
+This closes a diagnostic gap without introducing another graph or transport type.
+The consumer can mutate the detached metadata without mutating native state.
+
 ## Follow one round
 
 Integer Reduction permits decrementing a positive integer and halving an even
@@ -200,24 +273,84 @@ own-parent round and cold continuation. Keep game evidence and semantic closure
 validation in the adapter. Do not copy the Integer fixed population or max-value
 proof interpretation into an adversarial recipe.
 
-The Rust assessment was checked against Anemone's R9–R11 source
-`7d88e18af4563d6c5f6ecfc925241919d878d300`, specifically
-`specs/dynamic-evaluation-v1.md`, `specs/learning-interfaces-v1.md` and
-`docs/native_rust.md`. The two specifications are unchanged in the subsequent
-R9–R11 merge `62eafe095b24d7f7b2a8cedf9481448945243c72`; the guide only changes a
-code-fence annotation. This is not the installed Python 0.9.0 backend used above.
+### The ordinary backend contract
 
-| Required operation | Concrete future native boundary |
+The [search contract](../../src/chipiron/bootstrap/search_backend.py) separates
+construction from use. `fresh(root, backend=IntegerSearch)` and
+`restore(root, backend=IntegerSearch)` select one explicit factory. The factory
+identity is part of the accepted recipe; restoration cannot silently select a
+different implementation. There is no backend registry or automatic fallback.
+
+| Application-facing operation | Backend responsibility |
 | --- | --- |
-| Bounded growth | Existing native expansion with application work/resource bounds |
-| Immutable learning observations | Settled node/edge views, explicit source revision and separate direct/tree/effective/certificate fields |
-| State/action identity | Game semantic keys and ordered actions; arena handles alone are not portable identities |
-| Ordered prediction batches | Borrowed `pending_inputs()` / ticket slices; bounded feature packing, atomic ordered response |
-| Future evaluator replacement | `set_evaluator_for_future()` plus the application's generation → model-content binding |
-| Selective reevaluation and accepted updates | Bounded requests, complete ticket validation, one-use application and all-parent propagation |
-| Checkpoint and recovery | Native settled snapshots plus the application's model/Adam/queue closure |
+| `grow(steps)` | Bounded search, evaluation and propagation on its one graph |
+| `observe(limit=...)` | Detached complete observations; refuse overflow, never truncate a Dataset silently |
+| `prediction_inputs(limit=...)` | An ordered bounded window of unresolved inputs |
+| `switch(predict)` / `generation` | Future-only scalar predictor replacement and explicit evaluator generation |
+| `apply(updates)` | Whole-batch validation followed by native mutation and all-parent propagation |
+| `recommendation(rng)` | An actual game action using the declared recommendation stream |
+| `fingerprint()` / `save(directory)` | Complete continuation identity and native-owned recovery files |
 
-Native restore creates a fresh public epoch: old handles/tickets are invalid.
+The existing Anemone `TrainingNodeSnapshot` and `NodeValueUpdate` records are
+reused as detached transport values. They are not Python node objects or another
+authoritative graph. The shared protocol module imports neither the Python search
+implementation nor Torch at runtime. The game owns interpretation of input payloads,
+feature construction, raw scalar prediction and the depth transform. The ordinary
+loop owns model/source-bound admission and one-use update receipts. The backend
+owns lookup, exact-value protection, propagation, selection and native persistence.
+
+Integer recovery no longer indexes Python's checkpoint dictionary to find an
+evaluator version. It checks the public generation and authenticates opaque native
+files through the shared closure mechanism. Its fingerprint covers the complete
+backend continuation state; it is stronger than comparing only exported values.
+The two-round witness still checks complete accepted roots and the next operation.
+Morpion's existing live runtime capabilities and worker ownership remain unchanged.
+
+### Integer objective compatibility
+
+`tests/bootstrap/test_integer_objective.py` exercises these cases using actual
+Python Anemone search, Atomheart-backed transitions and native cold recovery:
+
+| Witness | Required interpretation |
+| --- | --- |
+| `4 → 2 → 1` versus `4 → 3 → 2 → 1` | Returns −2 and −3 at initial step zero |
+| Integer 2 reached after one or two steps | Distinct `(value, steps)` identities |
+| Both actions from `(2, s)` | The same `(1, s+1)` child, retaining both action edges |
+| Initial step offset 7 | The two returns become −9 and −10; tree depth still starts at zero |
+| Cold restore | Same terminal scores, proved root value, graph fingerprint and optimal `half` recommendation |
+
+The inspected Rust Atomheart `integer_reduction::State` stores only the positive
+integer. Anemone's controlled reference supplies constant terminal reward +1.
+That reference is **not this learning objective**. The requested R-owned consumer
+must carry accumulated steps in an application state/codec, delegate legal moves
+to the existing game, and use terminal score `-steps`. This preserves Atomheart's
+existing game. Recovery must bind the application objective and initial offset;
+deriving reward solely from native tree depth would lose nonzero offsets.
+
+The optional binding reviewed during H6 still exposes `MorpionSearch`, not an Integer
+owner. Consequently there is currently no runnable Rust **Integer Bootstrap**
+command in this guide. R owns the bridge extension; Chipiron does not implement a
+competing bridge. The minimum request is an Integer owner with the operations
+above, complete state/step observations, ordered predictions, settled snapshot
+restore and model-generation binding. Python model/training/publication code is
+already selected independently of the search factory.
+The bridge owner's review confirms this application-specific state/objective and
+the required path, alias and offset witnesses as the missing native consumer.
+That adapter must also bind its actual native artifact and objective/codec identity
+in the accepted recipe; a backend name alone does not establish source identity.
+
+The Python objective witnesses and complete learning continuation pass. Cross-backend
+Dataset ordering, labels, selected candidates, weights/actual Adam tensors, RNG,
+graph continuation and the next complete learning interaction remain unverified
+until that owner is available. First compare controlled work with identical model
+initialization, populations and numerical settings. Independent selectors/RNG
+algorithms need not make identical choices; numerical tolerance or a decision tape
+must never be reported as bitwise autonomous trajectory equivalence. Cross-backend
+checkpoint migration is outside this contract.
+
+Anemone's `docs/native_consumer.md` and dynamic-evaluation/learning-interface
+specifications define the native owner contract. Native restore creates a fresh
+public epoch: old handles/tickets are invalid.
 A future queue adapter must bind or refuse restored proposals deliberately, rather
 than assuming Python string node IDs and native handles have identical lifetime.
 Native pending evaluation blocks snapshots; scientific cuts must settle that work.
@@ -239,3 +372,125 @@ prediction/update boundary behind the existing Morpion runner, with model and
 source bindings verified against both real adapters. Its next consumer should be
 R's native ticket interface. No Rust bindings, replacement search engine, live
 barrier extraction or speculative registry is included here.
+
+## Remaining coupling and the next useful extraction
+
+A source inventory of the reviewed H1–H4 tree `e32b263a` counts physical Python
+lines, including documentation; these are size indicators, not complexity or
+performance measurements. Morpion's Bootstrap spans **215 modules / 96,379 lines**.
+The two compatibility modules
+for continuous records/transitions total only **128 lines**; their **2,025 lines**
+of policy implementation now serve both applications from the shared package.
+The remaining Morpion directory is not all game logic.
+
+| Responsibility | Why it remains / next treatment |
+| --- | --- |
+| Game rules, geometric frames, flat/relational features, certificates and actor evidence | Legitimately game/scientific-recipe specific |
+| Attempts, bounded coordination, target-slot selection, Adam mechanics, ranking and immutable closure | Shared production mechanisms already used by both games |
+| Python node traversal, exact-value caches, evaluator hooks and checkpoint codecs | Backend implementation; retain behind the existing runtime owner |
+| Live lease/resource journals, EMA observation lineage, barriers and recovery roots | Execution/scientific guarantees, not intrinsically Morpion rules; extract only with a real matching consumer |
+| Direct node collections in input preparation and recovery | Accidental consumer coupling to Python implementation |
+
+For example, `live_inputs.py`, `live_growth.py` and `live_recovery.py` contain
+six `scientific_runtime()` accesses plus native traversal/snapshot calls. The
+3,306-line Python runner has ten `.tree` and six `.tree_manager` accesses; the
+215-line reevaluation adapter has two private node lookups. These AST counts
+identify seams, not a request to eliminate necessary backend internals.
+
+**Recommended H7:** put one source-owned immutable observation window behind the
+existing Morpion runner and use it in Dataset/reevaluation preparation. Preserve
+ordered IDs, target certificates, creation/origin evidence and source revision;
+keep its lifetime under Growth's existing ownership. This removes caller knowledge
+of native nodes from two actual preparation paths without duplicating a graph or
+moving EMA/resource authority. Integrate the Rust Integer owner and its two-round
+parity witness before generalizing live recovery or replacing the Morpion backend.
+
+R's local Morpion shadow adapter already maps the same operations: `grow`,
+`observe`, future-only `activate`, accepted `patch`, and native `save/restore`.
+Keep its production Python runner, model loading, EMA arithmetic, origin ledger and
+application receipts as their existing authorities. Its native peer accepts the
+already accepted binary64 patch operands; it must not apply EMA or depth scaling
+again. Its pending request/apply loop belongs inside bounded `grow`, while settled
+observation/update operations map to the ordinary boundary above. Different game
+patch records need translation, not a competing Bootstrap coordinator.
+
+The shadow's direct native lookup for proposed inputs is the concrete next
+consumer of an ordered detached window. Before promoting that interface, include
+physical game frame, source revision, evaluator generation and creation/origin
+evidence. The Integer snapshot metadata is useful diagnostic evidence, but is not
+a substitute for Morpion's authenticated lineage or live ownership lease. No
+production Morpion/B3 extraction is included in H7.
+
+Integer itself still embeds the `(value, steps)` row shape, two-feature Coral MLP
+construction, fixed `(2,3)` holdout, two-round limits, source-file recipe hashing,
+and `pipeline/prepared_inputs_v1` path spelling. Model construction removes the
+MLP's final activation to support negative returns. These are explicit example
+choices, not yet a general game recipe. The real third consumer below would justify
+small injected row/feature/holdout/model/recipe functions. It does not justify a
+registry, a second graph, a new storage service or generalizing live recovery now.
+
+## H8 proposal: adversarial Nim, not yet implemented
+
+Recommend **`nim-fixed-white-v1`** using Atomheart's existing single-pile Nim and
+Anemone's existing minimax implementation. State identity is `(stones, turn)`;
+actions remove one, two or three stones in that order when legal, alternate turns,
+and taking the last stone wins. Depth is metadata, not part of game identity.
+White maximizes and Black minimizes one fixed-White scalar. A White win is +1;
+a Black win is −1. Thus `(0, White)` is −1 and `(0, Black)` is +1. Explicitly
+override the default side-to-move terminal projection; never negate values again
+during backup and never introduce an Integer-style step penalty.
+
+Start with the existing two Coral candidates, MSE/Adam, independent candidate
+histories and accepted comparison/recovery machinery. Proposed features are
+`[stones / 12, +1 for White or -1 for Black]` with a linear output. Targets are
+only proved exported **effective** fixed-White ±1 values, preserving state,
+membership, order, certainty and provenance. Freeze a deterministic nonterminal
+holdout from the first proved export, exclude its complete `(stones, turn)`
+identity thereafter, and refuse empty train/validation splits. The independent
+oracle remains outside data preparation and training.
+
+For this first profile retain the existing nonterminal depth transform explicitly,
+once during both growth and reevaluation. Terminal and proved targets stay
+unscaled. The tradeoff is a small depth bias in estimates; a neutral transform
+would be a separately named profile with an explicit Anemone configuration boundary,
+not a silent arithmetic change. Use the named deterministic recommendation profile
+for controlled comparison and declare the exact action/child tie order.
+
+Proofs must retain structured outcomes. A network output numerically equal to ±1
+is still `ESTIMATE`. Terminal states are `TERMINAL`; solved nonterminals are
+`FORCED`. One certified winning child proves a win for the mover even before all
+actions open. Proving a loss requires complete legal-action coverage and exact
+children. Never inherit a child's terminal status at its parent. Preserve winner
+metadata during observation, activation and recovery; never parse a display label
+as a proof or allow learned updates to overwrite an exact effective value.
+
+An independent exhaustive oracle should operate only on integers and two turn
+labels, importing neither game dynamics, search nor training:
+
+```text
+U(0, White) = -1                    U(0, Black) = +1
+U(n, White) = max U(n-a, Black)     U(n, Black) = min U(n-a, White)
+              a in 1..min(3,n)                  a in 1..min(3,n)
+```
+
+Enumerate every `0..12` state for both starters and retain the whole optimal-action
+set; divisibility by four is a separate sanity check. Acceptance must cover:
+
+- Both terminal signs, ordered actions and opposite-turn state distinction.
+- At three stones, taking three alone proves an incomplete winning parent;
+  at four stones, one losing child cannot prove a loss, for both turns.
+- Equal estimates never manufacture proofs or an undeclared depth tie rule.
+- Shared `(4, White)` reached from `(8, White)` through `1,3` and `3,1`:
+  increases and decreases propagate through both parents.
+- Exact targets, membership and row order checked against the oracle;
+  two complete learning rounds preserve each losing candidate's Adam and RNG.
+- Future-only replacement, pending application reevaluation across cold recovery,
+  continued search and an oracle-optimal recommendation.
+- Separate same-backend exact continuation, cross-backend semantic/numerical
+  equivalence and backend-specific checkpoint encoding.
+
+Implement H8 only after the real Rust Integer consumer passes the complete H6
+comparison. Integration recommendation: merge the independently useful H5 boundary,
+retain H6/H7 locally until that evidence exists, and leave production Rust activation
+and Morpion recovery with their current owners. No Nim source or dependency release
+is part of this proposal; Parsley changes are not a prerequisite.

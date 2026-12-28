@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="500" viewBox="0 0 960 500" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="710" viewBox="0 0 960 710" role="img" aria-labelledby="title desc">
   <title id="title">Bootstrap ownership and a complete ordinary learning round</title>
   <desc id="desc">The game adapter composes Anemone search, Coral models, shared learning and shared Bootstrap coordination. Search observations flow to Dataset, candidate Training, comparison, activation, reevaluation and continued search. A complete accepted cut saves this state for cold restoration.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#334155"/></marker>
     <style>text{font-family:system-ui,sans-serif;font-size:15px;fill:#0f172a} .title{font-size:19px;font-weight:600}.small{font-size:13px}.box{stroke:#64748b;stroke-width:1.5;rx:8}.arrow{fill:none;stroke:#334155;stroke-width:1.5;marker-end:url(#arrow)}</style>
   </defs>
-  <rect width="960" height="500" fill="#fff"/>
+  <rect width="960" height="710" fill="#fff"/>
   <text x="24" y="30" class="title">Ownership</text>
   <rect class="box" x="24" y="58" width="195" height="70" fill="#ecfdf5"/>
   <text x="40" y="85">Valanga + Atomheart</text><text x="40" y="109" class="small">Game contracts and rules</text>
@@ -33,4 +33,17 @@
   <text x="285" y="447">Accepted cut → cold restore → next round</text>
   <text x="285" y="467" class="small">Graph, models, Adam, populations, queues, ordering and RNG</text>
   <path class="arrow" d="M99 394V452H269"/>
+  <text x="24" y="520" class="title">Backend boundary for the ordinary Integer application</text>
+  <rect class="box" x="24" y="545" width="270" height="95" fill="#fef3c7"/>
+  <text x="40" y="570">Application + model owner</text>
+  <text x="40" y="595" class="small">Targets, training, admission, model</text>
+  <text x="40" y="619" class="small">Model/source-bound update receipts</text>
+  <rect class="box" x="614" y="545" width="320" height="95" fill="#eff6ff"/>
+  <text x="630" y="570">SearchBackend: one native graph</text>
+  <text x="630" y="595" class="small">Growth, propagation, actions</text>
+  <text x="630" y="619" class="small">Evaluator generation + opaque checkpoint</text>
+  <path class="arrow" d="M294 574H614"/><text x="325" y="563" class="small">Predictor / accepted ordered updates</text>
+  <path class="arrow" d="M614 614H294"/><text x="331" y="603" class="small">Bounded observations / input windows</text>
+  <text x="24" y="671" class="small">The shared accepted root authenticates native files plus models, Adam, populations and queued updates.</text>
+  <text x="24" y="695" class="small">Python: default sampled / named deterministic control. Rust Integer: R-owned consumer still required.</text>
 </svg>

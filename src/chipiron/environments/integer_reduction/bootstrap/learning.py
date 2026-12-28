@@ -12,20 +12,16 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
-from anemone.node_evaluation.direct.protocols import MasterStateValueEvaluator
+from anemone.node_evaluation.direct.score import scale_nonterminal_score
+from anemone.value_updates import NodeValueUpdate
 from coral.neural_networks.models.multi_layer_perceptron import (
     MultiLayerPerceptron,
     MultiLayerPerceptronArgs,
 )
 from coral.neural_networks.nn_model_type import ActivationFunctionType, NNModelType
-from valanga.evaluations import Certainty, Value
 
 from chipiron.bootstrap.bounded_contract import Ref, require
 from chipiron.bootstrap.identity import object_digest
-from chipiron.environments.integer_reduction.players.evaluators.integer_reduction_state_evaluator import (
-    IntegerReductionOverEventDetector,
-    IntegerReductionStateEvaluator,
-)
 from chipiron.environments.integer_reduction.types import IntegerReductionState
 from chipiron.learning.continuation import (
     optimizer_step_count,
@@ -46,7 +42,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from anemone.training_export import TrainingNodeSnapshot
-    from valanga import State
+
+    from chipiron.bootstrap.search_backend import PredictionInput
 
 CPU = torch.device("cpu")
 
@@ -152,27 +149,43 @@ def make_model(width: int) -> torch.nn.Module:
     return model.cpu()
 
 
-class Evaluator(MasterStateValueEvaluator):
-    """Learned nonterminal estimates with exact native terminal rewards."""
+class Evaluator:
+    """Game-owned raw scalar prediction, independent of the search implementation."""
 
     def __init__(self, model: torch.nn.Module) -> None:
-        """Bind learned estimates and the game-owned terminal detector."""
+        """Bind the actual learned model in evaluation mode."""
         self.model = model.eval()
-        self.over = IntegerReductionOverEventDetector()
 
-    def evaluate(self, state: State) -> Value:
-        """Leave nonterminal depth scaling to Anemone, including after restore."""
-        require(isinstance(state, IntegerReductionState), "Incorrect game state.")
-        integer = cast("IntegerReductionState", state)
+    def predict(self, state_ref: object) -> float:
+        """Interpret (value, accumulated steps); leave depth scaling to the adapter."""
+        require(
+            isinstance(state_ref, tuple) and len(state_ref) == 2,
+            "Incorrect game input.",
+        )
+        integer = IntegerReductionState(*cast("tuple[int, int]", state_ref))
         if integer.is_game_over():
-            return IntegerReductionStateEvaluator().evaluate(integer)
+            return -float(integer.steps)
         with torch.no_grad():
-            prediction = float(
+            return float(
                 self.model(
                     torch.tensor([[integer.value, integer.steps]], dtype=torch.float32)
                 ).item()
             )
-        return Value(prediction, Certainty.ESTIMATE, None)
+
+
+def predict_updates(
+    evaluator: Evaluator, inputs: tuple[PredictionInput, ...]
+) -> tuple[NodeValueUpdate, ...]:
+    """Apply this game's existing score convention once, retaining input order."""
+    return tuple(
+        NodeValueUpdate(
+            row.node_id,
+            scale_nonterminal_score(evaluator.predict(row.state_ref), row.depth),
+            is_exact=False,
+            is_terminal=False,
+        )
+        for row in inputs
+    )
 
 
 def validation_loss(model: torch.nn.Module, rows: tuple[Row, ...]) -> float:
@@ -192,6 +205,14 @@ def adam_identity(optimizer: torch.optim.Adam) -> str:
             if isinstance(value, torch.Tensor):
                 slots[key] = [str(value.dtype), list(value.shape), value.tolist()]
     return object_digest(state)
+
+
+def rng_identity() -> str:
+    """Identify the two candidate-owned streams without advancing either one."""
+    return object_digest({
+        "python": random.getstate(),
+        "torch": torch.get_rng_state().tolist(),
+    })
 
 
 @dataclass
@@ -269,6 +290,7 @@ def train_candidate(
                 random.setstate(state["rng"]["python"])
                 torch.set_rng_state(state["rng"]["torch"])
             starting_steps = optimizer_step_count(optimizer)
+            rng_before = rng_identity()
             before = {
                 "weights": weights_digest(model),
                 "adam": adam_identity(optimizer),
@@ -313,6 +335,8 @@ def train_candidate(
                     "validation_count": len(validation),
                     "parent": None if parent is None else parent.to_metadata(),
                     "before": before,
+                    "rng_before": rng_before,
+                    "rng_after": rng_identity(),
                     **after,
                     "before_validation_loss": before_loss,
                     "validation_loss": validation_loss(model, validation),

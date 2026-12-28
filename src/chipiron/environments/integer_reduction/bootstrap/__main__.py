@@ -15,6 +15,7 @@ from chipiron.bootstrap.bounded_contract import require
 from chipiron.learning.torch_runtime import configure_torch_process_threads
 
 from .artifacts import ROOT_NAME
+from .backends import PROFILES, select_backend
 from .evaluation import report
 from .recovery import fresh, ownership, restore, save
 
@@ -46,18 +47,24 @@ def next_operation(run: IntegerBootstrap) -> dict[str, Any]:
     return {
         "updates": updates,
         "recommendation": recommendation,
-        "search": run.search.snapshot(),
+        "search": run.search.fingerprint(),
         "report": report(run),
     }
 
 
-def _child(root: Path, action: str, output: Path) -> dict[str, Any]:
+def _child(
+    root: Path, action: str, output: Path, backend_name: str, profile: str
+) -> dict[str, Any]:
     completed = subprocess.run(
         [
             sys.executable,
             "-B",
             "-m",
             MODULE,
+            "--backend",
+            backend_name,
+            "--profile",
+            profile,
             "--action",
             action,
             "--work-dir",
@@ -79,8 +86,14 @@ def _child(root: Path, action: str, output: Path) -> dict[str, Any]:
     return result
 
 
-def demonstrate(directory: Path) -> dict[str, Any]:
+def demonstrate(
+    directory: Path,
+    *,
+    backend_name: str = "python",
+    profile: str = "almost_equal_logistic",
+) -> dict[str, Any]:
     """Compare uninterrupted science with two fresh-process continuations."""
+    backend = select_backend(backend_name, profile)
     require(
         not directory.exists() or not any(directory.iterdir()),
         "Development witness requires a new or empty destination.",
@@ -88,7 +101,7 @@ def demonstrate(directory: Path) -> dict[str, Any]:
     directory.mkdir(parents=True, exist_ok=True)
     control, resumed = directory / "uninterrupted", directory / "restored"
     with ownership(control):
-        run = fresh(control)
+        run = fresh(control, backend=backend)
         run.run_round()
         save(run)
         first = report(run)
@@ -102,19 +115,25 @@ def demonstrate(directory: Path) -> dict[str, Any]:
         second_root = json.loads((control / ROOT_NAME).read_text())
         expected = next_operation(run)
         final_root = json.loads((control / ROOT_NAME).read_text())
-    actual_second = _child(resumed, "second", directory / "cold-second.json")
+    actual_second = _child(
+        resumed, "second", directory / "cold-second.json", backend_name, profile
+    )
     require(actual_second == second, "Cold round-two observations differ.")
     require(
         json.loads((resumed / ROOT_NAME).read_text()) == second_root,
         "Complete round-two scientific recovery root differs.",
     )
-    actual_next = _child(resumed, "next", directory / "cold-next.json")
+    actual_next = _child(
+        resumed, "next", directory / "cold-next.json", backend_name, profile
+    )
     require(actual_next == expected, "Next native operation/recommendation differs.")
     require(
         json.loads((resumed / ROOT_NAME).read_text()) == final_root,
         "Complete continuation recovery root differs.",
     )
     result = {
+        "backend": backend.identity,
+        "profile": profile,
         "first": first,
         "second": second,
         "next": actual_next,
@@ -133,20 +152,25 @@ def main() -> None:
         "--action", choices=("demo", "first", "second", "next"), default="demo"
     )
     parser.add_argument("--result", type=Path)
+    parser.add_argument("--backend", choices=("python", "rust"), default="python")
+    parser.add_argument("--profile", choices=PROFILES, default=PROFILES[0])
     args = parser.parse_args()
+    backend = select_backend(args.backend, args.profile)
     configure_torch_process_threads(intra_op=1, inter_op=1)
     logging.disable(logging.INFO)
     if args.action == "demo":
-        result = demonstrate(args.work_dir)
+        result = demonstrate(
+            args.work_dir, backend_name=args.backend, profile=args.profile
+        )
     else:
         with ownership(args.work_dir):
             if args.action == "first":
-                run = fresh(args.work_dir)
+                run = fresh(args.work_dir, backend=backend)
                 run.run_round()
                 save(run)
                 result = report(run)
             else:
-                run = restore(args.work_dir)
+                run = restore(args.work_dir, backend=backend)
                 result = (
                     second_round(run)
                     if args.action == "second"

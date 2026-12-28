@@ -4,9 +4,9 @@ Graph internals are confined to this adapter. Observations retain Anemone's
 direct-score transform, exactness and source tags without relabeling estimates.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from random import Random
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from anemone.checkpoints import (
     build_search_checkpoint_payload,
@@ -15,7 +15,7 @@ from anemone.checkpoints import (
     write_sharded_search_checkpoint_from_search,
 )
 from anemone.factory import SearchArgs, create_search_with_tree_eval_factory
-from anemone.node_evaluation.direct.score import scale_nonterminal_score
+from anemone.node_evaluation.direct.protocols import MasterStateValueEvaluator
 from anemone.node_evaluation.tree.single_agent.factory import NodeMaxEvaluationFactory
 from anemone.node_evaluation.tree.single_agent.node_max_evaluation import (
     NodeMaxEvaluation,
@@ -33,10 +33,11 @@ from anemone.progress_monitor.progress_monitor import (
 from anemone.recommender_rule.recommender_rule import AlmostEqualLogistic
 from anemone.training_export import build_training_node_snapshot
 from anemone.tree_exploration import TreeExploration
-from anemone.value_updates import NodeValueUpdate
-from valanga.evaluations import Value
+from valanga.evaluations import Certainty, Value
 
 from chipiron.bootstrap.bounded_contract import require
+from chipiron.bootstrap.identity import object_digest
+from chipiron.bootstrap.search_backend import PredictionInput
 from chipiron.environments.integer_reduction.players.evaluators.integer_reduction_state_evaluator import (
     IntegerReductionMasterEvaluator,
     IntegerReductionOverEventDetector,
@@ -51,9 +52,11 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any
 
-    from anemone.node_evaluation.direct.protocols import MasterStateValueEvaluator
     from anemone.training_export import TrainingNodeSnapshot
-    from valanga import BranchKey
+    from anemone.value_updates import NodeValueUpdate
+    from valanga import BranchKey, State
+
+    from chipiron.bootstrap.search_backend import Predictor
 
 CODEC = "chipiron_integer_value_steps_v1"
 
@@ -79,13 +82,14 @@ def search_args() -> SearchArgs:
 def create_search(
     *,
     root: int = 12,
+    steps: int = 0,
     evaluator: MasterStateValueEvaluator | None = None,
 ) -> TreeExploration[AlgorithmNode[IntegerReductionState]]:
     """Construct the real max search with state identity ``(value, steps)``."""
     return create_search_with_tree_eval_factory(
         state_type=IntegerReductionState,
         dynamics=IntegerReductionDynamics(),
-        starting_state=IntegerReductionState(root),
+        starting_state=IntegerReductionState(root, steps),
         args=search_args(),
         random_generator=Random(5),
         master_state_evaluator=evaluator
@@ -110,17 +114,41 @@ def observations(
     search: TreeExploration[AlgorithmNode[IntegerReductionState]],
 ) -> tuple[TrainingNodeSnapshot, ...]:
     """Detach native learning observations in stable native traversal order."""
-    return tuple(
-        build_training_node_snapshot(
-            node,
-            state_ref_dumper=state_ref,
-            direct_value_extractor=scalar,
-            tree_value_extractor=scalar,
-            effective_value_extractor=scalar,
-        )
-        for depth in search.tree.descendants
-        for node in search.tree.descendants[depth].values()
-    )
+    result = []
+    dynamics = IntegerReductionDynamics()
+    for depth in search.tree.descendants:
+        for node in search.tree.descendants[depth].values():
+            row = build_training_node_snapshot(
+                node,
+                state_ref_dumper=state_ref,
+                direct_value_extractor=scalar,
+                tree_value_extractor=scalar,
+                effective_value_extractor=scalar,
+            )
+            evaluation = node.tree_evaluation
+            metadata = {
+                "edges": tuple(
+                    (dynamics.action_name(node.state, action), str(child.id))
+                    for action, child in node.iter_child_links()
+                    if child is not None
+                ),
+                "complete": node.all_branches_generated or node.state.is_game_over(),
+                "direct_certainty": certainty(evaluation.direct_value),
+                "tree_certainty": certainty(evaluation.tree_value),
+                "effective_certainty": certainty(evaluation.get_value()),
+                "direct_generation": evaluation.direct_evaluation_version,
+            }
+            result.append(
+                replace(
+                    row, metadata={**row.metadata, "search_observation_v1": metadata}
+                )
+            )
+    return tuple(result)
+
+
+def certainty(value: Value | None) -> str | None:
+    """Export each slot's certainty without conflating proof and terminal state."""
+    return None if value is None else value.certainty.name.lower()
 
 
 def scalar(value: object | None) -> float | None:
@@ -192,16 +220,38 @@ class IntegerCodec:
         return child
 
 
+class _PythonEvaluator(MasterStateValueEvaluator):
+    """Translate the game-owned scalar callable at the Python backend boundary."""
+
+    def __init__(self, predict: Predictor) -> None:
+        self.predict = predict
+        self.over = IntegerReductionOverEventDetector()
+
+    def evaluate(self, state: State) -> Value:
+        require(isinstance(state, IntegerReductionState), "Incorrect game state.")
+        integer = cast("IntegerReductionState", state)
+        if integer.is_game_over():
+            return IntegerReductionStateEvaluator().evaluate(integer)
+        return Value(self.predict(state_ref(integer)), Certainty.ESTIMATE, None)
+
+
 @dataclass
 class IntegerSearch:
     """The sole mutable graph owner; Bootstrap exchanges observations and IDs."""
 
+    identity: ClassVar[str] = "anemone_python"
     _search: TreeExploration[AlgorithmNode[IntegerReductionState]]
+    deterministic_recommendation: bool = False
+
+    @property
+    def generation(self) -> int:
+        """Expose evaluator identity without leaking a native checkpoint schema."""
+        return self._search.evaluator_version
 
     @classmethod
-    def fresh(cls, evaluator: MasterStateValueEvaluator) -> IntegerSearch:
+    def fresh(cls, predict: Predictor) -> IntegerSearch:
         """Start the fixed demonstration graph through the existing constructor."""
-        return cls(create_search(evaluator=evaluator))
+        return cls(create_search(evaluator=_PythonEvaluator(predict)))
 
     def grow(self, steps: int = 1) -> None:
         """Perform bounded native expansion, evaluation and all-parent propagation."""
@@ -235,36 +285,38 @@ class IntegerSearch:
                         sorted(keys.items(), key=lambda item: (item[1], str(item[0])))
                     )
 
-    def observe(self) -> tuple[TrainingNodeSnapshot, ...]:
+    def observe(self, *, limit: int = 512) -> tuple[TrainingNodeSnapshot, ...]:
         """Return detached observations; callers receive no native nodes."""
+        require(0 < limit <= 512, "Invalid observation bound.")
+        require(
+            sum(
+                len(self._search.tree.descendants[d])
+                for d in self._search.tree.descendants
+            )
+            <= limit,
+            "Observation population exceeds bound.",
+        )
         return observations(self._search)
 
-    def switch(self, evaluator: MasterStateValueEvaluator) -> None:
+    def switch(self, predict: Predictor) -> None:
         """Replace only future evaluation; historical values stay unchanged."""
-        self._search.set_evaluator(evaluator)
+        self._search.set_evaluator(_PythonEvaluator(predict))
 
-    def predict_unresolved(
-        self, evaluator: MasterStateValueEvaluator
-    ) -> tuple[NodeValueUpdate, ...]:
-        """Produce an ordered immutable frontier batch without mutating search."""
-        updates = []
+    def prediction_inputs(self, *, limit: int) -> tuple[PredictionInput, ...]:
+        """Detach bounded unresolved frontier inputs, without running a model."""
+        require(0 < limit <= 512, "Invalid prediction bound.")
+        inputs = []
         for row in self.observe():
             if row.is_exact or row.child_ids:
                 continue
-            assert row.state_ref_payload is not None and row.depth is not None
-            state = IntegerReductionState(*row.state_ref_payload)
-            value = evaluator.evaluate(state)
-            assert value.score is not None
-            updates.append(
-                NodeValueUpdate(
-                    row.node_id,
-                    scale_nonterminal_score(value.score, row.depth),
-                    is_exact=False,
-                    is_terminal=False,
-                )
+            assert row.state_ref_payload is not None
+            inputs.append(
+                PredictionInput(row.node_id, row.state_ref_payload, row.depth)
             )
-        require(bool(updates), "No unresolved positions for reevaluation.")
-        return tuple(updates)
+            if len(inputs) == limit:
+                break
+        require(bool(inputs), "No unresolved positions for reevaluation.")
+        return tuple(inputs)
 
     def apply(self, updates: tuple[NodeValueUpdate, ...]) -> dict[str, int | None]:
         """Apply accepted direct predictions through native all-parent propagation."""
@@ -292,8 +344,13 @@ class IntegerSearch:
 
     def recommendation(self, rng: Random) -> str:
         """Sample the actual native recommendation using an explicitly owned RNG."""
-        rule = self._search.recommend_branch_after_exploration
         root = self._search.tree.root_node
+        if self.deterministic_recommendation:
+            action = root.tree_evaluation.best_branch()
+            require(action is not None, "No child-backed recommendation.")
+            assert action is not None
+            return IntegerReductionDynamics().action_name(root.state, action)
+        rule = self._search.recommend_branch_after_exploration
         action = rule.sample(rule.policy(root), rng)
         return IntegerReductionDynamics().action_name(root.state, action)
 
@@ -305,6 +362,13 @@ class IntegerSearch:
         require(isinstance(payload, dict), "Malformed native checkpoint payload.")
         return cast("dict[str, Any]", payload)
 
+    def fingerprint(self) -> str:
+        """Hash the complete native payload; callers need no knowledge of its schema."""
+        return object_digest({
+            "native": self.snapshot(),
+            "deterministic_recommendation": self.deterministic_recommendation,
+        })
+
     def save(self, directory: Path) -> None:
         """Write native graph/order/selector/RNG state; the caller commits authority."""
         write_sharded_search_checkpoint_from_search(
@@ -312,9 +376,7 @@ class IntegerSearch:
         )
 
     @classmethod
-    def restore(
-        cls, directory: Path, evaluator: MasterStateValueEvaluator
-    ) -> IntegerSearch:
+    def restore(cls, directory: Path, predict: Predictor) -> IntegerSearch:
         """Cold-restore the existing graph using Anemone's native codec."""
         return cls(
             load_search_from_sharded_checkpoint(
@@ -323,7 +385,7 @@ class IntegerSearch:
                 dynamics=IntegerReductionDynamics(),
                 args=search_args(),
                 state_type=IntegerReductionState,
-                master_state_value_evaluator=evaluator,
+                master_state_value_evaluator=_PythonEvaluator(predict),
                 node_tree_evaluation_factory=NodeMaxEvaluationFactory[
                     IntegerReductionState
                 ](),
