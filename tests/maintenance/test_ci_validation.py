@@ -3,6 +3,7 @@
 import copy
 import importlib
 import importlib.util
+import json
 import os
 import shlex
 import subprocess
@@ -155,6 +156,7 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
         "GITHUB_SHA": candidate,
         "CI_TEST_LANE": "dashboard",
         "CI_COVERED_WORKERS": "4",
+        "GITHUB_ENV": str(tmp_path / "github-env"),
         "CI_INSTALLER": "uv",
         "GITHUB_RUN_ID": "7",
         "GITHUB_RUN_ATTEMPT": "1",
@@ -168,13 +170,29 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
     (tmp_path / ".ci-dist").mkdir()
     (tmp_path / ".ci-dist/chipiron.whl").write_bytes(b"wheel")
     (tmp_path / ".ci-dist/chipiron.tar.gz").write_bytes(b"source")
-    writer.main()
-    receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
-    assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
-    assert receipt["lane"] == "dashboard"
-    assert receipt["distribution_artifact"] == "build-1"
-    assert receipt["distributions"]["chipiron.whl"] == gate.digest(b"wheel")
-    assert receipt["environment"]["python"] == sys.version
+    for lane, capacity in [
+        ("dashboard", 4),
+        ("dashboard", [1, 4, 4, 4, 4, 4]),
+        ("full-0", [1, 4, 4, 4, 4, 4]),
+        ("full-1", [1, 4, 4, 4, 4, 4]),
+    ]:
+        environment = tmp_path / f"github-env-{lane}"
+        monkeypatch.setenv("CI_TEST_LANE", lane)
+        monkeypatch.setenv("CI_COVERED_WORKERS", json.dumps(capacity))
+        monkeypatch.setenv("GITHUB_ENV", str(environment))
+        writer.main()
+        receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
+        assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
+        assert receipt["lane"] == lane
+        assert receipt["run_plan"]["covered_workers"] == capacity
+        if lane == "dashboard":
+            assert not environment.exists()
+        else:
+            workers = 1 if lane == "full-0" else 4
+            assert environment.read_text() == f"CI_LANE_WORKERS={workers}\n"
+        assert receipt["distribution_artifact"] == "build-1"
+        assert receipt["distributions"]["chipiron.whl"] == gate.digest(b"wheel")
+        assert receipt["environment"]["python"] == sys.version
 
 
 @pytest.fixture
@@ -534,27 +552,44 @@ def test_hosted_worker_comparison_requires_a_declared_consistent_plan(
     evidence: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two/four-worker experiments preserve qualification and reject ambiguity."""
+    """Bounded worker experiments preserve qualification and reject ambiguity."""
     monkeypatch.setattr(
         gate, "fast_pr_ids", lambda: evidence["q"]["reference"]["fast_ids"]
     )
-    for workers in (2, 4):
+    for workers in (2, 3, 4, [1, 3, 3, 3, 3, 3], [1, 4, 4, 4, 4, 4]):
         q = copy.deepcopy(evidence["q"])
         q.update(profile="normal", full_qualification=False)
         plan = {"covered_workers": workers, "installer": "uv", "torch_threads": 1}
         for lane, record in q["lanes"].items():
             record["candidate"].update(profile="normal", run_plan=copy.deepcopy(plan))
+            if lane in gate.FULL_LANES:
+                index = gate.FULL_LANES.index(lane)
+                selected = gate.select_shard(
+                    q["reference"]["selected_ids"],
+                    index,
+                    SHARD_COUNT,
+                    "normal",
+                    workers=workers,
+                )
+                record["metrics"] = execution(selected, record["metrics"]["shard"])
+                record["metrics"]["deselected_ids"] = [
+                    n for n in q["reference"]["selected_ids"] if n not in selected
+                ]
             metrics = record["metrics"]
             metrics["profile"] = "normal"
             for worker in metrics["worker_collections"].values():
                 worker["profile"] = "normal"
+                worker["deselected"] = metrics["deselected_ids"]
             if lane in gate.FULL_LANES:
+                actual_workers = gate.worker_counts(workers, SHARD_COUNT)[
+                    gate.FULL_LANES.index(lane)
+                ]
                 sample = metrics["worker_collections"]["gw0"]
                 metrics["worker_collections"] = {
-                    f"gw{i}": copy.deepcopy(sample) for i in range(workers)
+                    f"gw{i}": copy.deepcopy(sample) for i in range(actual_workers)
                 }
                 metrics["execution_plan"] = {
-                    "workers": workers,
+                    "workers": actual_workers,
                     "distribution": "loadfile",
                 }
                 metrics["torch_threads"] = 1
@@ -572,7 +607,7 @@ def test_hosted_worker_comparison_requires_a_declared_consistent_plan(
                 record["metrics"]["torch_threads"] = None
             with pytest.raises(ValueError):
                 gate.check_qualification(broken, broken["source"])
-    with pytest.raises(ValueError, match="declared runtime plan"):
+    with pytest.raises(ValueError, match="runtime plan"):
         gate.check_run_plan({**plan, "covered_workers": 4}, "pedantic")
 
 
@@ -587,9 +622,20 @@ def test_artifact_redirect_strips_github_credential() -> None:
     assert redirected is not None and not redirected.has_header("Authorization")
 
 
-@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+@pytest.mark.parametrize(
+    "profile, capacities",
+    [
+        pytest.param("normal", 2, id="normal"),
+        pytest.param("pedantic", 2, id="pedantic"),
+        pytest.param("normal", 3, id="normal-three-workers"),
+        pytest.param("normal", [1, 4, 4, 4, 4, 4], id="normal-isolated"),
+    ],
+)
 def test_real_four_shard_xdist_selection_matches_unsharded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    capacities: int | list[int],
 ) -> None:
     """Execute hosted pytest argv with real workers and retain local Tox semantics."""
     monkeypatch.setenv("CHIPIRON_CI_PROFILE", profile)
@@ -639,8 +685,8 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         shell = next(s["run"] for s in steps if s.get("name") == name)
         shell = shell.splitlines()[0].replace("${{ runner.temp }}", str(tmp_path))
         shell = shell.replace("${{ matrix.shard }}", str(index))
-        workers = 4 if profile == "normal" else 2
-        shell = shell.replace('"$CI_COVERED_WORKERS"', str(workers))
+        workers = gate.worker_counts(capacities, SHARD_COUNT)[index or 0]
+        shell = shell.replace('"$CI_LANE_WORKERS"', str(workers))
         command = shlex.split(shell)
         if "scripts/ci_runner_resources.py" in command:
             command = command[command.index("--") + 1 :]
@@ -661,6 +707,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
                 },
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
                 "PYTEST_PLUGINS": "xdist.plugin,pytest_cov.plugin",
+                "CI_COVERED_WORKERS": json.dumps(capacities),
             },
             capture_output=True,
             text=True,
@@ -696,7 +743,9 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
     seen: list[str] = []
     for index in range(SHARD_COUNT):
         metrics = run(index)
-        gate.check_execution(metrics, workers_expected=4 if profile == "normal" else 2)
+        gate.check_execution(
+            metrics, workers_expected=gate.worker_counts(capacities, SHARD_COUNT)[index]
+        )
         expected = [
             n
             for n in reference["selected_ids"]
@@ -988,7 +1037,7 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     )
     command = shlex.split(
         full["run"]
-        .replace('"$CI_COVERED_WORKERS"', "4")
+        .replace('"$CI_LANE_WORKERS"', "4")
         .replace("${{ runner.temp }}", "/tmp")
         .replace("${{ matrix.shard }}", "0")
     )
@@ -1064,6 +1113,13 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     assert (
         workflow["on"]["workflow_dispatch"]["inputs"]["pedantic"]["default"] == "false"
     )
+    capacity = workflow["env"]["CI_COVERED_WORKERS"]
+    assert "inputs.pedantic && '2'" in capacity
+    assert "inputs.covered_workers || '3'" in capacity
+    assert (
+        workflow["on"]["workflow_dispatch"]["inputs"]["covered_workers"]["default"]
+        == "3"
+    )
     profile = workflow["env"]["CHIPIRON_CI_PROFILE"]
     assert "workflow_dispatch" in profile and "inputs.pedantic" in profile
     assert "'pedantic' || 'normal'" in profile
@@ -1082,12 +1138,18 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         retained["with"]["artifact-ids"] == "${{ steps.evidence.outputs.artifact_ids }}"
     )
     assert retained["with"]["github-token"] == "${{ github.token }}"
-    route_download = next(
-        s
-        for s in jobs["test"]["steps"]
-        if s.get("uses") == "actions/download-artifact@v8"
+    assert all("uses" not in step for step in jobs["test"]["steps"])
+    assert jobs["scope"]["outputs"]["report"] == "${{ steps.route.outputs.report }}"
+    assert jobs["test"]["steps"][-1]["env"]["SCOPE_REPORT"] == (
+        "${{ needs.scope.outputs.report }}"
     )
-    assert route_download["with"]["name"] == "${{ needs.scope.outputs.artifact_name }}"
+    route_upload = next(
+        step
+        for step in jobs["scope"]["steps"]
+        if step.get("uses") == "actions/upload-artifact@v7"
+    )
+    assert route_upload["with"]["path"] == ".ci-reports/validation-route.json"
+    assert route_upload["with"]["if-no-files-found"] == "error"
     shadow = next(
         step
         for step in aggregate["steps"]
@@ -1631,7 +1693,75 @@ def test_unavailable_authenticated_reuse_routes_to_full(
     receipt = gate.read_json(tmp_path / ".ci-reports/validation-route.json")
     assert receipt["mode"] == "full"
     assert receipt["tests_executed_by_scope_job"] is False
-    assert (tmp_path / "output").read_text() == "mode=full\n"
+    outputs = dict(
+        line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines()
+    )
+    assert outputs["mode"] == "full"
+    assert json.loads(outputs["report"]) == receipt
+
+
+@pytest.mark.parametrize("mode", ["full", "docs", "reuse"])
+def test_final_report_preserves_the_original_route_without_downloading_an_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The report is literal data; the uploaded receipt and acceptance stay intact."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setattr(gate, "git", lambda *args: "a" * 40)
+    monkeypatch.setattr(gate, "source_identity", dict)
+    monkeypatch.setattr(
+        gate,
+        "try_reuse",
+        lambda source: {
+            "mode": mode,
+            "tested_candidate": "b" * 40,
+            "reason": "Literal $(touch injected)\nmode=unknown",
+        },
+    )
+    gate.route()
+    outputs = dict(
+        line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines()
+    )
+    receipt = gate.read_json(tmp_path / ".ci-reports/validation-route.json")
+    assert outputs["mode"] == mode
+    assert json.loads(outputs["report"]) == receipt
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
+    )
+    step = workflow["jobs"]["test"]["steps"][-1]
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "SCOPE_REPORT": outputs["report"],
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert gate.read_json(tmp_path / "summary") == receipt
+    assert not (tmp_path / "injected").exists()
+    missing = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "SCOPE_REPORT": "",
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        capture_output=True,
+        check=False,
+        timeout=5,
+    )
+    assert missing.returncode != 0
+    assert gate.read_json(tmp_path / "summary") == receipt
 
 
 def test_parser_contract_restores_shared_capture_before_metrics_warning(

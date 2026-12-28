@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 SHARD_COUNT = 6
-PARTITION = "profile-cost-lpt-two-workers-affinity-v3"
+PARTITION = "profile-cost-lpt-capacity-affinity-v4"
 PLAN_PATH = Path(__file__).resolve().parents[1] / ".github/ci-test-durations.json"
 PEDANTIC_PATH = Path(__file__).resolve().parents[1] / ".github/ci-pedantic-tests.json"
 
@@ -135,6 +135,18 @@ def duration_plan(profile: str = "pedantic") -> dict[str, Any]:
                 message = "Invalid or ambiguous historical affinity member"
                 raise ValueError(message)
             affinity[nodeid] = unit
+    for key in ("isolated_files", "feedback_files"):
+        paths = plan["profiles"][profile].get(key, [])
+        if (
+            not isinstance(paths, list)
+            or any(
+                not isinstance(path, str) or not path.endswith(".py") or "::" in path
+                for path in paths
+            )
+            or len(paths) != len(set(paths))
+        ):
+            message = "Invalid scheduling file classification"
+            raise ValueError(message)
     return {
         **plan["profiles"][profile],
         "split_nodeids": split,
@@ -150,38 +162,83 @@ def partition_unit(nodeid: str, profile: str = "pedantic") -> str:
     return nodeid if nodeid in plan["split_nodeids"] else nodeid.split("::", 1)[0]
 
 
+def worker_counts(workers: int | list[int], count: int) -> list[int]:
+    """Expand an explicit bounded capacity without inferring it from execution."""
+    counts = [workers] * count if type(workers) is int else workers
+    if (
+        count < 1
+        or not isinstance(counts, list)
+        or len(counts) != count
+        or any(type(value) is not int or not 1 <= value <= 4 for value in counts)
+    ):
+        message = "Worker capacities require a positive shard count and one to four workers each"
+        raise ValueError(message)
+    return list(counts)
+
+
 def assign_shards(
-    nodeids: list[str], count: int, profile: str = "pedantic"
+    nodeids: list[str],
+    count: int,
+    profile: str = "pedantic",
+    *,
+    workers: int | list[int] = 2,
 ) -> dict[str, int]:
-    """Greedily balance current units across two virtual workers per runner.
+    """Balance current units using actual capacity and loadfile fixture locality.
 
     Durations affect placement only. Unknown units cost one second per collected
     case; removed tests are never resurrected. Lexical/slot tie breaks make every
     worker and the independent evidence verifier compute the same assignment.
     """
-    if count < 1:
-        message = "Shard count must be positive"
-        raise ValueError(message)
+    counts = worker_counts(workers, count)
     units = Counter(partition_unit(nodeid, profile) for nodeid in nodeids)
-    history = duration_plan(profile)["seconds_by_unit"]
+    plan = duration_plan(profile)
+    history = plan["seconds_by_unit"]
     costs = {unit: history.get(unit, size) for unit, size in units.items()}
-    loads = [0.0] * (2 * count)
+    slots = [
+        lane
+        for rank in range(max(counts))
+        for lane in range(count)
+        if rank < counts[lane]
+    ]
+    loads = [0.0] * len(slots)
+    # A serial lane isolates its real process trees from competing pytest work.
+    isolated = set(plan.get("isolated_files", [])) if counts[0] == 1 else set()
+    file_slots: dict[tuple[int, str], int] = {}
     assignment = {}
-    for unit in sorted(units, key=lambda unit: (-costs[unit], unit)):
-        worker = min(range(len(loads)), key=lambda worker: (loads[worker], worker))
-        assignment[unit] = worker % count
+    for unit in sorted(
+        units,
+        key=lambda unit: (unit.split("::", 1)[0] not in isolated, -costs[unit], unit),
+    ):
+        path = unit.split("::", 1)[0]
+        available = [
+            slot
+            for slot, lane in enumerate(slots)
+            if (path not in isolated or lane == 0)
+            and (profile == "pedantic" or file_slots.get((lane, path), slot) == slot)
+        ]
+        # Splits from the same file on one runner rejoin under xdist loadfile.
+        # Charge that same virtual worker rather than inventing parallelism.
+        worker = min(available, key=lambda slot: (loads[slot], slot))
+        assignment[unit] = slots[worker]
+        file_slots[slots[worker], path] = worker
         loads[worker] += max(costs[unit], 0.001)
     return {nodeid: assignment[partition_unit(nodeid, profile)] for nodeid in nodeids}
 
 
 def select_shard(
-    nodeids: list[str], index: int, count: int, profile: str = "pedantic"
+    nodeids: list[str],
+    index: int,
+    count: int,
+    profile: str = "pedantic",
+    *,
+    workers: int | list[int] = 2,
 ) -> list[str]:
-    """Start expensive files first, retaining the original order within each file."""
-    assignments = assign_shards(nodeids, count, profile)
+    """Start cheap contracts before expensive files, retaining each file's order."""
+    assignments = assign_shards(nodeids, count, profile, workers=workers)
     selected = [nodeid for nodeid in nodeids if assignments[nodeid] == index]
     units = Counter(partition_unit(nodeid, profile) for nodeid in selected)
     history = duration_plan(profile)["seconds_by_unit"]
+    feedback = set(duration_plan(profile).get("feedback_files", []))
     file_costs: dict[str, float] = {}
     for unit, size in units.items():
         path = unit.split("::", 1)[0]
@@ -189,6 +246,7 @@ def select_shard(
     return sorted(
         selected,
         key=lambda nodeid: (
+            nodeid.split("::", 1)[0] not in feedback,
             -file_costs[nodeid.split("::", 1)[0]],
             nodeid.split("::", 1)[0],
         ),
@@ -294,7 +352,11 @@ class TestMetrics:
             "full_deselected_ids": self.deselected.copy(),
         }
         selected = select_shard(
-            [item.nodeid for item in items], index, count, self.profile
+            [item.nodeid for item in items],
+            index,
+            count,
+            self.profile,
+            workers=json.loads(config.getoption("ci_covered_workers")),
         )
         ranks = {nodeid: rank for rank, nodeid in enumerate(selected)}
         excluded = [item for item in items if item.nodeid not in ranks]
@@ -325,6 +387,8 @@ class TestMetrics:
             "duration": report.duration,
             "outcome": report.outcome,
             "worker_id": getattr(report, "worker_id", "master"),
+            "started_at": report.start,
+            "completed_at": report.stop,
         })
 
     def pytest_sessionfinish(self, session: pytest.Session) -> None:
@@ -369,6 +433,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--ci-shard-index", type=int, default=None)
     parser.addoption("--ci-shard-count", type=int, default=None)
     parser.addoption("--ci-torch-threads", type=int, default=None)
+    parser.addoption(
+        "--ci-covered-workers", default=os.environ.get("CI_COVERED_WORKERS", "2")
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -384,6 +451,16 @@ def pytest_configure(config: pytest.Config) -> None:
     RECORDER = TestMetrics(is_worker=hasattr(config, "workerinput"))
     config.addinivalue_line("markers", "pedantic: expensive optional cases")
     RECORDER.profile = config.getoption("ci_profile")
+    if index is not None:
+        counts = worker_counts(
+            json.loads(config.getoption("ci_covered_workers")), count
+        )
+        if (
+            not hasattr(config, "workerinput")
+            and config.option.numprocesses != counts[index]
+        ):
+            message = "Actual workers differ from declared shard capacity"
+            raise pytest.UsageError(message)
     RECORDER.collect_only = config.option.collectonly
     threads = config.getoption("ci_torch_threads")
     if threads is not None:

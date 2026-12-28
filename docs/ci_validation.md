@@ -11,6 +11,12 @@ Routine installed local qualification uses NORMAL plus explicitly justified
 expensive cases, with all static, packaging, provenance, installed-source and
 ordinary coverage checks retained. See [the local policy](testing.md#routine-installed-qualification).
 
+The final required gate receives the exact routing report through the successful
+scope job's outputs. The original routing JSON is still uploaded with a required
+nonempty artifact; producer authentication and acceptance checks are unchanged.
+The report is passed as quoted environment data and missing output refuses.
+No external action is downloaded merely to display that already-produced report.
+
 ## Explicit normal and pedantic profiles
 
 The reviewed individual-case list is `.github/ci-pedantic-tests.json`; its source
@@ -46,29 +52,40 @@ required normal `test` check separate. Default manual and scheduled runs stay no
 ## Six validation shards and early feedback
 
 Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions,
-coverage, `--dist=loadfile` and timeouts. NORMAL and pedantic use two xdist workers per covered
-runner, with one Torch thread. FAST and integration retain
+coverage, `--dist=loadfile` and timeouts. NORMAL uses three xdist workers per covered
+runner; pedantic retains two. Both use one Torch thread. FAST and integration retain
 two workers and dashboard remains serial. Local invocations can explicitly set
 `CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
 Every candidate declares its covered-worker count, installer and Torch thread
 limit before execution. The aggregate requires this identical plan in all lanes,
 checks observed worker collections and thread settings, and rejects ambiguity.
-Manual NORMAL comparisons may declare two or four workers; pedantic permits two.
+Manual NORMAL comparisons may declare two, three or four workers per runner,
+or `[1,3,3,3,3,3]` / `[1,4,4,4,4,4]`; pedantic permits two.
+A vector gives each covered lane its authenticated capacity. The serial first lane
+keeps reviewed process/deadline witnesses away from competing pytest workers,
+while their real child processes and original timeouts remain unchanged.
 A local override cannot weaken that check. The metrics plugin
 partitions the **already filtered** collection using reviewed profile-specific phase durations
-in `.github/ci-test-durations.json`. Costs place units longest-first across twelve
-virtual worker slots (two per runner); lexical and slot ties are deterministic.
+in `.github/ci-test-durations.json`. Costs place units longest-first across the declared
+virtual worker slots; lexical and slot ties are deterministic. NORMAL charges
+same-file groups on the same runner to one slot because `loadfile` rejoins them.
+The serial isolation lane is assigned its sensitive files before balancing the rest.
 Unknown files cost one second per collected case. Shard-placement costs never select, skip or recreate tests. The separate pedantic
 classification controls the explicitly requested profile. The duration plan is part of the authenticated source inputs.
 
 Pedantic retains the original two G100 publication-order and three expensive EMA
-splits. NORMAL additionally places two transition-parent mode groups independently;
+splits and original placement. NORMAL additionally places two transition-parent mode groups independently;
 each keeps its earned parent control and both dependent descendant cases together.
+Two activation-crash encoding groups each retain their immutable prepared parent
+and private mutable copies, including every real process-death position.
 Eleven fork refusal/activation-crossing cases with completely private preparation
-may move independently. The literal groups, splits, green PR198/199 median costs
+may move independently. The literal groups, splits, green PR200 median costs
 and original artifact provenance live in the normal duration plan. No test is
 selected or omitted by these data. Every independent split retains its full history. Cases sharing a file within one shard retain `loadfile` worker locality. Each shard
-starts its expensive files first, preserving the original order within each file.
+starts the reviewed cheap contract files first, then expensive files, preserving
+the original order within each file. All remain mandatory. Phase receipts include
+wall-clock start/completion times to measure useful feedback rather than infer it
+from summed durations.
 `--no-loadscope-reorder` prevents xdist 3.9 from replacing that order with test-count
 order. The independent unsharded reference retains the original collection order;
 the verifier recomputes placement and execution order from that reference.
@@ -216,7 +233,7 @@ Failed attempts remain visible in GitHub's run history. The integration CI owner
 checks the final exact source and aggregate once; others use that receipt.
 
 Nine runtime environments remain: six suite shards, FAST, serial dashboard and
-integration. Suite shards, FAST and integration use two workers. Four-worker
+integration. NORMAL suite shards use three workers; FAST and integration retain two. Four-worker
 NORMAL trials repeatedly exposed the installed four-role lifecycle's real timing
 boundary, so four workers remain an explicit comparison rather than the default.
 There is no shared
@@ -241,7 +258,8 @@ resolution, compiles bytecode and copies independent files from its download cac
 No cached environment is accepted as evidence. The original pip path remains
 available as the manual `installer=pip` comparison; unknown backends refuse.
 
-Manual NORMAL dispatch accepts `covered_workers=2|4` and `installer=pip|uv`;
+Manual NORMAL dispatch accepts `covered_workers=2|3|4|[1,3,3,3,3,3]|[1,4,4,4,4,4]`
+and `installer=pip|uv`;
 these inputs are authenticated in the common candidate receipt. Changing either
 requires fresh producers, never relabeling successful evidence. Dispatch retains
 the complete uncovered FAST selection, so its total runtime is not directly

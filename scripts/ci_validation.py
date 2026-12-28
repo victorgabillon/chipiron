@@ -29,6 +29,7 @@ from .ci_test_metrics import (
     pedantic_plan,
     select_shard,
     validation_profile,
+    worker_counts,
 )
 
 FULL_LANES = tuple(f"full-{i}" for i in range(SHARD_COUNT))
@@ -163,12 +164,21 @@ def check_run_plan(plan: Any, profile: str) -> dict[str, Any]:
     require(
         isinstance(plan, dict)
         and set(plan) == {"covered_workers", "installer", "torch_threads"}
-        and type(plan["covered_workers"]) is int
-        and plan["covered_workers"] in ({2, 4} if profile == "normal" else {2})
         and plan["installer"] in {"pip", "uv"}
         and type(plan["torch_threads"]) is int
         and plan["torch_threads"] == 1,
         "Missing or unapproved declared runtime plan",
+    )
+    workers = plan["covered_workers"]
+    counts = worker_counts(workers, SHARD_COUNT)
+    require(
+        (type(workers) is int and workers in {2, 3, 4})
+        or workers in ([1, 3, 3, 3, 3, 3], [1, 4, 4, 4, 4, 4]),
+        "Missing or unapproved declared runtime plan",
+    )
+    require(
+        profile == "normal" or counts == [2] * SHARD_COUNT,
+        "Unapproved pedantic runtime plan",
     )
     return plan
 
@@ -349,10 +359,11 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
         set(expected_fast) <= set(fast) & set(full),
         "Reviewed FAST case missing or excluded",
     )
-    assignments = assign_shards(full, SHARD_COUNT, profile=profile)
     run_plan = check_run_plan(
         q["lanes"]["full-0"]["candidate"].get("run_plan"), profile
     )
+    capacities = worker_counts(run_plan["covered_workers"], SHARD_COUNT)
+    assignments = assign_shards(full, SHARD_COUNT, profile=profile, workers=capacities)
     observed: list[str] = []
     common_identity = None
     common_dependencies = None
@@ -478,7 +489,7 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
                 }),
                 "Pedantic case executed in normal CI",
             )
-        workers = run_plan["covered_workers"] if lane in FULL_LANES else 2
+        workers = capacities[FULL_LANES.index(lane)] if lane in FULL_LANES else 2
         check_execution(metrics, workers_expected=0 if lane == "dashboard" else workers)
         if lane in FULL_LANES:
             require(
@@ -500,7 +511,9 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
                 },
                 "FULL collection mismatch",
             )
-            expected = select_shard(full, index, SHARD_COUNT, profile=profile)
+            expected = select_shard(
+                full, index, SHARD_COUNT, profile=profile, workers=capacities
+            )
             require(metrics["selected_ids"] == expected, "Wrong shard assignment")
             require(
                 Counter(metrics["deselected_ids"])
@@ -1252,6 +1265,8 @@ def route() -> None:
     print(json.dumps(result, indent=2))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"mode={result['mode']}\n")
+        # Reporting only: retain the original uploaded receipt and acceptance gates.
+        output.write(f"report={json.dumps(result)}\n")
 
 
 def main() -> None:

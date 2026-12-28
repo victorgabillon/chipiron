@@ -1,152 +1,103 @@
-# CI latency decision and measurement baseline
+# CI scheduling decision after PR200
 
-**Recommendation: separate immediate development feedback from a reviewed,
-explicit PR integration profile; retain broad scientific integration and complete
-nightly/release qualification. Use existing pytest/xdist and evidence machinery,
-not a distributed CI scheduler.** This is a proposal, not activated policy.
+**Recommend six covered runners with three workers, capacity-aware placement,
+fixture affinity and early mandatory contracts.** Keep two workers for exhaustive
+qualification and local defaults. Retain four-worker/heterogeneous plans as explicit
+comparisons. The result is useful earlier feedback, not sub-ten-minute broad CI.
 
-Current retained NORMAL baseline after PR199 (`c5abce05`): run **52190647544**,
-**6,323 covered IDs**, first-job to final-job **20m52**, **107.75 runner-minutes**.
-The critical full-5 test step took **14m56**; its complete job took **18m18**.
-PR198 run 52159094214 took **21m27** and **108.62 runner-minutes**. Both are
-measurements, not projections. The implementation retains all required selection;
-it does not activate the proposed core.
+## Measured results
 
-Hosted trials now establish that uv builds installed environments in **24–60s**
-versus **87–127s** for pip, with the same CPU constraints and installed-source
-verification. These ranges span different runners, not a paired causal estimate.
-Four workers improved five of six covered steps in an unchanged-source comparison,
-but repeated trials failed the real four-role lifecycle's 60s progress boundary.
-Keep **two workers by default** and four as an explicit trial; do not extend that
-scientific witness's deadline to manufacture acceptance. The successful four-worker
-pip comparison (52257576271) took **18m31 / 94.37 runner-minutes**, including complete
-uncovered FAST. Failed runs are not qualification or successful timing samples.
-Coverage reconstruction uses four processes independently of pytest concurrency.
+Elapsed is first-job start to final completion. All three authorized NORMAL trials
+passed; none was FULL qualification. Production, dependencies and scientific
+selection remained identical to accepted PR200.
 
-The remaining tables and profile counts below describe the historical PR197
-study and its original uncertainty. They are not current suite inventories.
+| Candidate / run | Covered workers | Elapsed | Runner-minutes¹ | Critical covered test step |
+| --- | --- | ---: | ---: | ---: |
+| PR200 `3da09b12` / 52274416881 | 6×2 | 18m10 | 90.23 | 13m40 |
+| Control `a176abc8` / 52291970561 | 6×3, original placement | 17m45 | 85.92 | 10m15 |
+| `27641398` / 52295177392 | 1 + 5×4, new placement | 25m36 | 99.82 | 11m54 |
+| **`947508a4` / 52300345290** | **6×3, new placement** | **16m12** | **93.55** | **12m14** |
 
-Baseline: merged PR197 `1203435e`, tested tree `fb4bb6b9`. Its unchanged-source
-merge and authenticated post-merge reuse passed in 45s; no FULL was launched.
-Counts below describe that baseline, not future collection.
+¹ Sum of GitHub job durations. Dispatches include complete uncovered FAST; PR200
+used the 37-case PR lane. Substituting its observed 210-second FAST job for the
+final dispatch's 659 seconds projects **86.07 runner-minutes**, not a measurement.
+FAST was not critical, so this substitution does not shorten elapsed time.
 
-## Evidence and projected latency
+The final run took **16m15 from creation**, preserved all **6,394 original covered
+IDs**, and added five scheduling checks: **6,399 selected, 6,395 passed and four
+skipped**. The skips are two CUDA-only cases and two historical/scientific opt-in
+cases; they are not passing executions. Its first useful contract completed at
+**2m07**. All trials passed: time to an actual failing regression was not measured.
+The existing regression still proves immediate failure detail while other work runs.
 
-The retained PR196/197 metrics reproduce the independent slowest-100 comparison.
-Among unchanged phases common to both reports, full-2 slowed in 86/88, full-3 in
-87/90, full-5 in 87/87; full-4 accelerated in 87/87. Across all matching phases
-lasting at least 100ms, median PR197/196 ratios are 1.30, 1.22, 1.38 and 0.75.
-This is correlated runner-level variation, not evidence that each family regressed.
-Recorded dependencies, environment labels and worker plans match across both runs.
-Identical test files do not establish identical transitive fixture inputs.
-CPU model/quota, steal time, aggregate memory and I/O pressure were not recorded;
-the data cannot distinguish hardware, contention, I/O or another shared cause.
-Add these passive observations to existing receipts before attributing a cause.
+The heterogeneous trial took **29m36 from creation**, including four minutes before
+any job started. Covered jobs started 269–571 seconds after creation. Its final
+required gate also spent **282 seconds acquiring a reporting action**, including
+two 100-second download timeouts and backoff. That was action acquisition, not test
+work or queueing. A separate local patch removes this display-only download; it
+retains the original uploaded route, exact report and every acceptance check.
+It is locally tested, **not included in the hosted `947508a4` evidence**. Removing
+this failure opportunity does not promise a 282-second saving on healthy runs.
 
-| Strategy | Latency | Runner-minutes | Evidence/limit |
-| --- | ---: | ---: | --- |
-| Existing NORMAL | median 17m56; max 19m43 | median 101.05 | Five retained successful runs after the first training run; changing sources/profiles |
-| Historical recalibration, 6×2 | median 17m09; max 19m34 | median 101.04 | Offline fixed-cost replay |
-| Ideal cross-runner queue, 6×2 | median 16m13; max 18m22 | median 101.04 | Optimistic ceiling; no such queue implemented |
-| Broad 6×4, PR197 | 12m10–13m42 | 69.84–77.67 | Projection at unchanged or 25% slower per-worker costs |
-| Broad 8×4, PR197 | 11m53–13m24 | 82.14–91.22 | Projection; two more setups, little latency gain |
-| Proposed PR core, 4×2 | 9m15 | 42.94 | One-sample projection, including a 9s observed-setup reserve |
+## Resource and fixture findings
 
-The core's additional runner-variation stress scenarios have median 9m47 and max
-10m23, **not an estimated production p95**. Four workers project 7m51–8m21 but
-need memory/CPU acceptance. Missing cold-fixture costs remain unknown. No candidate
-strategy has been executed on hosted CI. Earlier runs retain their then-current
-FAST/coverage overhead; projections do not pretend those inputs were identical.
+Three-worker CPU use was 2.45–3.02 CPU-seconds per elapsed second. Four-worker lanes
+used 3.49–3.72, with 120–265 seconds of CPU-pressure stalls versus 6–70 seconds at
+three workers. Sampled descendant RSS peaked at 6.42 / 7.78 GB; available host memory
+remained above 10.64 / 9.54 GB. RSS includes shared pages; missing cgroup limits stay
+unknown. Memory and filesystem pressure did not explain the dominant elapsed cost.
 
-## Scheduling and environments
+Host variability remains material. Final full-1/4/5 used AMD EPYC 7763 runners;
+matching unchanged scientific phases were 24–33% slower than the three-worker
+control, while the other lanes' median ratios were 0.96–1.03. These unpaired samples
+cannot separate hardware, host contention and changed placement causally. The final
+run is 1m58 shorter than PR200, but that is not an isolated scheduler speedup claim.
 
-`loadfile` already distributes whole files dynamically inside each runner. The
-six-way boundary is static. `worksteal` moves pending individual tests within one
-pytest invocation; it does not supply cross-Actions-job stealing or file affinity.
-`loadgroup` can preserve smaller reviewed fixture groups. Splitting indiscriminately
-duplicates preparation: session fixtures are per worker. Use rolling historical
-medians and preserve parent/mode affinity, rather than chasing the last slow shard.
-See [xdist distribution](https://pytest-xdist.readthedocs.io/en/stable/distribution.html)
-and [fixture lifetime](https://pytest-xdist.readthedocs.io/en/stable/how-to.html#making-session-scoped-fixtures-execute-only-once).
+Activation crashes now retain two encoding-specific immutable preparations and
+private mutable copies on separate runners. The longest family chain fell from
+314 seconds in the control to **176 seconds**, while total family work rose from
+314 to 371 seconds. This demonstrates shorter serialized work, not reduced total
+fixture cost. Every death position remains real. Transition mode groups stay intact;
+EMA, prediction-origin and payload-retirement histories already share preparation.
+Unnecessary splitting would rebuild earned histories. Persistent lifecycle keeps
+real children, recovery, deadlines and resource assertions.
 
-This public repository's standard runners have four vCPUs/16GB, but currently run
-two pytest workers. Evaluate **6×4 before adding runners**, retaining existing
-numerical contracts and recording the explicit Torch pool settings. Real tests
-also launch monitors and up to four candidate children; memory safety and linear
-scaling are unproved. Preserve deadlines and shutdown assertions. Eight runners
-add approximately 5.4–5.6 non-test runner-minutes, including 3.2 minutes of environment
-construction. A global queue needs a new trusted coordinator/network arrangement;
-remote xdist, persistent self-hosted workers and larger paid runners are unnecessary
-first steps. [GitHub runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+## Evidence and limits
 
-Preparation currently costs 73–115s per NORMAL environment; cache restoration,
-system packages and tool installation are additional. A pip download cache is not
-a prepared environment. Compare a pinned uv/tox-uv builder with the same CPU-wheel
-closure and candidate-wheel installation first. uv changes index/configuration and
-default bytecode behavior; preserve explicit indexes, hashes and equivalent compile
-behavior. Existing local uv reports 0.11.29; no installation trial occurred.
-[uv compatibility](https://docs.astral.sh/uv/pip/compatibility/)
+Declared capacities determine placement; same-file groups colocated on a runner
+are charged to one `loadfile` worker. The verifier independently reconstructs exact
+membership, order and worker counts. Original producer authentication, partial-retry
+refusals, installed source checks, coverage unions, branches, exclusions, subprocess
+coverage and corruption refusal remain. Final coverage differs from PR200 at one
+waiting branch/line and gains two other lines; the actual sets are retained honestly.
+All six exhaustive assignments/orders were unchanged on the 6,415-ID baseline.
+No new partial rerun or post-merge claim was manufactured for these manual trials.
 
-A digest-pinned dependency container/prepared input is a later option: measure
-pull/unpack against setup saved, then qualify UID, `/proc`, filesystem/SQLite and
-child-process behavior. Always install/authenticate the candidate separately; never
-cache a mutable scientific environment or trust package versions alone.
-[GitHub job containers](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/run-jobs-in-a-container)
+Final phase work totaled **9,669 seconds**: even ideal balancing at those fixed
+costs needs 537 seconds across 18 workers, before setup, collection and aggregation.
+Outside the critical test step, the final path consumed another **238 seconds**.
+Thus ten minutes requires that step to fall from 734 to at most 362 seconds.
+Eight three-worker producers replay at roughly **12m49 overall**, holding current
+startup and aggregation overhead fixed; this is a projection, not acceptance.
 
-## Proposed profiles and explicit risk
+The smallest subsequent proposal is to reuse the compatible installed dashboard
+and integration jobs as additional covered producers, preserving their current
+checks. It avoids extra environment builds but needs explicit producer-membership
+and coverage verification. It alone does not demonstrate ten minutes; further
+reductions in repeated interpreter/fixture work or qualification overhead are needed.
+Do not add a distributed scheduler or weaken selection to conceal this limit.
+Meanwhile, retain two-minute contract feedback and complete broad validation.
 
-| Profile | Scope and claim |
-| --- | --- |
-| Development | Explicit affected IDs, nearest refusal/recovery, Ruff; seconds in an existing environment. Preserve local FAST. No qualification claim. |
-| PR integration | Initially reviewed isolated changes only: proposed **1,463 covered core IDs**, 37 uncovered witnesses, affected tests and existing quality/build/static/dashboard/integration gates. Scientific/shared/helper/dependency/build/unknown changes require all **6,112 NORMAL** IDs. |
-| Nightly | Propose existing complete pedantic selection: **6,133 covered** plus complete uncovered FAST. This expands today's scheduled NORMAL; approval required. |
-| Release | Existing exhaustive installed qualification and final source/dependency/provenance requirements, retained unchanged. |
+Local feedback remains `make test-focused TEST_ARGS=path::test_name`: a targeted
+scheduler regression took 0.04 seconds, two workflow/evidence controls 0.10 seconds,
+and the broader maintenance batch 36 seconds. These are source-feedback checks.
 
-The core reuses all 1,392 existing FAST IDs, maintenance cases, origin-refusal
-controls and literal real witnesses for nine-candidate transition, EMA arithmetic
-and death/retry, queued lifecycle, publication and Dataset/Training contention.
-It omits **4,649 NORMAL IDs**. Other transition/format/mode/race combinations can
-escape until broader execution. Initial eligibility should use the existing narrow
-SVG boundary; expanding scientific eligibility requires an explicit policy decision,
-not a claim that static imports prove independence. A smaller bespoke 456-case core
-was rejected: it needs another literal list and includes unmeasured pedantic costs.
+## Integration recommendation
 
-Historical inclusion replay: core alone selects 40/72 unsuccessful PR188 IDs
-(58 failed assertions and 14 setup errors overall); broad fallback selects all72.
-PR195's four retained failed IDs are in core. PR191 build/import and PR194 upload/
-distribution failures need infrastructure gates, not test selection. The known
-pedantic native resume/fork failure is absent from both core and NORMAL; proposed
-complete nightly and existing release include it. These are retrospective inclusion
-checks, not execution on failing revisions or held-out recall. Green broad histories
-do not establish reduced-suite safety.
-
-Keep same-candidate retries and equivalent-tree reuse. For cross-commit reuse,
-diff from each unit's last authenticated baseline across all intervening PR/main
-changes. Require unchanged bytes throughout a reviewed unit's dependency closure,
-exact dependencies/tools/environment/selection, and verification of those bytes in
-the new candidate wheel. Always execute new build/origin checks; uncertainty broadens
-validation. Partial success never advances a global verified baseline. Selected coverage gets its own profile;
-never union old changed-source coverage into claimed complete candidate coverage.
-
-## Smallest implementation sequence
-
-1. Retain the current gate. Review the literal core/profile and eligibility tradeoff;
-   expose source-only orchestration/affected contract results within 2–3 minutes,
-   independently of the broad tail. Existing quality feedback already takes ~40s.
-2. With separate workflow approval, perform one unchanged-input 6×4 NORMAL comparison:
-   membership, installed bytes, coverage, actual thread pools, aggregate memory/CPU,
-   child counts and shutdown outcomes. Extend existing expected-worker verification.
-3. Keep cheap fork planning/refusal, EMA evidence/configuration and scheduling
-   contracts separate from runtime construction; retain real nine-candidate/Adam,
-   publication-death, numerical EMA and cold recovery witnesses. Then group by shared
-   immutable parent/mode. Existing arithmetic contracts need no duplicate replacement.
-4. Compare the pinned installer separately. Adopt only measured setup savings and
-   qualify exact dependencies. Core plus modest setup savings offers the clearest
-   sub-ten-minute ordinary route; broad scientific slow-tail latency remains unproved.
-
-The local prototype extends `scripts.ci_latency.runner_queue_projection`; it cannot
-route CI or issue qualification. Six focused synthetic regressions pass. Retained
-inputs, assumptions, exact proposed core IDs and reproducible offline drivers are in
-`morpion-scratch/g-dev-speed-20261226/{structural-ci-replay,core-profile-proposal}.json`
-and adjacent `*-replay.py` files. No workflow, selection, infrastructure, production,
-dependency or scientific setting was changed.
+Review the scheduling package and the separately committed reporting fix together.
+Reconcile them with C's current main, then qualify that actual integrated candidate;
+these controlled trials deliberately retained PR200 production source. All three
+hosted experiment allowances are consumed. No additional dispatch, PR, merge,
+installation, scientific execution or cleanup is part of this delivery.
+The previous [profile proposal](https://github.com/victorgabillon/chipiron/blob/bd463c67b263367b8e873eaf586a3cbcfa44a166/docs/ci_latency_decision.md)
+remains advisory. Complete nightly/local FAST and exhaustive release selection stay.

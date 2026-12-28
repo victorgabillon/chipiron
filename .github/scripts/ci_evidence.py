@@ -38,6 +38,16 @@ def main() -> None:
     }
     output = Path(".ci-reports")
     output.mkdir(exist_ok=True)
+    workers = json.loads(os.environ["CI_COVERED_WORKERS"])
+    lane = os.environ["CI_TEST_LANE"]
+    if lane.startswith("full-") and "GITHUB_ENV" in os.environ:
+        count = (
+            workers[int(lane.removeprefix("full-"))]
+            if isinstance(workers, list)
+            else workers
+        )
+        with Path(os.environ["GITHUB_ENV"]).open("a") as stream:
+            stream.write(f"CI_LANE_WORKERS={int(count)}\n")
     (output / "candidate.json").write_text(
         json.dumps(
             {
@@ -51,7 +61,7 @@ def main() -> None:
                 "lane": os.environ["CI_TEST_LANE"],
                 "profile": os.environ.get("CHIPIRON_CI_PROFILE", "pedantic"),
                 "run_plan": {
-                    "covered_workers": int(os.environ["CI_COVERED_WORKERS"]),
+                    "covered_workers": workers,
                     "installer": os.environ["CI_INSTALLER"],
                     "torch_threads": 1,
                 },

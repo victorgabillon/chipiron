@@ -20,6 +20,18 @@ metrics = importlib.import_module("latency_fixture.ci_test_metrics")
 pytestmark = pytest.mark.fast
 
 
+def test_replay_uses_actual_workers_without_splitting_files() -> None:
+    """Four workers shorten independent files, but cannot split one fixture."""
+    ids = [f"test_{file}.py::test_{case}" for file in range(4) for case in range(4)]
+    costs = dict.fromkeys(ids, 1.0)
+    assert latency.replay(ids, costs, count_order=False, workers=1) == 16
+    assert latency.replay(ids, costs, count_order=False, workers=2) == 8
+    assert latency.replay(ids, costs, count_order=False, workers=4) == 4
+    assert latency.replay(ids[:4], costs, count_order=False, workers=4) == 4
+    with pytest.raises(ValueError, match="positive explicit worker"):
+        latency.replay(ids, costs, count_order=False, workers=True)
+
+
 def test_shared_queue_uses_fast_runner_without_dropping_fixture_groups() -> None:
     """A slow VM must not retain work that an idle VM could execute."""
     groups = {f"fixture-{i}": 10.0 for i in range(8)}
