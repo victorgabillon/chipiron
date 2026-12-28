@@ -451,6 +451,46 @@ class MorpionActiveModelNodeReevaluationEvaluator:
             )
         return self._evaluator
 
+    def can_recompute_predictions(self) -> bool:
+        """Permit disposable memoization only for verified native CPU inference."""
+        from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
+            MorpionRegressorMasterEvaluator,
+        )
+        from chipiron.environments.morpion.players.evaluators.neural_networks.bundle import (
+            MORPION_MANIFEST_FILE_NAME,
+        )
+        from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
+            MorpionRegressor,
+        )
+        from chipiron.learning.torch_runtime import (
+            TORCH_EXECUTION_PROFILE_KEY,
+            module_device,
+            torch_execution_profile_metadata,
+            validate_torch_execution_profile,
+        )
+
+        from .generation_publication_io import read_object
+
+        evaluator = self.resolved_evaluator()
+        profile = torch_execution_profile_metadata().get(TORCH_EXECUTION_PROFILE_KEY)
+        if not (
+            isinstance(evaluator, MorpionRegressorMasterEvaluator)
+            and isinstance(evaluator.regressor, MorpionRegressor)
+            and not evaluator.regressor.training
+            and module_device(evaluator.regressor).type == "cpu"
+            and isinstance(profile, dict)
+            and profile["effective"] == "strict_math"
+            and profile["deterministic"] is True
+            and profile["warn_only"] is False
+            and profile["intra_op_threads"] == profile["inter_op_threads"] == 1
+        ):
+            return False
+        bundle = self.sealed_model_bundle_path or self.model_bundle_path
+        validate_torch_execution_profile(
+            read_object(bundle / MORPION_MANIFEST_FILE_NAME)["metadata"]
+        )
+        return True
+
     def evaluate_patch_rows(
         self,
         snapshot: TrainingTreeSnapshot,
@@ -1433,7 +1473,10 @@ def _run_morpion_reevaluation_worker_once(
                     max_bytes=settings["prediction_cache_bytes"],
                 )
                 # Commit before publication, not at the outer reader-stack exit.
-                with cache.batch():
+                with cache.batch(
+                    observation=active_model_evaluator.observation_identity,
+                    allow_recompute=active_model_evaluator.can_recompute_predictions(),
+                ):
                     active_model_evaluator.prediction_cache = cache
                     patch_rows = active_model_evaluator.evaluate_node_window(
                         selected_nodes
@@ -1953,7 +1996,10 @@ def run_live_reevaluation(
             paths.pipeline_dir / "reevaluation_predictions.sqlite3",
             max_bytes=settings["prediction_cache_bytes"],
         )
-        with cache.batch():
+        with cache.batch(
+            observation=evaluator.observation_identity,
+            allow_recompute=evaluator.can_recompute_predictions(),
+        ):
             evaluator.prediction_cache = cache
             rows = evaluator.evaluate_node_window(nodes)
         evaluator.prediction_cache = None
