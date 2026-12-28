@@ -215,6 +215,66 @@ def test_refresh_requires_both_profiles_and_keeps_distinct_costs(history: Path) 
     assert plan["profiles"]["pedantic"]["seconds_by_unit"]["test_expensive.py"] == 6
 
 
+@pytest.mark.parametrize("workers", [2, 4])
+def test_declared_worker_plan_can_supply_complete_costs(
+    history: Path, workers: int
+) -> None:
+    """Accept explicit experiment receipts without changing projection math."""
+    folder = history / "11"
+    for path in folder.glob("full-*/full-tests.json"):
+        candidate = latency.read(path.parent / "candidate.json")
+        candidate["run_plan"] = {
+            "covered_workers": workers,
+            "installer": "uv",
+            "torch_threads": 1,
+        }
+        write(path.parent / "candidate.json", candidate)
+        data = latency.read(path)
+        worker = data["worker_collections"]["gw0"]
+        data["worker_collections"] = {
+            f"gw{i}": copy.deepcopy(worker) for i in range(workers)
+        }
+        data["execution_plan"] = {"workers": workers, "distribution": "loadfile"}
+        write(path, data)
+    lanes, selected, profile = latency.run_metrics(folder)
+    assert len(lanes) == 4 and len(selected) == 16 and profile == "normal"
+    plan = latency.build_plan(history, [11], profile="normal")
+    assert sum(plan["profiles"]["normal"]["seconds_by_unit"].values()) == 48
+    result = latency.analyze(history, 11)
+    assert result["observed_covered_workers"] == workers
+    assert result["worker_plan_provenance"] == "declared_candidate_run_plan"
+    assert result["projection_workers"] == 2
+
+
+@pytest.mark.parametrize("fault", ["undeclared", "partial", "null", "count", "mixed"])
+def test_costs_refuse_ambiguous_worker_provenance(history: Path, fault: str) -> None:
+    """A shard's self-reported parallelism is not an approved runtime plan."""
+    folder = history / "11"
+    for index in range(4):
+        path = folder / f"full-{index}/candidate.json"
+        candidate = latency.read(path)
+        if fault != "undeclared" and not (fault == "partial" and index == 0):
+            candidate["run_plan"] = {
+                "covered_workers": 4 if fault == "mixed" and index == 0 else 2,
+                "installer": "uv",
+                "torch_threads": 1,
+            }
+        if fault == "null" and index == 0:
+            candidate["run_plan"] = None
+        write(path, candidate)
+    path = folder / "full-0/full-tests.json"
+    data = latency.read(path)
+    if fault == "undeclared":
+        data["worker_collections"].update({
+            f"gw{i}": copy.deepcopy(data["worker_collections"]["gw0"]) for i in (2, 3)
+        })
+    elif fault == "count":
+        data["execution_plan"] = {"workers": 4, "distribution": "loadfile"}
+    write(path, data)
+    with pytest.raises(ValueError):
+        latency.run_metrics(folder)
+
+
 @pytest.mark.parametrize("profile,run", [("normal", 11), ("pedantic", 12)])
 def test_explicit_refresh_preserves_other_profile_and_selection(
     history: Path, monkeypatch: pytest.MonkeyPatch, profile: str, run: int
