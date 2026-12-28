@@ -481,10 +481,12 @@ def _configure_outcomes(
         "Live mode requires the unchanged fresh value-only policy.",
     )
     assert isinstance(reference, dict)
+    from .live_continuation_origin import effective_producer
+
     runner.configure_rollout_outcomes(
         run_id=reference["run_id"],
         source_identity={
-            **descriptor["producer"],
+            **effective_producer(paths, state, descriptor["producer"]),
             "live_source_sha256": source.descriptor_sha256,
             "incarnation": state.metadata[live_state.KEY]["incarnation"],
         },
@@ -627,7 +629,9 @@ def _execute(
     descriptor = live_source.read_source(paths, state, source)
     model, physical = committed_evaluator(paths.work_dir, state)
     assert model is not None and physical is not None
-    producer = dict(descriptor["producer"])
+    from .live_continuation_origin import effective_producer
+
+    producer = effective_producer(paths, state, dict(descriptor["producer"]))
     tracker = runner.prediction_origins()
     require(tracker is not None, "Live Growth has no native origin observer.")
     assert tracker is not None
