@@ -129,9 +129,8 @@ def test_expected_worker_count_requires_explicit_integer(workers: Any) -> None:
         gate.check_execution({}, workers_expected=workers)
 
 
-@pytest.mark.parametrize("lane", ["dashboard", "full-0", "full-1"])
 def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The real receipt writer must not omit newly authenticated source inputs."""
     specification = importlib.util.spec_from_file_location(
@@ -155,8 +154,8 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
     monkeypatch.setattr(writer.subprocess, "check_output", git_output)
     for name, value in {
         "GITHUB_SHA": candidate,
-        "CI_TEST_LANE": lane,
-        "CI_COVERED_WORKERS": "[1,4,4,4,4,4]",
+        "CI_TEST_LANE": "dashboard",
+        "CI_COVERED_WORKERS": "4",
         "GITHUB_ENV": str(tmp_path / "github-env"),
         "CI_INSTALLER": "uv",
         "GITHUB_RUN_ID": "7",
@@ -171,20 +170,29 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
     (tmp_path / ".ci-dist").mkdir()
     (tmp_path / ".ci-dist/chipiron.whl").write_bytes(b"wheel")
     (tmp_path / ".ci-dist/chipiron.tar.gz").write_bytes(b"source")
-    writer.main()
-    receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
-    assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
-    assert receipt["lane"] == lane
-    assert receipt["run_plan"]["covered_workers"] == [1, 4, 4, 4, 4, 4]
-    environment = tmp_path / "github-env"
-    if lane == "dashboard":
-        assert not environment.exists()
-    else:
-        workers = 1 if lane == "full-0" else 4
-        assert environment.read_text() == f"CI_LANE_WORKERS={workers}\n"
-    assert receipt["distribution_artifact"] == "build-1"
-    assert receipt["distributions"]["chipiron.whl"] == gate.digest(b"wheel")
-    assert receipt["environment"]["python"] == sys.version
+    for lane, capacity in [
+        ("dashboard", 4),
+        ("dashboard", [1, 4, 4, 4, 4, 4]),
+        ("full-0", [1, 4, 4, 4, 4, 4]),
+        ("full-1", [1, 4, 4, 4, 4, 4]),
+    ]:
+        environment = tmp_path / f"github-env-{lane}"
+        monkeypatch.setenv("CI_TEST_LANE", lane)
+        monkeypatch.setenv("CI_COVERED_WORKERS", json.dumps(capacity))
+        monkeypatch.setenv("GITHUB_ENV", str(environment))
+        writer.main()
+        receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
+        assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
+        assert receipt["lane"] == lane
+        assert receipt["run_plan"]["covered_workers"] == capacity
+        if lane == "dashboard":
+            assert not environment.exists()
+        else:
+            workers = 1 if lane == "full-0" else 4
+            assert environment.read_text() == f"CI_LANE_WORKERS={workers}\n"
+        assert receipt["distribution_artifact"] == "build-1"
+        assert receipt["distributions"]["chipiron.whl"] == gate.digest(b"wheel")
+        assert receipt["environment"]["python"] == sys.version
 
 
 @pytest.fixture
@@ -616,7 +624,12 @@ def test_artifact_redirect_strips_github_credential() -> None:
 
 @pytest.mark.parametrize(
     "profile, capacities",
-    [("normal", 3), ("normal", [1, 4, 4, 4, 4, 4]), ("pedantic", 2)],
+    [
+        pytest.param("normal", 2, id="normal"),
+        pytest.param("pedantic", 2, id="pedantic"),
+        pytest.param("normal", 3, id="normal-three-workers"),
+        pytest.param("normal", [1, 4, 4, 4, 4, 4], id="normal-isolated"),
+    ],
 )
 def test_real_four_shard_xdist_selection_matches_unsharded(
     tmp_path: Path,
