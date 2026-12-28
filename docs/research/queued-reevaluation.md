@@ -1,5 +1,11 @@
 # Queued reevaluation candidate
 
+Historical qualification and rollout notes follow. The original unconditional
+stop-at-cache-capacity policy described below is superseded for verified native
+CPU `strict_math` inference by the [bounded prediction-cache lifecycle](../morpion_run_lifecycle.md#bounded-reevaluation-prediction-cache).
+Other execution profiles retain explicit refusal. This source change does not
+authorize upgrading or modifying any historical run.
+
 CI review (2026-12-21): PR #171's first run found a trailing blank line, nine Mypy diagnostics and four distinct failing tests. The diagnostics now have explicit metadata narrowing and a boolean dashboard return. Test fixtures now distinguish the fresh uncapped timeout from an explicitly preserved historical 7,200-second policy, write actual reader metadata, and use a valid pre-queue configuration for the resume refusal. The strict static job collects all three analyzers even if one fails; any failure still rejects qualification. Revised FULL qualification remains pending. Completed failing-job logs are retained at `/home/pompote/oldata/victor/audits/queued-ci-review-20261221-tdcDptHU`; no experiment or merge has been performed.
 
 Current owner decision (2026-12-20): restart from scratch, publish through main, and remove the December 19–20 experiment payloads. The old continuation review below is historical; do not run it against the removed workspace. Fresh runs opt in with `--queued-reevaluation`. The native initializer seals the policy in configuration and run state; normal resume preserves it and refuses enabling it on an old unqueued run. The new installed-entrypoint regression covers queued EMA preparation, promotion, Growth, checkpoint restoration and resume.
