@@ -15,6 +15,43 @@ Starts a gui to choose your options of play.
 python3 -m chipiron.scripts.main_chipiron
 ```
 
+## Configuration ownership
+
+Pass incomplete programmatic inputs as sparse mappings. Ordinary dataclasses
+define the schema; Parsley composes YAML, presets, CLI and these overrides before
+constructing the final objects. For example, this only parses configuration:
+
+```python
+from parsley import create_parsley
+from chipiron.players.player_ids import PlayerConfigTag
+from chipiron.scripts.one_match.one_match import MatchScriptArgs
+
+args = create_parsley(MatchScriptArgs).parse_arguments(
+    argv=[],
+    extra_args={
+        "gui": False,
+        "match_args": {"player_one": PlayerConfigTag.RANDOM},
+        "base_script_args": {"seed": 0},
+    },
+)
+```
+
+`Script.initiate` owns that composition and constructor validation. The one-match
+script passes its result to
+[`create_match_manager_from_resolved_args`](../games/domain/match/match_factories.py),
+which preserves those objects and does not run their constructors again.
+It requires fully resolved configuration, including nested game settings.
+Do not mutate configuration between validation and assembly.
+
+Direct callers constructing `MatchArgs()` still have unresolved preset fields;
+they must use `create_match_manager_from_args`, which resolves before delegating
+to the same assembly function. A dataclass instance alone is not evidence that
+its nested values are resolved. Both routes retain the existing topology and
+schedule validation before manager use. The public Parsley partial helpers remain
+compatible for callers that need them; new incomplete inputs need no generated
+classes. Scientific dependencies and replay contracts are independent of this
+configuration boundary.
+
 ## Available Scripts
 
 - **one_match**: Play a match between two players.

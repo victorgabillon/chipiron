@@ -13,7 +13,9 @@ from PySide6.QtWidgets import QApplication
 import chipiron as ch
 import chipiron.displays as display
 from chipiron.games.domain.match.match_args import MatchArgs
-from chipiron.games.domain.match.match_factories import create_match_manager_from_args
+from chipiron.games.domain.match.match_factories import (
+    create_match_manager_from_resolved_args,
+)
 from chipiron.scripts.chipiron_args import ImplementationArgs
 from chipiron.scripts.script import Script
 from chipiron.scripts.script_args import BaseScriptArgs
@@ -76,11 +78,13 @@ class OneMatchScript:
         )
 
         # creating the match manager
-        self.match_manager: ch.game.MatchManager = create_match_manager_from_args(
-            match_args=args.match_args,
-            base_script_args=args.base_script_args,
-            implementation_args=args.implementation_args,
-            gui=args.gui,
+        self.match_manager: ch.game.MatchManager = (
+            create_match_manager_from_resolved_args(
+                match_args=args.match_args,
+                base_script_args=args.base_script_args,
+                implementation_args=args.implementation_args,
+                gui=args.gui,
+            )
         )
 
         # saving the arguments of the script
