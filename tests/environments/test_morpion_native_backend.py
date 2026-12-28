@@ -511,14 +511,21 @@ def _qualification_phase(root: Path, phase: str) -> None:
             NativeMorpionSearchRunner, "rollout_outcome_batch", observed
         )
         if phase == "first":
-            model_args = morpion_evaluator_v1_model_args()
-            model = build_morpion_regressor(model_args)
-            with torch.no_grad():
-                for parameter in model.parameters():
-                    parameter.zero_()
-                list(model.parameters())[-1].fill_(-100.0)
-            seed = root.with_name(root.name + "-transformer-seed")
-            save_morpion_model_bundle(model, seed, model_args=model_args)
+            from chipiron.learning.torch_runtime import (
+                configure_torch_process_threads,
+                torch_execution_profile,
+            )
+
+            configure_torch_process_threads(intra_op=1, inter_op=1)
+            with torch_execution_profile("strict_math"):
+                model_args = morpion_evaluator_v1_model_args()
+                model = build_morpion_regressor(model_args)
+                with torch.no_grad():
+                    for parameter in model.parameters():
+                        parameter.zero_()
+                    list(model.parameters())[-1].fill_(-100.0)
+                seed = root.with_name(root.name + "-transformer-seed")
+                save_morpion_model_bundle(model, seed, model_args=model_args)
             family = canonical_value_v1_morpion_evaluator_family_config(
                 preserve_legacy_subsets=True
             )
