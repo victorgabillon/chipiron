@@ -482,6 +482,9 @@ def _qualification_phase(root: Path, phase: str) -> None:
     from chipiron.environments.morpion.bootstrap.runtime.native_runner import (
         NativeMorpionSearchRunner,
     )
+    from chipiron.environments.morpion.bootstrap.scientific_publication_initialization import (
+        SCIENTIFIC_SEARCH_SEED,
+    )
     from chipiron.environments.morpion.players.evaluators.neural_networks import (
         build_morpion_regressor,
         morpion_evaluator_v1_model_args,
@@ -546,7 +549,7 @@ def _qualification_phase(root: Path, phase: str) -> None:
             assert rollout.action_selector_kind == "random_legal_prefer_openable"
             assert (
                 len({
-                    args.random_seed,
+                    SCIENTIFIC_SEARCH_SEED,
                     rollout.random_seed,
                     rollout.allocation_random_seed,
                 })

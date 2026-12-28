@@ -81,6 +81,24 @@ def validate_search_backend(
         ),
         "Rust search supports one-ply all-child opening or the explicit value-only one-path natural rollout policy.",
     )
+    from .scientific_publication_initialization import SCIENTIFIC_SEARCH_SEED
+
+    require(
+        not rollout.enabled
+        or (
+            type(rollout.random_seed) is int
+            and type(rollout.allocation_random_seed) is int
+            and 0 <= rollout.random_seed < 2**64
+            and 0 <= rollout.allocation_random_seed < 2**64
+            and len({
+                SCIENTIFIC_SEARCH_SEED,
+                rollout.random_seed,
+                rollout.allocation_random_seed,
+            })
+            == 3
+        ),
+        "Native search requires unsigned, distinct selection/allocation/continuation seed identities.",
+    )
     require(
         args.growth_state_eviction_policy == "none",
         "Rust application search does not support Python state eviction.",
@@ -102,7 +120,7 @@ def validate_search_backend(
     # Verify loadability before workspace creation; this creates no graph/model.
     extension = Extension(native_extension())
     require(
-        getattr(extension.module, "BOOTSTRAP_CONTRACT", None) == 1
+        getattr(extension.module, "BOOTSTRAP_CONTRACT", None) == 2
         and getattr(extension.module, "PYTHON_ABI", None)
         == f"{sys.version_info.major}.{sys.version_info.minor}",
         "Optional native bridge does not support this Bootstrap contract; rebuild the selected bridge.",
@@ -115,7 +133,7 @@ def native_producer_fields() -> dict[str, str]:
     return {
         "search_backend": "rust",
         "native_bridge_sha256": artifact_digest(native_extension()),
-        "native_search_contract": "morpion-native-bootstrap-1",
+        "native_search_contract": "morpion-native-bootstrap-2",
     }
 
 

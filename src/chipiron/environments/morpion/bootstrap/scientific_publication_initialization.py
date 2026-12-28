@@ -27,6 +27,10 @@ if TYPE_CHECKING:
     from .runtime_capabilities import PredictionOriginRuntime
 
 
+# Preserve the existing fresh scientific search seed in one explicit location.
+SCIENTIFIC_SEARCH_SEED = 4
+
+
 def initialize_scientific_v2_publication(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -573,7 +577,7 @@ def initialize_scientific_experiment(
         runner = construct_search_runner(
             config,
             AnemoneMorpionSearchRunnerArgs(
-                random_seed=4,
+                random_seed=SCIENTIFIC_SEARCH_SEED,
                 prediction_origin_tracking=prediction_origin_tracking,
                 runtime_checkpoint_format=config.runtime.runtime_checkpoint_format,
                 max_tree_nodes=None

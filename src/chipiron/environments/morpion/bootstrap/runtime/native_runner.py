@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from chipiron.environments.morpion.bootstrap.prediction_lineage import (
         PatchDisposition,
     )
+    from chipiron.environments.morpion.bootstrap.rollout_outcomes import RolloutOutcomes
 
     from .rollout_resources import RolloutResources
 
@@ -68,13 +69,16 @@ class NativeMorpionSearchRunner:
         draws: dict[str, Any] | None = None,
     ) -> None:
         """Refuse unsupported semantics before loading a model or constructing a graph."""
-        expected = replace(
-            default_search_args(),
-            stopping_criterion=args.search_args.stopping_criterion,
-            opening_expansion=args.search_args.opening_expansion,
-        )
         policy = selective_policy(args)
         selective = policy is not None
+        defaults = default_search_args()
+        expected = replace(
+            defaults,
+            stopping_criterion=args.search_args.stopping_criterion,
+            opening_expansion=args.search_args.opening_expansion
+            if selective
+            else defaults.opening_expansion,
+        )
         rollout = args.search_args.opening_expansion.rollout
         require(
             recipe.opening == ("selective_natural" if selective else "all_children")
@@ -113,7 +117,7 @@ class NativeMorpionSearchRunner:
         if selective:
             assert rollout.allocation is not None
         self._selective_policy = policy
-        self._rollout_outcomes: Any = None
+        self._rollout_outcomes: RolloutOutcomes | None = None
         self._rng_seeds = (
             {
                 "selection": args.random_seed,
@@ -122,7 +126,7 @@ class NativeMorpionSearchRunner:
                 else rollout.allocation.random_seed,
                 "continuation": rollout.random_seed,
             }
-            if selective
+            if selective and draws is None
             else None
         )
         require(
@@ -132,6 +136,15 @@ class NativeMorpionSearchRunner:
                 for value in self._rng_seeds.values()
             ),
             "Native rollout seeds must be unsigned integers.",
+        )
+        require(
+            not selective
+            or (
+                args.random_seed != rollout.random_seed
+                and rollout.allocation is not None
+                and args.random_seed != rollout.allocation.random_seed
+            ),
+            "Selection, allocation and continuation require distinct seed identities.",
         )
         self._draws = draws
         self._rng_profile = (

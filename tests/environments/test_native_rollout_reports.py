@@ -194,3 +194,76 @@ def test_native_live_selective_growth_commits_existing_outcomes(
         with growth_receipt_ownership(paths):
             accepted = live_state.read_owned(paths, growth.incarnation)
         assert live_state.scientific_state(accepted).generation > 1
+
+
+def test_native_constructor_refuses_unallocated_rollout_before_graph_creation(
+    tmp_path: Any,
+) -> None:
+    """The public runner cannot reinterpret an unsupported rollout as one ply."""
+    from dataclasses import replace
+
+    from chipiron.environments.morpion.bootstrap.runtime.native_runner import (
+        NativeMorpionSearchRunner,
+    )
+    from chipiron.environments.morpion.bootstrap.runtime.native_search import (
+        NativeRecipe,
+    )
+
+    unsupported = replace(
+        recipe(),
+        evidence_mode=None,
+        allocation_count=None,
+        allocation_random_seed=None,
+        max_extra_steps=4,
+    )
+    with pytest.raises(ValueError, match="one uniformly allocated"):
+        NativeMorpionSearchRunner(
+            AnemoneMorpionSearchRunnerArgs(
+                search_args=default_search_args(rollout=unsupported)
+            ),
+            extension=tmp_path / "not-loaded",
+            recipe=NativeRecipe("5T"),
+        )
+
+
+def test_native_preflight_rejects_old_application_abi_before_workspace(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """An old bridge's search class cannot pass the richer scientific capability fence."""
+    import sys
+    from types import SimpleNamespace
+
+    from chipiron.environments.morpion.bootstrap.backend_selection import (
+        validate_search_backend,
+    )
+    from chipiron.environments.morpion.bootstrap.bootstrap_args import (
+        MorpionBootstrapArgs,
+    )
+    from chipiron.environments.morpion.bootstrap.config import (
+        MorpionBootstrapSearchConfig,
+    )
+    from chipiron.environments.morpion.bootstrap.runtime import native_search
+
+    extension = tmp_path / "old.so"
+    extension.write_bytes(b"not-loaded")
+    monkeypatch.setenv("ANEMONE_NATIVE_EXTENSION", str(extension))
+    monkeypatch.setattr(
+        native_search,
+        "Extension",
+        lambda _: SimpleNamespace(
+            module=SimpleNamespace(
+                BOOTSTRAP_CONTRACT=1,
+                PYTHON_ABI=f"{sys.version_info.major}.{sys.version_info.minor}",
+            )
+        ),
+    )
+    root = tmp_path / "not-created"
+    with pytest.raises(ValueError, match="Bootstrap contract"):
+        validate_search_backend(
+            MorpionBootstrapArgs(
+                root,
+                search=MorpionBootstrapSearchConfig(backend="rust"),
+                runtime_checkpoint_format="native-v1",
+            )
+        )
+    assert not root.exists()
