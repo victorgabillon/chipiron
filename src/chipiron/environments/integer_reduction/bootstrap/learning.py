@@ -207,6 +207,14 @@ def adam_identity(optimizer: torch.optim.Adam) -> str:
     return object_digest(state)
 
 
+def rng_identity() -> str:
+    """Identify the two candidate-owned streams without advancing either one."""
+    return object_digest({
+        "python": random.getstate(),
+        "torch": torch.get_rng_state().tolist(),
+    })
+
+
 @dataclass
 class Trained:
     """Unaccepted computation; publication and acceptance remain distinct."""
@@ -282,6 +290,7 @@ def train_candidate(
                 random.setstate(state["rng"]["python"])
                 torch.set_rng_state(state["rng"]["torch"])
             starting_steps = optimizer_step_count(optimizer)
+            rng_before = rng_identity()
             before = {
                 "weights": weights_digest(model),
                 "adam": adam_identity(optimizer),
@@ -326,6 +335,8 @@ def train_candidate(
                     "validation_count": len(validation),
                     "parent": None if parent is None else parent.to_metadata(),
                     "before": before,
+                    "rng_before": rng_before,
+                    "rng_after": rng_identity(),
                     **after,
                     "before_validation_loss": before_loss,
                     "validation_loss": validation_loss(model, validation),

@@ -92,9 +92,11 @@ def measure(search: SearchBackend, evaluator: Evaluator) -> dict[str, Any]:
 def report(run: IntegerBootstrap) -> dict[str, Any]:
     """Return transparent small-fixture evidence without a general learning claim."""
     from .artifacts import read_json
+    from .comparison import comparison_observations
     from .cycle import load_evaluator
 
     return {
+        "comparison_observations": comparison_observations(run),
         "rounds": deepcopy(run.history),
         "candidates": {
             name: read_json(run.root, ref)
