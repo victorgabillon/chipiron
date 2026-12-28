@@ -745,6 +745,14 @@ def borrow_continuous(
         )
 
         rows = root / "rows.jsonl"
+        from .live_continuation_origin import read_origin
+
+        origin = read_origin(paths, state)
+        verified = (
+            None
+            if origin is None
+            else origin["prepared_inputs"].get(ready.payload.native_complete.sha256)
+        )
         with prepare_shared_inputs(
             rows,
             fraction=recipe.fraction,
@@ -753,6 +761,7 @@ def borrow_continuous(
             row_chunk_size=recipe.row_chunk_size,
             deadline=deadline,
             existing_only=True,
+            accepted_semantics=None if verified is None else (verified[0], verified[1]),
         ) as prepared:
             require(prepared is not None, "Missing authoritative native inputs.")
             assert prepared is not None

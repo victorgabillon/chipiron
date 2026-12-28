@@ -1,5 +1,7 @@
 # Chipiron
 
+**[Play chess against Chipiron online →](https://chipiron-759534873716.europe-west1.run.app/)** · No installation required.
+
 Chipiron is an open-source research platform for game-playing AI.
 
 Play chess, explore game trees, and experiment with algorithms that learn from
@@ -7,7 +9,6 @@ their own search. It brings together tree search, neural evaluation and iterativ
 learning, with a chess application and an experimental research pipeline for
 Morpion Solitaire. Checkers and integer-reduction environments are also included.
 
-[Play chess online](https://chipiron-759534873716.europe-west1.run.app/) ·
 [Install locally](#installation) ·
 [Morpion research](#search-and-learning-with-morpion-solitaire) ·
 [Documentation](https://chipiron.readthedocs.io/en/stable/) ·
@@ -20,7 +21,13 @@ Morpion Solitaire. Checkers and integer-reduction environments are also included
 
 ## Quickstart
 
-The online chess game is the quickest way to try Chipiron without installing it.
+### Play in your browser
+
+[Open the chessboard](https://chipiron-759534873716.europe-west1.run.app/) and play
+as White. Try moving the pawn from e2 to e4, then watch Chipiron reply.
+
+### Play locally
+
 To play locally or watch agents play, use the graphical launcher from a source
 checkout. First read the [requirements](#requirements) and choose a compatible
 Python 3.14 environment and PyTorch backend.
@@ -260,7 +267,10 @@ Chipiron brings together independently usable libraries:
 | [Parsley Coco](https://github.com/victorgabillon/parsley) | General-purpose dataclass configuration | `parsley-coco` / `parsley` |
 
 The [website repository](https://github.com/victorgabillon/chipiron-website)
-contains the online chess application. Chess support also uses
+contains the web app for chess and 8×8 checkers. See
+[desktop and mobile screenshots of both games](https://github.com/victorgabillon/chipiron-website/blob/main/docs/review/README.md).
+
+Chess support also uses
 [shakmaty Python bindings](https://github.com/victorgabillon/shakmaty_python_binding).
 
 ## Contributing
