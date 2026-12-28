@@ -46,8 +46,8 @@ required normal `test` check separate. Default manual and scheduled runs stay no
 ## Six validation shards and early feedback
 
 Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions,
-coverage, `--dist=loadfile` and timeouts. NORMAL uses four xdist workers per covered
-runner, with one Torch thread; pedantic retains two. FAST and integration retain
+coverage, `--dist=loadfile` and timeouts. NORMAL and pedantic use two xdist workers per covered
+runner, with one Torch thread. FAST and integration retain
 two workers and dashboard remains serial. Local invocations can explicitly set
 `CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
 Every candidate declares its covered-worker count, installer and Torch thread
@@ -216,8 +216,10 @@ Failed attempts remain visible in GitHub's run history. The integration CI owner
 checks the final exact source and aggregate once; others use that receipt.
 
 Nine runtime environments remain: six suite shards, FAST, serial dashboard and
-integration. NORMAL suite shards use four workers; pedantic suite shards, FAST
-and integration use two. There is no shared
+integration. Suite shards, FAST and integration use two workers. Four-worker
+NORMAL trials repeatedly exposed the installed four-role lifecycle's real timing
+boundary, so four workers remain an explicit comparison rather than the default.
+There is no shared
 mutable environment, G100 fixture cache or test-result cache. Queue capacity,
 runner speed, unknown/changed test costs and inter-file ordering effects limit
 realized savings. A normal authorized GitHub qualification must validate the hosted

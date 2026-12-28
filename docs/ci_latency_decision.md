@@ -9,8 +9,19 @@ Current retained NORMAL baseline after PR199 (`c5abce05`): run **52190647544**,
 **6,323 covered IDs**, first-job to final-job **20m52**, **107.75 runner-minutes**.
 The critical full-5 test step took **14m56**; its complete job took **18m18**.
 PR198 run 52159094214 took **21m27** and **108.62 runner-minutes**. Both are
-measurements, not projections. The four-worker/uv candidate retains all required
-selection and awaits hosted measurement; it does not activate the proposed core.
+measurements, not projections. The implementation retains all required selection;
+it does not activate the proposed core.
+
+Hosted trials now establish that uv builds installed environments in **24–60s**
+versus **87–127s** for pip, with the same CPU constraints and installed-source
+verification. These ranges span different runners, not a paired causal estimate.
+Four workers improved five of six covered steps in an unchanged-source comparison,
+but repeated trials failed the real four-role lifecycle's 60s progress boundary.
+Keep **two workers by default** and four as an explicit trial; do not extend that
+scientific witness's deadline to manufacture acceptance. The successful four-worker
+pip comparison (52257576271) took **18m31 / 94.37 runner-minutes**, including complete
+uncovered FAST. Failed runs are not qualification or successful timing samples.
+Coverage reconstruction uses four processes independently of pytest concurrency.
 
 The remaining tables and profile counts below describe the historical PR197
 study and its original uncertainty. They are not current suite inventories.
