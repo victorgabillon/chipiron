@@ -1,6 +1,6 @@
 interface:
   display_name: "Chipiron design review"
-  short_description: "Check ownership and recovery before changing design"
-  default_prompt: "Use $chipiron-design to resolve the requested ownership or recovery choice with a recommendation and concrete acceptance cases."
+  short_description: "Review shared interfaces, ownership and recovery"
+  default_prompt: "Use $chipiron-design to compare consequential shared interfaces, ownership and recovery at a real caller, then recommend one design with concrete checks."
 policy:
   allow_implicit_invocation: false
