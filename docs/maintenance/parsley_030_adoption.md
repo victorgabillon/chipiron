@@ -1,5 +1,8 @@
 # Parsley 0.3.0 consumer compatibility
 
+For the later local proposal, see [Parsley 0.4 adoption](parsley_040_adoption.md).
+This page retains the historical 0.3 findings.
+
 Chipiron pins the published `parsley-coco==0.3.0` distribution; its import remains
 `parsley`. This upgrade retains the existing chess parser integrations. It does
 not change model/checkpoint codecs, Morpion recipes, historical environments, or

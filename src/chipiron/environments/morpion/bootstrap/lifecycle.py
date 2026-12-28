@@ -71,7 +71,11 @@ def _recipe(
     root: Path, tokens: Sequence[str], saved: MorpionBootstrapArgs | None
 ) -> Any:
     """Reuse canonical parsing; compare only explicitly supplied scientific options."""
-    from .launcher import build_launcher_argument_parser, launcher_args_from_cli
+    from .launcher import (
+        ROLLOUT_CONFIG_FIELDS,
+        build_launcher_argument_parser,
+        launcher_args_from_cli,
+    )
 
     parser = build_launcher_argument_parser()
     options = parser._option_string_actions  # pylint: disable=protected-access
@@ -92,16 +96,7 @@ def _recipe(
         "ready_growth_max_cycles",
         "continuous_pipeline_policy",
     }
-    search = {
-        "rollout_after_opening": "enabled",
-        "rollout_max_extra_steps": "max_extra_steps",
-        "rollout_action_selector_kind": "action_selector_kind",
-        "rollout_random_seed": "random_seed",
-        "rollout_stop_on_existing_node": "stop_on_existing_node",
-        "rollout_allocation_count": "allocation_count",
-        "rollout_allocation_random_seed": "allocation_random_seed",
-        "rollout_evidence_mode": "evidence_mode",
-    }
+    search = ROLLOUT_CONFIG_FIELDS
     explicit = set()
     for token in tokens:
         if token.startswith("--"):

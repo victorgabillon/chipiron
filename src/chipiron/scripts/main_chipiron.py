@@ -1,7 +1,6 @@
 """Launching the main chipiron."""
 
 import argparse
-import logging
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -15,25 +14,16 @@ from chipiron.utils.logger import chipiron_logger
 QT_RUNTIME_BOOTSTRAPPED = qt_runtime_bootstrap.QT_RUNTIME_BOOTSTRAPPED
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Mapping
 
     from chipiron.scripts.iscript import IScript
     from chipiron.utils.dataclass import IsDataclass
 
 sys.path.append("../../")
 
-_parsley_set_verbosity: Callable[[int], None] | None
-# Configure parsley logging to reduce noise.
-try:
-    from parsley.logger import set_verbosity as _parsley_set_verbosity
-except ImportError:
-    _parsley_set_verbosity = None
-
-PARSLEY_SET_VERBOSITY: Callable[[int], None] | None = _parsley_set_verbosity
-
 
 def get_script_and_args() -> tuple[
-    ScriptType, IsDataclass | None, str | None, LoggingArgs
+    ScriptType, IsDataclass | Mapping[str, Any] | None, str | None, LoggingArgs
 ]:
     """Args:.
 
@@ -80,13 +70,13 @@ def get_script_and_args() -> tuple[
     chipiron_logger.setLevel(logging_args.chipiron)
 
     script_type: ScriptType
-    extra_args: IsDataclass | None = None
+    extra_args: IsDataclass | Mapping[str, Any] | None = None
     config_file_name: str | None = None
 
     # Whether command line arguments are provided or not we ask for more info through a GUI
     if args_logging_script_name["script_name"] is None:  # No script name provided
         # use a gui to get user input
-        gui_extra_args: IsDataclass | None
+        gui_extra_args: IsDataclass | Mapping[str, Any] | None
         script_type, gui_extra_args, config_file_name = script_gui()
         extra_args = gui_extra_args
     else:
@@ -107,15 +97,12 @@ def main() -> None:
     script_type: ScriptType
 
     # arguments provided to the script from the outside. Here it can be from a gui or command line
-    extra_args: IsDataclass | None
+    extra_args: IsDataclass | Mapping[str, Any] | None
 
     logging_args: LoggingArgs
 
     # extracting the script_name and possibly some input arguments from either the gui or a yaml file or command line
     script_type, extra_args, config_file_name, logging_args = get_script_and_args()
-
-    if PARSLEY_SET_VERBOSITY is not None:
-        PARSLEY_SET_VERBOSITY(logging.WARNING)
 
     # creating the script object from its name and arguments
     script_object: IScript = create_script(

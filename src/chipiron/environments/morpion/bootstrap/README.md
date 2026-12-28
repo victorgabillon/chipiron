@@ -233,6 +233,16 @@ The server binds to loopback. Core Chipiron does not require Streamlit; dashboar
 support uses the pinned, Python 3.14-validated `dashboard` extra. A packaged
 installation can use `python -m pip install 'chipiron[dashboard]'`.
 
+## Rollout input presence
+
+The launcher parses its rollout option group with suppressed argparse defaults.
+Omitted values use `MorpionBootstrapRolloutConfig`; explicit `none`, `0` and values
+equal to defaults remain supplied. The existing prepare-continuous group default
+applies only when all rollout options are omitted. Start/resume compatibility and
+scientific identity remain lifecycle responsibilities. See the
+[rollout input tests](../../../../../tests/environments/test_morpion_rollout_cli_presence.py)
+for the exact boundary and refusal cases.
+
 ## Advanced / internal launcher
 
 The existing low-level launcher below remains available to prepare or configure
