@@ -24,7 +24,9 @@ final dispatch's 659 seconds projects **86.07 runner-minutes**, not a measuremen
 FAST was not critical, so this substitution does not shorten elapsed time.
 
 The final run took **16m15 from creation**, preserved all **6,394 original covered
-IDs**, and added five scheduling checks. Its first useful contract completed at
+IDs**, and added five scheduling checks: **6,399 selected, 6,395 passed and four
+skipped**. The skips are two CUDA-only cases and two historical/scientific opt-in
+cases; they are not passing executions. Its first useful contract completed at
 **2m07**. All trials passed: time to an actual failing regression was not measured.
 The existing regression still proves immediate failure detail while other work runs.
 
