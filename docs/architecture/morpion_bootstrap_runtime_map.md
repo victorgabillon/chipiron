@@ -138,6 +138,11 @@ live mode, that graph advances across scientific interactions and the four roles
 park together for a complete recovery checkpoint. Dataset and Training still
 consume immutable inputs; they never share mutation authority over the graph.
 
+Dataset completion authenticates its immutable accepted Ready reference. Training
+may already have admitted or consumed that exact Ready before Dataset returns;
+the transient `ready` slot is therefore not a publication receipt. Job ownership,
+source identity and the original acceptance deadline still fence completion.
+
 ## Which entrypoint is which?
 
 | Entry point / owner | Implemented responsibility | Explicit non-responsibility |

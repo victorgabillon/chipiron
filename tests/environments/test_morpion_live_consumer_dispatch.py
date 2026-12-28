@@ -173,3 +173,91 @@ def test_live_dispatch_obeys_closed_barrier_before_creating_a_claim(
     assert not f.paths.pipeline_dataset_claim_path_for_generation(2).exists()
     assert not f.paths.pipeline_training_claim_path_for_generation(2).exists()
     assert f.paths.run_state_path.read_bytes() == f.recovery
+
+
+@pytest.mark.parametrize("window", ["prepare_accepted", "prepare_continuous"])
+@pytest.mark.parametrize("drain", [False, True])
+def test_ready_acceptance_survives_immediate_training(
+    consumer: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    window: str,
+    drain: bool,
+) -> None:
+    """Consume the exact Ready at either unlocked Dataset return boundary."""
+    f = consumer
+    original = getattr(prepared_dataset, window)
+    consumed = []
+
+    def consume_before_return(*args: Any, **kwargs: Any) -> Any:
+        result = original(*args, **kwargs)
+        with growth_receipt_ownership(f.paths):
+            root = live_state.read_owned(f.paths, f.incarnation)
+            state = live_state.scientific_state(root)
+            ready = publication_record(state, 2)["continuous_ready"]
+            assert root["workers"]["dataset_worker"]["job"] is not None
+        _running(f, "training_worker")
+        assert live_worker.run_live_training(f.args, f.paths, f.incarnation, f.identity)
+        with growth_receipt_ownership(f.paths):
+            state = live_state.scientific_state(
+                live_state.read_owned(f.paths, f.incarnation)
+            )
+            frame = continuous_publication.load_frame(f.paths, state)
+            record = publication_record(state, 2)
+            assert frame.state.ready is None and frame.state.cohort is None
+            assert record["continuous_ready"] == ready
+            assert record["accepted_training"]
+            assert len(record["continuous_consumed"]) == 1
+            consumed.append(ready)
+            if drain:
+                live_state.request_barrier_owned(f.paths, f.incarnation, reason="pause")
+        return result
+
+    monkeypatch.setattr(prepared_dataset, window, consume_before_return)
+    _running(f, "dataset_worker")
+    assert live_worker.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
+    assert len(consumed) == 1
+    assert not live_worker.run_live_training(f.args, f.paths, f.incarnation, f.identity)
+    with growth_receipt_ownership(f.paths):
+        root = live_state.read_owned(f.paths, f.incarnation)
+        state = live_state.scientific_state(root)
+        assert root["phase"] == ("DRAINING" if drain else "RUNNING")
+        assert root["workers"]["dataset_worker"]["job"] is None
+        assert root["workers"]["training_worker"]["job"] is None
+        assert (
+            continuous_publication.load_frame(f.paths, state).state.last_accepted_round
+            == 1
+        )
+        assert publication_record(state, 2)["continuous_ready"] == consumed[0]
+    assert not f.paths.pipeline_dataset_claim_path_for_generation(2).exists()
+    assert f.paths.run_state_path.read_bytes() == f.recovery
+
+
+@pytest.mark.parametrize("wrong_return", [False, True])
+def test_ready_completion_requires_exact_accepted_proof(
+    consumer: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    wrong_return: bool,
+) -> None:
+    """Neither a missing acceptance nor a different returned producer succeeds."""
+    f = consumer
+    original = prepared_dataset.prepare_continuous
+
+    def wrong_producer(*args: Any, **kwargs: Any) -> Any:
+        ready = original(*args, **kwargs)
+        return replace(ready, payload=replace(ready.payload, producer_job_id="other"))
+
+    if wrong_return:
+        monkeypatch.setattr(prepared_dataset, "prepare_continuous", wrong_producer)
+        message = "Live Dataset preparation was not accepted"
+    else:
+        monkeypatch.setattr(
+            prepared_dataset, "prepare_accepted", lambda *_args, **_kwargs: None
+        )
+        message = "Preparation did not commit Ready"
+    _running(f, "dataset_worker")
+    with pytest.raises(ValueError, match=message):
+        live_worker.run_live_dataset(f.args, f.paths, f.incarnation, f.identity)
+    with growth_receipt_ownership(f.paths):
+        root = live_state.read_owned(f.paths, f.incarnation)
+        assert root["workers"]["dataset_worker"]["job"] is not None
+    assert f.paths.run_state_path.read_bytes() == f.recovery
