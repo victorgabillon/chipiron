@@ -9,7 +9,7 @@ entrypoint is reachable from this demonstration.
 import copy
 import json
 import time
-from dataclasses import asdict, fields
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -542,14 +542,24 @@ class Shadow:
         return result
 
 
+@dataclass(frozen=True)
+class NativeRecipe:
+    """Construction data for an isolated native search without a Python graph."""
+
+    variant: str
+    opening: str = "all_children"
+    root: dict | None = None
+    max_nodes: int = 10000
+
+
 class NativePeer:
     """Use the existing optional bridge; keep no scientific ledger or EMA policy."""
 
     def __init__(
         self,
         extension: Path,
-        shadow: Shadow,
-        draws: dict,
+        shadow: Shadow | NativeRecipe,
+        draws: dict | None,
         bundle: Path,
         native_features: bool = False,
     ) -> None:

@@ -150,3 +150,49 @@ Focused checks: `test_native_morpion_observations.py` compares actual Python and
 native 5T/5D projections (set both `ANEMONE_NATIVE_EXTENSION` and
 `ANEMONE_NATIVE_SOURCE`); `test_morpion_prediction_observations.py` covers direct
 receipt, EMA, stale/repeated and recovery boundaries without loading Rust.
+
+## Isolated real learning cycle (R22)
+
+With the same explicitly selected source imports and built optional extension as
+above, run:
+
+```bash
+python -m examples.native_shadow.learning_cycle \
+  --anemone-source /path/to/anemone \
+  --extension /path/to/libanemone_native_consumer.so \
+  --output /new/development/output \
+  --variant 5T --opening selective_natural
+```
+
+This invokes the existing compact canonical Dataset sampler, D supervision,
+`train_and_select_evaluators`, held-out incumbent comparison, actual Adam training
+and application EMA 0.1. It trains two linear candidates for two epochs each.
+Each candidate continues its own weights and Adam state in the second round,
+including the losing candidate. Morpion's existing round/candidate seed reset
+policy is retained. It does not import Integer's different RNG continuation rule.
+
+One native graph supplies the observations. No Python search nodes are rebuilt.
+Eight Growth operations precede learning; four follow it. Model-only activation
+keeps existing direct values; reevaluation subsequently updates eligible values.
+The selective profile also supplies real terminal records through the existing
+certificate decoder. Record files remain in this explicit development directory;
+no global leaderboard is written.
+
+A settled cut retains one native snapshot, direct-write receipts, origins,
+provenance, process RNG state, exact model/Adam/Dataset/record artifact hashes and
+actual imported source/binary/numerical identities. A new process restores that
+cut with a fresh public graph epoch and repeats the next Growth and learning
+round. The witness compares graph observations, recommendations, ordered decoded
+Dataset contents, candidate weights and Adam histories. JSON metadata key order
+is not scientific identity; each persisted artifact still retains its exact
+byte hash. Missing artifacts, source changes and unsettled cuts are refused.
+
+A separate counterfactual keeps the pre-learning model and RNG state and reports
+whether the next four selections differ. A finite horizon may retain the same
+choices despite nonzero numerical updates; the receipt reports that explicitly.
+
+This is composition of real computational stages, not the production continuous
+scheduler, acceptance ledger or certified publication path. It creates no live
+run-state, never registers a backend and cannot activate production search. The
+ordinary Python backend and dependencies are unchanged. `result.json` includes
+stage timings as development evidence, not a statistically qualified speedup.
