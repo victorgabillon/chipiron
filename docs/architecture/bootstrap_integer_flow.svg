@@ -45,5 +45,5 @@
   <path class="arrow" d="M294 574H614"/><text x="325" y="563" class="small">Predictor / accepted ordered updates</text>
   <path class="arrow" d="M614 614H294"/><text x="331" y="603" class="small">Bounded observations / input windows</text>
   <text x="24" y="671" class="small">The shared accepted root authenticates native files plus models, Adam, populations and queued updates.</text>
-  <text x="24" y="695" class="small">Python adapter implemented. Rust Integer integration requires the R-owned bridge consumer.</text>
+  <text x="24" y="695" class="small">Python: default sampled / named deterministic control. Rust Integer: R-owned consumer still required.</text>
 </svg>

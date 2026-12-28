@@ -4,7 +4,7 @@ Graph internals are confined to this adapter. Observations retain Anemone's
 direct-score transform, exactness and source tags without relabeling estimates.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from random import Random
 from typing import TYPE_CHECKING, ClassVar, cast
 
@@ -114,17 +114,41 @@ def observations(
     search: TreeExploration[AlgorithmNode[IntegerReductionState]],
 ) -> tuple[TrainingNodeSnapshot, ...]:
     """Detach native learning observations in stable native traversal order."""
-    return tuple(
-        build_training_node_snapshot(
-            node,
-            state_ref_dumper=state_ref,
-            direct_value_extractor=scalar,
-            tree_value_extractor=scalar,
-            effective_value_extractor=scalar,
-        )
-        for depth in search.tree.descendants
-        for node in search.tree.descendants[depth].values()
-    )
+    result = []
+    dynamics = IntegerReductionDynamics()
+    for depth in search.tree.descendants:
+        for node in search.tree.descendants[depth].values():
+            row = build_training_node_snapshot(
+                node,
+                state_ref_dumper=state_ref,
+                direct_value_extractor=scalar,
+                tree_value_extractor=scalar,
+                effective_value_extractor=scalar,
+            )
+            evaluation = node.tree_evaluation
+            metadata = {
+                "edges": tuple(
+                    (dynamics.action_name(node.state, action), str(child.id))
+                    for action, child in node.iter_child_links()
+                    if child is not None
+                ),
+                "complete": node.all_branches_generated or node.state.is_game_over(),
+                "direct_certainty": certainty(evaluation.direct_value),
+                "tree_certainty": certainty(evaluation.tree_value),
+                "effective_certainty": certainty(evaluation.get_value()),
+                "direct_generation": evaluation.direct_evaluation_version,
+            }
+            result.append(
+                replace(
+                    row, metadata={**row.metadata, "search_observation_v1": metadata}
+                )
+            )
+    return tuple(result)
+
+
+def certainty(value: Value | None) -> str | None:
+    """Export each slot's certainty without conflating proof and terminal state."""
+    return None if value is None else value.certainty.name.lower()
 
 
 def scalar(value: object | None) -> float | None:
@@ -217,6 +241,7 @@ class IntegerSearch:
 
     identity: ClassVar[str] = "anemone_python"
     _search: TreeExploration[AlgorithmNode[IntegerReductionState]]
+    deterministic_recommendation: bool = False
 
     @property
     def generation(self) -> int:
@@ -319,8 +344,13 @@ class IntegerSearch:
 
     def recommendation(self, rng: Random) -> str:
         """Sample the actual native recommendation using an explicitly owned RNG."""
-        rule = self._search.recommend_branch_after_exploration
         root = self._search.tree.root_node
+        if self.deterministic_recommendation:
+            action = root.tree_evaluation.best_branch()
+            require(action is not None, "No child-backed recommendation.")
+            assert action is not None
+            return IntegerReductionDynamics().action_name(root.state, action)
+        rule = self._search.recommend_branch_after_exploration
         action = rule.sample(rule.policy(root), rng)
         return IntegerReductionDynamics().action_name(root.state, action)
 
@@ -334,7 +364,10 @@ class IntegerSearch:
 
     def fingerprint(self) -> str:
         """Hash the complete native payload; callers need no knowledge of its schema."""
-        return object_digest(self.snapshot())
+        return object_digest({
+            "native": self.snapshot(),
+            "deterministic_recommendation": self.deterministic_recommendation,
+        })
 
     def save(self, directory: Path) -> None:
         """Write native graph/order/selector/RNG state; the caller commits authority."""
