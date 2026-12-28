@@ -20,6 +20,7 @@ A documentation build is not scientific runtime qualification.
    GLOSSARY
    Bootstrap operator <src/chipiron/environments/morpion/bootstrap/README>
    Architecture and ownership <docs/architecture/morpion_bootstrap_runtime_map>
+   Bootstrap through Integer Reduction <docs/architecture/bootstrap_integer_reduction>
    docs/morpion_run_lifecycle
    docs/research/morpion_quiescent_fork
    docs/research/selective_action_comparisons

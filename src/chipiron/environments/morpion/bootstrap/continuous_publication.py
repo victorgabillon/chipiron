@@ -5,12 +5,12 @@ published before the caller saves the returned run state. An orphan descriptor
 or claim file never grants admission. Public policy dispatch is wired separately.
 """
 
-import os
 import time
-import uuid
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
+
+from chipiron.bootstrap import coordination
 
 from . import continuous_transitions as transitions
 from . import live_source, live_state
@@ -28,7 +28,6 @@ from .continuous_contract import (
     Source,
     State,
     decode_record,
-    encode_record,
     record_ref,
     require,
 )
@@ -37,7 +36,6 @@ from .generation_publication_io import (
     publication_records,
     read_committed_descriptor,
     read_object,
-    sync_directory,
 )
 from .live_state import KEY as LIVE_KEY
 from .run_state import load_bootstrap_run_state
@@ -146,32 +144,7 @@ def read_record(paths: MorpionBootstrapPaths, ref: Ref, expected: Context) -> Re
 
 def put_record(paths: MorpionBootstrapPaths, record: Record) -> Ref:
     """Fsync private bytes then install without overwriting an existing object."""
-    ref = record_ref(record)
-    body = encode_record(record)
-    require(len(body) <= MAX_RECORD_BYTES, "Continuous descriptor exceeds bound.")
-    final = paths.work_dir / ref.path
-    require(
-        not any(p.is_symlink() for p in (final, *final.parents)),
-        "Symlinked continuous publication path.",
-    )
-    final.parent.mkdir(parents=True, exist_ok=True)
-    if final.exists():
-        require(reference(paths, final) == ref, "Conflicting continuous object.")
-        return ref
-    temporary = final.parent / (".pending-" + uuid.uuid4().hex)
-    try:
-        with temporary.open("xb") as output:
-            output.write(body)
-            output.flush()
-            os.fsync(output.fileno())
-        try:
-            os.link(temporary, final)
-        except FileExistsError:
-            require(reference(paths, final) == ref, "Conflicting continuous object.")
-        sync_directory(final.parent)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return ref
+    return coordination.put_record(paths.work_dir, record, max_bytes=MAX_RECORD_BYTES)
 
 
 def prepare_publication_owned(
@@ -515,63 +488,17 @@ def slot_records(
     paths: MorpionBootstrapPaths, frame: transitions.Frame
 ) -> dict[Ref, Record]:
     """Resolve the bounded live slot closure, excluding historical back-links."""
-    from .continuous_contract import Reservation
-
-    result: dict[Ref, Record] = {}
-    pending = [
-        r
-        for r in (
-            frame.state.dataset_job,
-            frame.state.ready,
-            frame.state.cohort,
-            frame.state.reserved_promotion,
-            frame.state.pending_promotion,
-        )
-        if r is not None
-    ]
-    while pending:
-        ref = pending.pop()
-        if ref in result:
-            continue
-        require(len(result) < 20, "Continuous live closure exceeds slot bound.")
-        record = read_record(paths, ref, frame.context)
-        result[ref] = record
-        if isinstance(record, JobRecord) and record.payload.ready is not None:
-            pending.append(record.payload.ready)
-        if isinstance(record, ControlRecord) and isinstance(
-            record.payload, Reservation
-        ):
-            value = record.payload
-            pending.extend(
-                r
-                for r in (
-                    value.opportunity,
-                    value.population,
-                    value.comparison_job,
-                    value.comparison,
-                )
-                if r is not None
-            )
-    return result
+    return coordination.slot_records(
+        frame, lambda ref, context: read_record(paths, ref, context)
+    )
 
 
 def prepared_roots(
     paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
 ) -> frozenset[str]:
     """Keep every admitted reader and pending/reserved comparison population live."""
-    from .continuous_contract import Opportunity, Population, ReadyRecord
-
     frame = load_frame(paths, state)
-    roots: set[str] = set()
-    for record in slot_records(paths, frame).values():
-        payload = record.payload
-        if isinstance(record, (JobRecord, ReadyRecord)):
-            accepted = record.payload.accepted_dataset
-            if accepted is not None:
-                roots.add(accepted.descriptor_sha256)
-        elif isinstance(payload, (Opportunity, Population)):
-            roots.add(payload.accepted_dataset.descriptor_sha256)
-    return frozenset(roots)
+    return coordination.prepared_dataset_roots(slot_records(paths, frame).values())
 
 
 def dispatch_generation(
@@ -817,11 +744,11 @@ def apply_owned(
             ),
             "Cutover request lost reservation proof.",
         )
-    result = transitions.transition(frame, boundary, action, records)
+    result = coordination.publish_transition(
+        paths.work_dir, frame, boundary, action, records, max_bytes=MAX_RECORD_BYTES
+    )
     if isinstance(result, transitions.NoWork):
         return result
-    for new_record in result.records:
-        put_record(paths, new_record)
     updated = replace(
         state, metadata={**state.metadata, KEY: result.frame.state.to_metadata()}
     )

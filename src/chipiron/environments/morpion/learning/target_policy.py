@@ -5,7 +5,10 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any
+
+from chipiron.learning.targets import TargetSource as TargetSource  # noqa: TC001  # pylint: disable=useless-import-alias,unused-import
+from chipiron.learning.targets import select_exported_target as select_exported_target  # pylint: disable=useless-import-alias,unused-import
 
 from .mixed_source import validate_source_policy
 from .target_confidence import (
@@ -16,11 +19,6 @@ from .target_confidence import (
     dataset_format_version,
 )
 from .value_supervision import SUPERVISION_KEY, validate_supervision_metadata
-
-if TYPE_CHECKING:
-    from anemone.training_export import TrainingNodeSnapshot
-
-TargetSource = Literal["effective", "tree", "direct"]
 
 
 def validate_target_policy(
@@ -37,27 +35,6 @@ def validate_target_policy(
             "Explicit target_source requires use_backed_up_value=null; "
             "the historical boolean is not an alias for a target policy."
         )
-
-
-def select_exported_target(
-    node: TrainingNodeSnapshot, source: TargetSource
-) -> tuple[float, str] | None:
-    """Select one exported slot without fallback or recomputing effective value."""
-    if source == "effective":
-        if node.effective_value_source not in ("direct_self", "tree_child", "none"):
-            raise ValueError(  # noqa: TRY003
-                "Canonical effective-value provenance is unavailable; use a scientific export."
-            )
-        value = node.effective_value_scalar
-        if (value is None) != (node.effective_value_source == "none"):
-            raise ValueError("Inconsistent exported effective value/source.")  # noqa: TRY003
-    elif source == "tree":
-        value = node.tree_value_scalar
-    elif source == "direct":
-        value = node.direct_value_scalar
-    else:
-        raise ValueError(f"Unsupported Dataset target source: {source!r}")  # noqa: TRY003
-    return None if value is None else (float(value), f"{source}_value")
 
 
 def target_policy_metadata(source: TargetSource | None) -> dict[str, str]:

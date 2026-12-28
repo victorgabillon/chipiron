@@ -17,6 +17,8 @@ from contextvars import ContextVar
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.recovery import artifact_stat_identity as artifact_stat_identity  # pylint: disable=useless-import-alias,unused-import
+
 from . import publication_integrity
 from .cycle_timing import timestamp_utc_from_unix_s
 from .derived.provenance import inside, sync_checkpoint
@@ -101,28 +103,6 @@ def require_growth_source(condition: bool, message: str) -> None:
     """Distinguish an invalidated computation from corrupt scientific evidence."""
     if not condition:
         raise GrowthSourceChangedError(message)
-
-
-def artifact_stat_identity(path: Path) -> dict[str, tuple[int, ...]]:
-    """Fence a pinned, already hashed private artifact without rereading payloads.
-
-    Private artifacts have one writer. Include directory membership and nanosecond
-    change times so a replaced, added, removed or modified entry cannot use its
-    earlier validation. This is volatile evidence, never a recovery authority.
-    """
-    result: dict[str, tuple[int, ...]] = {}
-    for entry in [path, *sorted(path.rglob("*"))] if path.is_dir() else [path]:
-        require(not entry.is_symlink(), "Symlinked prepared publication artifact.")
-        value = entry.stat()
-        result[entry.relative_to(path).as_posix()] = (
-            value.st_dev,
-            value.st_ino,
-            value.st_mode,
-            value.st_size,
-            value.st_mtime_ns,
-            value.st_ctime_ns,
-        )
-    return result
 
 
 class GrowthOwnershipBlockingIOError(BlockingIOError):
