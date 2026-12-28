@@ -1,9 +1,16 @@
-# Proposed Parsley 0.4 adoption
+# Parsley 0.4 adoption
 
-Local P2 work starts at Chipiron `a76f6444` and Parsley P1 `f8baa6c`.
-The current declared dependency is still `parsley-coco==0.3.0`. Growth and GUI
-changes are candidates for the later 0.4 adoption, not a claim that the current
-pin already supports them. The rollout commit uses argparse alone.
+The three consumer changes adopt published `parsley-coco==0.4.0`, reconciled
+with Chipiron `bd463c67`. The rollout change uses argparse alone. Parsley
+[release PR19](https://github.com/victorgabillon/parsley/pull/19) was integrated
+and published from tag `v0.4.0` at `f714636c54f5c7a1b45cf0bce489be1b29d64369`.
+The public wheel SHA-256 is
+`6e02910679391b12b6627ad34814b6108b90c6ecc362445d32ec71ed073b4c15`;
+the sdist SHA-256 is
+`244149f2d82f6220d2248684b4e6f75df2806e1e83f410821bf95643dbb863bd`.
+Both payloads and their PyPI publisher/workflow/tag/source attestations were
+checked against that release. The exact candidate override covers all 13
+public wheel payload members; historical dependency/replay contracts are retained.
 
 ## Growth recap
 
@@ -177,11 +184,10 @@ matched the current `.github/ci-source-contracts.json` member hashes; candidate
 Parsley is identified by its source commit separately from distribution metadata.
 Frozen environments, source authentication and historical contracts are unchanged.
 
-After the proposed Parsley 0.4 release is approved and built, adopt the **actual**
-version and exact wheel membership/hashes in `pyproject.toml`,
-`.github/ci-cpu-constraints.txt` and the whole Parsley
-`candidate_package_overrides` entry. Preserve the frozen `packages` map/reference.
-Run ordinary authenticated candidate CI on the reconciled Chipiron source under
+The published version and exact wheel membership/hashes are pinned together in
+`pyproject.toml`, `.github/ci-cpu-constraints.txt` and the Parsley
+`candidate_package_overrides` entry. The frozen `packages` map/reference is
+unchanged. Ordinary authenticated candidate CI validates the installed consumer under
 [the existing evidence contract](../ci_validation.md); do not
 credit this source-only run as qualification. Keep growth, GUI and rollout commits
 separate. Anemone can independently update its test pin plus hash-qualified
