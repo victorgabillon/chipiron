@@ -1219,6 +1219,11 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
     parts = [inputs / lane for lane in gate.FULL_LANES]
     final = coverage_gate.verify_union(parts, data, combined, source, tmp_path / "src")
     assert any(f["executed_branches"] for f in final["files"].values())
+    four_workers = coverage_gate.verify_union(
+        parts, data, combined, source, tmp_path / "src", workers=4
+    )
+    four_workers["meta"]["timestamp"] = final["meta"]["timestamp"]
+    assert four_workers == final
     parallel = coverage_gate.verify_union(
         parts, data, combined, source, tmp_path / "src", workers=2
     )
@@ -1230,7 +1235,7 @@ def test_real_coverage_combine_preserves_lines_branches_and_child_processes(
     fresh["meta"]["timestamp"] = final["meta"]["timestamp"]
     assert fresh == final
     for workers in (0, 3):
-        with pytest.raises(ValueError, match="workers must be 1 or 2"):
+        with pytest.raises(ValueError, match="workers must be 1, 2 or 4"):
             coverage_gate.verify_union(
                 parts, data, combined, source, tmp_path / "src", workers=workers
             )

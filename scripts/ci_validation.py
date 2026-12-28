@@ -768,7 +768,7 @@ def check_coverage(inputs: Path, combined: Path) -> None:
         None,
         installed,
         Path("src/chipiron").resolve(),
-        workers=2,
+        workers=4,
     )
     write_json(combined, final)
     q["complete"] = True
