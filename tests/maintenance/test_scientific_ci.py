@@ -427,13 +427,13 @@ def test_replay_contract_preserves_pre_e3_dependency_identities() -> None:
     assert contract["packages"]["parsley-coco"]["version"] == "0.2.0"
     assert forward["packages"]["parsley-coco"]["version"] == "0.3.0"
     parsley = contract["candidate_package_overrides"]["parsley-coco"]
-    assert parsley["version"] == "0.4.0"
-    # Exact module/version/member hashes from the published 0.4.0 wheel:
-    # SHA256 6e02910679391b12b6627ad34814b6108b90c6ecc362445d32ec71ed073b4c15.
+    assert parsley["version"] == "0.5.0"
+    # Exact module/version/member hashes from the published 0.5.0 wheel:
+    # SHA256 f403e46dad584a4e175a4f7689c5c9b86661b33cd8646d61611df57b71e95e00.
     # Keep historical replay independent of the reviewed forward dependency.
     assert (
         hashlib.sha256(json.dumps(parsley, sort_keys=True).encode()).hexdigest()
-        == "65b6fe448f2975335184c6868ebe922a82963c1e06a9f8d175b565e4de51d27f"
+        == "415c2adf6d659bb13cc7ccbaad15d3a86a6a781e59014ff5fe423578c0adb70c"
     )
     atomheart = contract["candidate_package_overrides"]["atomheart"]
     assert atomheart["version"] == "0.3.2"
