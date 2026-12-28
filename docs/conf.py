@@ -35,6 +35,7 @@ include_patterns = [
     "GLOSSARY.md",
     "src/chipiron/environments/morpion/bootstrap/README.md",
     "docs/architecture/morpion_bootstrap_runtime_map.md",
+    "docs/architecture/bootstrap_integer_reduction.md",
     "docs/morpion_run_lifecycle.md",
     "docs/research/morpion_quiescent_fork.md",
     "docs/research/selective_action_comparisons.md",
