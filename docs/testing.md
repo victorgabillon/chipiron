@@ -32,7 +32,8 @@ make test-pedantic             # complete FULL selection, with coverage
 Set `PYTHON=/path/to/venv/bin/python` when needed. These commands use the existing
 test-identity reporter and `--dist=loadfile`. `CHIPIRON_TEST_WORKERS` configures the
 explicit local process count in both Make and Tox. Its portable compatibility
-default remains two; select the measured local recommendation explicitly. Hosted GitHub uses six shards with two workers each; local worker counts are independent.
+default remains two; select the measured local recommendation explicitly. Hosted NORMAL uses six shards with two workers each; hosted pedantic also keeps two.
+Local worker counts are independent.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
 The hosted ordinary PR lane uses 37 reviewed uncovered witnesses; this local
@@ -50,6 +51,8 @@ Start with the caller and one regression that distinguishes the intended behavio
 Use an existing compatible environment; these commands do not install packages:
 
 ```bash
+make test-focused TEST_ARGS=tests/path/test_component.py::test_regression
+# Equivalent explicit invocation:
 /path/to/existing/env/bin/python -m pytest \
   tests/path/test_component.py::test_regression -q -x --no-cov
 ```
@@ -57,6 +60,9 @@ Use an existing compatible environment; these commands do not install packages:
 This uses the normal development dependencies, including pytest-cov, and runs
 serially. Unlike the named Make profiles, plain pytest adds no marker exclusion
 to the explicit node; check the case's resource requirements before running it.
+`test-focused` also runs serially without a marker filter and refuses empty
+`TEST_ARGS`, preventing an accidental complete run. It is local feedback, not
+installed qualification or automatic impact selection.
 Run affected-path pinned Ruff lint/format, then
 broaden to the affected component when its risk warrants it. FAST remains a
 representative integration selection, not a promise of sub-30-second feedback.
@@ -105,6 +111,15 @@ workspace. Corruption and parent-resume cases still prepare private parents.
 Keep the installed-origin guards and the real fork, continuation, lock, death and
 reaping assertions when changing this preparation. Source-only runs cannot qualify
 these installed witnesses.
+Hosted NORMAL keeps each transition parent mode and its two descendants on one
+shard. Only refusal/race cases that already earn completely private parents or
+activation runs are split independently. This changes placement without copying
+managed enrollments or repeating shared preparation; pedantic placement is retained.
+Pending-patch, activation and staging fork refusals exercise the existing settlement
+validator on independent copies of one earned parent. An undamaged copy must pass
+first; exact refusal messages and byte/inode isolation remain checked. These copies
+are never treated as relocated managed enrollments. The claim refusal retains the
+full planner and witnesses its delegation to the same settlement validator.
 
 The managed queued-default lifecycle uses one deterministic materialized rollout
 per opening, keeping real terminal evidence, all nine candidates, promotion, EMA,

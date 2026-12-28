@@ -83,7 +83,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return {
         "profile": "normal",
         "reference": reference,
-        "lanes": {"full-0": {"metrics": metrics}},
+        "lanes": {"full-0": {"candidate": {}, "metrics": metrics}},
     }
 
 
@@ -98,6 +98,8 @@ def test_unknown_changes_keep_broad_guard_and_reject_incomplete_evidence(
     assert result["static_candidate_ids"] == []
     assert result["proposed_selected_ids"] == evidence["reference"]["selected_ids"]
     assert result["proposed_phase_seconds"] == 6
+    assert result["observed_covered_workers"] == 2
+    assert result["worker_plan_provenance"] == "legacy_fixed_two_workers"
     evidence["lanes"]["full-0"]["metrics"]["reports"].pop()
     with pytest.raises(ValueError, match="Incomplete"):
         impact.compare({}, {}, [("M", "scripts/launcher.sh")], evidence)
@@ -125,6 +127,59 @@ def test_prose_still_needs_verification(evidence: dict[str, Any]) -> None:
     result = impact.compare({}, {}, change, evidence, verified_prose=True)
     assert result["proposed_selected_ids"] == []
     assert not result["complete_qualification"]
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_declared_worker_plan_preserves_advisory_membership(
+    evidence: dict[str, Any], workers: int
+) -> None:
+    """The approved count changes receipt validation, never selected identities."""
+    record = evidence["lanes"]["full-0"]
+    record["candidate"]["run_plan"] = {
+        "covered_workers": workers,
+        "installer": "uv",
+        "torch_threads": 1,
+    }
+    receipt = record["metrics"]
+    receipt["execution_plan"] = {"workers": workers, "distribution": "loadfile"}
+    worker = receipt["worker_collections"]["gw0"]
+    receipt["worker_collections"] = {
+        f"gw{i}": copy.deepcopy(worker) for i in range(workers)
+    }
+    result = impact.compare({}, {}, [("M", "scripts/launcher.sh")], evidence)
+    assert result["proposed_selected_ids"] == evidence["reference"]["selected_ids"]
+    assert result["observed_covered_workers"] == workers
+    assert result["worker_plan_provenance"] == "declared_candidate_run_plan"
+    assert result["historical_phase_seconds"] == 6
+    assert not result["complete_qualification"]
+
+
+@pytest.mark.parametrize("fault", ["undeclared", "missing", "mixed", "null", "count"])
+def test_ambiguous_worker_provenance_is_refused(
+    evidence: dict[str, Any], fault: str
+) -> None:
+    """Neither observed worker counts nor a partial plan authorize an experiment."""
+    record = evidence["lanes"]["full-0"]
+    plan = {"covered_workers": 4, "installer": "uv", "torch_threads": 1}
+    record["candidate"]["run_plan"] = plan
+    receipt = record["metrics"]
+    receipt["worker_collections"].update({
+        f"gw{i}": copy.deepcopy(receipt["worker_collections"]["gw0"]) for i in (2, 3)
+    })
+    if fault == "undeclared":
+        record["candidate"].pop("run_plan")
+    elif fault in {"missing", "mixed"}:
+        evidence["lanes"]["fast"] = {
+            "candidate": {}
+            if fault == "missing"
+            else {"run_plan": plan | {"covered_workers": 2}}
+        }
+    elif fault == "null":
+        record["candidate"]["run_plan"] = None
+    else:
+        receipt["execution_plan"] = {"workers": 2, "distribution": "loadfile"}
+    with pytest.raises(ValueError):
+        impact.compare({}, {}, [("M", "scripts/launcher.sh")], evidence)
 
 
 def test_cli_uses_cumulative_evidence_base_and_refuses_last_commit(

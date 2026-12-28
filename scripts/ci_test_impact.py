@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from .ci_latency import replay
+from .ci_latency import covered_worker_contract, replay
 from .ci_validation import check_execution, documentation_only, git, shadow_selection
 
 
@@ -124,13 +124,17 @@ def compare(
     verified_prose: bool = False,
 ) -> dict[str, Any]:
     """Compare a deliberately incomplete static proposal with the existing guard."""
+    workers, worker_provenance = covered_worker_contract(
+        [record.get("candidate") for record in qualification["lanes"].values()],
+        qualification["profile"],
+    )
     observations = [
         record["metrics"]
         for lane, record in qualification["lanes"].items()
         if lane.startswith("full-")
     ]
     for metrics in observations:
-        check_execution(metrics)
+        check_execution(metrics, workers_expected=workers)
     inventory = qualification["reference"]
     nodes = [node for metrics in observations for node in metrics["selected_ids"]]
     expected = [
@@ -164,6 +168,8 @@ def compare(
         "complete_qualification": False,
         "candidate_collection_required": True,
         "profile": qualification["profile"],
+        "observed_covered_workers": workers,
+        "worker_plan_provenance": worker_provenance,
         "changes": changes,
         "static_candidate_ids": static,
         "proposed_selected_ids": selected,
@@ -182,7 +188,7 @@ def compare(
         "static_phase_seconds": sum(durations[node] for node in static),
         "proposed_phase_seconds": sum(durations[node] for node in selected),
         "static_two_worker_test_seconds": replay(static, durations, count_order=False),
-        "cost_limit": "Historical phases/replay only; omit setup, collection, coverage, new cases, fixture cold-start and runner variability. Not a wall-time measurement.",
+        "cost_limit": "Historical phases/two-worker replay only; omit setup, collection, coverage, new cases, fixture cold-start and runner variability. Four-worker phase costs do not measure two-worker performance or contention. Not a wall-time measurement.",
     }
 
 

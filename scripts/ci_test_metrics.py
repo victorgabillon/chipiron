@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 SHARD_COUNT = 6
-PARTITION = "profile-cost-lpt-two-workers-v2"
+PARTITION = "profile-cost-lpt-two-workers-affinity-v3"
 PLAN_PATH = Path(__file__).resolve().parents[1] / ".github/ci-test-durations.json"
 PEDANTIC_PATH = Path(__file__).resolve().parents[1] / ".github/ci-pedantic-tests.json"
 
@@ -90,16 +90,64 @@ def duration_plan(profile: str = "pedantic") -> dict[str, Any]:
     ):
         message = "Invalid historical duration costs"
         raise ValueError(message)
-    return {**plan["profiles"][profile], "split_nodeids": plan["split_nodeids"]}
+    global_split = plan["split_nodeids"]
+    profile_split = plan["profiles"][profile].get("split_nodeids", [])
+    if not isinstance(global_split, list) or not isinstance(profile_split, list):
+        message = "Invalid historical split cases"
+        raise TypeError(message)
+    split = [*global_split, *profile_split]
+    if any(
+        not isinstance(nodeid, str)
+        or not nodeid.partition("::")[0].endswith(".py")
+        or not nodeid.partition("::")[2]
+        or "::affinity:" in nodeid
+        for nodeid in split
+    ) or len(split) != len(set(split)):
+        message = "Invalid or duplicate historical split case"
+        raise ValueError(message)
+    groups = plan["profiles"][profile].get("affinity_groups", {})
+    if not isinstance(groups, dict):
+        message = "Invalid historical affinity groups"
+        raise TypeError(message)
+    affinity: dict[str, str] = {}
+    for unit, members in groups.items():
+        if (
+            not isinstance(unit, str)
+            or "::affinity:" not in unit
+            or unit.count("::") != 1
+            or not unit.split("::", 1)[0].endswith(".py")
+            or not unit.partition("::affinity:")[2]
+            or not isinstance(members, list)
+            or len(members) < 2
+        ):
+            message = "Invalid historical affinity group"
+            raise ValueError(message)
+        path = unit.split("::", 1)[0]
+        for nodeid in members:
+            if (
+                not isinstance(nodeid, str)
+                or not nodeid.startswith(path + "::")
+                or nodeid == path + "::"
+                or "::affinity:" in nodeid
+                or nodeid in affinity
+                or nodeid in split
+            ):
+                message = "Invalid or ambiguous historical affinity member"
+                raise ValueError(message)
+            affinity[nodeid] = unit
+    return {
+        **plan["profiles"][profile],
+        "split_nodeids": split,
+        "affinity_by_nodeid": affinity,
+    }
 
 
-def partition_unit(nodeid: str) -> str:
-    """Keep files intact except independently prepared expensive cases."""
-    return (
-        nodeid
-        if nodeid in duration_plan()["split_nodeids"]
-        else nodeid.split("::", 1)[0]
-    )
+def partition_unit(nodeid: str, profile: str = "pedantic") -> str:
+    """Keep files intact except reviewed cases and profile-local fixture groups."""
+    plan = duration_plan(profile)
+    if nodeid in plan.get("affinity_by_nodeid", {}):
+        return str(plan["affinity_by_nodeid"][nodeid])
+    return nodeid if nodeid in plan["split_nodeids"] else nodeid.split("::", 1)[0]
 
 
 def assign_shards(
@@ -114,7 +162,7 @@ def assign_shards(
     if count < 1:
         message = "Shard count must be positive"
         raise ValueError(message)
-    units = Counter(partition_unit(nodeid) for nodeid in nodeids)
+    units = Counter(partition_unit(nodeid, profile) for nodeid in nodeids)
     history = duration_plan(profile)["seconds_by_unit"]
     costs = {unit: history.get(unit, size) for unit, size in units.items()}
     loads = [0.0] * (2 * count)
@@ -123,7 +171,7 @@ def assign_shards(
         worker = min(range(len(loads)), key=lambda worker: (loads[worker], worker))
         assignment[unit] = worker % count
         loads[worker] += max(costs[unit], 0.001)
-    return {nodeid: assignment[partition_unit(nodeid)] for nodeid in nodeids}
+    return {nodeid: assignment[partition_unit(nodeid, profile)] for nodeid in nodeids}
 
 
 def select_shard(
@@ -132,7 +180,7 @@ def select_shard(
     """Start expensive files first, retaining the original order within each file."""
     assignments = assign_shards(nodeids, count, profile)
     selected = [nodeid for nodeid in nodeids if assignments[nodeid] == index]
-    units = Counter(partition_unit(nodeid) for nodeid in selected)
+    units = Counter(partition_unit(nodeid, profile) for nodeid in selected)
     history = duration_plan(profile)["seconds_by_unit"]
     file_costs: dict[str, float] = {}
     for unit, size in units.items():
@@ -397,10 +445,14 @@ def write_report(recorder: TestMetrics, code: int, started: float, output: Path)
         phase_costs[str(report["nodeid"])] += float(report["duration"])
     known = duration_plan(recorder.profile)["seconds_by_unit"]
     unknown = {
-        partition_unit(n) for n in recorder.selected if partition_unit(n) not in known
+        partition_unit(n, recorder.profile)
+        for n in recorder.selected
+        if partition_unit(n, recorder.profile) not in known
     }
     unknown_seconds = sum(
-        cost for n, cost in phase_costs.items() if partition_unit(n) in unknown
+        cost
+        for n, cost in phase_costs.items()
+        if partition_unit(n, recorder.profile) in unknown
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
