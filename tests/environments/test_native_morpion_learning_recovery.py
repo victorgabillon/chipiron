@@ -66,3 +66,45 @@ def test_learning_cut_preserves_origins_and_refuses_changed_inputs(
         corrupt.write_text(json.dumps(damaged))
         with pytest.raises(ValueError, match="revisions differ"):
             restore(corrupt, Path(extension))
+
+
+def test_python_comparison_cut_preserves_actual_observer_and_rejects_artifact_change(
+    tmp_path: Path,
+) -> None:
+    """The baseline uses actual Python codec objects and equally fenced artifacts."""
+    extension, donor = (
+        os.getenv("ANEMONE_NATIVE_EXTENSION"),
+        os.getenv("ANEMONE_NATIVE_SOURCE"),
+    )
+    if not extension or not donor:
+        pytest.skip("explicit optional bridge and comparison source required")
+    from examples.native_shadow.support import reference_source
+
+    reference_source(Path(donor))
+    from chipiron.learning.torch_runtime import torch_execution_profile
+    from examples.native_shadow.adapter import NativeRecipe, same, synthetic_bundles
+    from examples.native_shadow.python_learning import PythonLearningSearch
+    from examples.native_shadow.python_learning_recovery import restore, save
+
+    with torch_execution_profile("strict_math"):
+        bundle = synthetic_bundles(tmp_path / "models", "linear")[0]
+        owner = PythonLearningSearch(
+            Path(extension),
+            NativeRecipe("5D"),
+            bundle,
+            {"args": {"work_dir": str(tmp_path)}, "test": "python-recovery"},
+        )
+        owner.grow(2)
+        evidence = tmp_path / "evidence.json"
+        evidence.write_text('{"round": 0}')
+        cut = save(owner, tmp_path / "cut", {"evidence": str(evidence)}, {"round": 0})
+        cold, artifacts, state = restore(cut, Path(extension))
+        assert state == {"round": 0} and artifacts == {"evidence": str(evidence)}
+        assert owner.tracker.current == cold.tracker.current
+        assert owner.tracker.evidence == cold.tracker.evidence
+        assert owner.tracker.expected_values == cold.tracker.expected_values
+        assert owner.grow(2) == cold.grow(2)
+        same(owner.runner.observe(), cold.runner.observe())
+        evidence.write_text('{"round": 1}')
+        with pytest.raises(ValueError, match="artifact changed"):
+            restore(cut, Path(extension))

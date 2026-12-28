@@ -273,9 +273,34 @@ def logical_dataset(evidence_row: dict) -> list:
     return records
 
 
-def logical_comparison(row: dict) -> dict:
+def logical_comparison(row: dict, rows_path: Path) -> dict:
     """Retain losses, partition identity and decision, translating artifact identity."""
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        file_digest,
+        require,
+    )
+    from chipiron.environments.morpion.players.evaluators.neural_networks.training.state_split import (
+        _split,
+    )
+
     result = json.loads(json.dumps(row["comparison"]))
+    population = result["validation_population"]
+    split = _split(
+        str(rows_path),
+        file_digest(rows_path),
+        population["fraction"],
+        population["seed"],
+        None,
+    )
+    require(
+        split.validation_population_sha256 == population["validation_population_sha256"]
+        and split.row_count == population["row_count"],
+        "Validation population identity differs from actual Dataset",
+    )
+    # The original hash includes backend-local interned origin indices. Verify it
+    # above, then compare exact held-out membership plus all resolved row content.
+    population.pop("validation_population_sha256")
+    population["validation_indices"] = sorted(split.validation_indices)
     model = result["incumbent"]["model"]
     result["incumbent"]["model"] = {"weights": row["model_weights"][model["sha256"]]}
     return result
@@ -298,7 +323,14 @@ def compare(directory: Path) -> dict:
         for key in ("graph", "origins", "candidates", "reevaluation", "certificates"):
             same(warm[key], cold[key])
         same(logical_dataset(warm), logical_dataset(cold))
-        same(logical_comparison(warm), logical_comparison(cold))
+        same(
+            logical_comparison(
+                warm, directory / backend / "rows/generation_000002.jsonl"
+            ),
+            logical_comparison(
+                cold, directory / backend / "cold/rows/generation_000002.jsonl"
+            ),
+        )
         cold_result = json.loads((directory / backend / "cold-result.json").read_text())
         same(
             results[backend]["rounds"][1]["selected"],
@@ -312,7 +344,16 @@ def compare(directory: Path) -> dict:
         for key in ("graph", "origins", "candidates", "reevaluation", "certificates"):
             same(python[key], native[key])
         same(logical_dataset(python), logical_dataset(native))
-        same(logical_comparison(python), logical_comparison(native))
+        same(
+            logical_comparison(
+                python,
+                directory / "python" / "rows" / f"generation_{int(number):06d}.jsonl",
+            ),
+            logical_comparison(
+                native,
+                directory / "native" / "rows" / f"generation_{int(number):06d}.jsonl",
+            ),
+        )
         same(
             results["python"]["rounds"][int(number) - 1]["selected"],
             results["native"]["rounds"][int(number) - 1]["selected"],
@@ -320,6 +361,16 @@ def compare(directory: Path) -> dict:
     return {
         "equivalent": True,
         "randomness": "shared typed Python decision tapes",
+        "validation_identity_differs": [
+            number
+            for number in ("1", "2")
+            if evidence_rows["python"][number]["comparison"]["validation_population"][
+                "validation_population_sha256"
+            ]
+            != evidence_rows["native"][number]["comparison"]["validation_population"][
+                "validation_population_sha256"
+            ]
+        ],
         "results": results,
         "production_qualified": False,
     }

@@ -231,11 +231,29 @@ The original evidence retains actual producer/model/checkpoint hashes. The
 comparison translates model artifacts to their exact weight hashes and compares
 origin kind/numerical recipe/creation generation per node. Backend-specific source
 and event hashes cannot be identical. Dataset extraction hashes are verified
-against their complete original metadata before comparison. Native-only edge
-witness metadata is compared through graph diagnostics instead. No numerical
-field is dropped; the inherited R8 tolerance is absolute `1e-12`.
+against their complete original metadata before comparison. The validation
+population hash also contains backend-local origin indices: each original hash
+is verified with the production splitter before comparing exact held-out indices
+and resolved scientific row content. Native-only edge witness metadata is compared
+through graph diagnostics instead. Scores, targets, confidence and supervision
+use the inherited R8 absolute tolerance `1e-12`.
 
 A failed comparison retains every worker log and artifact. `--compare-only`
 rechecks existing evidence without running Growth or Training. Source or artifact
 changes still refuse checkpoint restoration. Cold recovery is an explicitly
 experimental format, not admission to the production continuous scheduler.
+
+The bounded R23 witness reached 241 nodes (5T all-child) and 679 nodes (5D
+selective). Both backends matched two learning rounds, per-candidate Adam steps
+`0 → 6 → 12`, cold next learning and exact candidate weight/optimizer hashes.
+5D retained 8 then 12 terminal records and exercised a decreasing EMA update.
+The measured maximum score/target difference was zero. One 5D second-round
+validation hash differed solely through the origin-index representation above.
+
+Single-sample Growth speedups were 8.03× and 10.49×; complete computational
+stages including certificates/checkpoint/recovery improved only 1.40× and 1.64×.
+Torch Training and Dataset work remain major costs, with no meaningful process
+RSS reduction at this scale. Full timings, source identities and production
+adoption limits are maintained in Anemone's `docs/native_readiness.md` R22–R23
+section. This evidence does not qualify production acceptance, application-scale
+learning, Transformer training or cross-backend checkpoint migration.
