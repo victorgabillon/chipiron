@@ -53,7 +53,7 @@ jobs:
       pull-requests: read
     outputs:
       mode: ${{ steps.route.outputs.mode }}
-      artifact_name: ci-route-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      report: ${{ steps.route.outputs.report }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -457,9 +457,9 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.scope.outputs.artifact_name }}
-          path: .ci-route
       - name: Report the exact scope or reused candidate
-        run: cat .ci-route/validation-route.json >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SCOPE_REPORT: ${{ needs.scope.outputs.report }}
+        run: |
+          test -n "$SCOPE_REPORT"
+          printf '%s\n' "$SCOPE_REPORT" >> "$GITHUB_STEP_SUMMARY"

@@ -11,6 +11,12 @@ Routine installed local qualification uses NORMAL plus explicitly justified
 expensive cases, with all static, packaging, provenance, installed-source and
 ordinary coverage checks retained. See [the local policy](testing.md#routine-installed-qualification).
 
+The final required gate receives the exact routing report through the successful
+scope job's outputs. The original routing JSON is still uploaded with a required
+nonempty artifact; producer authentication and acceptance checks are unchanged.
+The report is passed as quoted environment data and missing output refuses.
+No external action is downloaded merely to display that already-produced report.
+
 ## Explicit normal and pedantic profiles
 
 The reviewed individual-case list is `.github/ci-pedantic-tests.json`; its source

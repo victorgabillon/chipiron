@@ -1265,6 +1265,8 @@ def route() -> None:
     print(json.dumps(result, indent=2))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"mode={result['mode']}\n")
+        # Reporting only: retain the original uploaded receipt and acceptance gates.
+        output.write(f"report={json.dumps(result)}\n")
 
 
 def main() -> None:

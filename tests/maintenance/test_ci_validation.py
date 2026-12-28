@@ -1138,12 +1138,18 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         retained["with"]["artifact-ids"] == "${{ steps.evidence.outputs.artifact_ids }}"
     )
     assert retained["with"]["github-token"] == "${{ github.token }}"
-    route_download = next(
-        s
-        for s in jobs["test"]["steps"]
-        if s.get("uses") == "actions/download-artifact@v8"
+    assert all("uses" not in step for step in jobs["test"]["steps"])
+    assert jobs["scope"]["outputs"]["report"] == "${{ steps.route.outputs.report }}"
+    assert jobs["test"]["steps"][-1]["env"]["SCOPE_REPORT"] == (
+        "${{ needs.scope.outputs.report }}"
     )
-    assert route_download["with"]["name"] == "${{ needs.scope.outputs.artifact_name }}"
+    route_upload = next(
+        step
+        for step in jobs["scope"]["steps"]
+        if step.get("uses") == "actions/upload-artifact@v7"
+    )
+    assert route_upload["with"]["path"] == ".ci-reports/validation-route.json"
+    assert route_upload["with"]["if-no-files-found"] == "error"
     shadow = next(
         step
         for step in aggregate["steps"]
@@ -1687,7 +1693,75 @@ def test_unavailable_authenticated_reuse_routes_to_full(
     receipt = gate.read_json(tmp_path / ".ci-reports/validation-route.json")
     assert receipt["mode"] == "full"
     assert receipt["tests_executed_by_scope_job"] is False
-    assert (tmp_path / "output").read_text() == "mode=full\n"
+    outputs = dict(
+        line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines()
+    )
+    assert outputs["mode"] == "full"
+    assert json.loads(outputs["report"]) == receipt
+
+
+@pytest.mark.parametrize("mode", ["full", "docs", "reuse"])
+def test_final_report_preserves_the_original_route_without_downloading_an_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The report is literal data; the uploaded receipt and acceptance stay intact."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setattr(gate, "git", lambda *args: "a" * 40)
+    monkeypatch.setattr(gate, "source_identity", dict)
+    monkeypatch.setattr(
+        gate,
+        "try_reuse",
+        lambda source: {
+            "mode": mode,
+            "tested_candidate": "b" * 40,
+            "reason": "Literal $(touch injected)\nmode=unknown",
+        },
+    )
+    gate.route()
+    outputs = dict(
+        line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines()
+    )
+    receipt = gate.read_json(tmp_path / ".ci-reports/validation-route.json")
+    assert outputs["mode"] == mode
+    assert json.loads(outputs["report"]) == receipt
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/ci.yaml").read_text(), Loader=yaml.BaseLoader
+    )
+    step = workflow["jobs"]["test"]["steps"][-1]
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "SCOPE_REPORT": outputs["report"],
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert gate.read_json(tmp_path / "summary") == receipt
+    assert not (tmp_path / "injected").exists()
+    missing = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "SCOPE_REPORT": "",
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        capture_output=True,
+        check=False,
+        timeout=5,
+    )
+    assert missing.returncode != 0
+    assert gate.read_json(tmp_path / "summary") == receipt
 
 
 def test_parser_contract_restores_shared_capture_before_metrics_warning(
