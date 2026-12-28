@@ -19,6 +19,8 @@ from chipiron.utils.path_runtime import output_root_path_str
 from chipiron.utils.small_tools import mkdir_if_not_existing, resolve_package_path
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from parsley import Parsley
 
     from chipiron.utils import MyPath
@@ -45,7 +47,7 @@ class Script[DataclassT: DataClassWithBaseScriptArgs = DataClassWithBaseScriptAr
     def __init__(
         self,
         parser: Parsley[DataclassT],
-        extra_args: IsDataclass | None = None,
+        extra_args: IsDataclass | Mapping[str, Any] | None = None,
         config_file_name: str | None = None,
     ) -> None:
         """Initialize the Script object.

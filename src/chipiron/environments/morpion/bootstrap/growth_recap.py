@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import cast
 
 from parsley import Parsley
-from parsley.logger import set_verbosity
 
 from .bootstrap_paths import MorpionBootstrapPaths
 from .operator_console import render_operator_panel
@@ -226,7 +225,7 @@ def _format_float(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}"
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class _GrowthRecapArgs:
     """Typed CLI input; paths are required and no workspace is initialized."""
 
@@ -246,10 +245,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--rich", action="store_true", dest="force_rich")
     parser.add_argument("--no-rich", action="store_true", dest="force_plain")
-    set_verbosity(logging.WARNING)
-    args = Parsley(parser=parser, args_dataclass_name=_GrowthRecapArgs).parse_arguments(
-        argv=argv, strict=True
-    )
+    args = Parsley(
+        parser=parser, args_dataclass_name=_GrowthRecapArgs, verbosity=logging.WARNING
+    ).parse_arguments(argv=argv, strict=True)
 
     recap = collect_growth_recap(
         args.work_dir,

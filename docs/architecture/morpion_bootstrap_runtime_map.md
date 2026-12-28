@@ -138,6 +138,11 @@ live mode, that graph advances across scientific interactions and the four roles
 park together for a complete recovery checkpoint. Dataset and Training still
 consume immutable inputs; they never share mutation authority over the graph.
 
+Dataset completion authenticates its immutable accepted Ready reference. Training
+may already have admitted or consumed that exact Ready before Dataset returns;
+the transient `ready` slot is therefore not a publication receipt. Job ownership,
+source identity and the original acceptance deadline still fence completion.
+
 ## Which entrypoint is which?
 
 | Entry point / owner | Implemented responsibility | Explicit non-responsibility |
@@ -503,3 +508,18 @@ instructions are evidence of those revisions, not today's operational checklist.
 Use this map and the current operator/coordination contracts first. C6 changes
 local runtime contracts as described above; dependency versions and historical
 experiment bytes remain unchanged.
+
+## Shared bounded learning coordination
+
+`chipiron.bootstrap.bounded_contract` and `bounded_transitions` implement the
+existing named `bounded_continuous_v1` policy, not universal scheduling rules.
+Morpion's historical module paths remain supported for current configuration,
+publication and recovery callers. Its configuration validation and required
+flat/relational prepared inventory stay in `continuous_contract`. Canonical
+encoding, digests, capacities, debts and transition decisions are unchanged.
+
+`chipiron.bootstrap.coordination.publish_transition` publishes immutable records
+before the existing owner saves the accepted state. It grants no admission or
+acceptance authority. `prepared_dataset_roots` identifies active readers; accepted
+history does not itself retain operational slots. The PR199 retirement service
+continues to preserve independently pinned recovery-cut bytes.

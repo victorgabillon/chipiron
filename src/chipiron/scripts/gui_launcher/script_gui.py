@@ -10,12 +10,11 @@ from .ui_ctk import build_script_gui
 
 if TYPE_CHECKING:
     from chipiron import scripts
-    from chipiron.utils.dataclass import IsDataclass
 
 ctk: Any = _customtkinter
 
 
-def script_gui() -> tuple[scripts.ScriptType, IsDataclass | None, str]:
+def script_gui() -> tuple[scripts.ScriptType, dict[str, Any] | None, str]:
     """Create and run the customtkinter GUI."""
     root = ctk.CTk()
     args_chosen_by_user = ArgsChosenByUser()

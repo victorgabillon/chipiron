@@ -1,6 +1,7 @@
 """The recap's Parsley adoption keeps the CLI and inspected files read-only."""
 
 import hashlib
+import logging
 import os
 import subprocess
 import sys
@@ -8,12 +9,30 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from parsley.logger import get_parsley_logger
 
 from chipiron.environments.morpion.bootstrap import growth_recap
 from chipiron.environments.morpion.bootstrap.run_state import (
     MorpionBootstrapRunState,
     save_bootstrap_run_state,
 )
+
+
+def test_recap_keeps_host_logging_configuration(
+    workspace: Path,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Quiet recap output is local even when the host enables Parsley logging."""
+    logger = get_parsley_logger()
+    caplog.set_level(logging.INFO, logger=logger.name)
+    handlers = [(handler, handler.level) for handler in logger.handlers]
+    level = logger.level
+    assert growth_recap.main(["--work-dir", str(workspace), "--no-rich"]) == 0
+    assert "latest_generation=7 cycle=9" in capsys.readouterr().out
+    assert logger.level == level
+    assert [(handler, handler.level) for handler in logger.handlers] == handlers
+    assert not [record for record in caplog.records if record.name == logger.name]
 
 
 def _snapshot(root: Path) -> dict[str, tuple[int, int, str | None]]:
