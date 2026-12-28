@@ -289,6 +289,35 @@ Existing advanced unmanaged APIs retain their policy/receipt contracts. Frozen
 experiment wrappers/reporters are not managed-run completion authorities; use the
 new normal status/accounting view. This interface adds no scheduler or training loop.
 
+## Bounded reevaluation prediction cache
+
+`reevaluation_queue_v1.prediction_cache_bytes` is the recorded SQLite database
+limit (256 MiB by default), independent of available filesystem space. An
+`SQLITE_FULL` error can mean this page ceiling was reached; disk free space alone
+does not identify the cause. The producer uses the configured limit and actual
+page/freelist counts, not a new connection's default `max_page_count`.
+
+For native CPU models under verified `strict_math` execution with one intra/inter-op
+thread, eval mode and matching bundle provenance, memoization is disposable.
+The single producer retires other inference identities in transactions of at most
+2,048 rows. Freed pages are reused without VACUUM. Near capacity, conservative
+page headroom stops new cache writes while inference continues deterministically;
+existing hits still authenticate the position, depth and result digest. Logs
+report skipped writes. Oversized databases are refused, never silently granted a
+larger allowance. The database and its rollback journal remain inside workspace
+accounting; a transaction's journal can touch existing B-tree pages as well as rows.
+
+This changes no accepted prediction origin, queue packet, cursor, EMA observation
+identity or duplicate exclusion. Those scientific records own their exact operands
+independently of the cache. Other execution profiles retain explicit capacity
+refusal. Unexpected SQLite errors, including FULL, I/O failure and corruption,
+remain failures; they are never caught and relabeled as cache misses. The page
+reserve is conservative admission, not a guarantee about SQLite allocation.
+
+Historical runs retain their producer and managed-session checks. Installing this
+correction does not authorize deleting their cache, editing receipts, or resuming
+a failed session with changed software.
+
 ## Explicit recovery after a worker watchdog stop
 
 `recover-worker-timeout --work-dir RUN --expect-close CLOSE_SHA256 --dry-run`
