@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .ci_latency import covered_worker_contract, replay
+from .ci_test_metrics import worker_counts
 from .ci_validation import check_execution, documentation_only, git, shadow_selection
 
 
@@ -130,11 +131,12 @@ def compare(
     )
     observations = [
         record["metrics"]
-        for lane, record in qualification["lanes"].items()
+        for lane, record in sorted(qualification["lanes"].items())
         if lane.startswith("full-")
     ]
-    for metrics in observations:
-        check_execution(metrics, workers_expected=workers)
+    counts = worker_counts(workers, len(observations))
+    for index, metrics in enumerate(observations):
+        check_execution(metrics, workers_expected=counts[index])
     inventory = qualification["reference"]
     nodes = [node for metrics in observations for node in metrics["selected_ids"]]
     expected = [

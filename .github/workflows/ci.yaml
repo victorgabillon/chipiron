@@ -16,8 +16,8 @@ on:
       covered_workers:
         description: Covered workers per existing runner (bounded comparison)
         type: choice
-        options: ["2", "4"]
-        default: "2"
+        options: ["2", "3", "4", "[1,3,3,3,3,3]", "[1,4,4,4,4,4]"]
+        default: "3"
       installer:
         description: Installed environment builder (bounded comparison)
         type: choice
@@ -33,7 +33,7 @@ concurrency:
 
 env:
   CHIPIRON_CI_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'normal' }}
-  CI_COVERED_WORKERS: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && '2' || inputs.covered_workers || '2' }}
+  CI_COVERED_WORKERS: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && '2' || inputs.covered_workers || '3' }}
   CI_INSTALLER: ${{ inputs.installer || 'uv' }}
   PYTHONPATH: ""
   CHIPIRON_TEST_INSTALLED: "1"
@@ -53,7 +53,7 @@ jobs:
       pull-requests: read
     outputs:
       mode: ${{ steps.route.outputs.mode }}
-      artifact_name: ci-route-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      report: ${{ steps.route.outputs.report }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -209,7 +209,7 @@ jobs:
       - name: Test installed package
         if: startsWith(matrix.lane, 'full-')
         timeout-minutes: 60
-        run: .tox/py314/bin/python scripts/ci_runner_resources.py --output .ci-reports/runner-resources.json -- .tox/py314/bin/python scripts/ci_test_metrics.py -n "$CI_COVERED_WORKERS" --dist=loadfile --durations=100 --durations-min=0 --cov-report=json:.ci-reports/coverage.json --junitxml=.ci-reports/pytest.xml -m "not integration and not external_data" --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=6 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder --ci-torch-threads=1
+        run: .tox/py314/bin/python scripts/ci_runner_resources.py --output .ci-reports/runner-resources.json -- .tox/py314/bin/python scripts/ci_test_metrics.py -n "$CI_LANE_WORKERS" --dist=loadfile --durations=100 --durations-min=0 --cov-report=json:.ci-reports/coverage.json --junitxml=.ci-reports/pytest.xml -m "not integration and not external_data" --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=6 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder --ci-torch-threads=1
       - name: Preserve FULL evidence
         if: always() && startsWith(matrix.lane, 'full-')
         run: |
@@ -457,9 +457,9 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.scope.outputs.artifact_name }}
-          path: .ci-route
       - name: Report the exact scope or reused candidate
-        run: cat .ci-route/validation-route.json >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SCOPE_REPORT: ${{ needs.scope.outputs.report }}
+        run: |
+          test -n "$SCOPE_REPORT"
+          printf '%s\n' "$SCOPE_REPORT" >> "$GITHUB_STEP_SUMMARY"
