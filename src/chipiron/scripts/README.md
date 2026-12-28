@@ -52,6 +52,23 @@ compatible for callers that need them; new incomplete inputs need no generated
 classes. Scientific dependencies and replay contracts are independent of this
 configuration boundary.
 
+The repository's `scripts/benchmark_match_configuration.py` measures parser setup
+and real `Script.initiate` through both match-manager configuration routes. Run
+it in a fresh process for each already installed candidate, using the same
+dependencies and interpreter:
+
+```console
+python scripts/benchmark_match_configuration.py --repetitions 7 > /tmp/match-configuration.json
+```
+
+It loads the actual GUI presets, persists configuration in a temporary directory,
+and stops before game resources are created. JSON records imported package paths
+separately from the script, all samples, generated classes, rollout constructor
+hooks, object retention, default isolation and a complete typed-value digest.
+Only the temporary output-folder field is normalized for comparisons. The first
+wrapper run is cold; reported medians alternate the two routes after warm-up.
+These are configuration measurements, not game throughput or CI qualification.
+
 ## Available Scripts
 
 - **one_match**: Play a match between two players.
