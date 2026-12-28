@@ -37,6 +37,7 @@ include_patterns = [
     "docs/architecture/morpion_bootstrap_runtime_map.md",
     "docs/architecture/bootstrap_integer_reduction.md",
     "docs/architecture/native_morpion_backend_readiness.md",
+    "docs/architecture/native_morpion_backend.md",
     "docs/morpion_run_lifecycle.md",
     "docs/research/morpion_quiescent_fork.md",
     "docs/research/selective_action_comparisons.md",
