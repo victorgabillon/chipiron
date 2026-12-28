@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -361,18 +362,40 @@ def test_node_completed_parent_new_absolute_goal(tmp_path: Path) -> None:
     ],
 )
 @pytest.mark.exhaustive
-def test_no_write_refusal(tmp_path: Path, mutation: str) -> None:
+def test_no_write_refusal(
+    tmp_path: Path, mutation: str, request: pytest.FixtureRequest
+) -> None:
     """Each invalid cut is task-owned and remains byte-for-byte untouched by refusal."""
+    if mutation in {"patch", "activation", "staging"}:
+        parent = request.getfixturevalue("immutable_parent")
+        refusal(str(tmp_path), mutation, str(parent))
+        return
     fresh("refusal", tmp_path, mutation)
 
 
-def refusal(raw: str, mutation: str) -> None:
-    """Construct the bad condition only after a genuine clean close."""
+def refusal(raw: str, mutation: str, prepared_raw: str | None = None) -> None:
+    """Keep direct settlement copies distinct from enrolled full-planner parents."""
     root = Path(raw)
     parent, target = root / "parent", root / "child"
-    make_parent(str(parent))
+    template = None if prepared_raw is None else Path(prepared_raw)
+    original = None if template is None else hashes(template)
+    if template is None:
+        make_parent(str(parent))
+    else:
+        # Settlement reads relative artifacts, not managed absolute-root enrollment.
+        # These copies never enter plan_fork or claim to be relocated managed runs.
+        assert mutation in {"patch", "activation", "staging"}
+        shutil.copytree(template, parent)
+        assert hashes(parent) == original
+        assert all(
+            (parent / name).stat().st_ino != (template / name).stat().st_ino
+            for name in original
+        )
     paths = MorpionBootstrapPaths.from_work_dir(parent)
     state = load_bootstrap_run_state(paths.run_state_path)
+    if template is not None:
+        fork._settled(paths, state, fork.Metadata())
+        assert hashes(parent) == original
     if mutation == "claim":
         (
             paths.pipeline_dir / "generation_00000001" / "training_claim.json"
@@ -427,8 +450,31 @@ def refusal(raw: str, mutation: str) -> None:
         }
 
     before = snapshot()
-    with pytest.raises((ValueError, OSError, KeyError)):
-        fork.plan_fork(parent, target, 300, 10000)
+    if template is not None:
+        message = {
+            "patch": "Pending Reevaluation patch prevents fork",
+            "activation": "Pending automatic activation prevents fork",
+            "staging": "Unresolved publication staging prevents fork",
+        }[mutation]
+        with pytest.raises(ValueError, match=message):
+            fork._settled(paths, state, fork.Metadata())
+        assert hashes(template) == original
+    elif mutation == "claim":
+        called = []
+        settled = fork._settled
+
+        def observed(*args: Any, **kwargs: Any) -> None:
+            called.append(args[0].work_dir)
+            settled(*args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(fork, "_settled", observed)
+            with pytest.raises(ValueError, match="Any outstanding claim prevents fork"):
+                fork.plan_fork(parent, target, 300, 10000)
+        assert called == [parent]
+    else:
+        with pytest.raises((ValueError, OSError, KeyError)):
+            fork.plan_fork(parent, target, 300, 10000)
     assert before == snapshot() and not target.exists()
 
 
