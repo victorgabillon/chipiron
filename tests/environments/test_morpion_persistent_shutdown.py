@@ -730,9 +730,15 @@ while True:state.update("idle");time.sleep(.05)
     monitor = tmp_path / "resource_monitor"
     monitor.mkdir()
     _unmanaged_configuration(tmp_path)
+    supervisor_seconds = 12
     real_sleep = time.sleep
     if early:
-        (monitor / "usage.json").write_text('{"elapsed_seconds":7196.1}')
+        # Starting four real interpreters is incidental to the handoff contract.
+        # Retain a finite native deadline, with the same startup window as the
+        # ordinary cases and the original fractional deadline/elapsed headroom.
+        (monitor / "usage.json").write_text(
+            json.dumps({"elapsed_seconds": 7200 - supervisor_seconds - 0.9})
+        )
         monkeypatch.setattr(operator.time, "sleep", lambda _s: real_sleep(0.01))
         original_send = operator.socket.socket.sendall
 
@@ -790,7 +796,7 @@ while True:state.update("idle");time.sleep(.05)
                 MorpionContinualLearningPolicy(
                     # Give the real shell/worker handoff room under shared CI
                     # load; still require a finite native deadline and cleanup.
-                    max_elapsed_seconds=7200 if early else 12,
+                    max_elapsed_seconds=7200 if early else supervisor_seconds,
                     worker_max_seconds=1800,
                     shutdown_grace_seconds=3 if early else 4,
                 ),
@@ -799,11 +805,25 @@ while True:state.update("idle");time.sleep(.05)
                 resources,
             )
 
-        if ignore_term or killed_worker:
-            with pytest.raises(ValueError, match="Persistent worker group failed"):
+        try:
+            if ignore_term or killed_worker:
+                with pytest.raises(ValueError, match="Persistent worker group failed"):
+                    run()
+            else:
                 run()
-        else:
-            run()
+        except Exception as error:
+            evidence = [
+                *monitor.glob("decision_*.json"),
+                *monitor.glob("session_*.log"),
+                *(tmp_path / "pipeline/worker_processes").glob("*.json"),
+            ]
+            error.add_note(
+                "\n".join(
+                    f"{path.relative_to(tmp_path)}: {path.read_text()[-3000:]}"
+                    for path in evidence
+                )
+            )
+            raise
     receipt = next(
         value
         for path in monitor.glob("session_*.json")
@@ -811,7 +831,9 @@ while True:state.update("idle");time.sleep(.05)
         if "policy" in (value := json.loads(path.read_text()))
     )
     decision = receipt["decision"]
-    assert decision["reason"] in {"maximum_elapsed_time", "supervisor_deadline"}
+    assert decision["reason"] in {"maximum_elapsed_time", "supervisor_deadline"}, (
+        receipt
+    )
     assert receipt["shutdown_confirmed"]
     assert receipt["shutdown_grace_expired"] == ignore_term
     assert receipt["reason"] == (
@@ -827,6 +849,10 @@ while True:state.update("idle");time.sleep(.05)
         assert receipt["supervisor_exit_code"] == 1
     if early and not late_request:
         assert decision["reason"] == "supervisor_deadline"
+        assert len(decision["workers"]) == 4, receipt
+        assert all(worker["status"] is not None for worker in decision["workers"]), (
+            receipt
+        )
         assert decision["supervisor_shutdown"] is not None
         assert decision["budget_elapsed_seconds"] < 7200
     if late_request:
