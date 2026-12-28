@@ -10,10 +10,17 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from chipiron.environments.morpion.bootstrap import live_state, managed_sessions
+import pytest
+
+from chipiron.environments.morpion.bootstrap import (
+    live_recovery,
+    live_state,
+    managed_sessions,
+)
 from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
@@ -48,14 +55,92 @@ from tests.environments.test_morpion_representative_sampling import (
     policy as sampling_policy,
 )
 
-if TYPE_CHECKING:
-    import pytest
-
 MODULE = "chipiron.environments.morpion.bootstrap.operator_cli"
 TOTAL_SECONDS = 120
 # This includes draining four workers plus constructing and syncing the full cut.
 # Ten seconds expires under two-core contention; keep the original total credit.
 CHECKPOINT_RESERVE_SECONDS = 30
+
+
+def _completed_termination(value: dict[str, Any]) -> bool:
+    """Recognize a complete cut, never a transient or merely requested pause."""
+    barrier = value.get("barrier")
+    return (
+        value["phase"] == "PAUSED"
+        and value.get("failure") is None
+        and isinstance(barrier, dict)
+        and barrier["reason"] == "termination"
+        and barrier["requested"]
+        <= value.get("last_cut_completed", float("-inf"))
+        < barrier["deadline"]
+        and set(value["workers"]) == live_state.ROLES
+        and all(
+            worker["parked"] == barrier["id"] and worker["job"] is None
+            for worker in value["workers"].values()
+        )
+    )
+
+
+def _resumed(value: dict[str, Any], first_incarnation: str) -> bool:
+    """Observe resume even when its short remaining credit closes between polls."""
+    return value["incarnation"] != first_incarnation and (
+        value["phase"] == "RUNNING" or _completed_termination(value)
+    )
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "complete",
+        "running",
+        "old-incarnation",
+        "failed",
+        "no-barrier",
+        "pause-request",
+        "unfinished",
+        "late",
+        "missing-role",
+        "unparked",
+        "active-job",
+    ],
+)
+def test_resume_observation_requires_new_running_or_complete_cut(boundary: str) -> None:
+    """Do not mistake stale, incomplete or expired checkpoint evidence for resume."""
+    value: dict[str, Any] = {
+        "incarnation": "second",
+        "phase": "PAUSED",
+        "barrier": {
+            "id": "cut",
+            "reason": "termination",
+            "requested": 10,
+            "deadline": 20,
+        },
+        "last_cut_completed": 15,
+        "workers": {role: {"parked": "cut", "job": None} for role in live_state.ROLES},
+    }
+    worker = value["workers"]["growth"]
+    match boundary:
+        case "running":
+            value["phase"] = "RUNNING"
+        case "old-incarnation":
+            value["incarnation"] = "first"
+        case "failed":
+            value["failure"] = "checkpoint failed"
+        case "no-barrier":
+            value["barrier"] = None
+        case "pause-request":
+            value["barrier"]["reason"] = "pause"
+        case "unfinished":
+            value.pop("last_cut_completed")
+        case "late":
+            value["last_cut_completed"] = 20
+        case "missing-role":
+            value["workers"].pop("growth")
+        case "unparked":
+            worker["parked"] = "another-cut"
+        case "active-job":
+            worker["job"] = "still-active"
+    assert _resumed(value, "first") is (boundary in {"complete", "running"})
 
 
 def _command(paths: MorpionBootstrapPaths, action: str) -> list[str]:
@@ -274,16 +359,16 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             end = time.monotonic() + 45
             resumed = None
-            while time.monotonic() < end and second.poll() is None:
+            while time.monotonic() < end:
+                exited = second.poll() is not None
                 path = live_state.root_path(paths)
                 if path.exists():
                     value = json.loads(path.read_text())
-                    if (
-                        value["incarnation"] != first_incarnation
-                        and value["phase"] == "RUNNING"
-                    ):
+                    if _resumed(value, first_incarnation):
                         resumed = value
                         break
+                if exited:
+                    break
                 time.sleep(0.1)
             assert resumed is not None, _failure_context(paths, log_path)
             assert resumed["state"]["generation"] >= accepted_generation
@@ -293,6 +378,42 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             assert second.wait(timeout=TOTAL_SECONDS + 60) == 0, _failure_context(
                 paths, log_path
+            )
+            final_root = json.loads(live_state.root_path(paths).read_text())
+            assert final_root["incarnation"] == resumed["incarnation"]
+            assert _completed_termination(final_root), _failure_context(paths, log_path)
+            fresh_identities = {
+                (worker["identity"]["pid"], worker["identity"]["start_ticks"])
+                for worker in final_root["workers"].values()
+            }
+            assert len(fresh_identities) == 4
+            assert fresh_identities.isdisjoint(
+                (identity["pid"], identity["start_ticks"])
+                for identity in identities.values()
+            )
+            durable = load_bootstrap_run_state(paths.run_state_path)
+            cut = live_state.scientific_state(final_root)
+            # Native close updates only the independently checked credit chain.
+            assert durable == replace(
+                cut,
+                metadata={
+                    **cut.metadata,
+                    managed_sessions.KEY: durable.metadata[managed_sessions.KEY],
+                },
+            )
+            assert (
+                durable.metadata[live_state.KEY]["incarnation"]
+                == resumed["incarnation"]
+            )
+            assert durable.generation >= resumed["state"]["generation"]
+            assert (
+                durable.latest_runtime_checkpoint_path
+                != saved.latest_runtime_checkpoint_path
+            )
+            # The real child already restored and validated native science. Here
+            # independently authenticate the bytes selected by its final cut.
+            live_recovery.validate_recovery_closure(
+                paths, durable, validate_scientific=lambda _state: None
             )
             final = _summary(paths)
             assert final["status"] == "clean-time-ended"

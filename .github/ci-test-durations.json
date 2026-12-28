@@ -334,7 +334,10 @@
         "tests/environments/test_morpion_continuous_lifecycle.py": 7.96173,
         "tests/environments/test_morpion_continuous_native_lifecycle.py": 1.16065,
         "tests/environments/test_morpion_continuous_publication.py": 0.037592,
-        "tests/environments/test_morpion_continuous_races.py": 221.63804,
+        "tests/environments/test_morpion_continuous_races.py": 212.962212,
+        "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[cohort-acceptance]": 32.939426,
+        "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[extraction]": 32.66753,
+        "tests/environments/test_morpion_continuous_races.py::test_fresh_cold_activation_then_nonzero_growth": 25.934945,
         "tests/environments/test_morpion_continuous_runtime.py": 28.584909,
         "tests/environments/test_morpion_continuous_shutdown_contention.py": 8.332851,
         "tests/environments/test_morpion_coral_compatibility.py": 12.063102,
@@ -373,7 +376,15 @@
         "tests/environments/test_morpion_fenced_dataset_crashes.py": 3.350761,
         "tests/environments/test_morpion_fenced_dataset_science.py": 31.492534,
         "tests/environments/test_morpion_flat_tensor_cache.py": 0.027018,
-        "tests/environments/test_morpion_fork.py": 240.623112,
+        "tests/environments/test_morpion_fork.py": 102.800272,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[adam]": 20.14067,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[claim]": 22.10547,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[hardlink]": 21.032721,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[pin]": 20.755766,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[profile]": 20.693946,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[retired]": 20.686209,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[seal]": 21.586945,
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[symlink]": 21.000797,
         "tests/environments/test_morpion_full_dataset_training.py": 7.164043,
         "tests/environments/test_morpion_generation_publication.py": 11.66531,
         "tests/environments/test_morpion_generation_publication_concurrency.py": 4.127994,
@@ -499,7 +510,8 @@
         "tests/environments/test_morpion_training_scale_diagnostics.py": 0.077838,
         "tests/environments/test_morpion_training_timing.py": 13.528078,
         "tests/environments/test_morpion_transaction_validation_reuse.py": 2.73387,
-        "tests/environments/test_morpion_transition_acceptance.py": 432.11064,
+        "tests/environments/test_morpion_transition_acceptance.py::affinity:transition": 251.204349,
+        "tests/environments/test_morpion_transition_acceptance.py::affinity:transition-ack": 245.643604,
         "tests/environments/test_morpion_tree_to_dataset.py": 0.058868,
         "tests/environments/test_morpion_unique_node_budget.py": 26.497278,
         "tests/environments/test_morpion_value_certainty.py": 8.02314,
@@ -582,7 +594,158 @@
         "tests/test_checkpoint_build.py": 0.006655,
         "tests/test_checkpoint_load.py": 0.00898,
         "tests/test_path_consistency.py": 0.004055
-      }
+      },
+      "affinity_groups": {
+        "tests/environments/test_morpion_transition_acceptance.py::affinity:transition": [
+          "tests/environments/test_morpion_transition_acceptance.py::test_transition_parent_preparation_preserves_managed_binding[transition]",
+          "tests/environments/test_morpion_transition_acceptance.py::test_installed_nine_candidate_descendant[False-False-transition]",
+          "tests/environments/test_morpion_transition_acceptance.py::test_installed_nine_candidate_descendant[False-True-transition]"
+        ],
+        "tests/environments/test_morpion_transition_acceptance.py::affinity:transition-ack": [
+          "tests/environments/test_morpion_transition_acceptance.py::test_transition_parent_preparation_preserves_managed_binding[transition-ack]",
+          "tests/environments/test_morpion_transition_acceptance.py::test_installed_nine_candidate_descendant[True-False-transition-ack]",
+          "tests/environments/test_morpion_transition_acceptance.py::test_installed_nine_candidate_descendant[True-True-transition-ack]"
+        ]
+      },
+      "placement_seed_runs": [
+        {
+          "run_id": "52159094214",
+          "run_attempt": "1",
+          "candidate": {
+            "candidate": "d90015986071f60d3648baba473a3470bd5c37f2",
+            "tree": "9a54de4f549f2d45dd477943a8625e2d66c0dd69",
+            "parents": [
+              "1203435e15c4c37778b74e6ee5e99547b9f0355a",
+              "1ce10026bbc589c579b01216a1e3b26082ea8313"
+            ],
+            "git_objects": {
+              "tests": "89c1c18c725e4114034970797ba2264d946b9e4a",
+              "src/chipiron": "9262c8375dbe7935987338f9a57bd2c21c312c02",
+              "scripts": "73071b4cbcb3f4ba476f8a1b73c8644e695a52e6",
+              ".github/scripts": "94f3ecb466c6ae3cf1f90041efcdd88cb406aa40",
+              "Makefile": "cf1edd1f71b2742e2a1fa6d64341d7eff01a4f99",
+              "pyproject.toml": "99344702cfc6ac8800bfa391c7aa799f308d7803",
+              "requirements-ci.txt": "7b13cc9e895e61dcdc835adb30b8f63f15736ef5",
+              ".github/ci-source-contracts.json": "4cb31057b2df1b3cb213b25d0c75a460ca5f8049",
+              ".github/ci-cpu-constraints.txt": "5859eabbc74a83bad20765e4a3626b056adc57a4",
+              ".github/ci-test-durations.json": "8f587a6b030e4bfa4c4cbf4f0490b47f24328bbc",
+              ".github/ci-pedantic-tests.json": "fa79f88a1330bd8a021fd610d16856d85d0e40d9",
+              ".github/ci-fast-pr-tests.json": "b1299ce40039532debf30b567a8a9c83e653f509",
+              ".github/workflows/ci.yaml": "d6f5ed7f1f8bcb0773ef2c5f74d2aeb9d67a53ca"
+            }
+          },
+          "qualification_sha256": "879826655d3b1944b0bf03e1da34c258e21ca9da8c5c4212baecf2faa016ae31",
+          "artifacts": [
+            {
+              "id": 17996641264,
+              "name": "ci-validation-full-0-d90015986071f60d3648baba473a3470bd5c37f2-52159094214-1",
+              "digest": "sha256:70c129b9b3373442fdea216978a2dcc5a89d87bf92fb81fbb4abf82c96fdc253"
+            },
+            {
+              "id": 17996581033,
+              "name": "ci-validation-full-3-d90015986071f60d3648baba473a3470bd5c37f2-52159094214-1",
+              "digest": "sha256:19de652b1266c03bf7f492855c4582925b59aba4ed70f3bf8cdd2f02d2fa95a5"
+            },
+            {
+              "id": 17996661519,
+              "name": "ci-validation-full-5-d90015986071f60d3648baba473a3470bd5c37f2-52159094214-1",
+              "digest": "sha256:b1d3e8f8acfe3fcd212b9394fee0b6b275418ceb7b47e3b982158e5a6a6dbe37"
+            }
+          ],
+          "seconds_by_unit": {
+            "tests/environments/test_morpion_continuous_races.py": 210.820574,
+            "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[cohort-acceptance]": 32.870582,
+            "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[extraction]": 32.538008,
+            "tests/environments/test_morpion_continuous_races.py::test_fresh_cold_activation_then_nonzero_growth": 25.844073,
+            "tests/environments/test_morpion_fork.py": 90.482883,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[adam]": 17.70414,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[claim]": 18.543832,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[hardlink]": 19.030537,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[pin]": 18.780974,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[profile]": 18.802886,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[retired]": 18.731511,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[seal]": 18.848123,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[symlink]": 18.940362,
+            "tests/environments/test_morpion_transition_acceptance.py::affinity:transition": 274.383068,
+            "tests/environments/test_morpion_transition_acceptance.py::affinity:transition-ack": 268.189552
+          }
+        },
+        {
+          "run_id": "52190647544",
+          "run_attempt": "1",
+          "candidate": {
+            "candidate": "45471a91559c1a30c9b8bac1a34e75599d6d7197",
+            "tree": "cef747c66c6ab6fd5f53005440821b1cceb6dd90",
+            "parents": [
+              "1fc88cef224a9d258c1c101cc4d0854a1a053b6d",
+              "b02586b75b480041134e8b61ac2780c47fc69ed1"
+            ],
+            "git_objects": {
+              "tests": "0b593cd759f959f481fc211dc8394fd1401d9ef5",
+              "src/chipiron": "5d9a3ffe540d1728d96123b2b7f03daa9d476f53",
+              "scripts": "73071b4cbcb3f4ba476f8a1b73c8644e695a52e6",
+              ".github/scripts": "94f3ecb466c6ae3cf1f90041efcdd88cb406aa40",
+              "Makefile": "cf1edd1f71b2742e2a1fa6d64341d7eff01a4f99",
+              "pyproject.toml": "99344702cfc6ac8800bfa391c7aa799f308d7803",
+              "requirements-ci.txt": "7b13cc9e895e61dcdc835adb30b8f63f15736ef5",
+              ".github/ci-source-contracts.json": "4cb31057b2df1b3cb213b25d0c75a460ca5f8049",
+              ".github/ci-cpu-constraints.txt": "5859eabbc74a83bad20765e4a3626b056adc57a4",
+              ".github/ci-test-durations.json": "8f587a6b030e4bfa4c4cbf4f0490b47f24328bbc",
+              ".github/ci-pedantic-tests.json": "fa79f88a1330bd8a021fd610d16856d85d0e40d9",
+              ".github/ci-fast-pr-tests.json": "b1299ce40039532debf30b567a8a9c83e653f509",
+              ".github/workflows/ci.yaml": "d6f5ed7f1f8bcb0773ef2c5f74d2aeb9d67a53ca"
+            }
+          },
+          "qualification_sha256": "23b6cc8a9fef699557c8d20ad0b818e447e29b5ea78f1d1495deca041676d89e",
+          "artifacts": [
+            {
+              "id": 18009216138,
+              "name": "ci-validation-full-0-45471a91559c1a30c9b8bac1a34e75599d6d7197-52190647544-1",
+              "digest": "sha256:336cca1338c4aae3dd17af6a08a7d79cdaa5a44b321e99c5ddeac6d3057d3f95"
+            },
+            {
+              "id": 18009002479,
+              "name": "ci-validation-full-3-45471a91559c1a30c9b8bac1a34e75599d6d7197-52190647544-1",
+              "digest": "sha256:124f5048b81368e639025943e85570608baacdcefe7aead22e520bd26f20d368"
+            },
+            {
+              "id": 18009710998,
+              "name": "ci-validation-full-5-45471a91559c1a30c9b8bac1a34e75599d6d7197-52190647544-1",
+              "digest": "sha256:86adbb279f49a5439c3d194807fa414ece5960975c21c9b6891ef70cb84898cd"
+            }
+          ],
+          "seconds_by_unit": {
+            "tests/environments/test_morpion_continuous_races.py": 215.103849,
+            "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[cohort-acceptance]": 33.00827,
+            "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[extraction]": 32.797052,
+            "tests/environments/test_morpion_continuous_races.py::test_fresh_cold_activation_then_nonzero_growth": 26.025818,
+            "tests/environments/test_morpion_fork.py": 115.117661,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[adam]": 22.577201,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[claim]": 25.667108,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[hardlink]": 23.034906,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[pin]": 22.730558,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[profile]": 22.585005,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[retired]": 22.640906,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[seal]": 24.325767,
+            "tests/environments/test_morpion_fork.py::test_no_write_refusal[symlink]": 23.061231,
+            "tests/environments/test_morpion_transition_acceptance.py::affinity:transition": 228.02563,
+            "tests/environments/test_morpion_transition_acceptance.py::affinity:transition-ack": 223.097656
+          }
+        }
+      ],
+      "split_nodeids": [
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[adam]",
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[claim]",
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[pin]",
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[hardlink]",
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[profile]",
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[seal]",
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[retired]",
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[symlink]",
+        "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[extraction]",
+        "tests/environments/test_morpion_continuous_races.py::test_admitted_work_crosses_real_activation[cohort-acceptance]",
+        "tests/environments/test_morpion_continuous_races.py::test_fresh_cold_activation_then_nonzero_growth"
+      ]
     },
     "pedantic": {
       "run_id": "51958761670",

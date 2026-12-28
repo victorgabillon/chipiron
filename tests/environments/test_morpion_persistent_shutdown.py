@@ -667,6 +667,12 @@ def test_actual_supervisor_handoff_and_worker_descriptor_cleanup(
         """
 import json,os,signal,sys,time
 from pathlib import Path
+accounting_origin=os.environ.get("TEST_ACCOUNTING_ORIGIN")
+if accounting_origin:
+    real_monotonic=time.monotonic
+    origin=float(accounting_origin)
+    start=float(os.environ["TEST_ACCOUNTING_START"])
+    time.monotonic=lambda:start+min(real_monotonic()-origin,12.8)
 if "-c" in sys.argv:
     code=sys.argv[sys.argv.index("-c")+1]
     if "reevaluation_queue_v1" in code:
@@ -676,6 +682,11 @@ if "-c" in sys.argv:
             work=Path(os.environ["MORPION_WORK_DIR"])
             (work/"helper_waiting").write_text("ready")
             while not (work/"native_decision").exists():time.sleep(.01)
+        if accounting_origin:
+            work=Path(os.environ["MORPION_WORK_DIR"])
+            assert len(list((work/"pipeline/worker_processes").glob("*.json")))==4
+            exec(code)
+            sys.exit(0)
         os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
     if "latest_tree_snapshot_path" in code:print("fixture-source");sys.exit(0)
     sys.exit(1)
@@ -706,6 +717,8 @@ while True:state.update("idle");time.sleep(.05)
         '{"latest_tree_snapshot_path":"fixture-source"}'
     )
     original_popen = subprocess.Popen
+    accounting_origin = time.monotonic()
+    accounting_start = float(int(accounting_origin))
 
     def launch(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
         fd = int(kwargs["env"]["MORPION_SUPERVISOR_SHUTDOWN_FD"])
@@ -716,6 +729,10 @@ while True:state.update("idle");time.sleep(.05)
             TEST_IGNORE_TERM="1" if ignore_term else "0",
             TEST_EARLY="1" if early and not late_request else "0",
             TEST_LATE="1" if late_request else "0",
+            TEST_ACCOUNTING_ORIGIN=str(accounting_origin)
+            if early and not late_request
+            else "",
+            TEST_ACCOUNTING_START=str(accounting_start),
         )
         return original_popen(*args, **kwargs)
 
@@ -730,9 +747,40 @@ while True:state.update("idle");time.sleep(.05)
     monitor = tmp_path / "resource_monitor"
     monitor.mkdir()
     _unmanaged_configuration(tmp_path)
+    supervisor_seconds = 12
     real_sleep = time.sleep
+    if early and not late_request:
+        # A real shell's integer deadline leaves <1s before native exhaustion.
+        # Control this boundary coherently in the monitor, worker heartbeats and
+        # helper intent; keep real processes, framing, ownership and cleanup time.
+        real_monotonic = time.monotonic
+        released: list[tuple[float, float]] = []
+
+        def accounting_now() -> float:
+            if released:
+                accounted, wall = released[0]
+                return accounted + real_monotonic() - wall
+            return accounting_start + min(
+                real_monotonic() - accounting_origin, supervisor_seconds + 0.8
+            )
+
+        clock_atomic = operator.atomic_json
+
+        def publish_then_release_clock(path: Path, value: dict[str, Any]) -> None:
+            """Freeze only through decision persistence, then measure real cleanup."""
+            clock_atomic(path, value)
+            if path.name.startswith("decision_"):
+                released.append((accounting_now(), real_monotonic()))
+
+        monkeypatch.setattr(operator.time, "monotonic", accounting_now)
+        monkeypatch.setattr(operator, "atomic_json", publish_then_release_clock)
     if early:
-        (monitor / "usage.json").write_text('{"elapsed_seconds":7196.1}')
+        # Starting four real interpreters is incidental to the handoff contract.
+        # Retain a finite shell deadline and the original fractional headroom.
+        # The late-request case retains real native exhaustion and real clocks.
+        (monitor / "usage.json").write_text(
+            json.dumps({"elapsed_seconds": 7200 - supervisor_seconds - 0.9})
+        )
         monkeypatch.setattr(operator.time, "sleep", lambda _s: real_sleep(0.01))
         original_send = operator.socket.socket.sendall
 
@@ -790,7 +838,7 @@ while True:state.update("idle");time.sleep(.05)
                 MorpionContinualLearningPolicy(
                     # Give the real shell/worker handoff room under shared CI
                     # load; still require a finite native deadline and cleanup.
-                    max_elapsed_seconds=7200 if early else 12,
+                    max_elapsed_seconds=7200 if early else supervisor_seconds,
                     worker_max_seconds=1800,
                     shutdown_grace_seconds=3 if early else 4,
                 ),
@@ -799,11 +847,25 @@ while True:state.update("idle");time.sleep(.05)
                 resources,
             )
 
-        if ignore_term or killed_worker:
-            with pytest.raises(ValueError, match="Persistent worker group failed"):
+        try:
+            if ignore_term or killed_worker:
+                with pytest.raises(ValueError, match="Persistent worker group failed"):
+                    run()
+            else:
                 run()
-        else:
-            run()
+        except Exception as error:
+            evidence = [
+                *monitor.glob("decision_*.json"),
+                *monitor.glob("session_*.log"),
+                *(tmp_path / "pipeline/worker_processes").glob("*.json"),
+            ]
+            error.add_note(
+                "\n".join(
+                    f"{path.relative_to(tmp_path)}: {path.read_text()[-3000:]}"
+                    for path in evidence
+                )
+            )
+            raise
     receipt = next(
         value
         for path in monitor.glob("session_*.json")
@@ -811,7 +873,9 @@ while True:state.update("idle");time.sleep(.05)
         if "policy" in (value := json.loads(path.read_text()))
     )
     decision = receipt["decision"]
-    assert decision["reason"] in {"maximum_elapsed_time", "supervisor_deadline"}
+    assert decision["reason"] in {"maximum_elapsed_time", "supervisor_deadline"}, (
+        receipt
+    )
     assert receipt["shutdown_confirmed"]
     assert receipt["shutdown_grace_expired"] == ignore_term
     assert receipt["reason"] == (
@@ -827,6 +891,10 @@ while True:state.update("idle");time.sleep(.05)
         assert receipt["supervisor_exit_code"] == 1
     if early and not late_request:
         assert decision["reason"] == "supervisor_deadline"
+        assert len(decision["workers"]) == 4, receipt
+        assert all(worker["status"] is not None for worker in decision["workers"]), (
+            receipt
+        )
         assert decision["supervisor_shutdown"] is not None
         assert decision["budget_elapsed_seconds"] < 7200
     if late_request:

@@ -94,7 +94,7 @@ def verify_union(
     verified raw union. A supplied receipt is always reconstructed and checked;
     missing or invalid receipt files never trigger fresh-report fallback.
     """
-    require(workers in {1, 2}, "Coverage reconstruction workers must be 1 or 2")
+    require(workers in {1, 2, 4}, "Coverage reconstruction workers must be 1, 2 or 4")
     sources = {str(p) for p in installed.rglob("*.py")}
     require(
         all(Path(p).resolve() == Path(p) for p in sources),

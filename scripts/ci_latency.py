@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .ci_test_metrics import PLAN_PATH, duration_plan, partition_unit, select_shard
-from .ci_validation import check_execution
+from .ci_validation import check_execution, check_run_plan
 
 
 def read(path: Path) -> Any:
@@ -23,6 +23,27 @@ def read(path: Path) -> Any:
 def seconds(start: str, end: str) -> float:
     """Compare GitHub UTC timestamps, not the machine's local clock."""
     return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
+
+
+def covered_worker_contract(
+    candidates: list[dict[str, Any]], profile: str
+) -> tuple[int, str]:
+    """Use declared plans, or the fixed historical two-worker contract.
+
+    Never infer permission from reported workers. Legacy evidence predates the
+    run-plan field; missing one plan among declared plans is not legacy evidence.
+    This checks retained provenance, not its external GitHub authentication.
+    """
+    if not candidates or any(not isinstance(item, dict) for item in candidates):
+        message = "Missing historical candidate provenance"
+        raise ValueError(message)
+    if all("run_plan" not in item for item in candidates):
+        return 2, "legacy_fixed_two_workers"
+    plans = [check_run_plan(item.get("run_plan"), profile) for item in candidates]
+    if any(plan != plans[0] for plan in plans):
+        message = "Mixed historical runtime plans"
+        raise ValueError(message)
+    return plans[0]["covered_workers"], "declared_candidate_run_plan"
 
 
 def build_plan(
@@ -45,7 +66,9 @@ def build_plan(
         totals: dict[str, float] = defaultdict(float)
         for lane in metrics:
             for report in lane["reports"]:
-                totals[partition_unit(report["nodeid"])] += report["duration"]
+                totals[partition_unit(report["nodeid"], observed_profile)] += report[
+                    "duration"
+                ]
         for unit, cost in totals.items():
             samples[observed_profile][unit].append(cost)
         provenance[observed_profile].append({
@@ -61,6 +84,7 @@ def build_plan(
             else "Refreshing the plan requires both NORMAL and FULL evidence"
         )
         raise ValueError(message)
+    previous = read(PLAN_PATH)
     plan = {
         "schema": 2,
         "split_nodeids": duration_plan()["split_nodeids"],
@@ -71,9 +95,14 @@ def build_plan(
         # Validate both profiles rather than silently repairing an invalid plan.
         for selected in ("normal", "pedantic"):
             duration_plan(selected)
-        plan = read(PLAN_PATH)
+        plan = previous
     plan["profiles"].update({
         profile: {
+            **{
+                key: value
+                for key, value in previous["profiles"].get(profile, {}).items()
+                if key in {"affinity_groups", "placement_seed_runs", "split_nodeids"}
+            },
             "training_runs": provenance[profile],
             "seconds_by_unit": {
                 unit: round(statistics.median(costs), 6)
@@ -87,7 +116,8 @@ def build_plan(
 
 def run_metrics(folder: Path) -> tuple[list[dict[str, Any]], list[str], str]:
     """Read a complete historical partition; never turn failed work into costs."""
-    metrics = [read(path) for path in sorted(folder.glob("full-*/full-tests.json"))]
+    paths = sorted(folder.glob("full-*/full-tests.json"))
+    metrics = [read(path) for path in paths]
     if not metrics:
         message = "No historical shard metrics"
         raise ValueError(message)
@@ -95,6 +125,9 @@ def run_metrics(folder: Path) -> tuple[list[dict[str, Any]], list[str], str]:
     if profile not in {"normal", "pedantic"}:
         message = "Unknown historical profile"
         raise ValueError(message)
+    workers, _ = covered_worker_contract(
+        [read(path.parent / "candidate.json") for path in paths], profile
+    )
     count = metrics[0]["shard"]["count"]
     if sorted(m["shard"]["index"] for m in metrics) != list(range(count)):
         message = "Incomplete historical partition"
@@ -116,7 +149,7 @@ def run_metrics(folder: Path) -> tuple[list[dict[str, Any]], list[str], str]:
     ]
     observed = []
     for lane in metrics:
-        check_execution(lane)
+        check_execution(lane, workers_expected=workers)
         if any(
             not math.isfinite(r["duration"]) or r["duration"] < 0
             for r in lane["reports"]
@@ -171,10 +204,70 @@ def replay(
     return max(clocks)
 
 
+def runner_queue_projection(
+    groups: dict[str, float],
+    estimates: dict[str, float],
+    runner_speeds: list[float],
+    *,
+    workers: int,
+    placement: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Model an ideal shared queue or fixed runner placement, never execute work.
+
+    Groups must already respect fixture affinity. Their costs are fixed elapsed
+    phase sums, not CPU measurements. Speeds apply to every worker on one runner.
+    This omits dispatch, repeated setup, memory/CPU contention and infrastructure
+    changes needed for a real cross-runner queue; it supplies no coverage evidence.
+    """
+    if (
+        not groups
+        or workers < 1
+        or not runner_speeds
+        or any(not math.isfinite(v) or v <= 0 for v in runner_speeds)
+        or any(not math.isfinite(v) or v < 0 for v in groups.values())
+        or any(not math.isfinite(v) or v < 0 for v in estimates.values())
+        or (
+            placement is not None
+            and (
+                set(placement) != set(groups)
+                or any(not 0 <= v < len(runner_speeds) for v in placement.values())
+            )
+        )
+    ):
+        message = "Invalid queue projection inputs"
+        raise ValueError(message)
+    clocks = [[0.0] * workers for _ in runner_speeds]
+    busy = [0.0] * len(runner_speeds)
+    assigned: dict[str, int] = {}
+    for group in sorted(groups, key=lambda group: (-estimates.get(group, 1), group)):
+        eligible = (
+            range(len(runner_speeds)) if placement is None else [placement[group]]
+        )
+        runner, worker = min(
+            ((runner, worker) for runner in eligible for worker in range(workers)),
+            key=lambda pair: (clocks[pair[0]][pair[1]], *pair),
+        )
+        cost = groups[group] / runner_speeds[runner]
+        clocks[runner][worker] += cost
+        busy[runner] += cost
+        assigned[group] = runner
+    return {
+        "advisory_only": True,
+        "complete_qualification": False,
+        "kind": "ideal shared queue" if placement is None else "fixed placement",
+        "runner_test_seconds": [max(worker_clocks) for worker_clocks in clocks],
+        "worker_busy_seconds": busy,
+        "assignment": assigned,
+    }
+
+
 def analyze(root: Path, run: int) -> dict[str, Any]:
     """Report observed current-lane costs and 4/6/8-shard fixed-cost replays."""
     folder = root / str(run)
     metrics, reference, profile = run_metrics(folder)
+    workers, worker_provenance = covered_worker_contract(
+        [read(path) for path in sorted(folder.glob("full-*/candidate.json"))], profile
+    )
     durations: dict[str, float] = defaultdict(float)
     for lane in metrics:
         for report in lane["reports"]:
@@ -231,13 +324,21 @@ def analyze(root: Path, run: int) -> dict[str, Any]:
             "estimated_runner_seconds": nonshard_cost + sum(runner_costs),
         })
     known = duration_plan(profile)["seconds_by_unit"]
-    unknown = {partition_unit(n) for n in reference if partition_unit(n) not in known}
+    unknown = {
+        partition_unit(n, profile)
+        for n in reference
+        if partition_unit(n, profile) not in known
+    }
     unknown_seconds = sum(
-        cost for n, cost in durations.items() if partition_unit(n) in unknown
+        cost for n, cost in durations.items() if partition_unit(n, profile) in unknown
     )
     return {
         "run_id": run,
         "profile": profile,
+        "observed_covered_workers": workers,
+        "worker_plan_provenance": worker_provenance,
+        "projection_workers": 2,
+        "projection_limit": "Fixed two-worker replay; observed phase costs from another worker count do not measure two-worker performance or contention.",
         "selected": len(reference),
         "source": read(folder / "full-0/candidate.json"),
         "measured": {

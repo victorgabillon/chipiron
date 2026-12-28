@@ -20,6 +20,52 @@ metrics = importlib.import_module("latency_fixture.ci_test_metrics")
 pytestmark = pytest.mark.fast
 
 
+def test_shared_queue_uses_fast_runner_without_dropping_fixture_groups() -> None:
+    """A slow VM must not retain work that an idle VM could execute."""
+    groups = {f"fixture-{i}": 10.0 for i in range(8)}
+    fixed = latency.runner_queue_projection(
+        groups,
+        groups,
+        [1.0, 0.5],
+        workers=2,
+        placement={name: i % 2 for i, name in enumerate(groups)},
+    )
+    dynamic = latency.runner_queue_projection(groups, groups, [1.0, 0.5], workers=2)
+    assert max(fixed["runner_test_seconds"]) == 40
+    assert max(dynamic["runner_test_seconds"]) == 30
+    assert set(dynamic["assignment"]) == set(groups)
+    assert sum(dynamic["worker_busy_seconds"]) == 100
+    assert dynamic["advisory_only"] and not dynamic["complete_qualification"]
+
+
+def test_more_workers_cannot_split_an_indivisible_fixture() -> None:
+    """An ideal scheduler still has the longest fixture's duration floor."""
+    result = latency.runner_queue_projection(
+        {"native-parent": 100.0, "contract": 1.0},
+        {},
+        [1.0, 1.0],
+        workers=4,
+    )
+    assert max(result["runner_test_seconds"]) == 100
+    assert result["assignment"] == {"contract": 0, "native-parent": 0}
+
+
+@pytest.mark.parametrize("fault", ["speed", "duration", "placement", "workers"])
+def test_queue_projection_refuses_unknown_or_invalid_resource_inputs(
+    fault: str,
+) -> None:
+    """Unknown work is not silently assigned zero consumption."""
+    groups = {"fixture": float("nan") if fault == "duration" else 10.0}
+    with pytest.raises(ValueError, match="Invalid queue"):
+        latency.runner_queue_projection(
+            groups,
+            {},
+            [0.0 if fault == "speed" else 1.0],
+            workers=0 if fault == "workers" else 2,
+            placement={} if fault == "placement" else None,
+        )
+
+
 def write(path: Path, value: Any) -> None:
     """Store a small synthetic receipt in this test's private directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,6 +213,69 @@ def test_refresh_requires_both_profiles_and_keeps_distinct_costs(history: Path) 
     assert plan["profiles"]["pedantic"]["seconds_by_unit"][unit] == 6
     assert "test_expensive.py" not in plan["profiles"]["normal"]["seconds_by_unit"]
     assert plan["profiles"]["pedantic"]["seconds_by_unit"]["test_expensive.py"] == 6
+    previous = latency.read(latency.PLAN_PATH)["profiles"]["normal"]
+    for key in ("affinity_groups", "split_nodeids", "placement_seed_runs"):
+        assert plan["profiles"]["normal"][key] == previous[key]
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_declared_worker_plan_can_supply_complete_costs(
+    history: Path, workers: int
+) -> None:
+    """Accept explicit experiment receipts without changing projection math."""
+    folder = history / "11"
+    for path in folder.glob("full-*/full-tests.json"):
+        candidate = latency.read(path.parent / "candidate.json")
+        candidate["run_plan"] = {
+            "covered_workers": workers,
+            "installer": "uv",
+            "torch_threads": 1,
+        }
+        write(path.parent / "candidate.json", candidate)
+        data = latency.read(path)
+        worker = data["worker_collections"]["gw0"]
+        data["worker_collections"] = {
+            f"gw{i}": copy.deepcopy(worker) for i in range(workers)
+        }
+        data["execution_plan"] = {"workers": workers, "distribution": "loadfile"}
+        write(path, data)
+    lanes, selected, profile = latency.run_metrics(folder)
+    assert len(lanes) == 4 and len(selected) == 16 and profile == "normal"
+    plan = latency.build_plan(history, [11], profile="normal")
+    assert sum(plan["profiles"]["normal"]["seconds_by_unit"].values()) == 48
+    result = latency.analyze(history, 11)
+    assert result["observed_covered_workers"] == workers
+    assert result["worker_plan_provenance"] == "declared_candidate_run_plan"
+    assert result["projection_workers"] == 2
+
+
+@pytest.mark.parametrize("fault", ["undeclared", "partial", "null", "count", "mixed"])
+def test_costs_refuse_ambiguous_worker_provenance(history: Path, fault: str) -> None:
+    """A shard's self-reported parallelism is not an approved runtime plan."""
+    folder = history / "11"
+    for index in range(4):
+        path = folder / f"full-{index}/candidate.json"
+        candidate = latency.read(path)
+        if fault != "undeclared" and not (fault == "partial" and index == 0):
+            candidate["run_plan"] = {
+                "covered_workers": 4 if fault == "mixed" and index == 0 else 2,
+                "installer": "uv",
+                "torch_threads": 1,
+            }
+        if fault == "null" and index == 0:
+            candidate["run_plan"] = None
+        write(path, candidate)
+    path = folder / "full-0/full-tests.json"
+    data = latency.read(path)
+    if fault == "undeclared":
+        data["worker_collections"].update({
+            f"gw{i}": copy.deepcopy(data["worker_collections"]["gw0"]) for i in (2, 3)
+        })
+    elif fault == "count":
+        data["execution_plan"] = {"workers": 4, "distribution": "loadfile"}
+    write(path, data)
+    with pytest.raises(ValueError):
+        latency.run_metrics(folder)
 
 
 @pytest.mark.parametrize("profile,run", [("normal", 11), ("pedantic", 12)])
@@ -180,6 +289,9 @@ def test_explicit_refresh_preserves_other_profile_and_selection(
     assert plan["split_nodeids"] == previous["split_nodeids"]
     assert plan["profiles"][other] == previous["profiles"][other]
     assert plan["profiles"][profile]["training_runs"][0]["run_id"] == run
+    for key in ("affinity_groups", "split_nodeids", "placement_seed_runs"):
+        if key in previous["profiles"][profile]:
+            assert plan["profiles"][profile][key] == previous["profiles"][profile][key]
     _, selected, _ = latency.run_metrics(history / str(run))
     monkeypatch.setattr(
         metrics,
