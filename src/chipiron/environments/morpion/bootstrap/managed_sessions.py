@@ -245,6 +245,13 @@ def validate(
         "Missing managed enrollment; no historical adoption.",
     )
     assert isinstance(marker, dict) and isinstance(data, dict)
+    from .live_continuation_origin import KEY as CONTINUATION
+    from .live_continuation_origin import read_origin
+
+    origin = read_origin(paths, state)
+    if origin is not None:
+        require(marker == origin["parent_capability"], "Inherited capability changed.")
+        marker = origin["enrollment"]
     require(
         marker
         == {
@@ -271,7 +278,8 @@ def validate(
             "grants",
             "sessions",
             "active",
-        },
+        }
+        | ({CONTINUATION} if origin is not None else set()),
         "Unsupported managed state.",
     )
     require(
@@ -310,11 +318,18 @@ def validate(
         len(json.dumps(data, allow_nan=False).encode()) <= 1024**2,
         "Managed metadata bound exceeded.",
     )
-    total, ids = data["initial_seconds"], set()
+    total, ids = (
+        (
+            data["initial_seconds"]
+            if origin is None
+            else origin["credit"]["authorized_seconds"]
+        ),
+        set(),
+    )
     grants: list[dict[str, Any]] = []
     launches: list[dict[str, Any]] = []
     closes: list[dict[str, Any]] = []
-    consumed = 0.0
+    consumed = 0.0 if origin is None else origin["credit"]["charged_seconds"]
     for ref in data["sessions"]:
         close = _read(paths, ref, reader)
         require(
@@ -362,7 +377,11 @@ def validate(
         total += seconds
         require(grant["authorized_seconds"] == total, "Managed grant total differs.")
     for index, launch in enumerate(launches):
-        allowed = data["initial_seconds"]
+        allowed = (
+            data["initial_seconds"]
+            if origin is None
+            else origin["credit"]["authorized_seconds"]
+        )
         for grant in grants:
             if data["sessions"].index(grant["previous_close"]) < index:
                 allowed = grant["authorized_seconds"]
@@ -656,6 +675,72 @@ def _native(
     return receipt, decision
 
 
+def failed_live_endpoint(
+    paths: MorpionBootstrapPaths,
+    config: MorpionBootstrapConfig,
+    state: MorpionBootstrapRunState,
+) -> dict[str, Any]:
+    """Prove a known worker failure closed physically, without inventing success."""
+    data = validate(paths, config, state)
+    require(data is not None and data["active"] is not None, "No failed active launch.")
+    assert data is not None and isinstance(data["active"], dict)
+    reader = _reader()
+    launch = _read(paths, data["active"], reader)
+    identifier = launch["native_session"]
+    monitor = paths.work_dir / "resource_monitor"
+    receipt = reader.read(monitor / f"session_{identifier}.json")
+    usage = reader.read(monitor / "usage.json")
+    close: dict[str, Any] = {
+        "launch": data["active"],
+        "native_session": identifier,
+        "native_sha256": {
+            kind: reader.digest(monitor / f"{kind}_{identifier}.json")
+            for kind in ("decision", "session")
+        },
+        "consumed_seconds": receipt["budget_elapsed_seconds"],
+        "reason": receipt["reason"],
+        "usage": usage,
+    }
+    receipt, decision = _native(paths, close, reader)
+    require(
+        receipt["reason"] == "persistent_worker_failed"
+        and receipt.get("shutdown_confirmed") is True
+        and receipt.get("admission_closed") is True
+        and receipt.get("forced_group_cleanup") is False
+        and receipt.get("shutdown_grace_expired") is False
+        and isinstance(receipt.get("supervisor_exit_code"), int)
+        and not isinstance(receipt.get("supervisor_exit_code"), bool)
+        and receipt["supervisor_exit_code"] == 1
+        and bool(decision.get("worker_failures"))
+        and decision.get("control_failure") is None
+        and usage["session"] == identifier
+        and usage["reason"] == receipt["reason"]
+        and usage["elapsed_seconds"] == close["consumed_seconds"]
+        and math.isfinite(close["consumed_seconds"])
+        and data["consumed_seconds"]
+        <= close["consumed_seconds"]
+        < data["authorized_seconds"],
+        "Failed worker endpoint has uncertain shutdown or consumed credit.",
+    )
+    _quiescent(launch, receipt)
+    from .generation_publication_io import read_object
+
+    failed = paths.pipeline_dir / "live_checkpoint_v1/live.json"
+    if failed.exists():
+        from .persistent_worker_state import read_process_identity
+
+        live = read_object(failed)
+        require(live["phase"] == "FAILED", "Live authority is not failed.")
+        for worker in live["workers"].values():
+            identity = worker["identity"]
+            actual = read_process_identity(identity["pid"])
+            require(
+                actual is None or actual[2] != identity["start_ticks"],
+                "A failed live worker remains active.",
+            )
+    return {"data": data, "launch": launch, "close": close}
+
+
 def inspect(
     paths: MorpionBootstrapPaths,
     config: MorpionBootstrapConfig,
@@ -727,10 +812,23 @@ def inspect(
         close = _read(paths, last, reader)
         require(usage == close["usage"], "Managed finalized usage differs.")
     else:
-        require(
-            not (monitor / "usage.json").exists(),
-            "Unmanaged usage cannot enroll in managed time.",
-        )
+        from .live_continuation_origin import read_origin
+
+        origin = read_origin(paths, state)
+        if origin is None:
+            require(
+                not (monitor / "usage.json").exists(),
+                "Unmanaged usage cannot enroll in managed time.",
+            )
+        else:
+            require(
+                reader.read(monitor / "usage.json")
+                == {
+                    "elapsed_seconds": origin["credit"]["charged_seconds"],
+                    "live_continuation": data["live_continuation"],
+                },
+                "Continuation initial accounting changed.",
+            )
     remaining = max(0.0, data["authorized_seconds"] - data["consumed_seconds"])
     status = (
         "scientific-terminal"
