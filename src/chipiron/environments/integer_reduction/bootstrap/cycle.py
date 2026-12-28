@@ -46,6 +46,7 @@ from chipiron.bootstrap.coordination import (
     slot_records,
 )
 from chipiron.bootstrap.identity import object_digest
+from chipiron.bootstrap.search_backend import SearchBackend, SearchFactory
 from chipiron.learning.selection import best_validation_candidate
 
 from .artifacts import (
@@ -65,11 +66,11 @@ from .learning import (
     exact_rows,
     load_candidate,
     make_model,
+    predict_updates,
     publish_candidate,
     train_candidate,
     validation_loss,
 )
-from .search import IntegerSearch
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -140,10 +141,11 @@ class IntegerBootstrap:
     """Game composition with one graph owner and a complete accepted recovery root."""
 
     root: Path
-    search: IntegerSearch
+    search: SearchBackend
     frame: t.Frame
     incumbent: Ref
     parents: dict[str, Ref | None]
+    backend: SearchFactory
     validation: tuple[Row, ...] = ()
     validation_ref: Ref | None = None
     record_refs: list[Ref] = field(default_factory=list)
@@ -199,7 +201,7 @@ class IntegerBootstrap:
 
     def prepare_dataset(self, cycle: int) -> tuple[ReadyRecord, Ref]:
         """Export and prepare genuine search rows through source/Dataset transitions."""
-        observed = self.search.observe()
+        observed = self.search.observe(limit=512)
         rows = exact_rows(observed)
         if not self.validation:
             # A nonterminal proved holdout is useful: terminal evaluation bypasses
@@ -579,10 +581,10 @@ class IntegerBootstrap:
             require(
                 not self.pending, "Old-model reevaluation must drain before activation."
             )
-            before = self.search.observe()
-            self.search.switch(candidate)
+            before = self.search.observe(limit=512)
+            self.search.switch(candidate.predict)
             require(
-                self.search.observe() == before,
+                self.search.observe(limit=512) == before,
                 "Future-only switch mutated historical observations.",
             )
             self.incumbent = opportunity.payload.candidate
@@ -597,15 +599,16 @@ class IntegerBootstrap:
     def enqueue_reevaluation(self) -> Ref:
         """Publish ordered predictions against the current graph and evaluator."""
         self.check_owner()
-        updates = self.search.predict_unresolved(
-            load_evaluator(self.root, self.incumbent)
+        updates = predict_updates(
+            load_evaluator(self.root, self.incumbent),
+            self.search.prediction_inputs(limit=512),
         )
         ref = put_json(
             self.root,
             {
                 "incumbent": self.incumbent.to_metadata(),
                 "epoch": self.frame.state.incumbent_epoch,
-                "source": object_digest(self.search.snapshot()),
+                "source": self.search.fingerprint(),
                 "sequence": len(self.applied) + len(self.pending),
                 "updates": [asdict(update) for update in updates],
             },
@@ -631,10 +634,10 @@ class IntegerBootstrap:
             "Stale reevaluation model.",
         )
         require(
-            payload["source"] == object_digest(self.search.snapshot()),
+            payload["source"] == self.search.fingerprint(),
             "Stale reevaluation graph.",
         )
-        before = self.search.observe()[0].effective_value_scalar
+        before = self.search.observe(limit=512)[0].effective_value_scalar
         metrics = self.search.apply(
             tuple(NodeValueUpdate(**value) for value in payload["updates"])
         )
@@ -643,7 +646,7 @@ class IntegerBootstrap:
         return {
             **metrics,
             "root_before": before,
-            "root_after": self.search.observe()[0].effective_value_scalar,
+            "root_after": self.search.observe(limit=512)[0].effective_value_scalar,
         }
 
     def run_round(self) -> dict[str, Any]:
@@ -669,10 +672,10 @@ class IntegerBootstrap:
             after_activation = self.search.recommendation(probe)
             patch = self.enqueue_reevaluation()
             update = self.apply_reevaluation(patch)
-            before_growth = len(self.search.observe())
+            before_growth = len(self.search.observe(limit=512))
             self.search.grow()
             require(
-                len(self.search.observe()) > before_growth,
+                len(self.search.observe(limit=512)) > before_growth,
                 "Search did not continue the graph.",
             )
             require(
@@ -687,7 +690,7 @@ class IntegerBootstrap:
                 "reevaluation": update,
                 "patch": patch.to_metadata(),
                 "nodes_before_growth": before_growth,
-                "nodes_after_growth": len(self.search.observe()),
+                "nodes_after_growth": len(self.search.observe(limit=512)),
                 "recommendation_before": before_action,
                 "recommendation_after_activation": after_activation,
                 "recommendation_after_reevaluation": self.search.recommendation(

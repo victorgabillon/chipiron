@@ -46,7 +46,7 @@ def next_operation(run: IntegerBootstrap) -> dict[str, Any]:
     return {
         "updates": updates,
         "recommendation": recommendation,
-        "search": run.search.snapshot(),
+        "search": run.search.fingerprint(),
         "report": report(run),
     }
 

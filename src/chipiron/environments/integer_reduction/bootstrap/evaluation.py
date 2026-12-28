@@ -5,9 +5,10 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from chipiron.bootstrap.search_backend import SearchBackend
+
     from .cycle import IntegerBootstrap
     from .learning import Evaluator
-    from .search import IntegerSearch
 
 
 def optimal_steps(n: int) -> int:
@@ -21,14 +22,14 @@ def optimal_steps(n: int) -> int:
     return costs[n]
 
 
-def measure(search: IntegerSearch, evaluator: Evaluator) -> dict[str, Any]:
+def measure(search: SearchBackend, evaluator: Evaluator) -> dict[str, Any]:
     """Compare learned predictions and actual searched bounds with exact values."""
     from chipiron.environments.integer_reduction.types import (
         IntegerReductionDynamics,
         IntegerReductionState,
     )
 
-    rows = search.observe()
+    rows = search.observe(limit=512)
     by_id = {row.node_id: row for row in rows}
 
     @cache
@@ -47,7 +48,7 @@ def measure(search: IntegerSearch, evaluator: Evaluator) -> dict[str, Any]:
         n, steps = row.state_ref_payload
         state = IntegerReductionState(n, steps)
         # Exact terminal handling is reported separately from learned nonterminals.
-        prediction = evaluator.evaluate(state).score
+        prediction = evaluator.predict((state.value, state.steps))
         assert prediction is not None
         truth = -float(steps + optimal_steps(n))
         lower = row.effective_value_scalar if row.is_exact else achieved(row.node_id)
@@ -101,7 +102,7 @@ def report(run: IntegerBootstrap) -> dict[str, Any]:
             if ref is not None
         },
         "oracle": measure(run.search, load_evaluator(run.root, run.incumbent)),
-        "nodes": len(run.search.observe()),
+        "nodes": len(run.search.observe(limit=512)),
         "accepted_rounds": run.frame.state.last_accepted_round,
         "accepted_updates": len(run.applied),
         "pending_updates": len(run.pending),
