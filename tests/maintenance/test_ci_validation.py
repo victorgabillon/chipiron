@@ -246,7 +246,9 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         if lane == "dashboard":
             metrics["worker_collections"] = {}
         if shard is not None:
-            workers = 4 if q["profile"] == "normal" else 2
+            # This shared receipt is relabeled by profile-contract tests. Two
+            # workers are valid for either profile; four are tested separately.
+            workers = 2
             sample = metrics["worker_collections"]["gw0"]
             metrics["worker_collections"] = {
                 f"gw{i}": copy.deepcopy(sample) for i in range(workers)
@@ -290,7 +292,7 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 "lane": lane,
                 "profile": gate.validation_profile(),
                 "run_plan": {
-                    "covered_workers": 4 if q["profile"] == "normal" else 2,
+                    "covered_workers": 2,
                     "installer": "uv",
                     "torch_threads": 1,
                 },
