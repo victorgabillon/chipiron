@@ -15,6 +15,72 @@ Starts a gui to choose your options of play.
 python3 -m chipiron.scripts.main_chipiron
 ```
 
+## Configuration ownership
+
+Pass incomplete programmatic inputs as sparse mappings. Ordinary dataclasses
+define the schema; Parsley composes YAML, presets, CLI and these overrides before
+constructing the final objects. For example, this only parses configuration:
+
+```python
+from parsley import create_parsley
+from chipiron.players.player_ids import PlayerConfigTag
+from chipiron.scripts.one_match.one_match import MatchScriptArgs
+from chipiron.utils.small_tools import get_package_root_path
+
+args = create_parsley(
+    MatchScriptArgs, package_name=get_package_root_path("chipiron")
+).parse_arguments(
+    argv=[],
+    extra_args={
+        "gui": False,
+        "match_args": {"player_one": PlayerConfigTag.RANDOM},
+        "base_script_args": {"seed": 0},
+    },
+)
+```
+
+For local diagnosis with Parsley 0.5.0, use the same schema and inputs with
+`parse_result(..., inspect=True)`, then `result.explain()` or `result.as_dict()`.
+The [Parsley inspection guide](https://github.com/victorgabillon/parsley/blob/v0.5.0/docs/configuration_inspection.md)
+includes a runnable real GUI/preset example with nested strength overrides and
+origins. Inspection returns a raw typed `result.configuration`; its text/data views
+redact sensitive fields. It starts no script or match manager and is separate from
+scientific provenance. Omitted input, explicit null, false, zero and empty values
+keep their existing meaning. Public partial helpers remain compatibility APIs.
+
+`Script.initiate` owns that composition and constructor validation. The one-match
+script passes its result to
+[`create_match_manager_from_resolved_args`](../games/domain/match/match_factories.py),
+which preserves those objects and does not run their constructors again.
+It requires fully resolved configuration, including nested game settings.
+Do not mutate configuration between validation and assembly.
+
+Direct callers constructing `MatchArgs()` still have unresolved preset fields;
+they must use `create_match_manager_from_args`, which resolves before delegating
+to the same assembly function. A dataclass instance alone is not evidence that
+its nested values are resolved. Both routes retain the existing topology and
+schedule validation before manager use. The public Parsley partial helpers remain
+compatible for callers that need them; new incomplete inputs need no generated
+classes. Scientific dependencies and replay contracts are independent of this
+configuration boundary.
+
+The repository's `scripts/benchmark_match_configuration.py` measures parser setup
+and real `Script.initiate` through both match-manager configuration routes. Run
+it in a fresh process for each already installed candidate, using the same
+dependencies and interpreter:
+
+```console
+python scripts/benchmark_match_configuration.py --repetitions 7 > /tmp/match-configuration.json
+```
+
+It loads the actual GUI presets, persists configuration in a temporary directory,
+and stops before game resources are created. JSON records imported package paths
+separately from the script, all samples, generated classes, rollout constructor
+hooks, object retention, default isolation and a complete typed-value digest.
+Only the temporary output-folder field is normalized for comparisons. The first
+wrapper run is cold; reported medians alternate the two routes after warm-up.
+These are configuration measurements, not game throughput or CI qualification.
+
 ## Available Scripts
 
 - **one_match**: Play a match between two players.

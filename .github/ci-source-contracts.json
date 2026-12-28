@@ -395,22 +395,23 @@
     },
     "parsley-coco": {
       "files": {
-        "parsley/__init__.py": "ec0fe271d10f40ba46eba9f208a826e8b0fd4c1caac0c6a8b7b43f47c9273fad",
+        "parsley/__init__.py": "50717fbd7cd777703f406ea1123862d7b793bd5ea8af76680217133121b69424",
         "parsley/alternative_dataclasses.py": "fa3c81743e481559ff333de98b82b4dc9341ef7f9d936627da2d1985faccb1e7",
-        "parsley/construction.py": "143d486c28f7730ae46f2b0261640b0612d9758ff27c3975613a566e2bfda79f",
+        "parsley/construction.py": "aa0327e29cf29b267bd966c7b60c3bff8fac2b0d5a6f159ed1755279f0a4d9f7",
         "parsley/data/yaml_files/test_b.yaml": "0d4dcfcdbe870185535bdbb0a100e3bd080989c13312558958553420cd4e3577",
         "parsley/errors.py": "4b7456d7b31f7a6e8402bab349b390c26a3f64d93a239a57279416bd89ddf97f",
-        "parsley/factory.py": "c9deea70ec5a600e44ac1dff87cd1e7c06e7cae067be14be5c599d1a9888cc9e",
+        "parsley/factory.py": "455620234737875998ed502ae2153d85fda1532c7075548726bf823ab3f8e0e8",
+        "parsley/inspection.py": "1c5ccb98a403be3e2f56d202362b0fdbeb7236019f07a06fa5e75a4b1cfd97cf",
         "parsley/logger.py": "b57fc4313745b8f03536a5f97680a7ae4ce3d6d2cbc2ae344fc369ff79257ef6",
-        "parsley/parser.py": "beb67b2d43a8005c64f3046f7a8f1490591b2d4c48a161c483a993838519d682",
+        "parsley/parser.py": "fbfdbb7e738485ffc329366d98b07e37dc8cfa9537a14b100b539a2498ba7c26",
         "parsley/py.typed": "c03386ae5502a19cda248c3eaa2e59ece858b5c41f342bfe1d8bd4f5430e3b83",
-        "parsley/recursive_dataclass_with_path_to_yaml.py": "618186db3c962b2cc46bafdcd348b027b0645900f7bea19617530603eaa60b0b",
-        "parsley/resolution.py": "eb60c0c2c71d783d0f6b06e9cdd2596bd224a9ddae5110f18f39f47576771eb0",
+        "parsley/recursive_dataclass_with_path_to_yaml.py": "b8545e79a4106c2fa1226255b271a71926dae5bc93567afa7721462232d13acf",
+        "parsley/resolution.py": "5d0a90944715ad1541f18bb0528848737953c7e7e3aa1f5a8b98fd1fa0e9a840",
         "parsley/sentinels.py": "eda28e9c3bb130c5679bbd0c46e26189132247cea127bc2933e0b9f0802a0533",
-        "parsley/utils.py": "cd83f9ec8d5fcd263b3d962125504b9e5d2740c023e7f59dcbefb12ad663d56c"
+        "parsley/utils.py": "e87deafab91770b8e5d3a2574102676bc266927d57b4336d6484336941c7c57b"
       },
       "module": "parsley",
-      "version": "0.4.0"
+      "version": "0.5.0"
     }
   },
   "chipiron_reference": "a6987792796e21210315a2d76358aa48d71bce71",

@@ -6,7 +6,7 @@ from dataclasses import is_dataclass
 from typing import get_type_hints
 
 import pytest
-from parsley import make_partial_dataclass_with_optional_paths
+from parsley import create_parsley, make_partial_dataclass_with_optional_paths
 from valanga import SOLO
 
 from chipiron.displays.gui_protocol import Scope
@@ -33,12 +33,17 @@ from chipiron.scripts.one_match.one_match import MatchScriptArgs
 
 @pytest.mark.fast
 def test_native_match_configuration_annotations_remain_resolvable() -> None:
-    """Parse every nested argument type without mutating the caller's dataclass."""
+    """Keep the public legacy partial helper usable without mutating the schema."""
     before = get_type_hints(MatchScriptArgs)
     partial = make_partial_dataclass_with_optional_paths(MatchScriptArgs)
     assert is_dataclass(partial)
     assert partial is not MatchScriptArgs
     assert get_type_hints(MatchScriptArgs) == before
+    args = create_parsley(MatchScriptArgs).parse_arguments(
+        argv=[], extra_args=partial(gui=False)
+    )
+    assert args.gui is False
+    assert isinstance(args.match_args.player_one, PlayerArgs)
 
 
 @pytest.mark.fast
