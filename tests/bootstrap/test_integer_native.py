@@ -2,7 +2,7 @@
 
 import os
 from random import Random
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from anemone.value_updates import NodeValueUpdate
@@ -37,7 +37,10 @@ def test_preserved_independent_witnesses(native_module: Any) -> None:
     """Run unchanged H fixtures against the native graph owner."""
     offset_witness(
         NativeIntegerSearch.fresh(
-            native_module, lambda state: -float(state[1]), root=4, steps=7
+            native_module,
+            lambda state: -float(cast("tuple[int, int]", state)[1]),
+            root=4,
+            steps=7,
         )
     )
     partial_witness(NativeIntegerSearch.fresh(native_module, lambda _: 20.0))
