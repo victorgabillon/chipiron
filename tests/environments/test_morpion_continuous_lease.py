@@ -216,20 +216,27 @@ def test_expiry_does_not_consume_or_renew(
             paths.pipeline_dir / ".growth_patch_consumer.lock",
             until_exit=True,
         ):
-            # Child startup must not spend this test's immutable job allowance.
-            # Keep its lock until context exit, regardless of filesystem latency.
-            job = short_clock(paths, job)
-            before = paths.run_state_path.read_bytes()
-            deadline = prepared._continuous_reader_deadline(paths, job)
-            started = time.monotonic()
-            with (
-                pytest.raises((BlockingIOError, TimeoutError)),
-                original(p, a, job, ready, **access),
-            ):
-                pytest.fail("expired reader yielded inputs")
-            # Durable proof writes already consumed part of the allowance.
-            # Expiry must respect its actual deadline, not a fresh minimum wait.
-            assert deadline <= time.monotonic() < started + 1.5
+            # Setup (including fsync) must not spend the test's 350ms allowance.
+            # Freeze both clocks while recording it, then advance at real speed.
+            # The real competing lock stays held through the original expiry.
+            monotonic = time.monotonic
+            started, wall = monotonic(), time.time()
+            with monkeypatch.context() as clock:
+                clock.setattr(time, "monotonic", lambda: started)
+                clock.setattr(time, "time", lambda: wall)
+                job = short_clock(paths, job)
+                before = paths.run_state_path.read_bytes()
+                deadline = prepared._continuous_reader_deadline(paths, job)
+                anchor = monotonic()
+                clock.setattr(time, "monotonic", lambda: started + monotonic() - anchor)
+                clock.setattr(time, "time", lambda: wall + monotonic() - anchor)
+                with (
+                    pytest.raises((BlockingIOError, TimeoutError)),
+                    original(p, a, job, ready, **access),
+                ):
+                    pytest.fail("expired reader yielded inputs")
+                # Respect the recorded deadline, never a fresh minimum wait.
+                assert deadline <= time.monotonic() < started + 1.5
         assert paths.run_state_path.read_bytes() == before
         assert not has_consumed(
             paths, load_bootstrap_run_state(paths.run_state_path), ready, job
