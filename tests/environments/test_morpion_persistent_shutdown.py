@@ -667,6 +667,12 @@ def test_actual_supervisor_handoff_and_worker_descriptor_cleanup(
         """
 import json,os,signal,sys,time
 from pathlib import Path
+accounting_origin=os.environ.get("TEST_ACCOUNTING_ORIGIN")
+if accounting_origin:
+    real_monotonic=time.monotonic
+    origin=float(accounting_origin)
+    start=float(os.environ["TEST_ACCOUNTING_START"])
+    time.monotonic=lambda:start+min(real_monotonic()-origin,12.8)
 if "-c" in sys.argv:
     code=sys.argv[sys.argv.index("-c")+1]
     if "reevaluation_queue_v1" in code:
@@ -676,6 +682,11 @@ if "-c" in sys.argv:
             work=Path(os.environ["MORPION_WORK_DIR"])
             (work/"helper_waiting").write_text("ready")
             while not (work/"native_decision").exists():time.sleep(.01)
+        if accounting_origin:
+            work=Path(os.environ["MORPION_WORK_DIR"])
+            assert len(list((work/"pipeline/worker_processes").glob("*.json")))==4
+            exec(code)
+            sys.exit(0)
         os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
     if "latest_tree_snapshot_path" in code:print("fixture-source");sys.exit(0)
     sys.exit(1)
@@ -706,6 +717,8 @@ while True:state.update("idle");time.sleep(.05)
         '{"latest_tree_snapshot_path":"fixture-source"}'
     )
     original_popen = subprocess.Popen
+    accounting_origin = time.monotonic()
+    accounting_start = float(int(accounting_origin))
 
     def launch(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
         fd = int(kwargs["env"]["MORPION_SUPERVISOR_SHUTDOWN_FD"])
@@ -716,6 +729,10 @@ while True:state.update("idle");time.sleep(.05)
             TEST_IGNORE_TERM="1" if ignore_term else "0",
             TEST_EARLY="1" if early and not late_request else "0",
             TEST_LATE="1" if late_request else "0",
+            TEST_ACCOUNTING_ORIGIN=str(accounting_origin)
+            if early and not late_request
+            else "",
+            TEST_ACCOUNTING_START=str(accounting_start),
         )
         return original_popen(*args, **kwargs)
 
@@ -732,10 +749,35 @@ while True:state.update("idle");time.sleep(.05)
     _unmanaged_configuration(tmp_path)
     supervisor_seconds = 12
     real_sleep = time.sleep
+    if early and not late_request:
+        # A real shell's integer deadline leaves <1s before native exhaustion.
+        # Control this boundary coherently in the monitor, worker heartbeats and
+        # helper intent; keep real processes, framing, ownership and cleanup time.
+        real_monotonic = time.monotonic
+        released: list[tuple[float, float]] = []
+
+        def accounting_now() -> float:
+            if released:
+                accounted, wall = released[0]
+                return accounted + real_monotonic() - wall
+            return accounting_start + min(
+                real_monotonic() - accounting_origin, supervisor_seconds + 0.8
+            )
+
+        clock_atomic = operator.atomic_json
+
+        def publish_then_release_clock(path: Path, value: dict[str, Any]) -> None:
+            """Freeze only through decision persistence, then measure real cleanup."""
+            clock_atomic(path, value)
+            if path.name.startswith("decision_"):
+                released.append((accounting_now(), real_monotonic()))
+
+        monkeypatch.setattr(operator.time, "monotonic", accounting_now)
+        monkeypatch.setattr(operator, "atomic_json", publish_then_release_clock)
     if early:
         # Starting four real interpreters is incidental to the handoff contract.
-        # Retain a finite native deadline, with the same startup window as the
-        # ordinary cases and the original fractional deadline/elapsed headroom.
+        # Retain a finite shell deadline and the original fractional headroom.
+        # The late-request case retains real native exhaustion and real clocks.
         (monitor / "usage.json").write_text(
             json.dumps({"elapsed_seconds": 7200 - supervisor_seconds - 0.9})
         )
