@@ -317,6 +317,13 @@ def _runtime_dependencies(
         for ref, slot_record in continuous.slot_records(paths, frame).items():
             visit(ref.to_metadata(), "continuous")
             visit(slot_record.to_metadata(), "continuous")
+    from .prepared_dataset_storage import entries
+
+    # Promotion still borrows a consumed Ready through this operational binding.
+    # The immutable Ready proof names its tensors, but not this descriptor itself.
+    for prepared in entries(state).values():
+        if prepared.get("ready") is not None:
+            visit(prepared["ready"], "dataset/prepared")
     parents = training_publication.latest_candidate_parents(
         paths, state, list(config.evaluators.evaluators)
     )

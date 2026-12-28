@@ -176,7 +176,7 @@ does not migrate historical workspaces, install a runtime or authorize an experi
 Scientific counters in ordinary `status` describe the last completed global
 checkpoint; uncheckpointed live progress is not presented as durable progress.
 
-### Explicit continuation after a corrected worker failure
+### Explicit continuation after a worker failure or forced shutdown
 
 `chipiron-bootstrap continue-live --from /data/experiments/parent
 --max-elapsed-seconds 25570` prepares a new workspace without launching science.
@@ -185,9 +185,16 @@ Use the reviewed corrected executable and unchanged scientific dependencies;
 and deterministic sibling destination. It is an explicit software transition,
 not an exception to ordinary resume.
 
-Only a complete live checkpoint and a confirmed, fully reaped
-`persistent_worker_failed` endpoint are supported. Uncertain accounting, active
-old processes, mutable control overrides and incompatible dependencies refuse
+Recovery requires a complete live checkpoint and either a confirmed, fully reaped
+`persistent_worker_failed` endpoint, or a confirmed forced `operator_SIGTERM`
+shutdown followed by a reboot on the same host/PID namespace. The latter requires
+the complete native decision, cleanup and cumulative-credit receipts; the old
+boot proves that its workers cannot survive. Reused PIDs in the new boot do not
+identify those workers. This does not turn the forced stop into a clean pause:
+only the last complete checkpoint is restored, and later computation stays charged.
+A power loss without a complete accounting receipt remains unsupported; the last
+usage sample alone cannot establish remaining credit. Ordinary resume remains strict.
+Uncertain accounting, active old processes, mutable control overrides and incompatible dependencies refuse
 preparation. The parent stays unchanged. A second request cannot allocate another
 destination or renew time; an incomplete preparation remains visible for explicit
 recovery rather than being silently retried.
@@ -205,6 +212,13 @@ ownership. Other scientific package fingerprints remain exact. Consumed native
 time, including shutdown, is charged; any fractional remainder beyond the requested
 whole-second allowance is forfeited, never rounded in the experiment's favor.
 The absolute node ceiling and resource limits are inherited.
+
+Copied prepared-input descriptors keep their original bytes and hashes. Shared
+tensor readers bind relocated rows by authenticated content instead of the former
+absolute path and modification time; native tensor/schema checks remain intact.
+Historical cuts with a Ready descriptor referenced directly by checkpoint metadata
+can include those exact verified bytes in the descendant closure without rewriting
+the parent checkpoint.
 
 Retained prepared Dataset inputs have a whole-code fingerprint. When it changes,
 preparation reuses the native input builder once and requires byte-identical flat

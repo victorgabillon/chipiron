@@ -180,7 +180,9 @@ class _PreparedInputs:
     def flat_paths(self) -> flat.FlatTensorCachePaths:
         """Return existing-format flat artifacts within the leased bundle."""
         return flat.FlatTensorCachePaths(
-            self.directory / "flat.pt", self.directory / "flat.manifest.json"
+            self.directory / "flat.pt",
+            self.directory / "flat.manifest.json",
+            source_sha256=self.source_sha256,
         )
 
     @property
@@ -189,6 +191,7 @@ class _PreparedInputs:
         return relational.MorpionRelationalEntityTokenCachePaths(
             self.directory / "relational.pt",
             self.directory / "relational.manifest.json",
+            source_sha256=self.source_sha256,
         )
 
     def prepare_split(

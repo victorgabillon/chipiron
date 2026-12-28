@@ -4,6 +4,7 @@ Historical Sources and origin events retain their original producers. Only new
 work uses the reviewed target producer; ordinary resume remains exact-source.
 """
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from .derived.provenance import inside
@@ -16,6 +17,53 @@ if TYPE_CHECKING:
 KEY = "live_continuation"
 MANAGED = "managed_sessions_v1"
 CONTRACT = "failed-live-checkpoint-continuation-v1"
+
+
+def confirmed_forced_shutdown(launch: dict[str, Any], receipt: dict[str, Any]) -> None:
+    """Authenticate completed forced-stop accounting, never a last usage sample.
+
+    This proves the charged endpoint, not a clean scientific checkpoint. The
+    caller must additionally fence the former boot and restore only the cut.
+    """
+    decision = receipt["decision"]
+    require(
+        receipt["reason"] == decision["reason"] == "operator_SIGTERM"
+        and receipt.get("shutdown_confirmed") is True
+        and receipt.get("admission_closed") is True
+        and receipt.get("forced_group_cleanup") is True
+        and receipt.get("shutdown_grace_expired") is False
+        and isinstance(receipt.get("supervisor_exit_code"), int)
+        and not isinstance(receipt["supervisor_exit_code"], bool)
+        and receipt["supervisor_exit_code"] in {-15, 143}
+        and decision.get("worker_failures") == []
+        and decision.get("control_failure") is None,
+        "Forced shutdown lacks confirmed termination and accounting.",
+    )
+    values = [
+        launch["started_monotonic_s"],
+        launch["consumed_seconds"],
+        decision["monotonic_s"],
+        receipt.get("cleanup_confirmed_monotonic_s"),
+        receipt.get("elapsed_seconds"),
+        receipt["budget_elapsed_seconds"],
+    ]
+    require(
+        all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value >= 0
+            for value in values
+        ),
+        "Forced shutdown accounting is incomplete or non-finite.",
+    )
+    started, consumed, decisive, stopped, elapsed, charged = values
+    require(
+        started <= decisive <= stopped
+        and math.isclose(elapsed, stopped - started, rel_tol=0, abs_tol=1e-5)
+        and math.isclose(charged, consumed + elapsed, rel_tol=0, abs_tol=1e-7),
+        "Forced shutdown cleanup/cumulative clocks differ.",
+    )
 
 
 def read_origin(
@@ -81,6 +129,22 @@ def read_origin(
     endpoint = request["endpoint"]
     session = endpoint["native_session"]
     receipt = read_object(parent_root / f"resource_monitor/session_{session}.json")
+    recovery = endpoint.get("reboot_recovery")
+    if recovery is not None:
+        launch_path = (
+            parent_root
+            / "resource_monitor/managed_v1/objects"
+            / request["launch"]["id"]
+            / "record.json"
+        )
+        launch = read_object(launch_path)
+        require(
+            object_digest(launch) == request["launch"]["sha256"]
+            and recovery["prior_boot"] == launch["owner"]["boot"]
+            and recovery["recovery_boot"] != recovery["prior_boot"],
+            "Forced-shutdown recovery boot/launch binding differs.",
+        )
+        confirmed_forced_shutdown(launch, receipt)
     require(
         file_digest(parent_root / "run_state.json") == request["parent_root_sha256"]
         and parent["metadata"][MANAGED]["active"] == request["launch"]
@@ -90,7 +154,9 @@ def read_origin(
         and receipt["budget_elapsed_seconds"]
         == credit["parent_consumed_seconds"]
         == endpoint["consumed_seconds"]
-        and receipt["reason"] == endpoint["reason"] == "persistent_worker_failed",
+        and receipt["reason"]
+        == endpoint["reason"]
+        == ("persistent_worker_failed" if recovery is None else "operator_SIGTERM"),
         "Continuation ancestry or credit differs from its failed parent.",
     )
     return origin

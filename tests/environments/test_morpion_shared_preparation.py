@@ -2,6 +2,7 @@
 
 import json
 import multiprocessing
+import shutil
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -146,6 +147,46 @@ def test_continuation_replays_inputs_before_accepting_changed_code(
     with pytest.raises(ValueError, match="changed prepared scientific"):
         _prepared_equivalence(paths, None, budget)
     assert complete.read_bytes() == original
+
+
+def test_relocated_shared_inputs_keep_exact_content_and_native_guards(
+    tmp_path: Path,
+) -> None:
+    """Copied bundles bind content, while unbound path/stat caches stay strict."""
+    rows = rows_file(tmp_path / "original")
+    with prepare(rows) as prepared:
+        assert prepared is not None
+        expected = shared.file_digest(prepared.directory / "complete.json")
+    target = tmp_path / "descendant"
+    shutil.copytree(rows.parent, target)
+    copied = target / rows.name
+    with prepare(copied, existing_only=True) as prepared:
+        assert prepared is not None
+        assert shared.file_digest(prepared.directory / "complete.json") == expected
+        flat_paths, relational_paths = prepared.flat_paths, prepared.relational_paths
+        with pytest.raises(flat.InvalidMorpionFlatTensorCacheError):
+            flat.load_flat_tensor_cache(
+                rows_path=copied, _paths=replace(flat_paths, source_sha256=None)
+            )
+        with pytest.raises(relational.InvalidMorpionRelationalEntityTokenCacheError):
+            relational.load_relational_entity_token_cache(
+                rows_path=copied,
+                entity_max_tokens=1536,
+                _paths=replace(relational_paths, source_sha256=None),
+            )
+    raw = copied.read_bytes()
+    copied.write_bytes(raw.replace(b"0", b"1", 1))
+    with pytest.raises(flat.InvalidMorpionFlatTensorCacheError):
+        flat.load_flat_tensor_cache(rows_path=copied, _paths=flat_paths)
+    with pytest.raises(relational.InvalidMorpionRelationalEntityTokenCacheError):
+        relational.load_relational_entity_token_cache(
+            rows_path=copied, entity_max_tokens=1536, _paths=relational_paths
+        )
+    with (
+        pytest.raises(ValueError, match="exact completed"),
+        prepare(copied, existing_only=True),
+    ):
+        pass
 
 
 @pytest.mark.fast

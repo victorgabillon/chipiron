@@ -205,6 +205,20 @@ def _capture(parent: Path, seconds: int) -> Iterator[tuple[dict[str, Any], Any, 
             item["path"]: item
             for item in state.metadata["live_checkpoint_v1"]["closure"]
         }
+        from .prepared_dataset_storage import entries, ready_descriptor
+
+        # Older cuts omitted these small descriptors from their file inventory,
+        # but their exact Ref is authenticated by the selected checkpoint state.
+        # Preserve the original bytes; never regenerate a Ready or import a newer one.
+        for prepared in entries(state).values():
+            if prepared.get("ready") is not None:
+                ready_descriptor(paths, prepared)
+                ref = prepared["ready"]
+                require(
+                    refs.get(ref["path"], ref) == ref,
+                    "Checkpoint Ready identity differs.",
+                )
+                refs[ref["path"]] = ref
         evidence_names = [
             "run_state.json",
             "bootstrap_config.json",
@@ -398,10 +412,7 @@ def continue_live(
             stage_paths.ensure_directories()
             with growth_receipt_ownership(stage_paths):
                 pass
-            closure = {
-                item["path"]: item
-                for item in state.metadata["live_checkpoint_v1"]["closure"]
-            }
+            closure = dict(plan["files"])
             for item in [ref, *evidence]:
                 added = reference(stage_paths, stage / item["path"])
                 closure[added.path] = added.to_metadata()
