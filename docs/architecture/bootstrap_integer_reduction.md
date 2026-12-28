@@ -254,14 +254,16 @@ to the existing game, and use terminal score `-steps`. This preserves Atomheart'
 existing game. Recovery must bind the application objective and initial offset;
 deriving reward solely from native tree depth would lose nonzero offsets.
 
-The inspected R14/R15 optional binding at Anemone
-`56958fcb2035d1458a6d42f874c00531d3e57de8` exposes `MorpionSearch`, not an Integer
+The optional binding at Anemone's reviewed local source
+`48e69be8e496d2fbb38891d17a6eceac5a64f56a` exposes `MorpionSearch`, not an Integer
 owner. Consequently there is currently no runnable Rust **Integer Bootstrap**
 command in this guide. R owns the bridge extension; Chipiron does not implement a
 competing bridge. The minimum request is an Integer owner with the operations
 above, complete state/step observations, ordered predictions, settled snapshot
 restore and model-generation binding. Python model/training/publication code is
 already selected independently of the search factory.
+The bridge owner's review confirms this application-specific state/objective and
+the required path, alias and offset witnesses as the missing native consumer.
 That adapter must also bind its actual native artifact and objective/codec identity
 in the accepted recipe; a backend name alone does not establish source identity.
 
