@@ -6,8 +6,12 @@ revision and relevant edits; distinguish source changes from the package used by
 - Start with the actual caller and nearest regression. Use [CONTRIBUTING.md](CONTRIBUTING.md)
   and [docs/testing.md](docs/testing.md) for checks. Implement one observable behavior
   through the existing interface before expanding the change.
+- Identify the [owner](docs/ecosystem.md) and the guarantee the current design protects.
+  Use parameters when only values vary. Compose independent behaviors at setup;
+  a function often suffices for one operation. Add a layer only when it hides a
+  decision or protects a guarantee callers would otherwise manage.
 - For a difficult regression, consult [diagnosis](.agents/skills/chipiron-diagnose/SKILL.md).
-  For a consequential ownership or recovery choice, consult
+  For a consequential shared-interface, ownership, scientific-identity or recovery choice, consult
   [design](.agents/skills/chipiron-design/SKILL.md). Skip these workflows when their
   additional guidance is unnecessary; they do not add permission requirements.
 - Use [GLOSSARY.md](GLOSSARY.md) for scientific terms and the
