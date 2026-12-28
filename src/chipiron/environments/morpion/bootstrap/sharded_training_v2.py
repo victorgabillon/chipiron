@@ -42,7 +42,10 @@ from .pipeline_memory import current_rss_mb, log_pipeline_memory
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
-    from anemone.node_evaluation.common.value_snapshot import NodeValueSnapshotAccess
+    from anemone.node_evaluation.common.value_snapshot import (
+        NodeValueSnapshot,
+        NodeValueSnapshotAccess,
+    )
 
     from chipiron.environments.morpion.learning.mixed_source import MixedDatasetSource
 
@@ -137,7 +140,21 @@ def _value_contract(
     evaluation = getattr(node, "tree_evaluation", None)
     _require(evaluation is not None, "v2 requires tree_evaluation")
     values = snapshot_node_values(cast("NodeValueSnapshotAccess", evaluation))
-    opening = getattr(evaluation, "all_branches_generated", None)
+    opening = cast("bool", getattr(evaluation, "all_branches_generated", None))
+    return observed_value_contract(snapshot, values, opening, target_source)
+
+
+def observed_value_contract(
+    snapshot: TrainingNodeSnapshot,
+    values: NodeValueSnapshot,
+    opening: bool,
+    target_source: NodeTargetSource = NodeTargetSource.TREE_VALUE,
+) -> dict[str, Any]:
+    """Validate detached values with the same scientific contract as Python nodes.
+
+    The graph owner supplies actual values and opening completeness. This function
+    neither infers proofs from scores nor grants source or publication authority.
+    """
     _require(isinstance(opening, bool), "opening completeness must be explicit")
     target = {
         NodeTargetSource.TREE_VALUE: values.tree_value,

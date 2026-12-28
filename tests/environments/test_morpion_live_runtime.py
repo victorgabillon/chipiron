@@ -313,6 +313,7 @@ def native_runtime(
     growth_steps: int = 1,
     growth_batch_new_nodes: int | None = None,
     resume: bool = False,
+    managed_resume: bool = False,
     terminated_roles: set[str] | None = None,
     seed_model: Path | None = None,
     live_checkpoint_enabled: bool = True,
@@ -346,8 +347,20 @@ def native_runtime(
             args = _scientific_args(
                 base, load_bootstrap_config(paths.bootstrap_config_path)
             )
-            previous = json.loads(live_state.root_path(paths).read_bytes())
-            original_deadline = previous["deadline"]
+            if managed_resume:
+                saved = load_bootstrap_run_state(paths.run_state_path)
+                summary = managed_sessions.inspect(
+                    paths, load_bootstrap_config(paths.bootstrap_config_path), saved
+                )
+                assert summary is not None and summary["status"] in {"ready", "paused"}
+                original_deadline = (
+                    time.monotonic()
+                    + summary["authorized_seconds"]
+                    - summary["consumed_seconds"]
+                )
+            else:
+                previous = json.loads(live_state.root_path(paths).read_bytes())
+                original_deadline = previous["deadline"]
         else:
             args, paths = _prepare(
                 root,
@@ -372,7 +385,7 @@ def native_runtime(
         monkeypatch.setenv("MORPION_LIVE_DEADLINE", str(original_deadline))
         monkeypatch.setenv("MORPION_GROWTH_HARD_DEADLINE", str(original_deadline))
         monkeypatch.setenv("MORPION_GROWTH_FINALIZATION_SECONDS", "30")
-        if not resume:
+        if not resume or managed_resume:
             managed_sessions.begin_owned(
                 paths,
                 load_bootstrap_config(paths.bootstrap_config_path),

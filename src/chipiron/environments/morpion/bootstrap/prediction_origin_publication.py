@@ -186,6 +186,34 @@ def finalize_observed_origins(
     The durable caller separately authenticates the saved checkpoint and full
     scientific inventory; this function never clears writes or accepts a result.
     """
+    return _finalize_observed_origins(
+        tracker,
+        producer=_producer(producer_identity),
+        model_pins=model_pins,
+        pending=pending,
+        receipt=receipt,
+        application=application,
+        full_inventory=full_inventory,
+    )
+
+
+def _finalize_observed_origins(
+    tracker: GrowthPredictionOrigins,
+    *,
+    producer: Mapping[str, Any],
+    model_pins: Sequence[Mapping[str, Any]],
+    pending: PendingPatch | None = None,
+    receipt: CheckpointPatchReceipt | None = None,
+    application: LiveApplication | None = None,
+    full_inventory: bool = True,
+) -> frozenset[str]:
+    """Shared event construction after the caller validates its producer contract.
+
+    Production callers use the public wrapper and its exact installed dependency
+    guard. The isolated native demonstration supplies its own explicitly
+    experimental source/binary identity; these events cannot qualify a production
+    capsule, whose reader independently requires the installed producer contract.
+    """
     require(tracker.valid, "Invalidated prediction transaction.")
     require(
         tracker.blend_evidence is None
@@ -205,7 +233,6 @@ def finalize_observed_origins(
         "Live application differs from the admitted observation source.",
     )
     accepted = application if application is not None else receipt
-    producer = _producer(producer_identity)
     grouped: dict[tuple[str, str], list[str]] = {}
     for node, write in tracker.writes.items():
         grouped.setdefault(write, []).append(node)

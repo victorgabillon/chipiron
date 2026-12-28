@@ -455,6 +455,7 @@ def prepare_shared_inputs(
     budget: _Budget | None = None,
     deadline: float | None = None,
     existing_only: bool = False,
+    accepted_semantics: tuple[str, str] | None = None,
 ) -> Iterator[_PreparedInputs | None]:
     """Prepare one compatible flat+relational bundle, preserving native warm hits.
 
@@ -498,6 +499,12 @@ def prepare_shared_inputs(
         source_sha256 = file_digest(rows)
         source_hash_s = time.perf_counter() - tick
         semantics = semantic_fingerprint()
+        if accepted_semantics is not None:
+            require(
+                existing_only and accepted_semantics[1] == semantics,
+                "Prepared equivalence requires its exact reviewed target runtime",
+            )
+            semantics = accepted_semantics[0]
         identity = {
             "format": FORMAT,
             "source": source_sha256,

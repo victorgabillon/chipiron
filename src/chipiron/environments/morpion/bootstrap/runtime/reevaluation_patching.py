@@ -7,6 +7,8 @@ from anemone.value_updates import NodeValueUpdate, NodeValueUpdateResult
 from valanga.evaluations import Certainty
 
 if TYPE_CHECKING:
+    from valanga.evaluations import Value
+
     from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
         MorpionReevaluationPatch,
         MorpionReevaluationPatchRow,
@@ -82,20 +84,23 @@ def protect_exact_values_from_model_predictions(
         evaluation = node.tree_evaluation
         direct = evaluation.direct_value
         tree = evaluation.tree_value
-        if (
-            direct is not None
-            and direct.certainty in {Certainty.FORCED, Certainty.TERMINAL}
-        ) or (
-            tree is not None
-            and tree.certainty in {Certainty.FORCED, Certainty.TERMINAL}
-            and not node.all_branches_generated
-        ):
+        if protects_model_prediction(direct, tree, node.all_branches_generated):
             skipped.add(id(row))
     if not skipped:
         return patch, ()
     return (
         replace(patch, rows=tuple(row for row in patch.rows if id(row) not in skipped)),
         tuple(row.node_id for row in patch.rows if id(row) in skipped),
+    )
+
+
+def protects_model_prediction(
+    direct: Value | None, tree: Value | None, opening_complete: bool
+) -> bool:
+    """Share the application proof rule with detached backend observations."""
+    exact = {Certainty.FORCED, Certainty.TERMINAL}
+    return (direct is not None and direct.certainty in exact) or (
+        tree is not None and tree.certainty in exact and not opening_complete
     )
 
 

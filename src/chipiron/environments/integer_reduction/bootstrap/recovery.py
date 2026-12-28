@@ -28,8 +28,10 @@ from .search import CODEC, IntegerSearch
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from chipiron.bootstrap.search_backend import SearchFactory
 
-def recipe() -> dict[str, Any]:
+
+def recipe(backend: SearchFactory = IntegerSearch) -> dict[str, Any]:
     """Bind the actual fixture science, implementation and dependency versions."""
     package = Path(__file__).parents[3]
     sources = [
@@ -45,7 +47,7 @@ def recipe() -> dict[str, Any]:
         "game": "integer_reduction",
         "codec": CODEC,
         "objective": "maximize_negative_total_steps",
-        "backend": "anemone_python",
+        "backend": backend.identity,
         "nonterminal_transform": "(1/0.99999999)**tree_depth",
         "root": [12, 0],
         "initial_growth_steps": 4,
@@ -85,7 +87,7 @@ def recipe() -> dict[str, Any]:
     }
 
 
-def fresh(root: Path) -> IntegerBootstrap:
+def fresh(root: Path, *, backend: SearchFactory = IntegerSearch) -> IntegerBootstrap:
     """Initialize an empty owned workspace, grow partially and save its genesis."""
     require(
         torch.get_num_threads() == torch.get_num_interop_threads() == 1,
@@ -94,14 +96,15 @@ def fresh(root: Path) -> IntegerBootstrap:
     empty = not any(p.name != ".owner.lock" for p in root.iterdir())
     select_action(mode="fresh", empty=empty, committed=False, terminal=False)
     incumbent = initial_evaluator(root)
-    search = IntegerSearch.fresh(load_evaluator(root, incumbent))
+    search = backend.fresh(load_evaluator(root, incumbent).predict)
     search.grow(4)
     run = IntegerBootstrap(
         root,
         search,
-        t.initialize(object_digest(uuid.uuid4().hex), object_digest(recipe())),
+        t.initialize(object_digest(uuid.uuid4().hex), object_digest(recipe(backend))),
         incumbent,
         {c.name: None for c in CANDIDATES},
+        backend,
     )
     save(run)
     return run
@@ -110,7 +113,7 @@ def fresh(root: Path) -> IntegerBootstrap:
 def scientific_state(run: IntegerBootstrap) -> dict[str, Any]:
     """Serialize logical science independently of physical checkpoint file names."""
     return {
-        "recipe": recipe(),
+        "recipe": recipe(run.backend),
         "context": run.frame.context.to_metadata(),
         "coordination": run.frame.state.to_metadata(),
         "incumbent": run.incumbent.to_metadata(),
@@ -175,15 +178,15 @@ def _save(run: IntegerBootstrap) -> None:
         run.frame.context.config_sha256 == object_digest(state["recipe"]),
         "Source or recipe changed before save.",
     )
-    snapshot = run.search.snapshot()
+    snapshot = run.search.fingerprint()
     digest = object_digest({"science": state, "search": snapshot})
     relative = f"checkpoints/{digest}"
     directory = run.root / relative
     if directory.exists():
-        restored = IntegerSearch.restore(
-            directory, load_evaluator(run.root, run.incumbent)
+        restored = run.backend.restore(
+            directory, load_evaluator(run.root, run.incumbent).predict
         )
-        require(restored.snapshot() == snapshot, "Interrupted checkpoint differs.")
+        require(restored.fingerprint() == snapshot, "Interrupted checkpoint differs.")
     else:
         run.search.save(directory)
     sync_checkpoint(directory)
@@ -201,7 +204,7 @@ def _save(run: IntegerBootstrap) -> None:
         {
             "science": state,
             "search_checkpoint": relative,
-            "search_sha256": object_digest(snapshot),
+            "search_sha256": snapshot,
             "closure": [ref.to_metadata() for _, ref in sorted(declared.items())],
         },
     )
@@ -212,7 +215,7 @@ def _tuples(value: Any) -> Any:
     return tuple(_tuples(v) for v in value) if isinstance(value, list) else value
 
 
-def restore(root: Path) -> IntegerBootstrap:
+def restore(root: Path, *, backend: SearchFactory = IntegerSearch) -> IntegerBootstrap:
     """Verify the complete accepted closure before constructing a mutable graph."""
     require(
         torch.get_num_threads() == torch.get_num_interop_threads() == 1,
@@ -229,12 +232,13 @@ def restore(root: Path) -> IntegerBootstrap:
     document = read_json(root, root_ref)
     state = document["science"]
     require(
-        state["recipe"] == recipe(),
+        state["recipe"] == recipe(backend),
         "Incorrect game, codec, objective, backend or recipe.",
     )
     context = Context.from_metadata(state["context"])
     require(
-        context.config_sha256 == object_digest(recipe()), "Changed scientific context."
+        context.config_sha256 == object_digest(recipe(backend)),
+        "Changed scientific context.",
     )
     frame = t.Frame(context, State.from_metadata(state["coordination"]))
     require(
@@ -287,14 +291,14 @@ def restore(root: Path) -> IntegerBootstrap:
             else admission["incumbent"]
         )
         require(expected == state["incumbent"], "Stale recovery incumbent.")
-    search = IntegerSearch.restore(directory, load_evaluator(root, incumbent))
-    snapshot = search.snapshot()
+    search = backend.restore(directory, load_evaluator(root, incumbent).predict)
+    snapshot = search.fingerprint()
     require(
-        object_digest(snapshot) == document["search_sha256"],
+        snapshot == document["search_sha256"],
         "Native recovery changed scientific state.",
     )
     require(
-        snapshot["evaluator_version"] == frame.state.incumbent_epoch,
+        search.generation == frame.state.incumbent_epoch,
         "Recovered evaluator generation differs.",
     )
     validation_ref = (
@@ -311,6 +315,7 @@ def restore(root: Path) -> IntegerBootstrap:
         frame,
         incumbent,
         parents,
+        backend,
         validation,
         validation_ref,
         [Ref.from_metadata(r) for r in state["records"]],

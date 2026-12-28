@@ -200,6 +200,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     recover.add_argument("--expect-close", required=True)
     recover.add_argument("--dry-run", action="store_true")
+    continuation = commands.add_parser(
+        "continue-live",
+        help="Prepare the sole descendant of a completely closed failed live run; never launch",
+    )
+    continuation.add_argument("--from", dest="parent", type=Path, required=True)
+    continuation.add_argument(
+        "--max-elapsed-seconds", type=positive_seconds, required=True
+    )
+    continuation.add_argument("--dry-run", action="store_true")
     commands.add_parser(
         "settled-discard",
         parents=[shared],
@@ -242,6 +251,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.command == "continue-live":
+            from .live_continuation import continue_live
+
+            result = continue_live(
+                args.parent, args.max_elapsed_seconds, dry_run=args.dry_run
+            )
+            print(json.dumps(result, indent=2))
+            return 0
         if args.command == "fork":
             from .fork import execute_fork, plan_fork
             from .recipe_transition import RecipeChanges

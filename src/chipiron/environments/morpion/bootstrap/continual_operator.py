@@ -584,6 +584,9 @@ def run_monitored_continual_experiment(
         producer = publication_records(state.metadata)[-1]["scientific_identity"][
             "producer"
         ]["identity"]
+    from .live_continuation_origin import effective_producer
+
+    producer = effective_producer(paths, state, producer)
     from platform import python_version
 
     require(
