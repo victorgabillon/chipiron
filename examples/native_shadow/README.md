@@ -37,6 +37,9 @@ in reverse order; its comparison inventory therefore compensates explicitly.
 These are not ordinary independent seeded trajectories. Default production
 ordering and scientific behavior remain unchanged. The native peer reconstructs
 the first physical discovery frame, verified against the actual Python node.
+Topology, decisions, ordering and certainty compare exactly. Cross-language
+binary64 graph scores use the existing R8 absolute tolerance of 1e-12; raw input
+tensors/prediction windows and within-owner checkpoint digests are exact checks.
 
 The comparison covers model-only activation without changing stored values,
 genuine direct-score EMA with alpha 0.1, repeat suppression, stale model rejection,
@@ -77,6 +80,27 @@ measurement. The benchmark owner must separately enforce the approved aggregate
 time, RSS and output allowance. For timed Growth, call the inherited
 `runner.grow(batch_steps)` and finalize once, excluding per-step diagnostic
 comparison exports; include that finalization and recovery in reported totals.
+
+The maintained scale driver uses actual Growth, model-only activation, up to 512
+real EMA observations, settled checkpoints and two subsequent cold decisions:
+
+```bash
+python -B -m examples.native_shadow.scale \
+  --anemone-source /path/to/anemone \
+  --extension /path/to/libanemone_native_consumer.so \
+  --output /new/private/scale-case --target 1000 \
+  --variant 5T --model linear --opening all_children --max-seconds 120
+```
+
+Use the same explicit source environment as above and separately authorized
+external CPU/RSS/output supervision. `--native-features` is enabled by default;
+`--no-native-features` retains the geometry reference. Targets are 1k/10k/100k,
+subject to complete admission; report actual attained nodes. A zero-node addition
+can still open edges to existing transpositions. The CLI does not treat it as
+terminal exhaustion. The consolidated implementation, measurement and adoption
+review is Anemone's `docs/native_readiness.md`, linked from its native learning path.
+Paired 10k and independent near-100k evidence are deliberately distinct. No
+scientific provenance or complete Bootstrap recovery qualification is claimed.
 
 Focused tests remain opt-in:
 
