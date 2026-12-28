@@ -232,6 +232,7 @@ def test_native_prediction_recompute_is_exact_without_rng_consumption(
     )
     from chipiron.learning.torch_runtime import (
         TorchExecutionProfileError,
+        configure_torch_process_threads,
         torch_execution_profile,
     )
     from tests.environments.test_morpion_anemone_runner import _make_model_bundle
@@ -239,6 +240,9 @@ def test_native_prediction_recompute_is_exact_without_rng_consumption(
         _make_training_snapshot,
     )
 
+    # strict_math scopes numerical policy, not the process-lifetime thread pools.
+    # Match the native CPU worker recipe without relying on pytest CLI options.
+    configure_torch_process_threads(intra_op=1, inter_op=1)
     with torch.random.fork_rng(devices=[]), torch_execution_profile("strict_math"):
         model = _make_model_bundle(tmp_path / "model")
         adapter = MorpionActiveModelNodeReevaluationEvaluator(
