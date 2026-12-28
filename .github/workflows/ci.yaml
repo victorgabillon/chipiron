@@ -13,6 +13,16 @@ on:
         description: Include the expensive cases and perform complete FULL qualification
         type: boolean
         default: false
+      covered_workers:
+        description: Covered workers per existing runner (bounded comparison)
+        type: choice
+        options: ["2", "4"]
+        default: "4"
+      installer:
+        description: Installed environment builder (bounded comparison)
+        type: choice
+        options: [pip, uv]
+        default: uv
 
 permissions:
   contents: read
@@ -23,6 +33,8 @@ concurrency:
 
 env:
   CHIPIRON_CI_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && 'pedantic' || 'normal' }}
+  CI_COVERED_WORKERS: ${{ github.event_name == 'workflow_dispatch' && inputs.pedantic && '2' || inputs.covered_workers || '4' }}
+  CI_INSTALLER: ${{ inputs.installer || 'uv' }}
   PYTHONPATH: ""
   CHIPIRON_TEST_INSTALLED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
@@ -145,8 +157,10 @@ jobs:
       - name: Cache CPU dependencies
         uses: actions/cache@v6
         with:
-          path: ~/.cache/pip
-          key: pip-cpu-v1-${{ runner.os }}-${{ runner.arch }}-py3.14-${{ hashFiles('pyproject.toml', '.github/ci-cpu-constraints.txt') }}
+          path: |
+            ~/.cache/pip
+            ~/.cache/uv
+          key: pip-uv-cpu-v2-${{ runner.os }}-${{ runner.arch }}-py3.14-${{ hashFiles('pyproject.toml', '.github/ci-cpu-constraints.txt') }}
           restore-keys: |
             pip-cpu-v1-${{ runner.os }}-${{ runner.arch }}-py3.14-
       - name: Install system deps (Qt + OpenGL bits)
@@ -159,7 +173,7 @@ jobs:
       - name: Install pinned quality tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install tox==4.71.1 build==1.6.1
+          python -m pip install tox==4.71.1 build==1.6.1 uv==0.11.29
       - name: Prepare exact scientific dependency source
         run: python .github/scripts/scientific_ci.py prepare
       - name: Reuse candidate distributions
@@ -172,9 +186,7 @@ jobs:
           if [ "$CI_TEST_LANE" = full-0 ]; then
             export PIP_LOG="$GITHUB_WORKSPACE/.ci-reports/pip-install.log"
           fi
-          python -m tox -e py314 --installpkg .ci-dist/*.whl --notest
-          mkdir -p .tox/py314/tmp/dist
-          cp .ci-dist/* .tox/py314/tmp/dist/
+          bash .github/scripts/install_test_environment.sh
       - name: Prepare immutable chess test inputs
         run: |
           if [ -d tests/data/trees ]; then
@@ -197,7 +209,7 @@ jobs:
       - name: Test installed package
         if: startsWith(matrix.lane, 'full-')
         timeout-minutes: 60
-        run: .tox/py314/bin/python scripts/ci_test_metrics.py -n 2 --dist=loadfile --durations=100 --durations-min=0 --cov-report=json:.ci-reports/coverage.json --junitxml=.ci-reports/pytest.xml -m "not integration and not external_data" --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=6 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder
+        run: .tox/py314/bin/python scripts/ci_runner_resources.py --output .ci-reports/runner-resources.json -- .tox/py314/bin/python scripts/ci_test_metrics.py -n "$CI_COVERED_WORKERS" --dist=loadfile --durations=100 --durations-min=0 --cov-report=json:.ci-reports/coverage.json --junitxml=.ci-reports/pytest.xml -m "not integration and not external_data" --basetemp=${{ runner.temp }}/chipiron-py314-pytest --ci-shard-count=6 --ci-shard-index=${{ matrix.shard }} --no-loadscope-reorder --ci-torch-threads=1
       - name: Preserve FULL evidence
         if: always() && startsWith(matrix.lane, 'full-')
         run: |

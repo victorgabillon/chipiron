@@ -154,6 +154,8 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
     for name, value in {
         "GITHUB_SHA": candidate,
         "CI_TEST_LANE": "dashboard",
+        "CI_COVERED_WORKERS": "4",
+        "CI_INSTALLER": "uv",
         "GITHUB_RUN_ID": "7",
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_EVENT_NAME": "pull_request",
@@ -244,6 +246,13 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         if lane == "dashboard":
             metrics["worker_collections"] = {}
         if shard is not None:
+            workers = 4 if q["profile"] == "normal" else 2
+            sample = metrics["worker_collections"]["gw0"]
+            metrics["worker_collections"] = {
+                f"gw{i}": copy.deepcopy(sample) for i in range(workers)
+            }
+            metrics["execution_plan"] = {"workers": workers, "distribution": "loadfile"}
+            metrics["torch_threads"] = 1
             deselected = [n for n in ids if n not in selected]
             metrics["deselected_ids"] = deselected
             for worker in metrics["worker_collections"].values():
@@ -280,6 +289,11 @@ def evidence(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 **source,
                 "lane": lane,
                 "profile": gate.validation_profile(),
+                "run_plan": {
+                    "covered_workers": 4 if q["profile"] == "normal" else 2,
+                    "installer": "uv",
+                    "torch_threads": 1,
+                },
                 "run_id": "7",
                 "run_attempt": "1",
                 "event": "pull_request",
@@ -514,6 +528,52 @@ def test_artifact_seal_detects_missing_added_and_corrupt_files(tmp_path: Path) -
         gate.check_seal(tmp_path)
 
 
+def test_hosted_worker_comparison_requires_a_declared_consistent_plan(
+    evidence: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two/four-worker experiments preserve qualification and reject ambiguity."""
+    monkeypatch.setattr(
+        gate, "fast_pr_ids", lambda: evidence["q"]["reference"]["fast_ids"]
+    )
+    for workers in (2, 4):
+        q = copy.deepcopy(evidence["q"])
+        q.update(profile="normal", full_qualification=False)
+        plan = {"covered_workers": workers, "installer": "uv", "torch_threads": 1}
+        for lane, record in q["lanes"].items():
+            record["candidate"].update(profile="normal", run_plan=copy.deepcopy(plan))
+            metrics = record["metrics"]
+            metrics["profile"] = "normal"
+            for worker in metrics["worker_collections"].values():
+                worker["profile"] = "normal"
+            if lane in gate.FULL_LANES:
+                sample = metrics["worker_collections"]["gw0"]
+                metrics["worker_collections"] = {
+                    f"gw{i}": copy.deepcopy(sample) for i in range(workers)
+                }
+                metrics["execution_plan"] = {
+                    "workers": workers,
+                    "distribution": "loadfile",
+                }
+                metrics["torch_threads"] = 1
+        gate.check_qualification(q, q["source"])
+        for fault in ("missing", "cross_lane", "observed_workers", "threads"):
+            broken = copy.deepcopy(q)
+            record = broken["lanes"]["full-0"]
+            if fault == "missing":
+                del record["candidate"]["run_plan"]
+            elif fault == "cross_lane":
+                broken["lanes"]["fast"]["candidate"]["run_plan"]["installer"] = "pip"
+            elif fault == "observed_workers":
+                record["metrics"]["execution_plan"]["workers"] = 6
+            else:
+                record["metrics"]["torch_threads"] = None
+            with pytest.raises(ValueError):
+                gate.check_qualification(broken, broken["source"])
+    with pytest.raises(ValueError, match="declared runtime plan"):
+        gate.check_run_plan({**plan, "covered_workers": 4}, "pedantic")
+
+
 def test_artifact_redirect_strips_github_credential() -> None:
     """The signed storage URL must not receive repository credentials."""
     req = urllib.request.Request(
@@ -577,9 +637,16 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         shell = next(s["run"] for s in steps if s.get("name") == name)
         shell = shell.splitlines()[0].replace("${{ runner.temp }}", str(tmp_path))
         shell = shell.replace("${{ matrix.shard }}", str(index))
+        workers = 4 if profile == "normal" else 2
+        shell = shell.replace('"$CI_COVERED_WORKERS"', str(workers))
         command = shlex.split(shell)
+        if "scripts/ci_runner_resources.py" in command:
+            command = command[command.index("--") + 1 :]
         assert command[:2] == [".tox/py314/bin/python", "scripts/ci_test_metrics.py"]
-        assert command[2 : 2 + len(required_args)] == required_args
+        expected_args = list(required_args)
+        if index is not None:
+            expected_args[expected_args.index("-n") + 1] = str(workers)
+        assert command[2 : 2 + len(expected_args)] == expected_args
         command[:2] = [sys.executable, str(ROOT / "scripts/ci_test_metrics.py")]
         result = subprocess.run(
             command,
@@ -603,7 +670,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         assert parsed == {
             "args": ["-p", "ci_test_metrics", *command[2:]],
             "collect_only": index is None,
-            "workers": 0 if index is None else 2,
+            "workers": 0 if index is None else workers,
             "dist": "no" if index is None else "loadfile",
             "reorder": index is None,
             "marker": "not integration and not external_data",
@@ -627,7 +694,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
     seen: list[str] = []
     for index in range(SHARD_COUNT):
         metrics = run(index)
-        gate.check_execution(metrics)
+        gate.check_execution(metrics, workers_expected=4 if profile == "normal" else 2)
         expected = [
             n
             for n in reference["selected_ids"]
@@ -919,15 +986,20 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     )
     command = shlex.split(
         full["run"]
+        .replace('"$CI_COVERED_WORKERS"', "4")
         .replace("${{ runner.temp }}", "/tmp")
         .replace("${{ matrix.shard }}", "0")
     )
+    assert command[:2] == [".tox/py314/bin/python", "scripts/ci_runner_resources.py"]
+    command = command[command.index("--") + 1 :]
     assert command[:2] == [".tox/py314/bin/python", "scripts/ci_test_metrics.py"]
+    assert command[command.index("-n") + 1] == "4"
+    assert "--ci-torch-threads=1" in command
     assert command[command.index("-m") + 1] == "not integration and not external_data"
     setup = next(
         s for s in steps if s.get("name") == "Build installed test environment"
     )
-    assert "--installpkg .ci-dist/*.whl --notest" in setup["run"]
+    assert "bash .github/scripts/install_test_environment.sh" in setup["run"]
     shared = next(
         s
         for s in jobs["quality"]["steps"]

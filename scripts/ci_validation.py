@@ -158,6 +158,21 @@ def fast_command(event: str, profile: str) -> list[str]:
     ]
 
 
+def check_run_plan(plan: Any, profile: str) -> dict[str, Any]:
+    """Authenticate the declared experiment inputs independently of test output."""
+    require(
+        isinstance(plan, dict)
+        and set(plan) == {"covered_workers", "installer", "torch_threads"}
+        and type(plan["covered_workers"]) is int
+        and plan["covered_workers"] in ({2, 4} if profile == "normal" else {2})
+        and plan["installer"] in {"pip", "uv"}
+        and type(plan["torch_threads"]) is int
+        and plan["torch_threads"] == 1,
+        "Missing or unapproved declared runtime plan",
+    )
+    return plan
+
+
 def seal(root: Path) -> None:
     """Bind all retained runtime files, including raw coverage and distributions."""
     files = {}
@@ -335,12 +350,18 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
         "Reviewed FAST case missing or excluded",
     )
     assignments = assign_shards(full, SHARD_COUNT, profile=profile)
+    run_plan = check_run_plan(
+        q["lanes"]["full-0"]["candidate"].get("run_plan"), profile
+    )
     observed: list[str] = []
     common_identity = None
     common_dependencies = None
     common_execution = None
     for lane, record in q["lanes"].items():
         candidate = record["candidate"]
+        require(
+            candidate.get("run_plan") == run_plan, "Cross-runner runtime plan changed"
+        )
         require(
             all(candidate[key] == value for key, value in source.items()),
             "Lane source mismatch",
@@ -457,8 +478,15 @@ def check_qualification(q: dict[str, Any], source: dict[str, Any]) -> None:
                 }),
                 "Pedantic case executed in normal CI",
             )
-        check_execution(metrics, workers_expected=0 if lane == "dashboard" else 2)
+        workers = run_plan["covered_workers"] if lane in FULL_LANES else 2
+        check_execution(metrics, workers_expected=0 if lane == "dashboard" else workers)
         if lane in FULL_LANES:
+            require(
+                metrics.get("execution_plan")
+                == {"workers": workers, "distribution": "loadfile"}
+                and metrics.get("torch_threads") == run_plan["torch_threads"],
+                "Covered execution differs from the declared runtime plan",
+            )
             index = FULL_LANES.index(lane)
             shard = metrics["shard"]
             require(
