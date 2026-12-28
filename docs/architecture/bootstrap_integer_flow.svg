@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="500" viewBox="0 0 960 500" role="img" aria-labelledby="title desc">
+  <title id="title">Bootstrap ownership and a complete ordinary learning round</title>
+  <desc id="desc">The game adapter composes Anemone search, Coral models, shared learning and shared Bootstrap coordination. Search observations flow to Dataset, candidate Training, comparison, activation, reevaluation and continued search. A complete accepted cut saves this state for cold restoration.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#334155"/></marker>
+    <style>text{font-family:system-ui,sans-serif;font-size:15px;fill:#0f172a} .title{font-size:19px;font-weight:600}.small{font-size:13px}.box{stroke:#64748b;stroke-width:1.5;rx:8}.arrow{fill:none;stroke:#334155;stroke-width:1.5;marker-end:url(#arrow)}</style>
+  </defs>
+  <rect width="960" height="500" fill="#fff"/>
+  <text x="24" y="30" class="title">Ownership</text>
+  <rect class="box" x="24" y="58" width="195" height="70" fill="#ecfdf5"/>
+  <text x="40" y="85">Valanga + Atomheart</text><text x="40" y="109" class="small">Game contracts and rules</text>
+  <rect class="box" x="269" y="58" width="195" height="70" fill="#eff6ff"/>
+  <text x="285" y="85">Anemone</text><text x="285" y="109" class="small">Graph, backups, recovery</text>
+  <rect class="box" x="514" y="58" width="195" height="70" fill="#fef3c7"/>
+  <text x="530" y="85">Game adapter</text><text x="530" y="109" class="small">Evidence, features, codecs</text>
+  <rect class="box" x="759" y="58" width="175" height="70" fill="#eff6ff"/>
+  <text x="775" y="85">Coral</text><text x="775" y="109" class="small">Neural architectures</text>
+  <path class="arrow" d="M269 93H219"/><path class="arrow" d="M514 93H464"/><path class="arrow" d="M709 93H759"/>
+  <rect class="box" x="269" y="172" width="300" height="65" fill="#f1f5f9"/>
+  <text x="285" y="198">chipiron.bootstrap</text><text x="285" y="220" class="small">Attempts, policy, publication, closure</text>
+  <rect class="box" x="619" y="172" width="315" height="65" fill="#f1f5f9"/>
+  <text x="635" y="198">chipiron.learning</text><text x="635" y="220" class="small">Targets, updates, Adam, candidate ranking</text>
+  <path class="arrow" d="M580 128V149H419V172"/><path class="arrow" d="M645 128V149H777V172"/>
+  <text x="24" y="282" class="title">One complete accepted round</text>
+  <rect class="box" x="24" y="307" width="150" height="57" fill="#eff6ff"/><text x="40" y="332">Search graph</text><text x="40" y="351" class="small">Native observations</text>
+  <rect class="box" x="210" y="307" width="150" height="57" fill="#fef3c7"/><text x="226" y="332">Dataset</text><text x="226" y="351" class="small">Search rows</text>
+  <rect class="box" x="396" y="307" width="150" height="57" fill="#f1f5f9"/><text x="412" y="332">Two candidates</text><text x="412" y="351" class="small">Weights + Adam</text>
+  <rect class="box" x="582" y="307" width="150" height="57" fill="#f1f5f9"/><text x="598" y="332">Comparison</text><text x="598" y="351" class="small">Shared population</text>
+  <rect class="box" x="768" y="307" width="166" height="57" fill="#eff6ff"/><text x="784" y="332">Activate if justified</text><text x="784" y="351" class="small">Predict + propagate</text>
+  <path class="arrow" d="M174 335H210"/><path class="arrow" d="M360 335H396"/><path class="arrow" d="M546 335H582"/><path class="arrow" d="M732 335H768"/>
+  <path class="arrow" d="M851 364V394H99V364"/><text x="356" y="387" class="small">Continue growing the same graph</text>
+  <rect class="box" x="269" y="425" width="440" height="54" fill="#ecfdf5"/>
+  <text x="285" y="447">Accepted cut → cold restore → next round</text>
+  <text x="285" y="467" class="small">Graph, models, Adam, populations, queues, ordering and RNG</text>
+  <path class="arrow" d="M99 394V452H269"/>
+</svg>

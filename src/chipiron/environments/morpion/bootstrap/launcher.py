@@ -92,14 +92,16 @@ type CheckpointLoggerSetter = Callable[[int], None]
 LOGGER = logging.getLogger(__name__)
 
 
-_ROLLOUT_CONFIG_CLI_PREFIXES = (
-    "--rollout-max-extra-steps",
-    "--rollout-action-selector-kind",
-    "--rollout-random-seed",
-    "--rollout-allocation-count",
-    "--rollout-allocation-random-seed",
-    "--rollout-evidence-mode",
-)
+ROLLOUT_CONFIG_FIELDS = {
+    "rollout_after_opening": "enabled",
+    "rollout_max_extra_steps": "max_extra_steps",
+    "rollout_action_selector_kind": "action_selector_kind",
+    "rollout_random_seed": "random_seed",
+    "rollout_stop_on_existing_node": "stop_on_existing_node",
+    "rollout_allocation_count": "allocation_count",
+    "rollout_allocation_random_seed": "allocation_random_seed",
+    "rollout_evidence_mode": "evidence_mode",
+}
 
 
 def _non_loop_stage_requires_artifact_pipeline_error() -> ValueError:
@@ -1871,19 +1873,20 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_MORPION_TREE_BRANCH_LIMIT,
     )
-    parser.add_argument(
+    # Presence belongs to argparse; ordinary rollout defaults belong to the
+    # domain dataclass. Other option groups retain their existing defaults.
+    rollout = parser.add_argument_group("Rollout", argument_default=argparse.SUPPRESS)
+    rollout.add_argument(
         "--rollout-after-opening",
         action="store_true",
-        default=False,
         help="Enable Anemone rollout expansion after each selected opening.",
     )
-    parser.add_argument(
+    rollout.add_argument(
         "--rollout-max-extra-steps",
         type=_parse_optional_non_negative_int,
-        default=None,
         help="'none' for unbounded-until-stop rollout, or a non-negative integer.",
     )
-    parser.add_argument(
+    rollout.add_argument(
         "--rollout-action-selector-kind",
         choices=[
             "first_openable",
@@ -1892,31 +1895,26 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
             "first_legal_prefer_openable",
             "random_legal_prefer_openable",
         ],
-        default="random_legal_prefer_openable",
     )
-    parser.add_argument(
+    rollout.add_argument(
         "--rollout-evidence-mode",
         choices=["value_only"],
-        default=None,
         help="Explicit compact value-only outcomes; managed resources required.",
     )
-    parser.add_argument("--rollout-random-seed", type=int, default=0)
-    parser.add_argument(
+    rollout.add_argument("--rollout-random-seed", type=int)
+    rollout.add_argument(
         "--rollout-allocation-count",
         type=int,
-        default=None,
         help="Opt into uniform selective rollouts with this many distinct actions per parent (recipe: 2).",
     )
-    parser.add_argument(
+    rollout.add_argument(
         "--rollout-allocation-random-seed",
         type=int,
-        default=None,
         help="Required selective-allocation seed, distinct from search and continuation seeds.",
     )
-    parser.add_argument(
+    rollout.add_argument(
         "--rollout-stop-on-existing-node",
         action="store_true",
-        default=False,
     )
     parser.add_argument(
         "--reevaluation-blend-alpha",
@@ -1985,7 +1983,6 @@ def launcher_args_from_cli(
     """Parse CLI arguments into the canonical launcher dataclass."""
     argv_list = list(argv) if argv is not None else sys.argv[1:]
     training_export_mode_explicit = False
-    rollout_config_explicit = False
     training_export_mode_explicit = any(
         argument == "--training-export-mode"
         or argument.startswith("--training-export-mode=")
@@ -2014,14 +2011,14 @@ def launcher_args_from_cli(
         or argument.startswith("--growth-memory-profile-recursive-max-depth=")
         for argument in argv_list
     )
-    rollout_config_explicit = any(
-        argument == "--rollout-after-opening"
-        or argument == "--rollout-stop-on-existing-node"
-        or argument.startswith(_ROLLOUT_CONFIG_CLI_PREFIXES)
-        for argument in argv_list
-    )
     parser = build_launcher_argument_parser()
     parsed = parser.parse_args(argv_list)
+    rollout_inputs = {
+        field: vars(parsed)[destination]
+        for destination, field in ROLLOUT_CONFIG_FIELDS.items()
+        if destination in vars(parsed)
+    }
+    rollout_config_explicit = bool(rollout_inputs)
     if parsed.queued_reevaluation and not parsed.scientific:
         parser.error("--queued-reevaluation requires --scientific")
     legacy_target_explicit = any(
@@ -2056,8 +2053,7 @@ def launcher_args_from_cli(
         if not any(a.startswith("--max-growth-steps-per-cycle") for a in argv_list):
             parsed.max_growth_steps_per_cycle = 32
         if not rollout_config_explicit:
-            parsed.rollout_after_opening = True
-            parsed.rollout_max_extra_steps = 2
+            rollout_inputs.update(enabled=True, max_extra_steps=2)
     if parsed.scientific_operation is None:
         _validate_pipeline_stage_cli(
             parser=parser,
@@ -2195,16 +2191,7 @@ def launcher_args_from_cli(
         reevaluation_blend_alpha=parsed.reevaluation_blend_alpha,
         queued_reevaluation=parsed.queued_reevaluation,
         search=MorpionBootstrapSearchConfig(
-            rollout=MorpionBootstrapRolloutConfig(
-                enabled=parsed.rollout_after_opening,
-                max_extra_steps=parsed.rollout_max_extra_steps,
-                action_selector_kind=parsed.rollout_action_selector_kind,
-                random_seed=parsed.rollout_random_seed,
-                stop_on_existing_node=parsed.rollout_stop_on_existing_node,
-                allocation_count=parsed.rollout_allocation_count,
-                allocation_random_seed=parsed.rollout_allocation_random_seed,
-                evidence_mode=parsed.rollout_evidence_mode,
-            )
+            rollout=MorpionBootstrapRolloutConfig(**rollout_inputs)
         ),
     )
     return MorpionBootstrapLauncherArgs(

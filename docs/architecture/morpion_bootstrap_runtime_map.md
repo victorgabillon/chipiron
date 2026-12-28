@@ -508,3 +508,18 @@ instructions are evidence of those revisions, not today's operational checklist.
 Use this map and the current operator/coordination contracts first. C6 changes
 local runtime contracts as described above; dependency versions and historical
 experiment bytes remain unchanged.
+
+## Shared bounded learning coordination
+
+`chipiron.bootstrap.bounded_contract` and `bounded_transitions` implement the
+existing named `bounded_continuous_v1` policy, not universal scheduling rules.
+Morpion's historical module paths remain supported for current configuration,
+publication and recovery callers. Its configuration validation and required
+flat/relational prepared inventory stay in `continuous_contract`. Canonical
+encoding, digests, capacities, debts and transition decisions are unchanged.
+
+`chipiron.bootstrap.coordination.publish_transition` publishes immutable records
+before the existing owner saves the accepted state. It grants no admission or
+acceptance authority. `prepared_dataset_roots` identifies active readers; accepted
+history does not itself retain operational slots. The PR199 retirement service
+continues to preserve independently pinned recovery-cut bytes.

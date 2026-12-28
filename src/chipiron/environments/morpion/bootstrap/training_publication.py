@@ -19,6 +19,7 @@ from chipiron.environments.morpion.learning.target_policy import (
     training_target_metadata,
     validate_model_target_provenance,
 )
+from chipiron.learning.selection import best_validation_candidate
 from chipiron.learning.torch_runtime import (
     torch_execution_profile_metadata,
     validate_torch_execution_profile,
@@ -1516,7 +1517,7 @@ def _compare_incumbent(
         and math.isfinite(stats.loss),
         "Incumbent validation is empty or nonfinite.",
     )
-    winner = min(metrics, key=lambda name: (metrics[name], name))
+    winner = best_validation_candidate(metrics)
     require(
         winner == result.selected_evaluator_name,
         "Candidate selection is not deterministic.",

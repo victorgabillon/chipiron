@@ -4,7 +4,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from parsley import Parsley, create_parsley
-from parsley.logger import set_verbosity
 
 from chipiron.utils.logger import chipiron_logger
 from chipiron.utils.small_tools import get_package_root_path
@@ -13,6 +12,8 @@ from .get_script import get_script_type_from_script_class_name
 from .script import Script
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from chipiron.utils.dataclass import IsDataclass
 
     from .iscript import IScript
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
 # instantiate relevant script
 def create_script(
     script_type: ScriptType,
-    extra_args: IsDataclass | None = None,
+    extra_args: IsDataclass | Mapping[str, Any] | None = None,
     config_file_name: str | None = None,
     should_parse_command_line_arguments: bool = True,
     parsley_logging_level: int = logging.WARNING,
@@ -54,12 +55,10 @@ def create_script(
     parser: Parsley[Any] = create_parsley(
         args_dataclass_name=args_dataclass_name,
         should_parse_command_line_arguments=should_parse_command_line_arguments,
-        logger=chipiron_logger,  # not working at the moment
+        logger=chipiron_logger,
         verbosity=parsley_logging_level,
         package_name=get_package_root_path("chipiron"),
     )
-
-    set_verbosity(parsley_logging_level)
 
     base_script: Script = Script(
         parser=parser, extra_args=extra_args, config_file_name=config_file_name
