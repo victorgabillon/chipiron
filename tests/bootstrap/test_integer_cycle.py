@@ -102,7 +102,9 @@ def test_two_rounds_two_cold_processes_and_next_native_operation(
             assert item["effective"] == item["optimal_value"]
 
 
-@pytest.mark.parametrize("field", ["game", "codec", "objective", "backend"])
+@pytest.mark.parametrize(
+    "field", ["game", "codec", "objective", "backend", "source_sha256", "execution"]
+)
 def test_foreign_scientific_identity_refuses(root: Path, field: str) -> None:
     """No codec or algorithm substitution is an ordinary resume."""
     document = json.loads((root / ROOT_NAME).read_text())

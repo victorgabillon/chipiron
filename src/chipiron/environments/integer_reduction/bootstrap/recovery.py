@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import sys
 import uuid
 from dataclasses import asdict
 from importlib.metadata import version
@@ -33,6 +34,9 @@ def recipe() -> dict[str, Any]:
     package = Path(__file__).parents[3]
     sources = [
         *Path(__file__).parent.glob("*.py"),
+        package / "environments/integer_reduction/types.py",
+        package
+        / "environments/integer_reduction/players/evaluators/integer_reduction_state_evaluator.py",
         *(package / "bootstrap").glob("*.py"),
         *(package / "learning").rglob("*.py"),
     ]
@@ -60,6 +64,7 @@ def recipe() -> dict[str, Any]:
             "dtype": "float32",
             "intra_op": 1,
             "inter_op": 1,
+            "python": list(sys.version_info[:3]),
         },
         "dependencies": {
             name: version(name)
