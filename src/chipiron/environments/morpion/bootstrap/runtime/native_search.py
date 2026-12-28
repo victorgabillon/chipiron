@@ -172,7 +172,8 @@ class NativePeer:
             max_nodes=shadow.max_nodes,
             max_edges=shadow.max_nodes * 10,
             max_snapshot_bytes=(16 if shadow.max_nodes <= 10000 else 256) * 1024 * 1024,
-            max_tokens=cast(
+            # Pylint cannot narrow the evaluator's intentionally opaque Torch field.
+            max_tokens=cast(  # pylint: disable=no-member
                 "MorpionRegressor", self.evaluator.regressor
             ).args.entity_max_tokens,
         )
@@ -315,7 +316,7 @@ class NativePeer:
             regressor = cast("MorpionRegressor", self.evaluator.regressor)
             with torch.no_grad():
                 scores = [
-                    float(regressor(*row).detach().cpu().reshape(-1)[0].item())
+                    float(regressor(*row).detach().cpu().reshape(-1)[0].item())  # pylint: disable=not-callable
                     for row in rows
                 ]
             self.python_inference_s += time.perf_counter() - started
@@ -369,7 +370,8 @@ class NativePeer:
                 "replace_inputs",
                 contract=artifact_digest(bundle),
                 subset=subset,
-                max_tokens=cast(
+                # Same typed bundle boundary as initial construction.
+                max_tokens=cast(  # pylint: disable=no-member
                     "MorpionRegressor", evaluator.regressor
                 ).args.entity_max_tokens,
             )

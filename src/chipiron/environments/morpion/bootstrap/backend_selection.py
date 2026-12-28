@@ -176,7 +176,8 @@ def validate_native_model(bundle: Path) -> None:
             load_morpion_evaluator_from_model_bundle(bundle),
         )
     regressor = cast("MorpionRegressor", evaluator.regressor)
-    maximum = regressor.args.entity_max_tokens
+    # The bundle loader and typed cast establish the opaque Torch object.
+    maximum = regressor.args.entity_max_tokens  # pylint: disable=no-member
     require(
         # Preserve the exact wire-integer contract, not isinstance's subclasses.
         type(maximum) is int  # pylint: disable=unidiomatic-typecheck

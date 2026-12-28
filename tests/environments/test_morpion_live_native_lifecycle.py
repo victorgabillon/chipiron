@@ -238,6 +238,7 @@ def _initialize(
             save_morpion_model_bundle(model, seed, model_args=model_args)
             _prepare(
                 root,
+                backend=backend,
                 seconds=total_seconds,
                 nodes=100_000,
                 workspace_mb=2048,
@@ -332,6 +333,7 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
     paths = _initialize(
         tmp_path / "native-live", backend=backend, total_seconds=total_seconds
     )
+    assert load_bootstrap_config(paths.bootstrap_config_path).search.backend == backend
     script = (
         Path(__file__).resolve().parents[2] / "scripts/launch_morpion_gnome_cluster.sh"
     )
@@ -400,6 +402,11 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             saved = load_bootstrap_run_state(paths.run_state_path)
             assert saved.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
             accepted_generation = saved.generation
+            if backend == "rust":
+                assert saved.latest_runtime_checkpoint_path is not None
+                checkpoint = paths.work_dir / saved.latest_runtime_checkpoint_path
+                assert (checkpoint / "graph.native").is_file()
+                assert (checkpoint / "owner.json").is_file()
             assert saved.metadata[live_state.KEY]["closure"]
             second = subprocess.Popen(
                 command, env=environment, stdout=log, stderr=subprocess.STDOUT
