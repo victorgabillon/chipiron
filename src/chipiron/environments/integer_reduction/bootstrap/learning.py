@@ -87,7 +87,7 @@ class Row:
             "Invalid negative-step target.",
         )
         require(
-            type(self.terminal) is bool
+            isinstance(self.terminal, bool)
             and self.terminal == (self.value == 1)
             and (not self.terminal or self.target == -self.steps),
             "Invalid terminal target.",

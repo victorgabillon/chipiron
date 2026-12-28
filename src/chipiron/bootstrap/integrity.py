@@ -5,7 +5,7 @@ import json
 import os
 from typing import TYPE_CHECKING, Any
 
-from .identity import object_digest as object_digest
+from .identity import object_digest as object_digest  # pylint: disable=useless-import-alias,unused-import
 
 if TYPE_CHECKING:
     from pathlib import Path

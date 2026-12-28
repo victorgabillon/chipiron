@@ -20,7 +20,7 @@ from chipiron.bootstrap.lifecycle import select_action
 from chipiron.bootstrap.recovery import verify_file_closure
 
 from .artifacts import MAX_BYTES, ROOT_NAME, read_bytes, read_json, root_digest
-from .artifacts import ownership as ownership
+from .artifacts import ownership as ownership  # pylint: disable=useless-import-alias,unused-import
 from .cycle import IntegerBootstrap, initial_evaluator, load_evaluator
 from .learning import CANDIDATES, Row, load_candidate
 from .search import CODEC, IntegerSearch
