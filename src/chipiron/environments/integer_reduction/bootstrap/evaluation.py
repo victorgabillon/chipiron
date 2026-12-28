@@ -1,5 +1,6 @@
 """Independent exact-oracle diagnostics; never imported by training or selection."""
 
+from copy import deepcopy
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
@@ -93,7 +94,7 @@ def report(run: IntegerBootstrap) -> dict[str, Any]:
     from .cycle import load_evaluator
 
     return {
-        "rounds": run.history,
+        "rounds": deepcopy(run.history),
         "candidates": {
             name: read_json(run.root, ref)
             for name, ref in run.parents.items()

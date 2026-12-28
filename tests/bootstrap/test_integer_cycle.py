@@ -68,6 +68,8 @@ def test_two_rounds_two_cold_processes_and_next_native_operation(
     result = demonstrate(tmp_path)
     assert result["cold_processes"] == 2 and result["complete_roots_equal"]
     first, second = result["first"], result["second"]
+    assert first["accepted_rounds"] == 1
+    assert [r["round"] for r in first["rounds"]] == [1]
     assert [r["round"] for r in second["rounds"]] == [1, 2]
     assert first["rounds"][0]["comparison"]["promoted"]
     for round_evidence in second["rounds"]:
