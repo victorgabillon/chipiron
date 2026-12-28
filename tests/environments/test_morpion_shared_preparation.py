@@ -5,6 +5,7 @@ import multiprocessing
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -82,6 +83,69 @@ def native(
         str(rows), shared.file_digest(rows), 0.2, 17, limit
     )
     return *tensors, value
+
+
+def test_continuation_replays_inputs_before_accepting_changed_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit adoption requires identical native payloads and the exact target."""
+    from chipiron.environments.morpion.bootstrap import prepared_dataset_storage
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
+    from chipiron.environments.morpion.bootstrap.live_continuation import (
+        _prepared_equivalence,
+    )
+    from chipiron.environments.morpion.players.evaluators.neural_networks.training import (
+        state_split_cache_identity,
+    )
+
+    rows = rows_file(tmp_path / "input")
+    # The continuation's native layout uses rows.jsonl.
+    rows.rename(rows.parent / "rows.jsonl")
+    rows = rows.parent / "rows.jsonl"
+    with prepare(rows) as prepared:
+        assert prepared is not None
+    complete = root(rows) / "entry/complete.json"
+    original = complete.read_bytes()
+    monkeypatch.setattr(prepared_dataset_storage, "entries", lambda _: {"slot": {}})
+    monkeypatch.setattr(prepared_dataset_storage, "directory", lambda *_: rows.parent)
+    monkeypatch.setattr(
+        state_split_cache_identity, "semantic_fingerprint", lambda: "b" * 64
+    )
+    budget: Any = SimpleNamespace(
+        plan={"preparation_limits": {"scratch_mb": 128, "free_mb": 1}},
+        check=lambda: None,
+    )
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    proofs = _prepared_equivalence(paths, None, budget)
+    accepted = tuple(proofs[shared.file_digest(complete)])
+    assert accepted == ("a" * 64, "b" * 64)
+    monkeypatch.setattr(shared, "semantic_fingerprint", lambda: "b" * 64)
+    with (
+        pytest.raises(ValueError, match="exact completed"),
+        prepare(rows, existing_only=True),
+    ):
+        pass
+    with prepare(rows, existing_only=True, accepted_semantics=accepted) as prepared:
+        assert prepared is not None
+    with (
+        pytest.raises(ValueError, match="exact reviewed target"),
+        prepare(rows, existing_only=True, accepted_semantics=("a" * 64, "c" * 64)),
+    ):
+        pass
+    original_builder = builder.build_shared_bundle
+
+    def incompatible(*args: Any, **kwargs: Any) -> Any:
+        result = original_builder(*args, **kwargs)
+        with (args[1] / "flat.pt").open("ab") as stream:
+            stream.write(b"changed-output")
+        return result
+
+    monkeypatch.setattr(builder, "build_shared_bundle", incompatible)
+    with pytest.raises(ValueError, match="changed prepared scientific"):
+        _prepared_equivalence(paths, None, budget)
+    assert complete.read_bytes() == original
 
 
 @pytest.mark.fast

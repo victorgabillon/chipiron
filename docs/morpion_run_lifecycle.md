@@ -176,6 +176,51 @@ does not migrate historical workspaces, install a runtime or authorize an experi
 Scientific counters in ordinary `status` describe the last completed global
 checkpoint; uncheckpointed live progress is not presented as durable progress.
 
+### Explicit continuation after a corrected worker failure
+
+`chipiron-bootstrap continue-live --from /data/experiments/parent
+--max-elapsed-seconds 25570` prepares a new workspace without launching science.
+Use the reviewed corrected executable and unchanged scientific dependencies;
+`--dry-run` first reports the selected cut, producer transition, remaining credit
+and deterministic sibling destination. It is an explicit software transition,
+not an exception to ordinary resume.
+
+Only a complete live checkpoint and a confirmed, fully reaped
+`persistent_worker_failed` endpoint are supported. Uncertain accounting, active
+old processes, mutable control overrides and incompatible dependencies refuse
+preparation. The parent stays unchanged. A second request cannot allocate another
+destination or renew time; an incomplete preparation remains visible for explicit
+recovery rather than being silently retried.
+
+Preparation independently copies the authenticated native closure and retains
+scientific generations, candidate-specific Adam, incumbent, selection and RNG
+states, origins/EMA, queues, cursors and learning debts. It does not construct a
+new graph or import post-checkpoint acceptances. Independently certified records
+are retained separately, including improvements discovered after the cut. Native
+restoration still validates the complete graph when the child starts.
+
+The immutable continuation origin binds the original failed receipts, exact
+checkpoint, unchanged configuration, reviewed Chipiron producer and new managed
+ownership. Other scientific package fingerprints remain exact. Consumed native
+time, including shutdown, is charged; any fractional remainder beyond the requested
+whole-second allowance is forfeited, never rounded in the experiment's favor.
+The absolute node ceiling and resource limits are inherited.
+
+Retained prepared Dataset inputs have a whole-code fingerprint. When it changes,
+preparation reuses the native input builder once and requires byte-identical flat
+and relational tensors and split membership. Only that exact completed input is
+then usable under the recorded target fingerprint; its original Ready evidence is
+unchanged. An incompatible result refuses the continuation. This bounded one-time
+work does not reconstruct the graph or train a model.
+
+After preparation and scientific authorization, use the existing `start --mode
+resume --work-dir CHILD --cluster-script SCRIPT` command, then ordinary `status`
+and `pause`. No second supervisor is introduced. Lost post-cut work may be computed
+again but does not restore spent credit. A controlled serial continuation can
+match graph, RNG and learning results; concurrent worker timing and bug corrections
+can change subsequent feedback interleaving, so wall-clock trajectory identity is
+not promised.
+
 ### Proposed first live run: B3
 
 This is a fresh-run proposal for owner review, not a launch command or a migration.

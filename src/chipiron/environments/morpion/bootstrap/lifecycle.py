@@ -574,7 +574,9 @@ def plan_start(
                     "Committed runtime checkpoint missing.",
                 )
                 producer = head["scientific_identity"]["producer"]["identity"]
-            _source_identity(producer, metadata)
+            from .live_continuation_origin import effective_producer
+
+            _source_identity(effective_producer(paths, state, producer), metadata)
             from .execution_policy import (
                 KEY,
             )

@@ -262,6 +262,14 @@ def _runtime_dependencies(
             visit(item, context + "/" + key)
 
     add(paths.bootstrap_config_path)
+    from .live_continuation_origin import KEY as CONTINUATION
+    from .live_continuation_origin import MANAGED, read_origin
+
+    origin = read_origin(paths, state)
+    if origin is not None:
+        add(inside(paths.work_dir, state.metadata[MANAGED][CONTINUATION]["path"]))
+        for evidence in origin["evidence"]:
+            add(inside(paths.work_dir, evidence["path"]))
     for name in (
         state.latest_runtime_checkpoint_path,
         state.latest_tree_snapshot_path,
