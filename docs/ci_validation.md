@@ -45,18 +45,29 @@ required normal `test` check separate. Default manual and scheduled runs stay no
 
 ## Six validation shards and early feedback
 
-Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions, coverage, two xdist workers,
-`--dist=loadfile`, timeouts and thread limits. Local invocations can explicitly set
+Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions,
+coverage, `--dist=loadfile` and timeouts. NORMAL and pedantic use two xdist workers per covered
+runner, with one Torch thread. FAST and integration retain
+two workers and dashboard remains serial. Local invocations can explicitly set
 `CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
-The hosted aggregate still requires exactly two workers per distributed lane and
-zero for dashboard; a local override cannot weaken that check. The metrics plugin
+Every candidate declares its covered-worker count, installer and Torch thread
+limit before execution. The aggregate requires this identical plan in all lanes,
+checks observed worker collections and thread settings, and rejects ambiguity.
+Manual NORMAL comparisons may declare two or four workers; pedantic permits two.
+A local override cannot weaken that check. The metrics plugin
 partitions the **already filtered** collection using reviewed profile-specific phase durations
 in `.github/ci-test-durations.json`. Costs place units longest-first across twelve
 virtual worker slots (two per runner); lexical and slot ties are deterministic.
 Unknown files cost one second per collected case. Shard-placement costs never select, skip or recreate tests. The separate pedantic
 classification controls the explicitly requested profile. The duration plan is part of the authenticated source inputs.
 
-Files remain intact except the two G100 publication-order parameters and three expensive EMA parameters. Each split case already prepares its own independent history. Cases sharing a file within one shard retain `loadfile` worker locality. Each shard
+Pedantic retains the original two G100 publication-order and three expensive EMA
+splits. NORMAL additionally places two transition-parent mode groups independently;
+each keeps its earned parent control and both dependent descendant cases together.
+Eleven fork refusal/activation-crossing cases with completely private preparation
+may move independently. The literal groups, splits, green PR198/199 median costs
+and original artifact provenance live in the normal duration plan. No test is
+selected or omitted by these data. Every independent split retains its full history. Cases sharing a file within one shard retain `loadfile` worker locality. Each shard
 starts its expensive files first, preserving the original order within each file.
 `--no-loadscope-reorder` prevents xdist 3.9 from replacing that order with test-count
 order. The independent unsharded reference retains the original collection order;
@@ -71,7 +82,9 @@ against the current candidate, without freezing a historical test count.
 
 Each shard retains original line/branch/subprocess coverage and its raw database.
 The aggregate installs the tested wheel at the original environment path and
-combines the six databases. It checks identical source and statement/branch
+combines the six databases. Four fresh analysis processes reconstruct the original
+shard reports; serial, two-process and four-process verification must agree exactly.
+It checks identical source and statement/branch
 universes, exclusions, and the exact union of executed lines and branches. Coverage is complete only for its declared profile; normal coverage is not FULL. Every runtime lane preserves its original
 before/after installed scientific verification, origin check and `pip check`.
 Every runtime shard also retains strict distribution checks.
@@ -203,7 +216,10 @@ Failed attempts remain visible in GitHub's run history. The integration CI owner
 checks the final exact source and aggregate once; others use that receipt.
 
 Nine runtime environments remain: six suite shards, FAST, serial dashboard and
-integration. Suite shards, FAST and integration retain two workers. There is no shared
+integration. Suite shards, FAST and integration use two workers. Four-worker
+NORMAL trials repeatedly exposed the installed four-role lifecycle's real timing
+boundary, so four workers remain an explicit comparison rather than the default.
+There is no shared
 mutable environment, G100 fixture cache or test-result cache. Queue capacity,
 runner speed, unknown/changed test costs and inter-file ordering effects limit
 realized savings. A normal authorized GitHub qualification must validate the hosted
@@ -214,6 +230,28 @@ This candidate does not make an old green PR check enforce an up-to-date merge
 candidate before merge. If main advances, the actual merged parents/tree must have
 qualifying evidence or the main push executes its requested profile. Owners must still check the latest
 integration candidate when pre-merge freshness is required.
+
+## Installed environment preparation and bounded comparisons
+
+Hosted runtime lanes use uv **0.11.29** through the existing Tox `install_command`
+override. Local Tox and static checks retain pip. Both use the same shared candidate
+wheel, CPU dependency constraints and exact scientific source verification. uv
+receives runtime and build constraints explicitly, preserves pip's combined-index
+resolution, compiles bytecode and copies independent files from its download cache.
+No cached environment is accepted as evidence. The original pip path remains
+available as the manual `installer=pip` comparison; unknown backends refuse.
+
+Manual NORMAL dispatch accepts `covered_workers=2|4` and `installer=pip|uv`;
+these inputs are authenticated in the common candidate receipt. Changing either
+requires fresh producers, never relabeling successful evidence. Dispatch retains
+the complete uncovered FAST selection, so its total runtime is not directly
+comparable to a PR's 37-case lane. Compare covered steps and preparation separately.
+
+Covered commands also retain a diagnostic `runner-resources.json`: actual CPU/quota,
+memory, kernel pressure and sampled descendant RSS/process/thread peaks. Sampling
+is scoped to the command every two seconds; unavailable fields remain unknown.
+RSS sums shared pages and is not physical memory accounting or a new resource limit.
+The wrapper streams the original output and retains a failed command's exit status.
 
 ## Review performance using ordinary CI evidence
 

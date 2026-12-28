@@ -50,6 +50,11 @@ def main() -> None:
                 ).split(),
                 "lane": os.environ["CI_TEST_LANE"],
                 "profile": os.environ.get("CHIPIRON_CI_PROFILE", "pedantic"),
+                "run_plan": {
+                    "covered_workers": int(os.environ["CI_COVERED_WORKERS"]),
+                    "installer": os.environ["CI_INSTALLER"],
+                    "torch_threads": 1,
+                },
                 "run_id": os.environ["GITHUB_RUN_ID"],
                 "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
                 "event": os.environ["GITHUB_EVENT_NAME"],
