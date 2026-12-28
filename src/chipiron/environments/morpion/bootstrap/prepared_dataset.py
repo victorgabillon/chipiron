@@ -521,7 +521,7 @@ def borrow(
                     )
                     _save(paths, state, key, {**record, "phase": "COMPLETE"})
                 require(
-                    _retire_leased(paths, key, root),
+                    _retire_leased(paths, key, root, *_state_access(paths, None, None)),
                     "Incomplete cache could not retire",
                 )
                 yield None
@@ -775,7 +775,13 @@ def borrow_continuous(
             )
 
 
-def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
+def _retire_leased(
+    paths: MorpionBootstrapPaths,
+    key: str,
+    root: Path,
+    read_current: Callable[[], MorpionBootstrapRunState],
+    publish_owned: Callable[[MorpionBootstrapRunState], None],
+) -> bool:
     """Retire after acquiring the stable artifact lease, without recursive locks."""
     from chipiron.environments.morpion.players.evaluators.neural_networks.training.shared_preparation import (
         _ownership,
@@ -785,7 +791,7 @@ def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
     native_root.mkdir(exist_ok=True)
     with _ownership(native_root, deadline=time.monotonic()):
         with growth_receipt_ownership(paths, wait=True):
-            state = load_bootstrap_run_state(paths.run_state_path)
+            state = read_current()
             data = storage.entries(state)
             record = data.get(key)
             if record is None:
@@ -802,9 +808,8 @@ def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
             if continuous_enabled(state) and record["ready"] is not None:
                 from .continuous_contract import ControlRecord, Ref, Retirement
                 from .continuous_publication import load_frame, put_record
-                from .generation_publication_io import PUBLICATION_KEY
+                from .worker_result_io import with_accepted_result
 
-                data_publication = state.metadata[PUBLICATION_KEY]
                 scientific = publication_record(state, record["generation"])
                 ready_ref = Ref.from_metadata(scientific["continuous_ready"])
                 proof = put_record(
@@ -825,25 +830,23 @@ def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
                         ),
                     ),
                 )
-                generations = [
-                    {**r, "continuous_retirement": proof.to_metadata()}
-                    if r["generation"] == record["generation"]
-                    else r
-                    for r in data_publication["generations"]
-                ]
-                state = replace(
+                state = with_accepted_result(
                     state,
-                    metadata={
-                        **state.metadata,
-                        PUBLICATION_KEY: {
-                            **data_publication,
-                            "generations": generations,
-                        },
-                    },
+                    record["generation"],
+                    "continuous_retirement",
+                    proof.to_metadata(),
                 )
             retired = {**record, "phase": "RETIRED"}
             atomic_json(root / "retired.json", retired)
-            _save(paths, state, key, retired)
+            _save(paths, state, key, retired, publish_owned=publish_owned)
+        # A live cut can still require these exact operational bytes after crash.
+        # Reading its immutable closure is retention only, never live authority.
+        pinned = {
+            ref["path"]
+            for ref in load_bootstrap_run_state(paths.run_state_path)
+            .metadata.get(LIVE_KEY, {})
+            .get("closure", [])
+        }
         # Keep manifest/split/descriptor proof and both stable lock inodes.
         for path in (
             root / "rows.jsonl",
@@ -851,7 +854,7 @@ def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
             native_root / "entry" / "flat.pt",
             native_root / "entry" / "relational.pt",
         ):
-            if path.exists():
+            if path.exists() and paths.relative_to_work_dir(path) not in pinned:
                 require(
                     not path.is_symlink() and path.is_file(),
                     "Unsafe operational retirement",
@@ -859,26 +862,28 @@ def _retire_leased(paths: MorpionBootstrapPaths, key: str, root: Path) -> bool:
                 path.unlink()
         sync_artifact(root, paths.work_dir)
         with growth_receipt_ownership(paths, wait=True):
-            state = load_bootstrap_run_state(paths.run_state_path)
+            state = read_current()
             data = storage.entries(state)
             require(data.get(key) == retired, "Retirement ownership replaced")
             del data[key]
-            save_bootstrap_run_state(
-                storage.updated(state, data), paths.run_state_path, durable=True
-            )
+            publish_owned(storage.updated(state, data))
         return True
 
 
-def retire(paths: MorpionBootstrapPaths, key: str) -> bool:
-    """Record retirement then remove only reconstructible payloads under exclusive leases."""
-    read_current, _ = _state_access(paths, None, None)
-    # The ordinary recovery root is atomically replaced. This guard grants no
-    # mutation authority and may run under publication ownership; do not recurse
-    # into that lock before the nonblocking cache lease. Live roots still refuse.
+def retire(
+    paths: MorpionBootstrapPaths,
+    key: str,
+    *,
+    read_current: Callable[[], MorpionBootstrapRunState] | None = None,
+    publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
+) -> bool:
+    """Retire unrooted inputs through the caller's authority and exclusive leases."""
+    read_current, publish_owned = _state_access(paths, read_current, publish_owned)
+    # Refuse an ordinary caller for live science before acquiring artifact leases.
     read_current()
     try:
         with storage.lease(paths, key) as root:
-            return _retire_leased(paths, key, root)
+            return _retire_leased(paths, key, root, read_current, publish_owned)
     except BlockingIOError, TimeoutError:
         return False
 

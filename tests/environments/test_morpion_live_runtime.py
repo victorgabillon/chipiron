@@ -900,3 +900,137 @@ def test_deferred_dataset_preserves_source_before_learning_gate(
             assert after.generation == before_generation
             assert live_source.record_at(after, pending.generation)["accepted_dataset"]
         native_cut(runtime, reason="pause")
+
+
+def test_four_learning_rounds_retire_inputs_and_restore_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumed preparations cannot exhaust slots or invalidate any accepted cut."""
+    from chipiron.environments.morpion.bootstrap import prepared_dataset_storage
+
+    pinned_state = None
+    pinned: Path | None = None
+    unpinned: Path | None = None
+    with native_runtime(tmp_path / "live", monkeypatch) as runtime:
+        args, paths, growth, children, owner, advance = runtime
+        for round_number in range(1, 5):
+            assert advance()
+            assert _run(children["dataset_worker"])
+            with growth_receipt_ownership(paths):
+                state = live_state.scientific_state(
+                    live_state.read_owned(paths, growth.incarnation)
+                )
+                entries = prepared_dataset_storage.entries(state)
+                assert len(entries) == 1
+                key = next(iter(entries))
+                current = (
+                    prepared_dataset_storage.directory(paths, key)
+                    / ".rows.jsonl.shared-preparation-v1/entry/flat.pt"
+                )
+                if round_number == 1:
+                    unpinned = current
+                if round_number == 3:
+                    assert unpinned is not None and not unpinned.exists()
+                    assert pinned is not None and pinned.exists()
+                    from chipiron.environments.morpion.bootstrap.worker_result_io import (
+                        check_declared_closure,
+                    )
+
+                    assert pinned_state is not None
+                    check_declared_closure(paths, pinned_state)
+            # The current Ready remains rooted until Training and comparison finish.
+            assert not _run(children["dataset_worker"])
+            assert current.exists()
+            assert _run(children["training_worker"])
+            assert _run(children["training_worker"])
+            assert _run(children["reevaluation"])
+            assert advance()
+            assert advance()
+            with growth_receipt_ownership(paths):
+                state = live_state.scientific_state(
+                    live_state.read_owned(paths, growth.incarnation)
+                )
+                frame = continuous_publication.load_frame(paths, state)
+                assert frame.state.last_accepted_round == round_number
+                assert frame.state.incumbent_epoch >= 1
+            if round_number == 2:
+                native_cut(runtime)
+                pinned = current
+                pinned_state = load_bootstrap_run_state(paths.run_state_path)
+                assert pinned.exists()
+        # Rehashed retirement metadata cannot authorize skipping unrelated bytes.
+        from chipiron.environments.morpion.bootstrap.continuous_contract import (
+            Ref,
+            Retirement,
+        )
+        from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+            GenerationPublicationError,
+        )
+        from chipiron.environments.morpion.bootstrap.live_recovery import (
+            _retired_input_files,
+        )
+
+        retired = next(
+            record
+            for record in state.metadata[live_state.KEY]["sources"]
+            if "continuous_retirement" in record
+        )
+        frame = continuous_publication.load_frame(paths, state)
+        proof = continuous_publication.read_record(
+            paths, Ref.from_metadata(retired["continuous_retirement"]), frame.context
+        )
+        assert isinstance(proof, ControlRecord) and isinstance(
+            proof.payload, Retirement
+        )
+        forged = continuous_publication.put_record(
+            paths,
+            replace(
+                proof, payload=replace(proof.payload, files=("bootstrap_config.json",))
+            ),
+        )
+        bad_state = replace(
+            state,
+            metadata={
+                **state.metadata,
+                live_state.KEY: {
+                    **state.metadata[live_state.KEY],
+                    "sources": [
+                        {**record, "continuous_retirement": forged.to_metadata()}
+                        if record is retired
+                        else record
+                        for record in state.metadata[live_state.KEY]["sources"]
+                    ],
+                },
+            },
+        )
+        with pytest.raises(GenerationPublicationError, match="outside its disposable"):
+            _retired_input_files(paths, bad_state)
+        assert owner.runner is not None
+        expected_graph = fingerprint(owner.runner)
+        expected_native = payload(owner.runner)
+        parents = training_publication.latest_candidate_parents(
+            paths, state, list(args.resolved_evaluators_config().evaluators)
+        )
+        native_cut(runtime, reason="pause")
+        saved = load_bootstrap_run_state(paths.run_state_path)
+        assert saved.metadata[TRANSACTION_KEY] == state.metadata[TRANSACTION_KEY]
+        launcher = MorpionBootstrapLauncherArgs(
+            args, pipeline_stage="growth", scientific=True, max_cycles=1
+        )
+        cold, cold_state, sources, models = initialize_live_growth(
+            launcher, paths, saved
+        )
+        try:
+            assert cold_state == saved
+            assert fingerprint(cold) == expected_graph
+            assert payload(cold) == expected_native
+            assert (
+                training_publication.latest_candidate_parents(
+                    paths, saved, list(parents)
+                )
+                == parents
+            )
+        finally:
+            cold.discard_uncommitted_runtime()
+            models.close()
+            sources.close()

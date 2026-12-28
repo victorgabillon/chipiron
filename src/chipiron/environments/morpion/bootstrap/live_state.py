@@ -362,6 +362,7 @@ def _validate_sources(
         "accepted_dataset": "dataset_worker",
         "accepted_training": "training_worker",
         "continuous_ready": "dataset_worker",
+        "continuous_retirement": "dataset_worker",
         "dataset_rows": "growth",
         "reevaluation_nodes": "growth",
     }

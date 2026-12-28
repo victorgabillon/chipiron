@@ -245,7 +245,13 @@ def with_accepted_result(
 ) -> MorpionBootstrapRunState:
     """Attach one reference to an existing entry; never create another history."""
     require(
-        key in {"accepted_dataset", "accepted_training", "continuous_ready"},
+        key
+        in {
+            "accepted_dataset",
+            "accepted_training",
+            "continuous_ready",
+            "continuous_retirement",
+        },
         "Not a worker acceptance annotation.",
     )
     record = publication_record(state, generation)
