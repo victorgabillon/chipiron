@@ -346,3 +346,342 @@ def test_repeated_preflight_reuses_authenticated_bridge() -> None:
     assert second.call("metrics")["nodes"] == 1
     second.close()
     first.close()
+
+
+def _qualification_candidates(runtime: tuple[Any, ...]) -> dict[str, Any]:
+    """Authenticate each candidate's own weights, Adam state and continuation."""
+    from chipiron.environments.morpion.bootstrap import (
+        live_state,
+        training_publication,
+    )
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        artifact_digest,
+        growth_receipt_ownership,
+    )
+
+    args, paths, growth, _, _, _ = runtime
+    names = list(args.resolved_evaluators_config().evaluators)
+    assert len(names) == 9 and "transformer_v1" in names
+    with growth_receipt_ownership(paths):
+        state = live_state.scientific_state(
+            live_state.read_owned(paths, growth.incarnation)
+        )
+        parents = training_publication.latest_candidate_parents(paths, state, names)
+    result = {}
+    for name in names:
+        ref = parents[name]
+        bundle = paths.work_dir / ref["model"]["path"]
+        manifest = json.loads((bundle / "morpion_manifest.json").read_bytes())
+        continuation = manifest["metadata"]["continuation"]
+        assert continuation["candidate_name"] == name
+        assert continuation["final_optimizer_step_count"] > 0
+        assert continuation["optimizer_sha256"] == artifact_digest(
+            bundle / "optimizer.pt"
+        )
+        assert continuation["rng_after_training"]
+        result[name] = {
+            "bundle_sha256": artifact_digest(bundle),
+            "parent": ref,
+            "continuation": continuation,
+        }
+    assert len({row["parent"]["model"]["path"] for row in result.values()}) == 9
+    assert (
+        len({row["continuation"]["final_weights_sha256"] for row in result.values()})
+        == 9
+    )
+    return result
+
+
+def _qualification_dataset(runtime: tuple[Any, ...]) -> dict[str, Any]:
+    """Read the actual bounded prepared rows, including descendant evidence."""
+    from chipiron.environments.morpion.bootstrap import (
+        live_state,
+        prepared_dataset_storage,
+    )
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        growth_receipt_ownership,
+    )
+    from chipiron.environments.morpion.learning.state_identity import canonical_key
+    from chipiron.environments.morpion.learning.tree_to_dataset import (
+        load_morpion_supervised_rows,
+    )
+    from chipiron.environments.morpion.learning.value_supervision import (
+        validate_supervision_evidence,
+        validate_supervision_metadata,
+    )
+
+    args, paths, growth, _, _, _ = runtime
+    with growth_receipt_ownership(paths):
+        state = live_state.scientific_state(
+            live_state.read_owned(paths, growth.incarnation)
+        )
+        prepared = prepared_dataset_storage.entries(state)
+        assert len(prepared) == 1
+        entry = next(iter(prepared.values()))
+        loaded = load_morpion_supervised_rows(paths.work_dir / entry["rows"]["path"])
+    rows, metadata = loaded.rows, loaded.metadata
+    assert args.max_rows is not None
+    assert rows and len(rows) <= args.max_rows
+    assert metadata["dataset_sampling_policy"] == args.dataset_sampling_policy
+    assert validate_supervision_metadata(metadata) == "D"
+    sampling = metadata["canonical_sampling"]
+    assert sampling["realized_total"] == len(rows)
+    assert sampling["distinct_eligible"] > len(rows)
+    assert all(
+        sampling["populations"][name]["selected"] > 0
+        for name in ("train", "validation")
+    )
+    identities = [canonical_key(row.state_ref_payload) for row in rows]
+    assert len(set(identities)) == len(identities)
+    descendants = 0
+    for row in rows:
+        evidence = row.metadata["value_supervision_evidence"]
+        validate_supervision_evidence(
+            evidence,
+            node_id=row.node_id,
+            target=row.target_value,
+            exact=row.is_exact,
+        )
+        if not row.is_terminal and evidence["reachable_terminal"] is not None:
+            descendants += 1
+    assert descendants > 0
+    return {"sampling": sampling, "descendant_rows": descendants}
+
+
+def _qualification_records(root: Path) -> dict[str, str]:
+    """Legally replay a real independent discovery and retain all record digests."""
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        artifact_digest,
+    )
+    from chipiron.environments.morpion.bootstrap.record_archive import (
+        NAMESPACE,
+        read_record_witness,
+    )
+
+    records = sorted((root / NAMESPACE).glob("*.json"))
+    assert records
+    last = records[-1]
+    run_id = json.loads(last.read_bytes())["record"]["run_id"]
+    replayed = read_record_witness(last, run_id=run_id)
+    assert replayed.moves_since_start > 1
+    return {path.name: artifact_digest(path) for path in records}
+
+
+def _qualification_phase(root: Path, phase: str) -> None:
+    """Reuse actual four-role application stages across an installed cold cut."""
+    from dataclasses import asdict
+
+    import torch
+
+    from chipiron.environments.morpion.bootstrap.evaluator_family import (
+        canonical_value_v1_morpion_evaluator_family_config,
+    )
+    from chipiron.environments.morpion.bootstrap.rollout_outcomes import (
+        validate_outcomes,
+    )
+    from chipiron.environments.morpion.bootstrap.runtime.native_runner import (
+        NativeMorpionSearchRunner,
+    )
+    from chipiron.environments.morpion.players.evaluators.neural_networks import (
+        build_morpion_regressor,
+        morpion_evaluator_v1_model_args,
+        save_morpion_model_bundle,
+    )
+    from scripts.check_installed_distribution import require_installed_package
+
+    require_installed_package("chipiron", "chipiron")
+    assert os.environ.get("ANEMONE_NATIVE_EXTENSION"), "Native bridge is required."
+    assert phase in {"first", "cold"}
+    oracle_path = root.parent / "native-nine-oracle.json"
+    outcomes = []
+    original = NativeMorpionSearchRunner.rollout_outcome_batch
+
+    def observed(runner: Any) -> Any:
+        payload = original(runner)
+        if payload is not None:
+            validate_outcomes(payload)
+            outcomes.append(payload)
+        return payload
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            NativeMorpionSearchRunner, "rollout_outcome_batch", observed
+        )
+        if phase == "first":
+            model_args = morpion_evaluator_v1_model_args()
+            model = build_morpion_regressor(model_args)
+            with torch.no_grad():
+                for parameter in model.parameters():
+                    parameter.zero_()
+                list(model.parameters())[-1].fill_(-100.0)
+            seed = root.with_name(root.name + "-transformer-seed")
+            save_morpion_model_bundle(model, seed, model_args=model_args)
+            family = canonical_value_v1_morpion_evaluator_family_config(
+                preserve_legacy_subsets=True
+            )
+            fixture = native_runtime(
+                root,
+                monkeypatch,
+                backend="rust",
+                evaluators_config=family,
+                seed_model=seed,
+                seconds=900,
+                response_timeout_seconds=600,
+            )
+        else:
+            fixture = native_runtime(
+                root,
+                monkeypatch,
+                resume=True,
+                managed_resume=True,
+                seconds=900,
+                response_timeout_seconds=600,
+            )
+        with fixture as runtime:
+            args, paths, _, children, owner, advance = runtime
+            assert args.search.backend == "rust"
+            rollout = args.search.rollout
+            assert rollout.enabled and rollout.max_extra_steps is None
+            assert rollout.allocation_count == 1 and not rollout.stop_on_existing_node
+            assert rollout.action_selector_kind == "random_legal_prefer_openable"
+            assert (
+                len({
+                    args.random_seed,
+                    rollout.random_seed,
+                    rollout.allocation_random_seed,
+                })
+                == 3
+            )
+            assert args.reevaluation_blend_alpha == 0.1
+            if phase == "cold":
+                oracle = json.loads(oracle_path.read_bytes())
+                runner = owner.runner
+                assert runner.observations().fence["epoch"] != oracle["epoch"]
+                assert _rows(runner) == oracle["rows"]
+                assert {
+                    key: asdict(value)
+                    for key, value in runner.prediction_origins().current.items()
+                } == oracle["origins"]
+                assert _qualification_candidates(runtime) == oracle["candidates"]
+                preserved = _qualification_records(root)
+                assert all(
+                    preserved[key] == value for key, value in oracle["records"].items()
+                )
+            stages = {}
+
+            def completed(name: str) -> None:
+                if name == "dataset":
+                    stages["dataset"] = _qualification_dataset(runtime)
+                if name in {"growth", "ema_drain"}:
+                    stages[name] = {
+                        str(row["id"]): row["direct"] for row in _rows(owner.runner)
+                    }
+
+            native_interactions(
+                runtime,
+                completed,
+                round_number=1 if phase == "first" else 2,
+                response_timeout_seconds=600,
+            )
+            candidates = _qualification_candidates(runtime)
+            if phase == "first":
+                assert stages["growth"] == stages["ema_drain"]
+            else:
+                for name, current in candidates.items():
+                    prior = oracle["candidates"][name]
+                    continuation = current["continuation"]
+                    assert continuation["optimizer_state_loaded"]
+                    assert (
+                        continuation["parent_bundle_sha256"] == prior["bundle_sha256"]
+                    )
+                    assert (
+                        continuation["starting_weights_sha256"]
+                        == prior["continuation"]["final_weights_sha256"]
+                    )
+                    assert (
+                        continuation["starting_optimizer_step_count"]
+                        == prior["continuation"]["final_optimizer_step_count"]
+                    )
+                    assert (
+                        continuation["final_optimizer_step_count"]
+                        > continuation["starting_optimizer_step_count"]
+                    )
+            assert _run(children["reevaluation"], timeout_seconds=600)
+            assert advance()
+            runner = owner.runner
+            rows = _rows(runner)
+            if phase == "first":
+                assert any(
+                    stages["growth"][str(row["id"])] != row["direct"]
+                    for row in rows
+                    if str(row["id"]) in stages["growth"]
+                )
+            selections = [
+                selection for batch in outcomes for selection in batch["selections"]
+            ]
+            assert selections
+            for selection in selections:
+                assert (
+                    selection["requested_initial_count"]
+                    == selection["executed_initial_count"]
+                )
+                assert len(selection["paths"]) == 1
+                path = selection["paths"][0]
+                assert path["allocation_count"] == 1
+                assert path["inclusion_probability"] == 1 / path["candidate_count"]
+                assert path["is_terminal"] and path["stop_reason"] == "terminal"
+                assert path["resource_stop_reason"] is None
+            records = _qualification_records(root)
+            receipt = {
+                "rows": rows,
+                "origins": {
+                    key: asdict(value)
+                    for key, value in runner.prediction_origins().current.items()
+                },
+                "epoch": runner.observations().fence["epoch"],
+                "candidates": candidates,
+                "records": records,
+                "dataset": stages["dataset"],
+                "outcomes": outcomes,
+            }
+            (root.parent / f"native-nine-{phase}.json").write_text(json.dumps(receipt))
+            if phase == "first":
+                oracle_path.write_text(json.dumps(receipt))
+            native_cut(runtime, reason="pause")
+            assert owner.runner is None
+        _close(paths, failed=False)
+
+
+@pytest.mark.pedantic
+@pytest.mark.skipif(
+    not os.environ.get("ANEMONE_NATIVE_EXTENSION"),
+    reason="explicit installed optional-backend qualification only",
+)
+def test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation(
+    tmp_path: Path, record_property: Callable[[str, object], None]
+) -> None:
+    """One opt-in installed witness; the external supervisor owns total limits."""
+    command = "from pathlib import Path; import sys; from tests.environments.test_morpion_native_backend import _qualification_phase; _qualification_phase(Path(sys.argv[1]), sys.argv[2])"
+    for phase in ("first", "cold"):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", command, str(tmp_path / "rust-nine"), phase],
+            cwd=Path(__file__).resolve().parents[2],
+            env=os.environ.copy(),
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        assert result.returncode == 0, (result.stdout + result.stderr)[-10000:]
+    receipt = json.loads((tmp_path / "native-nine-cold.json").read_bytes())
+    record_property(
+        "native_nine_qualification",
+        json.dumps({
+            "candidates": {
+                name: row["continuation"]["final_optimizer_step_count"]
+                for name, row in receipt["candidates"].items()
+            },
+            "dataset": receipt["dataset"],
+            "independent_records": len(receipt["records"]),
+            "full_platform_supervision": False,
+        }),
+    )

@@ -212,6 +212,7 @@ def _prepare(
     growth_batch_new_nodes: int | None = None,
     live_checkpoint_enabled: bool = True,
     seed_model: Path | None = None,
+    evaluators_config: MorpionEvaluatorsConfig | None = None,
 ) -> tuple[MorpionBootstrapArgs, MorpionBootstrapPaths]:
     """Seal a genuine deliberately pessimistic incumbent before any live work."""
     limits = MorpionContinualLearningPolicy(
@@ -266,11 +267,10 @@ def _prepare(
                 allocation_random_seed=29,
                 random_seed=19,
                 evidence_mode="value_only",
-            )
-            if backend == "python"
-            else MorpionBootstrapRolloutConfig(),
+            ),
         ),
-        evaluators_config=MorpionEvaluatorsConfig(
+        evaluators_config=evaluators_config
+        or MorpionEvaluatorsConfig(
             evaluators={
                 name: MorpionEvaluatorSpec(name, "linear", None, 1, 4, rate)
                 for name, rate in (("linear_a", 0.001), ("linear_b", 0.003))
@@ -321,6 +321,8 @@ def native_runtime(
     managed_resume: bool = False,
     terminated_roles: set[str] | None = None,
     seed_model: Path | None = None,
+    evaluators_config: MorpionEvaluatorsConfig | None = None,
+    response_timeout_seconds: float = 15.0,
     live_checkpoint_enabled: bool = True,
     _ordinary_cache: AcceptedGrowthRuntime | None = None,
 ) -> Iterator[tuple[Any, ...]]:
@@ -378,6 +380,7 @@ def native_runtime(
                 growth_batch_new_nodes=growth_batch_new_nodes,
                 live_checkpoint_enabled=live_checkpoint_enabled,
                 seed_model=seed_model,
+                evaluators_config=evaluators_config,
             )
             original_deadline = time.monotonic() + seconds
         ticks = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
@@ -435,7 +438,7 @@ def native_runtime(
                     },
                 )
             for role, child in children.items():
-                ready = _reply(child)
+                ready = _reply(child, timeout_seconds=response_timeout_seconds)
                 identities[role] = ready["identity"]
                 assert (
                     Path(ready["module"]).resolve() == Path(chipiron.__file__).resolve()
@@ -622,6 +625,9 @@ def native_cut(runtime: tuple[Any, ...], *, reason: str = "periodic") -> None:
 def native_interactions(
     runtime: tuple[Any, ...],
     completed: Callable[[str], None] = lambda _: None,
+    *,
+    round_number: int = 1,
+    response_timeout_seconds: float = 15.0,
 ) -> list[str]:
     """Execute the same native learning/EMA/activation trace in tests and probes."""
     _, paths, growth, children, _, advance = runtime
@@ -633,9 +639,18 @@ def native_interactions(
         completed(name)
 
     done("growth", advance())
-    done("dataset", _run(children["dataset_worker"]))
-    done("training", _run(children["training_worker"]))
-    done("comparison", _run(children["training_worker"]))
+    done(
+        "dataset",
+        _run(children["dataset_worker"], timeout_seconds=response_timeout_seconds),
+    )
+    done(
+        "training",
+        _run(children["training_worker"], timeout_seconds=response_timeout_seconds),
+    )
+    done(
+        "comparison",
+        _run(children["training_worker"], timeout_seconds=response_timeout_seconds),
+    )
     with growth_receipt_ownership(paths):
         state = live_state.scientific_state(
             live_state.read_owned(paths, growth.incarnation)
@@ -650,8 +665,13 @@ def native_interactions(
         )
         assert isinstance(comparison, ControlRecord)
         assert isinstance(comparison.payload, Comparison)
-        assert comparison.payload.decision == "promote"
-    done("reevaluation", _run(children["reevaluation"]))
+        assert comparison.payload.decision in {"promote", "retain"}
+        if round_number == 1:
+            assert comparison.payload.decision == "promote"
+    done(
+        "reevaluation",
+        _run(children["reevaluation"], timeout_seconds=response_timeout_seconds),
+    )
     done("ema_drain", advance())
     done("activation", advance())
     with growth_receipt_ownership(paths):
@@ -659,8 +679,10 @@ def native_interactions(
             live_state.read_owned(paths, growth.incarnation)
         )
         frame = continuous_publication.load_frame(paths, state)
-        assert frame.state.incumbent_epoch == 1
-        assert frame.state.last_accepted_round == 1
+        assert frame.state.incumbent_epoch >= 1
+        if round_number == 1:
+            assert frame.state.incumbent_epoch == 1
+        assert frame.state.last_accepted_round == round_number
         assert state.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
     return counts
 

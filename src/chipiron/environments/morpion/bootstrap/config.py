@@ -623,8 +623,7 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
                 or (
                     args.search.backend == "rust"
                     and args.runtime_checkpoint_format == "native-v1"
-                    and not args.search.rollout.enabled
-                    and args.search.rollout.evidence_mode is None
+                    and args.search.rollout.evidence_mode == "value_only"
                 )
             )
             and args.dataset_sampling_policy is not None

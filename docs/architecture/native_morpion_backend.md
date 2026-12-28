@@ -33,13 +33,31 @@ PYO3_PYTHON="$APPLICATION_PYTHON" cargo +1.99.0 build \
   --manifest-path bindings/python/Cargo.toml --release --offline --locked --jobs 1
 ```
 
-The initial application profile supports standard rooted Morpion 5T/5D,
-Linoo complete all-child openings, scalar Python/Torch inference, model-only
-activation, queued reevaluation and positive EMA. Native capacities remain bounded
-at 100,000 nodes, 1,000,000 edges and 256 MiB snapshots (the application defaults are 10,000 nodes, 100,000 edges and 16 MiB).
-Selective scientific rollout evidence, actor comparisons, Python state eviction,
-recursive Python graph profiling and full-refresh activation are not admitted by
-this profile. Unsupported recipes fail before fresh workspace creation.
+Two opening profiles are distinct. Ordinary `ALL_CHILDREN` is one-ply expansion:
+all legal representative actions are opened, with no allocated continuation.
+The scientific value-only profile selects a parent with Linoo, completely opens
+every legal action, allocates exactly one initial action uniformly, then continues
+with random-legal-prefer-openable to natural termination or an original resource
+boundary. It has no artificial rollout horizon and does not stop at transpositions.
+Selection, allocation and continuation use separate configured RNG streams.
+
+Select the scientific profile explicitly with the existing rollout arguments:
+
+```text
+--rollout-after-opening --rollout-allocation-count 1
+--rollout-allocation-random-seed 29 --rollout-random-seed 19
+--rollout-evidence-mode value_only
+```
+
+Keep the natural `max_extra_steps=None` setting; do not supply a bounded horizon.
+The exact launcher parser is authoritative for flag spelling. Both profiles use
+standard rooted Morpion 5T/5D, scalar Python/Torch inference, model-only activation,
+queued reevaluation and positive EMA. Native capacities remain bounded at 100,000
+nodes, 1,000,000 edges and 256 MiB snapshots (application defaults: 10,000 nodes,
+100,000 edges and 16 MiB). The 4096-row evaluation window is a separately reported
+transport capacity, never a hidden horizon. Actor comparisons, recursive Python
+graph inspection, Python state eviction and full-refresh activation are refused.
+Unsupported recipes fail before fresh workspace creation.
 
 The bridge's native contiguous buffers are used for their exact supported
 handcrafted/entity schemas. Other supported Python model inputs use physical-frame
@@ -66,9 +84,13 @@ The live owner finalizes observations before acceptance, then advances accepted
 state through its existing source-fenced authority.
 
 Native birth observations enter the existing independent certified-record archive
-before another search step. They do not authorize a scientific result. Cancellation
-is checked between bounded atomic openings and the original finalization deadline
-still applies; a Python callback cannot interrupt arbitrary Rust instructions.
+before another search step. They do not authorize a scientific result. The bridge checks the original managed deadline/cancellation callback before
+admission and every continuation decision. Refusal preserves graph and committed
+streams; accepted interruption retains and evaluates its prefix. Terminal outcomes
+take precedence at the boundary, and finalization still uses the original hard
+deadline. Compact native reports enter the existing source-fenced scientific outcome
+collector, including physical initial actions, honest terminal returns and passive
+K64 observations. K64 neither stops a path nor adds inference or random draws.
 
 ## Recovery ownership
 
@@ -101,72 +123,44 @@ The local review receipt records actual results and failures; this command is a
 bounded development witness, not installed or hosted qualification. No production
 backend activation, scientific launch, package release or publication is implied.
 
-## R27–R28 proposal
+## Qualification and capacity
 
-R27 should qualify the supported profile on hosted CI and a bounded installed
-optional-bridge environment: Python-default independence, both variants, actual
-linear/MLP/Transformer learning, candidate-specific optimizers, refusal/stale
-inputs, cancelled openings, complete cuts, clean pause and fresh-process death
-recovery. Reuse unchanged R18–R23 evidence only for matching inputs. Measure
-observation, certificate, feature, Torch and finalization costs separately before
-raising capacities or admitting selective scientific rollout evidence.
+The installed optional witness is
+`tests/environments/test_morpion_native_backend.py::test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation`.
+It requires the bridge and an installed Chipiron wheel, exercises the exact nine
+canonical value families including genuine Transformer training/inference, and
+retains each candidate's own weights, Adam history and RNG provenance across a
+cold cut and second learning interaction. The ordinary integration lane builds the
+optional bridge at an exact source identity; Python-only lanes remain bridge-absent.
+No runtime dependency or default-backend switch follows from CI qualification.
 
-R28 should package the existing optional bridge with explicit Python/ABI/platform
-compatibility and a separate installation extra. Keep native crates independently
-usable, preserve ordinary Python installations and publish no package until an
-owner-approved release sequence. Installed source/binary identity and recovery
-compatibility must remain verifiable; packaging must not silently compile or
-switch a historical scientific environment.
+The fixture schedules real Growth, Dataset, Training and Reevaluation processes;
+its monitor bookkeeping alone does not qualify every operator/platform behavior.
+The real supervisor boundary, remaining-credit refusal and process-death behavior
+need their explicit witnesses. A pass at small scale is not a capacity or speedup
+claim. Final source/dependency/binary identities and retained command receipts,
+including unsuccessful attempts, govern every qualification claim.
 
+Matched controlled work must use shared typed decisions and verify topology,
+values, observations and continuation. Independent seeded trajectories can compare
+resource costs at the same declared work profile but are reported separately;
+equal integer seeds are insufficient. Include input preparation, all nine actual
+trainings, comparison, activation, EMA, publication, checkpoint, cold restoration
+and finalization in application elapsed time. Measure backends in separate processes
+so native memory does not include a retained Python oracle.
 
-## Bounded R26 development evidence
+Capacity stages are small, 10k, 50k, then 100k only after correctness and remaining
+resource admission. Preserve node/edge/token/snapshot limits; report honest refusal
+rather than silently increasing them. Analyze 500k from graph payloads, topology,
+snapshot duplication, observation inventories and feature memory. Linear size/time
+projections are hypotheses, not measurements.
 
-The complete four-process native witness passed in 39.65 seconds, including
-fresh-process continuation. The combined loader/native-learning/native-death/
-Python-four-role selection passed four tests in 91.24 seconds. Both trained
-candidates retained their own one-step Adam states in this deliberately tiny
-witness. A second reevaluation after promotion changed direct values; the earlier
-same-model pass correctly suppressed repeated observations. Cancellation preserved
-native snapshot bytes, and process death retained certified records while refusing
-uncertain credit.
+## Proposed installation experience
 
-At the profiled 31-node/31-edge point, population capture took 0.261 ms,
-state-only reevaluation projection 2.807 ms and certificate validation 0.638 ms.
-Accumulated scalar inference took 0.924 ms, Python geometry-evaluator work 5.807 ms
-and native feature extraction 2.482 ms. These are bounded functional timings,
-not matched-work speedups or scaling claims. The combined command's largest
-process high-water RSS was 432,848 KiB; that is not simultaneous aggregate RSS.
-The shared population and topology-free reads remove measured/proven unnecessary
-work; no additional per-node cache is justified by this small case.
-
-The full runtime witness precedes a wire-typing cleanup and a stricter native
-revision-schema guard. Focused geometry/transport regressions and actual origin
-restoration (including rejection of boolean counters) pass after those changes.
-Source fingerprints, binary identity, original failed attempts and command logs
-are retained in the local R24–R26 review receipt. No installed, strict hosted type,
-FULL or production qualification is claimed for this local proposal.
-
-R27's concrete first qualification should keep the supported all-child profile:
-Python 3.14.10, existing Torch CPU strict-math 1/1, Rust 1.99, finite capacities,
-5T then 5D, and linear/MLP then actual Transformer learning. Use ordinary required
-CI (Ruff, Mypy, Pyright, Pylint, Rust tests/Clippy and curated Sphinx docs), with one
-optional native integration job and Python-default tests running without a bridge.
-Reconcile G/P/C's completed integration order before publishing the proposal;
-reuse evidence only for matching source/dependencies/selection/mode. Independently
-qualify the real monitor/supervisor, installed producer identity, clean pause and
-original-credit recovery. The first separate R27 allowance proposal is 600 seconds total, one CPU (11),
-6 GiB combined process RSS and 2 GiB outputs, stopping on any correctness/resource
-failure: qualify the small case, then at most 1,000 nodes with two candidates and
-two learning rounds. Transformer work stays within the same ceiling; partial
-execution is not qualification. Larger populations require a new bounded plan.
-No large PR benchmark is needed.
-
-R28 should build wheels only for an explicitly named optional bridge distribution
-(proposed name, availability unverified), keeping `anemone_native_consumer` as the
-module ABI. Recommend Maturin for this isolated optional wheel project, subject to approval
-and version pinning: a build-only dependency is preferable to maintaining custom
-wheel/ABI assembly. It must not enter ordinary Python/Rust runtime dependencies. Start with the qualified Linux/CPython 3.14 CPU
-profile, record binary/source/codec/model compatibility, and verify both installed
-and bridge-absent use. Establish a new explicit installed native producer contract
-when adopting Anemone 0.9.1; do not broaden historical exact-version guards or
-rewrite prior workspaces. Package publication remains a separate owner decision.
+Keep ordinary `pip install chipiron` and Python execution independent of Rust.
+The first optional platform would use a separate ABI-specific bridge wheel,
+explicit binary/source identity verification, and `--search-backend rust` only on
+a fresh workspace. Initially qualify Linux/CPython 3.14/CPU. Until optional wheels
+are owner-approved, the offline bridge build above is the explicit development
+path; no implicit compile, fallback or historical conversion is allowed.
+Package publication and a first scientific experiment require separate approval.

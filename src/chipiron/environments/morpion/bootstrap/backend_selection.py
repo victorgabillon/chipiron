@@ -68,9 +68,18 @@ def validate_search_backend(
             == MORPION_BOOTSTRAP_INITIAL_POINT_COUNT,
             "Native runner supports the standard rooted Morpion cross only.",
         )
+    rollout = search.rollout
     require(
-        not search.rollout.enabled and search.rollout.evidence_mode is None,
-        "Rust application search currently supports complete all-child openings only; rollout evidence is not supported.",
+        (not rollout.enabled and rollout.evidence_mode is None)
+        or (
+            rollout.enabled
+            and rollout.evidence_mode == "value_only"
+            and rollout.allocation_count == 1
+            and rollout.max_extra_steps is None
+            and rollout.action_selector_kind == "random_legal_prefer_openable"
+            and not rollout.stop_on_existing_node
+        ),
+        "Rust search supports one-ply all-child opening or the explicit value-only one-path natural rollout policy.",
     )
     require(
         args.growth_state_eviction_policy == "none",
@@ -133,7 +142,11 @@ def construct_search_runner(
         replace(args, prediction_origin_tracking=True),
         extension=native_extension(),
         recipe=NativeRecipe(
-            variant=config.experiment.variant, opening="all_children", max_nodes=maximum
+            variant=config.experiment.variant,
+            opening="selective_natural"
+            if config.search.rollout.enabled
+            else "all_children",
+            max_nodes=maximum,
         ),
     )
 

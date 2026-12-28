@@ -5,6 +5,7 @@ accepted scientific generation or implements a second publication/recovery loop.
 The initial ordinary profile is Linoo with complete all-child expansion.
 """
 
+import copy
 import json
 import time
 from collections import Counter
@@ -35,6 +36,7 @@ from .observations import NativeObservations, state_from_geometry, values
 from .reevaluation_patching import protects_model_prediction
 from .runner import AnemoneMorpionSearchRunnerArgs, default_search_args
 from .runtime_control import runtime_config_from_search_args
+from .selective_rollouts import selective_policy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -69,14 +71,26 @@ class NativeMorpionSearchRunner:
         expected = replace(
             default_search_args(),
             stopping_criterion=args.search_args.stopping_criterion,
+            opening_expansion=args.search_args.opening_expansion,
         )
+        policy = selective_policy(args)
+        selective = policy is not None
+        rollout = args.search_args.opening_expansion.rollout
         require(
-            recipe.opening == "all_children"
+            recipe.opening == ("selective_natural" if selective else "all_children")
             and args.search_args == expected
-            and args.rollout_evidence_mode is None
+            and (
+                (not selective and args.rollout_evidence_mode is None)
+                or (
+                    args.rollout_evidence_mode == "value_only"
+                    and rollout.max_extra_steps is None
+                    and rollout.allocation is not None
+                    and rollout.allocation.count == 1
+                )
+            )
             and args.rollout_allocator is None
             and args.rollout_action_selector is None,
-            "Native runner supports default Linoo/all-child search only; selective scientific outcomes are not supported.",
+            "Native runner requires default Linoo with either one-ply opening or one uniformly allocated natural value-only continuation.",
         )
         require(
             args.prediction_origin_tracking
@@ -96,9 +110,36 @@ class NativeMorpionSearchRunner:
             "Invalid native variant, capacity or unsigned seed.",
         )
         self._args, self.extension, self.recipe = args, Path(extension), recipe
+        if selective:
+            assert rollout.allocation is not None
+        self._selective_policy = policy
+        self._rollout_outcomes: Any = None
+        self._rng_seeds = (
+            {
+                "selection": args.random_seed,
+                "allocation": None
+                if rollout.allocation is None
+                else rollout.allocation.random_seed,
+                "continuation": rollout.random_seed,
+            }
+            if selective
+            else None
+        )
+        require(
+            self._rng_seeds is None
+            or all(
+                type(value) is int and 0 <= value < 2**64
+                for value in self._rng_seeds.values()
+            ),
+            "Native rollout seeds must be unsigned integers.",
+        )
         self._draws = draws
         self._rng_profile = (
-            "typed-tapes-v1" if draws is not None else "native-seeded-v1"
+            "typed-tapes-v1"
+            if draws is not None
+            else "native-seeded-streams-v1"
+            if selective
+            else "native-seeded-v1"
         )
         self._rng_seed = None if draws is not None else args.random_seed
         self._runtime: NativePeer | None = None
@@ -197,10 +238,14 @@ class NativeMorpionSearchRunner:
                 self._runtime = NativePeer(
                     self.extension,
                     self.recipe,
-                    self._draws,
+                    self._draws
+                    if self._draws is not None or self._rng_seeds is None
+                    else {"seeds": self._rng_seeds},
                     bundle,
                     native_features=True,
-                    seed=self._args.random_seed if self._draws is None else None,
+                    seed=self._args.random_seed
+                    if self._draws is None and self._rng_seeds is None
+                    else None,
                     geometry_fallback=True,
                 )
                 tracker = GrowthPredictionOrigins(
@@ -243,6 +288,11 @@ class NativeMorpionSearchRunner:
             "bundle_sha256": artifact_digest(bundle),
             "rng_profile": self._rng_profile,
             "seed": self._rng_seed,
+            **(
+                {"selective_policy": self._selective_policy, "seeds": self._rng_seeds}
+                if self._selective_policy is not None
+                else {}
+            ),
         }
 
     def _restore_owner(self, checkpoint: Path, bundle: Path) -> NativePeer:
@@ -253,18 +303,30 @@ class NativeMorpionSearchRunner:
             and (
                 (self._rng_profile == "typed-tapes-v1" and seed is None)
                 or (
-                    self._rng_profile == "native-seeded-v1"
+                    self._rng_profile
+                    in {"native-seeded-v1", "native-seeded-streams-v1"}
                     and type(seed) is int
                     and 0 <= seed < 2**64
                 )
             ),
             "Native checkpoint RNG profile or recorded seed differs.",
         )
+        expected = self._checkpoint_identity(bundle)
+        if self._rng_seeds is not None:
+            seeds = recorded.get("seeds")
+            require(
+                isinstance(seeds, dict)
+                and seeds == {**self._rng_seeds, "selection": seed},
+                "Native checkpoint rollout streams differ from the saved policy.",
+            )
+            expected["seeds"] = seeds
         require(
-            recorded == {**self._checkpoint_identity(bundle), "seed": seed},
+            recorded == {**expected, "seed": seed},
             "Native checkpoint backend, model or recipe differs.",
         )
         self._rng_seed = seed
+        if self._rng_seeds is not None:
+            self._rng_seeds = recorded["seeds"]
         return NativePeer.from_snapshot(
             self.extension,
             (checkpoint / "graph.native").read_bytes(),
@@ -386,6 +448,12 @@ class NativeMorpionSearchRunner:
             "Invalid native growth step bound.",
         )
         peer = self._require_runtime()
+        if self._selective_policy is not None:
+            require(
+                self._rollout_resources is not None
+                and self._rollout_outcomes is not None,
+                "Value-only Growth requires managed resources and committed outcome context.",
+            )
         tracker = self.prediction_origins()
         require(tracker is not None, "Native Growth requires actual tracked origins.")
         assert tracker is not None
@@ -435,16 +503,30 @@ class NativeMorpionSearchRunner:
                     if self._rollout_resources is not None
                     else nullcontext()
                 ):
-                    report = peer.grow()
+                    report = peer.grow(
+                        resource_stop=None
+                        if self._rollout_resources is None
+                        else self._rollout_resources.stop_reason,
+                        max_new_nodes=self.recipe.max_nodes - before,
+                        max_edges=self._last_applied_runtime_config.tree_branch_limit
+                        - before_edges,
+                    )
                 self._births(before)
             except ValueError as exc:
-                if str(exc) != "InitialBatchRefused":
+                if str(exc) not in {"InitialBatchRefused", "InitialResourceRefused"}:
                     tracker.valid = False
                     raise
                 require(
                     self.current_tree_size() == before,
                     "Refused native expansion mutated the graph.",
                 )
+                if str(exc) == "InitialResourceRefused":
+                    self.last_growth_stop_reason = (
+                        self._rollout_resources.stop_reason()
+                        if self._rollout_resources is not None
+                        else "resource_interrupted"
+                    )
+                    break
                 self.last_growth_stop_reason = self.last_node_budget_stop_reason = (
                     "next_complete_expansion_exceeds_unique_node_budget"
                     if self.recipe.max_nodes - before <= 4096
@@ -458,6 +540,8 @@ class NativeMorpionSearchRunner:
             if report["new_nodes"] == 0 and report["edges"] == before_edges:
                 self.last_growth_stop_reason = "no_eligible_opening"
                 break
+            if self._rollout_outcomes is not None:
+                self._rollout_outcomes.capture_native(report["scientific"], tracker)
             self.last_growth_steps += 1
             if (
                 self._growth_batch_new_nodes is not None
@@ -719,13 +803,17 @@ class NativeMorpionSearchRunner:
             depth_node_counts=dict(depths),
         )
 
-    def rollout_outcome_policy(self) -> None:
-        """Return no selective outcome policy for the admitted all-child profile."""
-        return
+    def rollout_outcome_policy(self) -> dict[str, Any] | None:
+        """Expose the same immutable scientific policy as the Python runner."""
+        return copy.deepcopy(self._selective_policy)
 
-    def rollout_outcome_batch(self) -> None:
-        """Return no selective outcome batch for the admitted all-child profile."""
-        return
+    def rollout_outcome_batch(self) -> dict[str, Any] | None:
+        """Return compact outcomes under the existing application commit authority."""
+        return (
+            None
+            if self._rollout_outcomes is None
+            else self._rollout_outcomes.snapshot()
+        )
 
     def action_comparison_policy(self) -> None:
         """Actor/action-comparison profiles are rejected at construction."""
@@ -742,9 +830,28 @@ class NativeMorpionSearchRunner:
     def configure_action_comparisons(self, **_context: Any) -> None:
         """Match the absent-policy no-op used by the existing application caller."""
 
-    def configure_rollout_outcomes(self, **_context: Any) -> None:
-        """Reject selective outcome requests instead of claiming unsupported evidence."""
-        require(False, "Native selective scientific outcomes are not supported.")
+    def configure_rollout_outcomes(
+        self, *, run_id: str, source_identity: Any, generation: int
+    ) -> None:
+        """Bind one private attempt using the existing scalar outcome collector."""
+        from chipiron.environments.morpion.bootstrap.rollout_outcomes import (
+            RolloutOutcomes,
+        )
+
+        require(
+            self._selective_policy is not None and self._rollout_outcomes is None,
+            "Outcome context missing or already bound.",
+        )
+        assert self._selective_policy is not None
+        tracker = self._prediction_origins
+        self._rollout_outcomes = RolloutOutcomes(
+            run_id=run_id,
+            source_identity=source_identity,
+            generation=generation,
+            policy=self._selective_policy,
+            root_moves=0,
+            active_model_sha256=None if tracker is None else tracker.model_sha256,
+        )
 
     def bind_rollout_resources(self, resources: RolloutResources) -> None:
         """Use original managed limits between bounded complete native steps."""
@@ -783,6 +890,7 @@ class NativeMorpionSearchRunner:
         self._birth_callback = None
         self._growth_batch_feedback = None
         self._rollout_resources = None
+        self._rollout_outcomes = None
         self._last_reevaluation_patch_apply_metrics = None
 
     def discard_uncommitted_runtime(self) -> None:
@@ -794,4 +902,5 @@ class NativeMorpionSearchRunner:
         self._birth_callback = None
         self._growth_batch_feedback = None
         self._rollout_resources = None
+        self._rollout_outcomes = None
         self._last_reevaluation_patch_apply_metrics = None

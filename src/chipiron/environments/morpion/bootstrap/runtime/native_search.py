@@ -337,9 +337,9 @@ class NativePeer:
             scores=np.asarray(scores, dtype=np.float32),
         )
 
-    def grow(self) -> dict[str, Any]:
-        """Advance and satisfy one complete native evaluation window."""
-        report = self.transport.call("advance")
+    def grow(self, **limits: Any) -> dict[str, Any]:
+        """Advance with original resource checks, then evaluate the admitted prefix."""
+        report = self.transport.call("advance", **limits)
         self.evaluate()
         return cast("dict[str, Any]", report)
 

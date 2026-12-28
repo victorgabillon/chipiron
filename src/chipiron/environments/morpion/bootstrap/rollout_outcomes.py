@@ -144,6 +144,69 @@ class RolloutOutcomes:
             })
         self.payload["selections"].append(row)
 
+    def capture_native(
+        self, report: Mapping[str, Any], origins: GrowthPredictionOrigins | None
+    ) -> None:
+        """Accept detached Rust scalars through the existing outcome authority.
+
+        This is a report projection, never a reconstructed Python search graph.
+        Native selection values were captured before opening and backup.
+        """
+        selection = report["selection"]
+        require(isinstance(selection, dict), "Missing native Linoo selection.")
+        row = dict(selection)
+        parent = row["parent_id"]
+        origin = None if origins is None else origins.current.get(parent)
+        row.update(
+            event_id=object_digest({
+                "run_id": self.payload["run_id"],
+                "source": self.payload["source_identity"],
+                "ordinal": row["ordinal"],
+                "parent": parent,
+            }),
+            direct_prediction_origin=None if origin is None else asdict(origin),
+            pending_direct_write=None
+            if origins is None
+            else origins.writes.get(parent),
+            prediction_freshness=None,
+            freshness_note="Use authenticated direct origin/receipt; backed-up value may have other ancestors.",
+        )
+        for key in (
+            "requested_initial_count",
+            "executed_initial_count",
+            "created_node_count",
+            "extra_edge_count",
+            "traversal_count",
+        ):
+            row[key] = report[key]
+        row["paths"] = []
+        for index, observed in enumerate(report["paths"]):
+            path = dict(observed)
+            allocation = report["allocations"][path.pop("allocation_index")]
+            count, selected = (
+                len(allocation["candidate_actions"]),
+                len(allocation["selected_actions"]),
+            )
+            moves = (
+                self.payload["root_moves"] + path["endpoint_depth"]
+                if path["is_terminal"]
+                else None
+            )
+            path.update(
+                event_id=object_digest({
+                    "selection": row["event_id"],
+                    "index": index,
+                    "action": path["initial_action"],
+                }),
+                candidate_count=count,
+                allocation_count=selected,
+                inclusion_probability=selected / count,
+                terminal_moves=moves,
+                terminal_total_points=None if moves is None else moves + 36,
+            )
+            row["paths"].append(path)
+        self.payload["selections"].append(row)
+
     def snapshot(self) -> dict[str, Any]:
         """Return JSON-shaped values isolated from the live private attempt."""
         result: dict[str, Any] = json.loads(json.dumps(self.payload, allow_nan=False))
