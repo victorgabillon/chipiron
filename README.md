@@ -1,13 +1,13 @@
 # Chipiron
 
-**[Play chess against Chipiron online →](https://chipiron-759534873716.europe-west1.run.app/)** · No installation required.
+**[Play chess and checkers against Chipiron online →](https://chipiron-759534873716.europe-west1.run.app/)** · No installation required.
 
 Chipiron is an open-source research platform for game-playing AI.
 
-Play chess, explore game trees, and experiment with algorithms that learn from
-their own search. It brings together tree search, neural evaluation and iterative
+Play chess and checkers, explore game trees, and experiment with algorithms that
+learn from their own search. It brings together tree search, neural evaluation and iterative
 learning, with a chess application and an experimental research pipeline for
-Morpion Solitaire. Checkers and integer-reduction environments are also included.
+Morpion Solitaire. Integer-reduction environments are also included.
 
 [Install locally](#installation) ·
 [Morpion research](#search-and-learning-with-morpion-solitaire) ·
@@ -23,8 +23,10 @@ Morpion Solitaire. Checkers and integer-reduction environments are also included
 
 ### Play in your browser
 
-[Open the chessboard](https://chipiron-759534873716.europe-west1.run.app/) and play
-as White. Try moving the pawn from e2 to e4, then watch Chipiron reply.
+[Open the game boards](https://chipiron-759534873716.europe-west1.run.app/) and choose
+**Chess** or **Checkers**. You play White; Chipiron replies as Black. In chess,
+try moving the pawn from e2 to e4. In checkers, select a White piece and a marked
+destination. Each game keeps its place while you switch between boards.
 
 ### Play locally
 
