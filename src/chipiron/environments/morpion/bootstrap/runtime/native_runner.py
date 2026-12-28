@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from .rollout_resources import RolloutResources
 
 _CONTRACT = "chipiron-native-morpion-owner-1"
+# Exact wire integer guards intentionally reject bool and every int subclass.
 
 
 class NativeMorpionSearchRunner:
@@ -106,10 +107,10 @@ class NativeMorpionSearchRunner:
         )
         require(
             recipe.variant in {"5T", "5D"}
-            and type(recipe.max_nodes) is int
+            and type(recipe.max_nodes) is int  # pylint: disable=unidiomatic-typecheck
             and 1 <= recipe.max_nodes <= 100000
             and args.max_tree_nodes in (None, recipe.max_nodes)
-            and type(args.random_seed) is int
+            and type(args.random_seed) is int  # pylint: disable=unidiomatic-typecheck
             and 0 <= args.random_seed < 2**64,
             "Invalid native variant, capacity or unsigned seed.",
         )
@@ -132,7 +133,7 @@ class NativeMorpionSearchRunner:
         require(
             self._rng_seeds is None
             or all(
-                type(value) is int and 0 <= value < 2**64
+                type(value) is int and 0 <= value < 2**64  # pylint: disable=unidiomatic-typecheck
                 for value in self._rng_seeds.values()
             ),
             "Native rollout seeds must be unsigned integers.",
@@ -215,7 +216,7 @@ class NativeMorpionSearchRunner:
     def set_unique_node_budget(self, maximum: int) -> None:
         """Set native capacity before construction; never silently resize a live graph."""
         require(
-            type(maximum) is int and 1 <= maximum <= 100000,
+            type(maximum) is int and 1 <= maximum <= 100000,  # pylint: disable=unidiomatic-typecheck
             "Unsupported native node capacity.",
         )
         require(
@@ -276,17 +277,17 @@ class NativeMorpionSearchRunner:
                 )
 
                 checkpoint = Path(tree_snapshot_path)
-                tracker = restore_prediction_origins(checkpoint)
+                restored_tracker = restore_prediction_origins(checkpoint)
                 require(
-                    tracker is not None,
+                    restored_tracker is not None,
                     "Native restore requires authenticated capsule origins.",
                 )
-                assert tracker is not None
+                assert restored_tracker is not None
                 self._runtime = self._restore_owner(checkpoint, bundle)
-                tracker.bind_model(bundle, self._runtime.evaluator)
-                tracker.attach(self._runtime)
+                restored_tracker.bind_model(bundle, self._runtime.evaluator)
+                restored_tracker.attach(self._runtime)
                 self._bind_restored_origins(
-                    tracker, bundle, artifact_digest(checkpoint)
+                    restored_tracker, bundle, artifact_digest(checkpoint)
                 )
         except BaseException:
             self.discard_uncommitted_runtime()
@@ -318,7 +319,7 @@ class NativeMorpionSearchRunner:
                 or (
                     self._rng_profile
                     in {"native-seeded-v1", "native-seeded-streams-v1"}
-                    and type(seed) is int
+                    and type(seed) is int  # pylint: disable=unidiomatic-typecheck
                     and 0 <= seed < 2**64
                 )
             ),
@@ -457,7 +458,7 @@ class NativeMorpionSearchRunner:
     def grow(self, max_growth_steps: int) -> None:
         """Advance atomic complete expansions and observe each birth before the next."""
         require(
-            type(max_growth_steps) is int and max_growth_steps >= 0,
+            type(max_growth_steps) is int and max_growth_steps >= 0,  # pylint: disable=unidiomatic-typecheck
             "Invalid native growth step bound.",
         )
         peer = self._require_runtime()

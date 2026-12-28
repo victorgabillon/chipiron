@@ -30,6 +30,10 @@ from chipiron.environments.morpion.players.evaluators.morpion_state_evaluator im
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from chipiron.environments.morpion.bootstrap.prediction_origin_tracking import (
+        GrowthPredictionOrigins,
+    )
+
 _CODEC = MorpionStateCheckpointCodec()
 _SOURCES = {
     "none": ValueCandidateSource.NONE,
@@ -185,7 +189,7 @@ class NativeObservations:
         self.fence = json.loads(search.source())
         self.root_node_id = str(self.fence["root"])
         self.metadata: dict[str, Any] = {}
-        order = []
+        order: list[tuple[int, int]] = []
         for start in range(0, self.fence["nodes"], window):
             page = json.loads(
                 search.observation_page(
@@ -202,7 +206,7 @@ class NativeObservations:
             len(self.ids) == self.fence["nodes"], "Incomplete observation population"
         )
         self.nodes = self
-        self._current: tuple[str, dict] | None = None
+        self._current: tuple[str, dict[str, Any]] | None = None
         self.validate()
 
     def validate(self) -> None:
@@ -298,15 +302,17 @@ class PythonObservations:
         """Capture the existing export order and its application-owned source fence."""
         self.runner = runner
         self._runtime = runner.scientific_runtime()
-        self._tracker = runner.prediction_origins()
+        tracker: GrowthPredictionOrigins | None = runner.prediction_origins()
         require(
-            self._tracker is not None and self._tracker.valid,
+            tracker is not None and tracker.valid,
             "Missing observed Python origins.",
         )
+        assert tracker is not None
+        self._tracker = tracker
         self._revision = self._tracker.revision
         self._generation = self._tracker.generation
         self._evaluator_version = self._runtime.evaluator_version
-        self._by_id = {}
+        self._by_id: dict[str, Any] = {}
         for node in runner.iter_scientific_nodes():
             key = str(node.id)
             require(key not in self._by_id, "Duplicate Python node identity.")
@@ -315,7 +321,7 @@ class PythonObservations:
         self.root_node_id = str(self._runtime.tree.root_node.id)
         self.metadata: dict[str, Any] = {}
         self.nodes = self
-        self._current: tuple[str, dict] | None = None
+        self._current: tuple[str, dict[str, Any]] | None = None
         self.validate()
 
     def validate(self) -> None:

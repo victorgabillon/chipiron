@@ -95,7 +95,7 @@ def source_identity(
             f"Installed {name} source differs.",
         )
     if producer.get("search_backend") == "rust":
-        from .backend_selection import native_producer_fields
+        from .native_identity import native_producer_fields
 
         native = native_producer_fields()
         require(

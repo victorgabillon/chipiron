@@ -12,7 +12,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from .bootstrap_args import MorpionBootstrapArgs
 from .bootstrap_loop import (
@@ -73,7 +73,6 @@ from .reevaluation_worker import (
 from .run_state import MorpionBootstrapRunState, load_bootstrap_run_state
 from .runtime.rollout_resources import GrowthFinalizationDeadlineError
 from .runtime.runner import (
-    AnemoneMorpionSearchRunner,
     AnemoneMorpionSearchRunnerArgs,
     default_search_args,
 )
@@ -1113,7 +1112,7 @@ def _build_launcher_runner(
     startup_status: _LauncherStartupStatus,
     *,
     prediction_origin_tracking: bool = False,
-) -> AnemoneMorpionSearchRunner:
+) -> Any:
     """Construct the canonical real Anemone runner for the experiment."""
     return build_search_runner(
         startup_status.resolved_bootstrap_args,
@@ -1129,7 +1128,7 @@ def build_search_runner(
     control: MorpionBootstrapControl,
     *,
     prediction_origin_tracking: bool = False,
-) -> AnemoneMorpionSearchRunner:
+) -> Any:
     """Construct the canonical real Anemone runner for the experiment."""
     effective_runtime_config = effective_runtime_config_from_config_and_control(
         config,

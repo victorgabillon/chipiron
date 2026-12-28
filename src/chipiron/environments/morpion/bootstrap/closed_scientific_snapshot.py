@@ -65,6 +65,10 @@ from .sharded_training_v2_contract import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from anemone.training_export import TrainingNodeSnapshot
+
+    from .runtime.observations import NativeObservations, PythonObservations
+
 
 def save_closed_scientific_snapshot(
     *,
@@ -80,7 +84,7 @@ def save_closed_scientific_snapshot(
     _validation_result: dict[str, Any] | None = None,
     previous_producer: Mapping[str, str] | None = None,
     encoding: str | None = None,
-    observations: Any = None,
+    observations: NativeObservations | PythonObservations | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Create a new standalone directory atomically, without committing a run.
 
@@ -211,7 +215,7 @@ def save_closed_scientific_snapshot(
                     node_count += 1
                     update_started = perf_counter()
                     snapshot = (
-                        node
+                        cast("TrainingNodeSnapshot", node)
                         if observations is not None
                         else build_training_node_snapshot(
                             node,

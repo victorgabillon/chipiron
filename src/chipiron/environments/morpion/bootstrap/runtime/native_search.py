@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
@@ -33,7 +33,16 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.feature_sc
 )
 from chipiron.environments.morpion.types import MorpionState
 
-from .observations import state_from_geometry, values
+from .observations import state_from_geometry
+from .observations import values as observation_values
+
+if TYPE_CHECKING:
+    from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
+        MorpionRegressorMasterEvaluator,
+    )
+    from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
+        MorpionRegressor,
+    )
 
 
 class Extension:
@@ -102,13 +111,13 @@ def entity_tensor_rows(
     entities = view(request["data"], torch.float32, 25)
     relations = view(request["relations"], torch.long, 3)
     offsets, roffsets = request["entity_offsets"], request["relation_offsets"]
+    malformed_offsets = (
+        (len(offsets), len(roffsets)) != (request["rows"] + 1, request["rows"] + 1)
+        or (offsets[0], roffsets[0]) != (0, 0)
+        or (offsets[-1], roffsets[-1]) != (len(entities), len(relations))
+    )
     if (
-        len(offsets) != request["rows"] + 1
-        or len(roffsets) != len(offsets)
-        or offsets[0] != 0
-        or roffsets[0] != 0
-        or offsets[-1] != len(entities)
-        or roffsets[-1] != len(relations)
+        malformed_offsets
         or any(a >= b for a, b in pairwise(offsets))
         or any(a > b for a, b in pairwise(roffsets))
     ):
@@ -163,7 +172,9 @@ class NativePeer:
             max_nodes=shadow.max_nodes,
             max_edges=shadow.max_nodes * 10,
             max_snapshot_bytes=(16 if shadow.max_nodes <= 10000 else 256) * 1024 * 1024,
-            max_tokens=self.evaluator.regressor.args.entity_max_tokens,
+            max_tokens=cast(
+                "MorpionRegressor", self.evaluator.regressor
+            ).args.entity_max_tokens,
         )
         self.evaluate()
         self.transport.call(
@@ -174,13 +185,16 @@ class NativePeer:
         """Bind Python inference resources without constructing a graph."""
         self.transport = Extension(extension)
         self.bundle = bundle
-        self.evaluator: Any = load_morpion_evaluator_from_model_bundle(self.bundle)
+        self.evaluator = cast(
+            "MorpionRegressorMasterEvaluator",
+            load_morpion_evaluator_from_model_bundle(self.bundle),
+        )
         self.native_features = native_features
         self.subset = self.feature_subset(self.evaluator)
         self.python_conversion_s = self.python_inference_s = self.python_evaluate_s = (
             0.0
         )
-        self.frames: dict[int, dict] = {}
+        self.frames: dict[int, dict[str, Any]] = {}
 
     @classmethod
     def from_snapshot(
@@ -229,7 +243,7 @@ class NativePeer:
                 observed[key] = DirectObservation(
                     key,
                     row["depth"],
-                    values(row).direct_value,
+                    observation_values(row).direct_value,
                     row["terminal"],
                     row["prediction_revision"],
                 )
@@ -239,11 +253,11 @@ class NativePeer:
         )
         return observed, fence["epoch"]
 
-    def feature_subset(self, evaluator: Any) -> str:
+    def feature_subset(self, evaluator: MorpionRegressorMasterEvaluator) -> str:
         """Admit only shipped exact schemas, independently of a convenient label."""
         if not self.native_features:
             return "geometry"
-        args = evaluator.regressor.args
+        args = cast("MorpionRegressor", evaluator.regressor).args
         if args.model_kind in {"linear", "mlp"}:
             for name in ("handcrafted_41", "handcrafted_20_core"):
                 if (
@@ -258,11 +272,14 @@ class NativePeer:
                 "relation_biased_entity_token_transformer_value_net",
             }
             and args.legacy_graph_tokens is None
-            and args.global_geometry_features == "none"
-            and args.edge_token_mode == "drawn_only"
-            and args.latent_window_move_features == "none"
-            and args.entity_input_feature_dim == 25
-            and args.entity_validity_feature_index == 24
+            and (
+                args.global_geometry_features,
+                args.edge_token_mode,
+                args.latent_window_move_features,
+                args.entity_input_feature_dim,
+                args.entity_validity_feature_index,
+            )
+            == ("none", "drawn_only", "none", 25, 24)
         ):
             return (
                 "entity25_relations"
@@ -295,16 +312,10 @@ class NativePeer:
             )
             self.python_conversion_s += time.perf_counter() - started
             started = time.perf_counter()
+            regressor = cast("MorpionRegressor", self.evaluator.regressor)
             with torch.no_grad():
                 scores = [
-                    float(
-                        self.evaluator
-                        .regressor(*row)
-                        .detach()
-                        .cpu()
-                        .reshape(-1)[0]
-                        .item()
-                    )
+                    float(regressor(*row).detach().cpu().reshape(-1)[0].item())
                     for row in rows
                 ]
             self.python_inference_s += time.perf_counter() - started
@@ -345,7 +356,10 @@ class NativePeer:
 
     def activate(self, bundle: Path, *, change_inputs: bool = False) -> None:
         """Bind future predictions only; old direct/tree values stay untouched."""
-        evaluator = load_morpion_evaluator_from_model_bundle(bundle)
+        evaluator = cast(
+            "MorpionRegressorMasterEvaluator",
+            load_morpion_evaluator_from_model_bundle(bundle),
+        )
         subset = self.feature_subset(evaluator)
         if subset != self.subset and not change_inputs:
             message = "Model activation changes the bound input schema"
@@ -355,7 +369,9 @@ class NativePeer:
                 "replace_inputs",
                 contract=artifact_digest(bundle),
                 subset=subset,
-                max_tokens=evaluator.regressor.args.entity_max_tokens,
+                max_tokens=cast(
+                    "MorpionRegressor", evaluator.regressor
+                ).args.entity_max_tokens,
             )
         else:
             self.transport.call("replace", contract=artifact_digest(bundle))
@@ -379,4 +395,4 @@ class NativePeer:
         """Return untimed native conformance evidence."""
         result = self.transport.call("observe")
         result["edges"].sort()
-        return result
+        return cast("dict[str, Any]", result)

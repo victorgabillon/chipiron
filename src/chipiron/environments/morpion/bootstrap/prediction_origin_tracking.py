@@ -18,7 +18,7 @@ from .prediction_lineage import PatchDisposition, PredictionOrigin
 from .reevaluation_transaction import GROWTH_NUMERIC_POLICY
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
 
@@ -335,7 +335,9 @@ class GrowthPredictionOrigins:
         """
         direct = getattr(runtime, "direct_observations", None)
         if callable(direct):
-            observations, epoch = direct()
+            observations, epoch = cast(
+                "Callable[[], tuple[Mapping[str, DirectObservation], str]]", direct
+            )()
             if fresh:
                 self.bind_direct_observations(observations, epoch=epoch)
             else:
@@ -816,7 +818,9 @@ class GrowthPredictionOrigins:
         )
         direct = getattr(runtime, "direct_observations", None)
         if callable(direct):
-            observations, epoch = direct()
+            observations, epoch = cast(
+                "Callable[[], tuple[Mapping[str, DirectObservation], str]]", direct
+            )()
             self.audit_direct(observations, epoch=epoch)
             return
         nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access

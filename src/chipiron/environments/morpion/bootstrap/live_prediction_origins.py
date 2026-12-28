@@ -10,7 +10,7 @@ import copy
 import hashlib
 import json
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from valanga.evaluations import Certainty
 
@@ -38,10 +38,11 @@ from .prediction_origin_tracking import GrowthPredictionOrigins
 from .sharded_training_v2 import _producer
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from .checkpoint_patch_receipts import PendingPatch
+    from .prediction_origin_tracking import DirectObservation
 
 CONTRACT = "morpion-live-prediction-checkpoint-1"
 
@@ -551,7 +552,9 @@ def restore_checkpoint(
     lineage = read_prediction_lineage(data, sidecar_sha256=sha, capsule_file_sha256=sha)
     direct = getattr(runtime, "direct_observations", None)
     if callable(direct):
-        nodes, _epoch = direct()
+        nodes, _epoch = cast(
+            "Callable[[], tuple[Mapping[str, DirectObservation], str]]", direct
+        )()
         recorded = payload.get("direct_revisions")
         require(isinstance(recorded, dict), "Missing native direct revisions.")
         assert isinstance(recorded, dict)

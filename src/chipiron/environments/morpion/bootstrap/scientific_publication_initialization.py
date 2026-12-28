@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import pipeline_config
 from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
@@ -27,8 +28,7 @@ if TYPE_CHECKING:
     from .runtime_capabilities import PredictionOriginRuntime
 
 
-# Preserve the existing fresh scientific search seed in one explicit location.
-SCIENTIFIC_SEARCH_SEED = 4
+SCIENTIFIC_SEARCH_SEED = pipeline_config.SCIENTIFIC_SEARCH_SEED
 
 
 def initialize_scientific_v2_publication(

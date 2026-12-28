@@ -1,29 +1,35 @@
 """Explicit optional search selection; scientific ownership stays in Bootstrap."""
 
-import os
 import sys
 from dataclasses import replace
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-from .generation_publication_io import artifact_digest, require
+from .generation_publication_io import require
+from .native_identity import native_extension, native_producer_fields
+from .pipeline_config import SCIENTIFIC_SEARCH_SEED
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
+        MorpionRegressorMasterEvaluator,
+    )
+    from chipiron.environments.morpion.players.evaluators.neural_networks.model import (
+        MorpionRegressor,
+    )
+
     from .bootstrap_args import MorpionBootstrapArgs
     from .config import MorpionBootstrapConfig
     from .runtime.runner import AnemoneMorpionSearchRunnerArgs
 
 
-def native_extension() -> Path:
-    """Require the operator's explicit existing bridge, without installing it."""
-    value = os.environ.get("ANEMONE_NATIVE_EXTENSION")
-    require(
-        bool(value),
-        "Rust search requires ANEMONE_NATIVE_EXTENSION pointing to its optional bridge.",
-    )
-    path = Path(value or "").resolve()
-    require(path.is_file(), "The selected native Anemone bridge does not exist.")
-    return path
+__all__ = [
+    "construct_search_runner",
+    "native_extension",
+    "native_producer_fields",
+    "validate_native_model",
+    "validate_search_backend",
+]
 
 
 def validate_search_backend(
@@ -81,13 +87,12 @@ def validate_search_backend(
         ),
         "Rust search supports one-ply all-child opening or the explicit value-only one-path natural rollout policy.",
     )
-    from .scientific_publication_initialization import SCIENTIFIC_SEARCH_SEED
-
     require(
         not rollout.enabled
         or (
-            type(rollout.random_seed) is int
-            and type(rollout.allocation_random_seed) is int
+            # Canonical wire integers exclude bool and every int subclass.
+            type(rollout.random_seed) is int  # pylint: disable=unidiomatic-typecheck
+            and type(rollout.allocation_random_seed) is int  # pylint: disable=unidiomatic-typecheck
             and 0 <= rollout.random_seed < 2**64
             and 0 <= rollout.allocation_random_seed < 2**64
             and len({
@@ -109,10 +114,7 @@ def validate_search_backend(
     )
     require(
         args.continual_learning is None
-        or (
-            args.continual_learning.max_tree_nodes is not None
-            and args.continual_learning.max_tree_nodes <= 100_000
-        ),
+        or (args.continual_learning.max_tree_nodes <= 100_000),
         "Rust search capacity is at most 100000 nodes; choose an explicit compatible bound.",
     )
     from .runtime.native_search import Extension
@@ -126,15 +128,6 @@ def validate_search_backend(
         "Optional native bridge does not support this Bootstrap contract; rebuild the selected bridge.",
     )
     extension.close()
-
-
-def native_producer_fields() -> dict[str, str]:
-    """Bind the actual optional binary and its explicit observation contract."""
-    return {
-        "search_backend": "rust",
-        "native_bridge_sha256": artifact_digest(native_extension()),
-        "native_search_contract": "morpion-native-bootstrap-2",
-    }
 
 
 def construct_search_runner(
@@ -178,9 +171,15 @@ def validate_native_model(bundle: Path) -> None:
     )
 
     with torch.random.fork_rng(devices=[]):
-        evaluator = load_morpion_evaluator_from_model_bundle(bundle)
-    maximum = evaluator.regressor.args.entity_max_tokens
+        evaluator = cast(
+            "MorpionRegressorMasterEvaluator",
+            load_morpion_evaluator_from_model_bundle(bundle),
+        )
+    regressor = cast("MorpionRegressor", evaluator.regressor)
+    maximum = regressor.args.entity_max_tokens
     require(
-        type(maximum) is int and 1 <= maximum <= 1536,
+        # Preserve the exact wire-integer contract, not isinstance's subclasses.
+        type(maximum) is int  # pylint: disable=unidiomatic-typecheck
+        and 1 <= maximum <= 1536,
         "Native model entity capacity must be in [1,1536].",
     )

@@ -10,7 +10,7 @@ import uuid
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from chipiron.environments.morpion.learning.mixed_source import LIVE_CONTEXT_FIELDS
 
@@ -74,6 +74,8 @@ from .runtime.rollout_resources import managed_rollout_resources
 from .worker_result_io import file_reference, put_proof
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from .accepted_growth_runtime import AcceptedGrowthRuntime
@@ -81,6 +83,7 @@ if TYPE_CHECKING:
     from .launcher import MorpionBootstrapLauncherArgs
     from .prediction_origin_tracking import GrowthPredictionOrigins
     from .run_state import MorpionBootstrapRunState
+    from .runtime.observations import NativeObservations
     from .runtime.runner import AnemoneMorpionSearchRunner
 
 
@@ -391,8 +394,10 @@ def prepare_requested_inputs(
                 from .runtime.observations import PythonObservations
 
                 observe = getattr(runner, "observations", None)
-                population = (
-                    observe() if callable(observe) else PythonObservations(runner)
+                population: NativeObservations | PythonObservations = (
+                    cast("Callable[[], NativeObservations]", observe)()
+                    if callable(observe)
+                    else PythonObservations(runner)
                 )
                 if "dataset_rows" in names:
                     target = (
@@ -741,8 +746,11 @@ def _execute(
             preserve_state(str(node.id), node.state.to_atomheart_state())
 
         observe_states = getattr(runner, "observe_state_creation", None)
-        birth_scope = (
-            observe_states(preserve_state)
+        birth_scope: AbstractContextManager[None] = (
+            cast(
+                "Callable[[Callable[[str, Any], None]], AbstractContextManager[None]]",
+                observe_states,
+            )(preserve_state)
             if callable(observe_states)
             else runner.observe_node_creation(preserve)
         )

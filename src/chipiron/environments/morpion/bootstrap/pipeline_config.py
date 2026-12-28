@@ -32,11 +32,14 @@ MorpionPipelineStage = Literal[
 DEFAULT_MORPION_EVALUATOR_UPDATE_POLICY: MorpionEvaluatorUpdatePolicy = "future_only"
 DEFAULT_MORPION_PIPELINE_MODE: MorpionPipelineMode = "single_process"
 DEFAULT_MORPION_TRAINING_EXPORT_MODE: MorpionTrainingExportMode = "sharded"
+# Historical fresh scientific-search seed; shared preflight/genesis data only.
+SCIENTIFIC_SEARCH_SEED = 4
 
 __all__ = [
     "DEFAULT_MORPION_EVALUATOR_UPDATE_POLICY",
     "DEFAULT_MORPION_PIPELINE_MODE",
     "DEFAULT_MORPION_TRAINING_EXPORT_MODE",
+    "SCIENTIFIC_SEARCH_SEED",
     "MorpionEvaluatorUpdatePolicy",
     "MorpionPipelineMode",
     "MorpionPipelineStage",
