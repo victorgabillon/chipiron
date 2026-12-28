@@ -305,6 +305,83 @@ def test_expensive_file_starts_first_without_reordering_its_cases(
 
 
 @pytest.mark.fast
+def test_capacity_placement_isolates_process_witnesses_and_orders_feedback(
+    metrics: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use actual slots, retain fixture islands, and never lose or repeat work."""
+    costs = {f"case_{i}.py": 20 - i for i in range(18)}
+    costs.update({"sensitive.py": 30, "contract.py": 0.1})
+    monkeypatch.setattr(
+        metrics,
+        "duration_plan",
+        lambda profile="normal": {
+            "split_nodeids": [],
+            "seconds_by_unit": costs,
+            "isolated_files": ["sensitive.py"],
+            "feedback_files": ["contract.py"],
+        },
+    )
+    ids = [f"{path}::test_{case}" for path in costs for case in ("b", "a")]
+    capacities = [1, 3, 3]
+    assigned = metrics.assign_shards(ids, 3, "normal", workers=capacities)
+    assert assigned == metrics.assign_shards(
+        list(reversed(ids)), 3, "normal", workers=capacities
+    )
+    assert assigned["sensitive.py::test_a"] == 0
+    selections = [
+        metrics.select_shard(ids, i, 3, "normal", workers=capacities) for i in range(3)
+    ]
+    assert Counter(n for group in selections for n in group) == Counter(ids)
+    for path in costs:
+        group = selections[assigned[path + "::test_b"]]
+        assert [n for n in group if n.startswith(path + "::")] == [
+            path + "::test_b",
+            path + "::test_a",
+        ]
+    assert selections[assigned["contract.py::test_a"]][:2] == [
+        "contract.py::test_b",
+        "contract.py::test_a",
+    ]
+    assert assigned != metrics.assign_shards(ids, 3, "normal", workers=2)
+    assert metrics.worker_counts(4, 3) == [4, 4, 4]
+    for invalid in (True, 0, 5, [1, 3], [1, True, 3], [1, 2.5, 3], "3"):
+        with pytest.raises(ValueError, match="capacities"):
+            metrics.assign_shards(ids, 3, "normal", workers=invalid)
+
+
+@pytest.mark.fast
+def test_loadfile_regrouping_cannot_invent_parallel_capacity(
+    metrics: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two split units colocated on a runner consume one loadfile worker."""
+    ids = [
+        "same.py::test_a",
+        "same.py::test_b",
+        "same.py::test_c",
+        "other.py::test_a",
+        "tail.py::test_a",
+    ]
+    monkeypatch.setattr(
+        metrics,
+        "duration_plan",
+        lambda profile="normal": {
+            "split_nodeids": ids[:3],
+            "seconds_by_unit": {
+                ids[0]: 10,
+                ids[1]: 9,
+                ids[2]: 8,
+                "other.py": 7,
+                "tail.py": 6,
+            },
+        },
+    )
+    # One runner provides two slots, but its same-file cases cannot split them.
+    assert set(metrics.assign_shards(ids, 1, "normal", workers=2).values()) == {0}
+    two = metrics.assign_shards(ids, 2, "normal", workers=2)
+    assert two == dict(zip(ids, [0, 1, 1, 0, 1], strict=True))
+
+
+@pytest.mark.fast
 def test_normal_fixture_affinity_preserves_membership_order_and_pedantic(
     metrics: ModuleType, tmp_path: Path
 ) -> None:
@@ -312,7 +389,7 @@ def test_normal_fixture_affinity_preserves_membership_order_and_pedantic(
     plan = metrics.duration_plan("normal")
     groups = plan["affinity_groups"]
     members = [node for nodes in groups.values() for node in nodes]
-    assert len(groups) == 2 and len(members) == len(set(members)) == 6
+    assert len(groups) == 4 and len(members) == len(set(members)) == 55
     split = plan["split_nodeids"]
     ids = [*members, *split, "tests/new.py::test_new"]
     assignment = metrics.assign_shards(ids, 6, "normal")
@@ -320,7 +397,7 @@ def test_normal_fixture_affinity_preserves_membership_order_and_pedantic(
     for unit, nodes in groups.items():
         assert len({assignment[node] for node in nodes}) == 1
         assert all(metrics.partition_unit(node, "normal") == unit for node in nodes)
-    assert len({assignment[nodes[0]] for nodes in groups.values()}) == 2
+    assert len({assignment[nodes[0]] for nodes in groups.values()}) == 4
     selections = [metrics.select_shard(ids, i, 6, "normal") for i in range(6)]
     assert Counter(n for selection in selections for n in selection) == Counter(ids)
     for nodes in groups.values():

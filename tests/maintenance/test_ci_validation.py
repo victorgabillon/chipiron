@@ -3,6 +3,7 @@
 import copy
 import importlib
 import importlib.util
+import json
 import os
 import shlex
 import subprocess
@@ -128,8 +129,9 @@ def test_expected_worker_count_requires_explicit_integer(workers: Any) -> None:
         gate.check_execution({}, workers_expected=workers)
 
 
+@pytest.mark.parametrize("lane", ["dashboard", "full-0", "full-1"])
 def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: str
 ) -> None:
     """The real receipt writer must not omit newly authenticated source inputs."""
     specification = importlib.util.spec_from_file_location(
@@ -153,8 +155,9 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
     monkeypatch.setattr(writer.subprocess, "check_output", git_output)
     for name, value in {
         "GITHUB_SHA": candidate,
-        "CI_TEST_LANE": "dashboard",
-        "CI_COVERED_WORKERS": "4",
+        "CI_TEST_LANE": lane,
+        "CI_COVERED_WORKERS": "[1,4,4,4,4,4]",
+        "GITHUB_ENV": str(tmp_path / "github-env"),
         "CI_INSTALLER": "uv",
         "GITHUB_RUN_ID": "7",
         "GITHUB_RUN_ATTEMPT": "1",
@@ -171,7 +174,14 @@ def test_runtime_receipt_binds_the_same_inputs_as_the_aggregate(
     writer.main()
     receipt = gate.read_json(tmp_path / ".ci-reports/candidate.json")
     assert receipt["git_objects"] == {path: "e" * 40 for path in gate.INPUTS}
-    assert receipt["lane"] == "dashboard"
+    assert receipt["lane"] == lane
+    assert receipt["run_plan"]["covered_workers"] == [1, 4, 4, 4, 4, 4]
+    environment = tmp_path / "github-env"
+    if lane == "dashboard":
+        assert not environment.exists()
+    else:
+        workers = 1 if lane == "full-0" else 4
+        assert environment.read_text() == f"CI_LANE_WORKERS={workers}\n"
     assert receipt["distribution_artifact"] == "build-1"
     assert receipt["distributions"]["chipiron.whl"] == gate.digest(b"wheel")
     assert receipt["environment"]["python"] == sys.version
@@ -538,23 +548,40 @@ def test_hosted_worker_comparison_requires_a_declared_consistent_plan(
     monkeypatch.setattr(
         gate, "fast_pr_ids", lambda: evidence["q"]["reference"]["fast_ids"]
     )
-    for workers in (2, 3, 4):
+    for workers in (2, 3, 4, [1, 3, 3, 3, 3, 3], [1, 4, 4, 4, 4, 4]):
         q = copy.deepcopy(evidence["q"])
         q.update(profile="normal", full_qualification=False)
         plan = {"covered_workers": workers, "installer": "uv", "torch_threads": 1}
         for lane, record in q["lanes"].items():
             record["candidate"].update(profile="normal", run_plan=copy.deepcopy(plan))
+            if lane in gate.FULL_LANES:
+                index = gate.FULL_LANES.index(lane)
+                selected = gate.select_shard(
+                    q["reference"]["selected_ids"],
+                    index,
+                    SHARD_COUNT,
+                    "normal",
+                    workers=workers,
+                )
+                record["metrics"] = execution(selected, record["metrics"]["shard"])
+                record["metrics"]["deselected_ids"] = [
+                    n for n in q["reference"]["selected_ids"] if n not in selected
+                ]
             metrics = record["metrics"]
             metrics["profile"] = "normal"
             for worker in metrics["worker_collections"].values():
                 worker["profile"] = "normal"
+                worker["deselected"] = metrics["deselected_ids"]
             if lane in gate.FULL_LANES:
+                actual_workers = gate.worker_counts(workers, SHARD_COUNT)[
+                    gate.FULL_LANES.index(lane)
+                ]
                 sample = metrics["worker_collections"]["gw0"]
                 metrics["worker_collections"] = {
-                    f"gw{i}": copy.deepcopy(sample) for i in range(workers)
+                    f"gw{i}": copy.deepcopy(sample) for i in range(actual_workers)
                 }
                 metrics["execution_plan"] = {
-                    "workers": workers,
+                    "workers": actual_workers,
                     "distribution": "loadfile",
                 }
                 metrics["torch_threads"] = 1
@@ -572,7 +599,7 @@ def test_hosted_worker_comparison_requires_a_declared_consistent_plan(
                 record["metrics"]["torch_threads"] = None
             with pytest.raises(ValueError):
                 gate.check_qualification(broken, broken["source"])
-    with pytest.raises(ValueError, match="declared runtime plan"):
+    with pytest.raises(ValueError, match="runtime plan"):
         gate.check_run_plan({**plan, "covered_workers": 4}, "pedantic")
 
 
@@ -587,9 +614,15 @@ def test_artifact_redirect_strips_github_credential() -> None:
     assert redirected is not None and not redirected.has_header("Authorization")
 
 
-@pytest.mark.parametrize("profile", ["normal", "pedantic"])
+@pytest.mark.parametrize(
+    "profile, capacities",
+    [("normal", 3), ("normal", [1, 4, 4, 4, 4, 4]), ("pedantic", 2)],
+)
 def test_real_four_shard_xdist_selection_matches_unsharded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    capacities: int | list[int],
 ) -> None:
     """Execute hosted pytest argv with real workers and retain local Tox semantics."""
     monkeypatch.setenv("CHIPIRON_CI_PROFILE", profile)
@@ -639,8 +672,8 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
         shell = next(s["run"] for s in steps if s.get("name") == name)
         shell = shell.splitlines()[0].replace("${{ runner.temp }}", str(tmp_path))
         shell = shell.replace("${{ matrix.shard }}", str(index))
-        workers = 4 if profile == "normal" else 2
-        shell = shell.replace('"$CI_COVERED_WORKERS"', str(workers))
+        workers = gate.worker_counts(capacities, SHARD_COUNT)[index or 0]
+        shell = shell.replace('"$CI_LANE_WORKERS"', str(workers))
         command = shlex.split(shell)
         if "scripts/ci_runner_resources.py" in command:
             command = command[command.index("--") + 1 :]
@@ -661,6 +694,7 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
                 },
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
                 "PYTEST_PLUGINS": "xdist.plugin,pytest_cov.plugin",
+                "CI_COVERED_WORKERS": json.dumps(capacities),
             },
             capture_output=True,
             text=True,
@@ -696,7 +730,9 @@ def test_real_four_shard_xdist_selection_matches_unsharded(
     seen: list[str] = []
     for index in range(SHARD_COUNT):
         metrics = run(index)
-        gate.check_execution(metrics, workers_expected=4 if profile == "normal" else 2)
+        gate.check_execution(
+            metrics, workers_expected=gate.worker_counts(capacities, SHARD_COUNT)[index]
+        )
         expected = [
             n
             for n in reference["selected_ids"]
@@ -988,7 +1024,7 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     )
     command = shlex.split(
         full["run"]
-        .replace('"$CI_COVERED_WORKERS"', "4")
+        .replace('"$CI_LANE_WORKERS"', "4")
         .replace("${{ runner.temp }}", "/tmp")
         .replace("${{ matrix.shard }}", "0")
     )
