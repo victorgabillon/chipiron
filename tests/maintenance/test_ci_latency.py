@@ -213,6 +213,9 @@ def test_refresh_requires_both_profiles_and_keeps_distinct_costs(history: Path) 
     assert plan["profiles"]["pedantic"]["seconds_by_unit"][unit] == 6
     assert "test_expensive.py" not in plan["profiles"]["normal"]["seconds_by_unit"]
     assert plan["profiles"]["pedantic"]["seconds_by_unit"]["test_expensive.py"] == 6
+    previous = latency.read(latency.PLAN_PATH)["profiles"]["normal"]
+    for key in ("affinity_groups", "split_nodeids", "placement_seed_runs"):
+        assert plan["profiles"]["normal"][key] == previous[key]
 
 
 @pytest.mark.parametrize("workers", [2, 4])
@@ -286,6 +289,9 @@ def test_explicit_refresh_preserves_other_profile_and_selection(
     assert plan["split_nodeids"] == previous["split_nodeids"]
     assert plan["profiles"][other] == previous["profiles"][other]
     assert plan["profiles"][profile]["training_runs"][0]["run_id"] == run
+    for key in ("affinity_groups", "split_nodeids", "placement_seed_runs"):
+        if key in previous["profiles"][profile]:
+            assert plan["profiles"][profile][key] == previous["profiles"][profile][key]
     _, selected, _ = latency.run_metrics(history / str(run))
     monkeypatch.setattr(
         metrics,

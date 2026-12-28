@@ -305,6 +305,187 @@ def test_expensive_file_starts_first_without_reordering_its_cases(
 
 
 @pytest.mark.fast
+def test_normal_fixture_affinity_preserves_membership_order_and_pedantic(
+    metrics: ModuleType, tmp_path: Path
+) -> None:
+    """Each mode earns one parent; ordinary and FULL cases retain exact identities."""
+    plan = metrics.duration_plan("normal")
+    groups = plan["affinity_groups"]
+    members = [node for nodes in groups.values() for node in nodes]
+    assert len(groups) == 2 and len(members) == len(set(members)) == 6
+    split = plan["split_nodeids"]
+    ids = [*members, *split, "tests/new.py::test_new"]
+    assignment = metrics.assign_shards(ids, 6, "normal")
+    assert assignment == metrics.assign_shards(list(reversed(ids)), 6, "normal")
+    for unit, nodes in groups.items():
+        assert len({assignment[node] for node in nodes}) == 1
+        assert all(metrics.partition_unit(node, "normal") == unit for node in nodes)
+    assert len({assignment[nodes[0]] for nodes in groups.values()}) == 2
+    selections = [metrics.select_shard(ids, i, 6, "normal") for i in range(6)]
+    assert Counter(n for selection in selections for n in selection) == Counter(ids)
+    for nodes in groups.values():
+        selected = selections[assignment[nodes[0]]]
+        assert [node for node in selected if node in nodes] == nodes
+    assert "affinity_groups" not in metrics.duration_plan("pedantic")
+    for node in members:
+        assert metrics.partition_unit(node) == node.split("::", 1)[0]
+        assert metrics.partition_unit(node, "pedantic") == metrics.partition_unit(node)
+    assert all(metrics.partition_unit(node, "normal") == node for node in split)
+    global_split = metrics.duration_plan("pedantic")["split_nodeids"]
+    assert all(
+        metrics.partition_unit(node, "pedantic") == node for node in global_split
+    )
+    local_split = [node for node in split if node not in global_split]
+    expected = {
+        "tests/environments/test_morpion_fork.py::test_no_write_refusal[" + case + "]"
+        for case in (
+            "adam",
+            "claim",
+            "pin",
+            "hardlink",
+            "profile",
+            "seal",
+            "retired",
+            "symlink",
+        )
+    } | {
+        (
+            "tests/environments/test_morpion_continuous_races.py::"
+            "test_admitted_work_crosses_real_activation[extraction]"
+        ),
+        (
+            "tests/environments/test_morpion_continuous_races.py::"
+            "test_admitted_work_crosses_real_activation[cohort-acceptance]"
+        ),
+        (
+            "tests/environments/test_morpion_continuous_races.py::"
+            "test_fresh_cold_activation_then_nonzero_growth"
+        ),
+    }
+    assert set(local_split) == expected
+    assert all(
+        metrics.partition_unit(node, "pedantic") == node.split("::", 1)[0]
+        for node in local_split
+    )
+
+    # Drift reporting must use the same profile-local units as shard placement.
+    recorder = metrics.TestMetrics()
+    recorder.profile = "normal"
+    recorder.selected = members + local_split
+    recorder.reports = [
+        {"nodeid": node, "phase": phase, "outcome": "passed", "duration": 1.0}
+        for node in recorder.selected
+        for phase in ("setup", "call", "teardown")
+    ]
+    output = tmp_path / "affinity.json"
+    assert metrics.write_report(recorder, 0, time.monotonic(), output) == 0
+    assert json.loads(output.read_text())["duration_drift"]["unknown_units"] == []
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "not_mapping",
+        "unit",
+        "nested_unit",
+        "empty_name",
+        "not_members",
+        "single_member",
+        "duplicate",
+        "overlap",
+        "cross_file",
+        "split_member",
+        "local_split_member",
+        "invalid_member",
+    ],
+)
+def test_duration_plan_rejects_malformed_or_ambiguous_affinity(
+    metrics: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """A fixture group cannot silently steal a split case or cross file ownership."""
+    unit = "tests/group.py::affinity:mode"
+    nodes = ["tests/group.py::test_parent", "tests/group.py::test_child"]
+    groups = {unit: nodes}
+    split = []
+    local_split = []
+    if fault == "not_mapping":
+        groups = []
+    elif fault == "unit":
+        groups = {"invalid": nodes}
+    elif fault == "nested_unit":
+        groups = {"tests/group.py::nested::affinity:mode": nodes}
+    elif fault == "empty_name":
+        groups = {"tests/group.py::affinity:": nodes}
+    elif fault == "not_members":
+        groups = {unit: nodes[0]}
+    elif fault == "single_member":
+        groups = {unit: nodes[:1]}
+    elif fault == "duplicate":
+        nodes.append(nodes[0])
+    elif fault == "overlap":
+        groups["tests/group.py::affinity:other"] = list(nodes)
+    elif fault == "cross_file":
+        nodes[1] = "tests/other.py::test_child"
+    elif fault == "split_member":
+        split = nodes[:1]
+    elif fault == "local_split_member":
+        local_split = nodes[:1]
+    else:
+        nodes[1] = None
+    path = tmp_path / "durations.json"
+    path.write_text(
+        json.dumps({
+            "schema": 2,
+            "split_nodeids": split,
+            "profiles": {
+                "normal": {
+                    "seconds_by_unit": {unit: 1},
+                    "affinity_groups": groups,
+                    "split_nodeids": local_split,
+                }
+            },
+        })
+    )
+    monkeypatch.setattr(metrics, "PLAN_PATH", path)
+    with pytest.raises((TypeError, ValueError), match="affinity"):
+        metrics.duration_plan("normal")
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "local",
+    [
+        "not-a-list",
+        [None],
+        ["tests/group.py"],
+        ["tests/group.py::test_global"],
+        ["tests/group.py::test_local"] * 2,
+    ],
+)
+def test_duration_plan_rejects_malformed_or_duplicate_profile_splits(
+    metrics: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local: object
+) -> None:
+    """Profile cases are additive and cannot duplicate global ownership."""
+    path = tmp_path / "durations.json"
+    path.write_text(
+        json.dumps({
+            "schema": 2,
+            "split_nodeids": ["tests/group.py::test_global"],
+            "profiles": {
+                "normal": {
+                    "seconds_by_unit": {"tests/group.py": 1},
+                    "split_nodeids": local,
+                }
+            },
+        })
+    )
+    monkeypatch.setattr(metrics, "PLAN_PATH", path)
+    with pytest.raises((TypeError, ValueError), match="split"):
+        metrics.duration_plan("normal")
+
+
+@pytest.mark.fast
 @pytest.mark.parametrize("workers", [0, 2])
 @pytest.mark.parametrize("profile", ["normal", "pedantic"])
 def test_reviewed_pedantic_marker_filters_individual_cases_before_sharding(

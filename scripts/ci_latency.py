@@ -66,7 +66,9 @@ def build_plan(
         totals: dict[str, float] = defaultdict(float)
         for lane in metrics:
             for report in lane["reports"]:
-                totals[partition_unit(report["nodeid"])] += report["duration"]
+                totals[partition_unit(report["nodeid"], observed_profile)] += report[
+                    "duration"
+                ]
         for unit, cost in totals.items():
             samples[observed_profile][unit].append(cost)
         provenance[observed_profile].append({
@@ -82,6 +84,7 @@ def build_plan(
             else "Refreshing the plan requires both NORMAL and FULL evidence"
         )
         raise ValueError(message)
+    previous = read(PLAN_PATH)
     plan = {
         "schema": 2,
         "split_nodeids": duration_plan()["split_nodeids"],
@@ -92,9 +95,14 @@ def build_plan(
         # Validate both profiles rather than silently repairing an invalid plan.
         for selected in ("normal", "pedantic"):
             duration_plan(selected)
-        plan = read(PLAN_PATH)
+        plan = previous
     plan["profiles"].update({
         profile: {
+            **{
+                key: value
+                for key, value in previous["profiles"].get(profile, {}).items()
+                if key in {"affinity_groups", "placement_seed_runs", "split_nodeids"}
+            },
             "training_runs": provenance[profile],
             "seconds_by_unit": {
                 unit: round(statistics.median(costs), 6)
@@ -316,9 +324,13 @@ def analyze(root: Path, run: int) -> dict[str, Any]:
             "estimated_runner_seconds": nonshard_cost + sum(runner_costs),
         })
     known = duration_plan(profile)["seconds_by_unit"]
-    unknown = {partition_unit(n) for n in reference if partition_unit(n) not in known}
+    unknown = {
+        partition_unit(n, profile)
+        for n in reference
+        if partition_unit(n, profile) not in known
+    }
     unknown_seconds = sum(
-        cost for n, cost in durations.items() if partition_unit(n) in unknown
+        cost for n, cost in durations.items() if partition_unit(n, profile) in unknown
     )
     return {
         "run_id": run,
