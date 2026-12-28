@@ -200,24 +200,83 @@ own-parent round and cold continuation. Keep game evidence and semantic closure
 validation in the adapter. Do not copy the Integer fixed population or max-value
 proof interpretation into an adversarial recipe.
 
-The Rust assessment was checked against Anemone's R9–R11 source
-`7d88e18af4563d6c5f6ecfc925241919d878d300`, specifically
-`specs/dynamic-evaluation-v1.md`, `specs/learning-interfaces-v1.md` and
-`docs/native_rust.md`. The two specifications are unchanged in the subsequent
-R9–R11 merge `62eafe095b24d7f7b2a8cedf9481448945243c72`; the guide only changes a
-code-fence annotation. This is not the installed Python 0.9.0 backend used above.
+### The ordinary backend contract
 
-| Required operation | Concrete future native boundary |
+The [search contract](../../src/chipiron/bootstrap/search_backend.py) separates
+construction from use. `fresh(root, backend=IntegerSearch)` and
+`restore(root, backend=IntegerSearch)` select one explicit factory. The factory
+identity is part of the accepted recipe; restoration cannot silently select a
+different implementation. There is no backend registry or automatic fallback.
+
+| Application-facing operation | Backend responsibility |
 | --- | --- |
-| Bounded growth | Existing native expansion with application work/resource bounds |
-| Immutable learning observations | Settled node/edge views, explicit source revision and separate direct/tree/effective/certificate fields |
-| State/action identity | Game semantic keys and ordered actions; arena handles alone are not portable identities |
-| Ordered prediction batches | Borrowed `pending_inputs()` / ticket slices; bounded feature packing, atomic ordered response |
-| Future evaluator replacement | `set_evaluator_for_future()` plus the application's generation → model-content binding |
-| Selective reevaluation and accepted updates | Bounded requests, complete ticket validation, one-use application and all-parent propagation |
-| Checkpoint and recovery | Native settled snapshots plus the application's model/Adam/queue closure |
+| `grow(steps)` | Bounded search, evaluation and propagation on its one graph |
+| `observe(limit=...)` | Detached complete observations; refuse overflow, never truncate a Dataset silently |
+| `prediction_inputs(limit=...)` | An ordered bounded window of unresolved inputs |
+| `switch(predict)` / `generation` | Future-only scalar predictor replacement and explicit evaluator generation |
+| `apply(updates)` | Whole-batch validation followed by native mutation and all-parent propagation |
+| `recommendation(rng)` | An actual game action using the declared recommendation stream |
+| `fingerprint()` / `save(directory)` | Complete continuation identity and native-owned recovery files |
 
-Native restore creates a fresh public epoch: old handles/tickets are invalid.
+The existing Anemone `TrainingNodeSnapshot` and `NodeValueUpdate` records are
+reused as detached transport values. They are not Python node objects or another
+authoritative graph. The shared protocol module imports neither the Python search
+implementation nor Torch at runtime. The game owns interpretation of input payloads,
+feature construction, raw scalar prediction and the depth transform. The ordinary
+loop owns model/source-bound admission and one-use update receipts. The backend
+owns lookup, exact-value protection, propagation, selection and native persistence.
+
+Integer recovery no longer indexes Python's checkpoint dictionary to find an
+evaluator version. It checks the public generation and authenticates opaque native
+files through the shared closure mechanism. Its fingerprint covers the complete
+backend continuation state; it is stronger than comparing only exported values.
+The two-round witness still checks complete accepted roots and the next operation.
+Morpion's existing live runtime capabilities and worker ownership remain unchanged.
+
+### Integer objective compatibility
+
+`tests/bootstrap/test_integer_objective.py` exercises these cases using actual
+Python Anemone search, Atomheart-backed transitions and native cold recovery:
+
+| Witness | Required interpretation |
+| --- | --- |
+| `4 → 2 → 1` versus `4 → 3 → 2 → 1` | Returns −2 and −3 at initial step zero |
+| Integer 2 reached after one or two steps | Distinct `(value, steps)` identities |
+| Both actions from `(2, s)` | The same `(1, s+1)` child, retaining both action edges |
+| Initial step offset 7 | The two returns become −9 and −10; tree depth still starts at zero |
+| Cold restore | Same terminal scores, proved root value, graph fingerprint and optimal `half` recommendation |
+
+The inspected Rust Atomheart `integer_reduction::State` stores only the positive
+integer. Anemone's controlled reference supplies constant terminal reward +1.
+That reference is **not this learning objective**. The requested R-owned consumer
+must carry accumulated steps in an application state/codec, delegate legal moves
+to the existing game, and use terminal score `-steps`. This preserves Atomheart's
+existing game. Recovery must bind the application objective and initial offset;
+deriving reward solely from native tree depth would lose nonzero offsets.
+
+The inspected R14/R15 optional binding at Anemone
+`56958fcb2035d1458a6d42f874c00531d3e57de8` exposes `MorpionSearch`, not an Integer
+owner. Consequently there is currently no runnable Rust **Integer Bootstrap**
+command in this guide. R owns the bridge extension; Chipiron does not implement a
+competing bridge. The minimum request is an Integer owner with the operations
+above, complete state/step observations, ordered predictions, settled snapshot
+restore and model-generation binding. Python model/training/publication code is
+already selected independently of the search factory.
+That adapter must also bind its actual native artifact and objective/codec identity
+in the accepted recipe; a backend name alone does not establish source identity.
+
+The Python objective witnesses and complete learning continuation pass. Cross-backend
+Dataset ordering, labels, selected candidates, weights/actual Adam tensors, RNG,
+graph continuation and the next complete learning interaction remain unverified
+until that owner is available. First compare controlled work with identical model
+initialization, populations and numerical settings. Independent selectors/RNG
+algorithms need not make identical choices; numerical tolerance or a decision tape
+must never be reported as bitwise autonomous trajectory equivalence. Cross-backend
+checkpoint migration is outside this contract.
+
+Anemone's `docs/native_consumer.md` and dynamic-evaluation/learning-interface
+specifications define the native owner contract. Native restore creates a fresh
+public epoch: old handles/tickets are invalid.
 A future queue adapter must bind or refuse restored proposals deliberately, rather
 than assuming Python string node IDs and native handles have identical lifetime.
 Native pending evaluation blocks snapshots; scientific cuts must settle that work.
@@ -239,3 +298,42 @@ prediction/update boundary behind the existing Morpion runner, with model and
 source bindings verified against both real adapters. Its next consumer should be
 R's native ticket interface. No Rust bindings, replacement search engine, live
 barrier extraction or speculative registry is included here.
+
+## Remaining coupling and the next useful extraction
+
+A local source inventory counts physical Python lines, including documentation;
+these are size indicators, not complexity or performance measurements. Morpion's
+Bootstrap still spans **215 modules / 96,379 lines**. The two compatibility modules
+for continuous records/transitions total only **128 lines**; their **2,025 lines**
+of policy implementation now serve both applications from the shared package.
+The remaining Morpion directory is not all game logic.
+
+| Responsibility | Why it remains / next treatment |
+| --- | --- |
+| Game rules, geometric frames, flat/relational features, certificates and actor evidence | Legitimately game/scientific-recipe specific |
+| Attempts, bounded coordination, target-slot selection, Adam mechanics, ranking and immutable closure | Shared production mechanisms already used by both games |
+| Python node traversal, exact-value caches, evaluator hooks and checkpoint codecs | Backend implementation; retain behind the existing runtime owner |
+| Live lease/resource journals, EMA observation lineage, barriers and recovery roots | Execution/scientific guarantees, not intrinsically Morpion rules; extract only with a real matching consumer |
+| Direct node collections in input preparation and recovery | Accidental consumer coupling to Python implementation |
+
+For example, `live_inputs.py`, `live_growth.py` and `live_recovery.py` contain
+six `scientific_runtime()` accesses plus native traversal/snapshot calls. The
+3,306-line Python runner has ten `.tree` and six `.tree_manager` accesses; the
+215-line reevaluation adapter has two private node lookups. These AST counts
+identify seams, not a request to eliminate necessary backend internals.
+
+**Recommended H7:** put one source-owned immutable observation window behind the
+existing Morpion runner and use it in Dataset/reevaluation preparation. Preserve
+ordered IDs, target certificates, creation/origin evidence and source revision;
+keep its lifetime under Growth's existing ownership. This removes caller knowledge
+of native nodes from two actual preparation paths without duplicating a graph or
+moving EMA/resource authority. Integrate the Rust Integer owner and its two-round
+parity witness before generalizing live recovery or replacing the Morpion backend.
+
+Nim is then a useful third application: it would test two-player minimax, side-to-move
+identity, terminal winner semantics and perspective-sensitive targets that the two
+maximization applications do not exercise. Declare a fixed-player or side-to-move
+value convention first, test both turns with an independent exhaustive oracle, and
+reuse the same candidate/publication/recovery cycle. No third game is implemented
+as part of this work, and Parsley 0.4 is not a prerequisite for this explicit typed
+composition.
