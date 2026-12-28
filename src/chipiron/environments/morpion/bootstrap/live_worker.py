@@ -461,6 +461,7 @@ def run_live_dataset(
         release_owned_pipeline_stage_claim,
     )
     from .prepared_dataset import prepare_continuous
+    from .worker_result_io import publication_record
 
     _retire_live_inputs(paths, incarnation, identity)
     claim = None
@@ -601,10 +602,9 @@ def run_live_dataset(
         with growth_receipt_ownership(paths, wait=True, wait_until=deadline):
             latest = live_state.read_owned(paths, incarnation)
             state = live_state.scientific_state(latest)
-            frame = publication.load_frame(paths, state)
             require(
-                frame.state.dataset_job is None
-                and frame.state.ready == record_ref(ready),
+                publication_record(state, generation).get("continuous_ready")
+                == record_ref(ready).to_metadata(),
                 "Live Dataset preparation was not accepted.",
             )
             live_state.finish_job_owned(

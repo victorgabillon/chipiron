@@ -576,7 +576,7 @@ def prepare_continuous(
     publish_owned: Callable[[MorpionBootstrapRunState], None] | None = None,
 ) -> ReadyRecord:
     """Complete only the authoritative admitted PREPARE, retaining its stable path."""
-    from .continuous_contract import ReadyRecord, record_ref
+    from .continuous_contract import ReadyRecord, Ref, record_ref
     from .continuous_publication import authenticate_job, load_frame, read_record
 
     read_current, publish_owned = _state_access(paths, read_current, publish_owned)
@@ -593,13 +593,18 @@ def prepare_continuous(
         publish_owned=publish_owned,
     )
     state = _read_unowned(paths, read_current, deadline=deadline)
-    frame = load_frame(paths, state)
-    require(frame.state.ready is not None, "Preparation did not commit Ready.")
-    assert frame.state.ready is not None
-    ready = read_record(paths, frame.state.ready, frame.context)
+    # Training may already have admitted, consumed or completed this Ready. Its
+    # immutable acceptance, not continued occupancy of the slot, proves success.
+    accepted = publication_record(state, job.payload.source.generation).get(
+        "continuous_ready"
+    )
+    require(accepted is not None, "Preparation did not commit Ready.")
+    ready = read_record(paths, Ref.from_metadata(accepted), job.context)
     require(
         isinstance(ready, ReadyRecord)
-        and ready.payload.producer_job_id == job.payload.id,
+        and ready.payload.producer_job_id == job.payload.id
+        and ready.payload.source == job.payload.source
+        and ready.payload.accepted_dataset == job.payload.accepted_dataset,
         "Unexpected Ready producer.",
     )
     assert isinstance(ready, ReadyRecord)
