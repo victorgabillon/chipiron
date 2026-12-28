@@ -1,0 +1,8 @@
+{% extends "!layout.html" %}
+{% block mobile_nav %}
+  <button type="button" class="chipiron-menu-toggle" data-toggle="wy-nav-top"
+          aria-label="{{ _('Toggle navigation') }}">
+    <span class="fa fa-bars" aria-hidden="true"></span>
+  </button>
+  <a href="{{ pathto(master_doc) }}">{{ project }}</a>
+{% endblock %}

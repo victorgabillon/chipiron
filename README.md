@@ -1,13 +1,23 @@
-# Chipiron
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/Chipiron-horizontal.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/Chipiron-horizontal.svg">
+    <img alt="Chipiron" width="344" src="https://raw.githubusercontent.com/victorgabillon/chipiron/main/docs/brand/Chipiron-horizontal.png">
+  </picture>
+</h1>
+
+**Explore possible futures.** Chipiron is an open-source platform for building
+and studying game-playing AI.
 
 **[Play chess and checkers against Chipiron online →](https://chipiron-759534873716.europe-west1.run.app/)** · No installation required.
 
-Chipiron is an open-source research platform for game-playing AI.
+Chipiron searches sequences of moves, evaluates the positions they lead to and
+chooses a move. The squid in our logo traces those possibilities with its arms.
+The orange dot marks its choice.
 
-Play chess and checkers, explore game trees, and experiment with algorithms that
-learn from their own search. It brings together tree search, neural evaluation and iterative
-learning, with a chess application and an experimental research pipeline for
-Morpion Solitaire. Integer-reduction environments are also included.
+Use the chess application to play or watch two agents compete. Explore how neural
+networks learn from search in Morpion Solitaire, or follow a small worked example
+in [Integer Reduction](docs/architecture/bootstrap_integer_reduction.md).
 
 [Install locally](#installation) ·
 [Morpion research](#search-and-learning-with-morpion-solitaire) ·
