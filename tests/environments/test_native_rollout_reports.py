@@ -185,7 +185,8 @@ def test_native_live_selective_growth_commits_existing_outcomes(
     from chipiron.environments.morpion.bootstrap.generation_publication_io import (
         growth_receipt_ownership,
     )
-    from tests.environments.test_morpion_live_runtime import native_runtime
+    from tests.environments.test_morpion_live_continuation import _close
+    from tests.environments.test_morpion_live_runtime import native_cut, native_runtime
 
     with native_runtime(tmp_path / "rust-live", monkeypatch, backend="rust") as runtime:
         _, paths, growth, _, owner, advance = runtime
@@ -194,6 +195,8 @@ def test_native_live_selective_growth_commits_existing_outcomes(
         with growth_receipt_ownership(paths):
             accepted = live_state.read_owned(paths, growth.incarnation)
         assert live_state.scientific_state(accepted).generation > 1
+        native_cut(runtime, reason="pause")
+    _close(paths, failed=False)
 
 
 def test_native_constructor_refuses_unallocated_rollout_before_graph_creation(
