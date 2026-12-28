@@ -1,10 +1,11 @@
 """Consumer contracts for the published Parsley 0.3 construction semantics."""
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import FrozenInstanceError, asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from anemone.tree_manager.opening_expansion_config import OpeningExpansionConfig
 from dacite import MissingValueError
 from parsley import create_parsley, make_partial_dataclass_with_optional_paths
 from parsley.logger import get_parsley_logger
@@ -201,3 +202,19 @@ def test_training_validation_runs_after_sources_are_composed(tmp_path: Path) -> 
     assert (
         args.nn_trainer_args.nn_parameters_file_if_reusing_existing_one == "weights.pt"
     )
+
+
+@pytest.mark.parametrize("value", [None, 0, 64])
+def test_actual_frozen_anemone_rollout_configuration(value: int | None) -> None:
+    """Frozen nested production argument types preserve presence and domain validation."""
+    parser = create_parsley(OpeningExpansionConfig, allow_cli_none=True)
+    result = parser.parse_result(
+        argv=["--rollout.max_extra_steps", "none" if value is None else str(value)]
+    )
+    assert result.configuration.rollout.max_extra_steps == value
+    assert result.provided == {"rollout", "rollout.max_extra_steps"}
+    assert result.configuration.rollout.stop_on_existing_node is True
+    with pytest.raises(FrozenInstanceError):
+        result.configuration.rollout.max_extra_steps = 1  # type: ignore[misc]
+    with pytest.raises(ValueError, match="non-negative"):
+        parser.parse_arguments(argv=["--rollout.max_extra_steps", "-1"])
