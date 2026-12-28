@@ -301,9 +301,10 @@ barrier extraction or speculative registry is included here.
 
 ## Remaining coupling and the next useful extraction
 
-A local source inventory counts physical Python lines, including documentation;
-these are size indicators, not complexity or performance measurements. Morpion's
-Bootstrap still spans **215 modules / 96,379 lines**. The two compatibility modules
+A source inventory of the reviewed H1–H4 tree `e32b263a` counts physical Python
+lines, including documentation; these are size indicators, not complexity or
+performance measurements. Morpion's Bootstrap spans **215 modules / 96,379 lines**.
+The two compatibility modules
 for continuous records/transitions total only **128 lines**; their **2,025 lines**
 of policy implementation now serve both applications from the shared package.
 The remaining Morpion directory is not all game logic.
