@@ -248,6 +248,9 @@ def main() -> None:
             while shadow.runner.current_tree_size() < args.target:
                 row = python_step(shadow, "python_growth")
                 growth.append(row)
+                receipt["growth_progress"] = dict(
+                    completed_calls=len(growth), nodes=row["nodes"], last=row
+                )
                 if row["steps"] == 0 or row["capacity_stop"]:
                     break
             receipt["growth"] = dict(
@@ -312,7 +315,7 @@ def main() -> None:
                     for key, score in zip(accepted, scores, strict=True)
                 ),
                 disposition=disposition,
-                application_metrics=shadow.runner.last_reevaluation_patch_apply_metrics(),
+                application_metrics=shadow.runner.last_reevaluation_patch_apply_metrics,
             )
             (args.output / "accepted_patch.json").write_text(
                 json.dumps(dict(nodes=accepted, scores=scores), allow_nan=False)
@@ -458,6 +461,10 @@ def main() -> None:
     except Exception as exc:
         receipt["complete"] = False
         receipt["error"] = dict(type=type(exc).__name__, message=str(exc))
+        for owner in (cold, shadow):
+            if owner is not None and owner.runner._runtime is not None:
+                receipt["partial_python_nodes"] = owner.runner.current_tree_size()
+                break
         raise
     finally:
         phase = time.perf_counter()
