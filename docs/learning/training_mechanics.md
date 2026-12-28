@@ -79,3 +79,17 @@ mean/sum reconstruction, and absence of hidden scalar extraction or device sync.
 Existing cache, full-dataset and accepted-round tests retain their own contracts.
 Final integration follows the installed-wheel and strict-static gates in
 [testing.md](../testing.md).
+
+## Search-derived targets
+
+`chipiron.learning.targets.select_exported_target` selects the exact effective,
+tree or direct scalar in an immutable Anemone `TrainingNodeSnapshot`. Missing
+slots remain missing; effective provenance must be consistent. It does not infer
+certainty, fall back to another slot or generate labels. Morpion keeps its policy,
+confidence and historical metadata validation in its adapter.
+
+Integer Reduction exports real observations through
+`environments.integer_reduction.bootstrap.search`, preserving `(value, steps)`
+and Anemone's nonterminal depth scaling. The small partial-search regression
+checks terminal and proved targets against an independent dynamic-programming
+oracle, without using that oracle to construct targets.
