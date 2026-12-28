@@ -257,3 +257,5 @@ RSS reduction at this scale. Full timings, source identities and production
 adoption limits are maintained in Anemone's `docs/native_readiness.md` R22–R23
 section. This evidence does not qualify production acceptance, application-scale
 learning, Transformer training or cross-backend checkpoint migration.
+
+The consolidated [production-readiness assessment](../../docs/architecture/native_morpion_backend_readiness.md) distinguishes demonstrated learning/search behavior from remaining live acceptance, recovery, scale and packaging work.
