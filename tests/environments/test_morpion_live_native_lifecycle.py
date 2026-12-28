@@ -176,6 +176,7 @@ def _initialize(root: Path, *, backend: str = "python") -> MorpionBootstrapPaths
         torch_intra_op_threads=1,
         torch_inter_op_threads=1,
         continual_learning=policy,
+        runtime_checkpoint_format="native-v1" if backend == "rust" else "json-zst",
         learning_schedule=Policy(),
         live_checkpoint_seconds=120,
         live_checkpoint_reserve_seconds=CHECKPOINT_RESERVE_SECONDS,
