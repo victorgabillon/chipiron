@@ -6,6 +6,7 @@ first genuine search export and excluded by state identity in every later round.
 
 import copy
 import io
+import math
 import random
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -73,6 +74,28 @@ class Row:
     target: float
     terminal: bool
     source: str
+
+    def __post_init__(self) -> None:
+        """Validate state identity, terminal reward and the explicit selected slot."""
+        IntegerReductionState(self.value, self.steps)
+        require(
+            isinstance(self.node_id, str) and bool(self.node_id),
+            "Missing row identity.",
+        )
+        require(
+            isinstance(self.target, (int, float))
+            and not isinstance(self.target, bool)
+            and math.isfinite(self.target)
+            and self.target <= -self.steps,
+            "Invalid negative-step target.",
+        )
+        require(
+            type(self.terminal) is bool
+            and self.terminal == (self.value == 1)
+            and (not self.terminal or self.target == -self.steps),
+            "Invalid terminal target.",
+        )
+        require(self.source == "effective_value", "Incorrect target source.")
 
 
 def exact_rows(observations: tuple[TrainingNodeSnapshot, ...]) -> tuple[Row, ...]:
@@ -282,6 +305,12 @@ def train_candidate(
                 checkpoint,
                 {
                     "candidate": asdict(candidate),
+                    "training_population": object_digest([asdict(r) for r in training]),
+                    "validation_population": object_digest([
+                        asdict(r) for r in validation
+                    ]),
+                    "training_count": len(training),
+                    "validation_count": len(validation),
                     "parent": None if parent is None else parent.to_metadata(),
                     "before": before,
                     **after,

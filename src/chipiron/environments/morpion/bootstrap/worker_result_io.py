@@ -9,6 +9,7 @@ from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from chipiron.bootstrap import result_reference
+from chipiron.bootstrap.recovery import verify_file_closure
 
 from . import live_source
 from .continuous_contract import Ref
@@ -16,7 +17,6 @@ from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
     GenerationPublicationError,
-    artifact_stat_identity,
     object_digest,
     publication_records,
     require,
@@ -58,14 +58,6 @@ def check_declared_closure(
     names = [ref.path for ref in refs]
     require(names == sorted(set(names)), "Recovery closure must be sorted and unique.")
     require("run_state.json" not in names, "Recovery root cannot include itself.")
-    fences = {}
-    for ref in refs:
-        target = inside(paths.work_dir, ref.path)
-        fences[target] = artifact_stat_identity(target)
-        require(
-            file_reference(paths, inside(paths.work_dir, ref.path)) == ref,
-            "Recovery dependency bytes changed.",
-        )
     require(
         state.latest_runtime_checkpoint_path is not None,
         "Recovery cut has no native checkpoint.",
@@ -76,24 +68,15 @@ def check_declared_closure(
         state.latest_rows_path,
         *(state.latest_model_bundle_paths or {}).values(),
     ]
-    declared = set(names)
-    for relative in artifacts:
-        if relative is None:
-            continue
-        path = inside(paths.work_dir, relative)
-        fences.setdefault(path, artifact_stat_identity(path))
-        candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
-        found = False
-        for candidate in candidates:
-            checked = inside(paths.work_dir, paths.relative_to_work_dir(candidate))
-            if checked.is_file():
-                found = True
-                require(
-                    paths.relative_to_work_dir(checked) in declared,
-                    "Recovery closure omits a root payload.",
-                )
-        require(found, "Empty recovery payload.")
-    return fences
+    return verify_file_closure(
+        paths.work_dir,
+        {inside(paths.work_dir, ref.path): ref for ref in refs},
+        [
+            inside(paths.work_dir, relative)
+            for relative in artifacts
+            if relative is not None
+        ],
+    )
 
 
 def scientific_identity(state: MorpionBootstrapRunState) -> str:

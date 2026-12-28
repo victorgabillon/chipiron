@@ -488,44 +488,9 @@ def slot_records(
     paths: MorpionBootstrapPaths, frame: transitions.Frame
 ) -> dict[Ref, Record]:
     """Resolve the bounded live slot closure, excluding historical back-links."""
-    from .continuous_contract import Reservation
-
-    result: dict[Ref, Record] = {}
-    pending = [
-        r
-        for r in (
-            frame.state.dataset_job,
-            frame.state.ready,
-            frame.state.cohort,
-            frame.state.reserved_promotion,
-            frame.state.pending_promotion,
-        )
-        if r is not None
-    ]
-    while pending:
-        ref = pending.pop()
-        if ref in result:
-            continue
-        require(len(result) < 20, "Continuous live closure exceeds slot bound.")
-        record = read_record(paths, ref, frame.context)
-        result[ref] = record
-        if isinstance(record, JobRecord) and record.payload.ready is not None:
-            pending.append(record.payload.ready)
-        if isinstance(record, ControlRecord) and isinstance(
-            record.payload, Reservation
-        ):
-            value = record.payload
-            pending.extend(
-                r
-                for r in (
-                    value.opportunity,
-                    value.population,
-                    value.comparison_job,
-                    value.comparison,
-                )
-                if r is not None
-            )
-    return result
+    return coordination.slot_records(
+        frame, lambda ref, context: read_record(paths, ref, context)
+    )
 
 
 def prepared_roots(

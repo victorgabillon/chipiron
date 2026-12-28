@@ -135,6 +135,9 @@ def test_morpion_ready_keeps_its_original_inventory() -> None:
     from chipiron.environments.morpion.bootstrap.continuous_contract import (
         Ready as MorpionReady,
     )
+    from chipiron.environments.morpion.bootstrap.continuous_contract import (
+        ReadyRecord as MorpionReadyRecord,
+    )
     from tests.environments.test_morpion_continuous_contract import ready_frame
 
     _, record = ready_frame()
@@ -143,3 +146,7 @@ def test_morpion_ready_keeps_its_original_inventory() -> None:
     del metadata["files"]["relational.pt"]
     with pytest.raises(ContractError, match="inventory"):
         MorpionReady.from_metadata(metadata)
+
+    generic = Ready.from_metadata(metadata)
+    with pytest.raises(ContractError, match="inventory"):
+        MorpionReadyRecord(record.context, generic)

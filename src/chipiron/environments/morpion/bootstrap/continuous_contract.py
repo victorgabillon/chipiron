@@ -74,6 +74,11 @@ class ReadyRecord(core.ReadyRecord):
 
     __slots__ = ()
 
+    def __post_init__(self) -> None:
+        """Retain strict inventory validation for direct historical constructors too."""
+        super().__post_init__()
+        Ready.from_metadata(self.payload.to_metadata())
+
     @classmethod
     def from_metadata(cls, value: object) -> Self:
         """Preserve exact envelope validation and the Morpion inventory check."""

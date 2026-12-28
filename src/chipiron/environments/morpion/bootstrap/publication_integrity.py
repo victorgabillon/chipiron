@@ -1,44 +1,10 @@
-"""Leaf integrity and durability primitives shared by scientific publications."""
+"""Historical Morpion imports of shared publication integrity primitives."""
 
-import hashlib
-import json
-import os
-from typing import TYPE_CHECKING, Any
-
-from chipiron.bootstrap.identity import object_digest as object_digest
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-
-class GenerationPublicationError(ValueError):
-    """Missing transaction evidence or a conflicting immutable artifact."""
-
-
-def require(condition: bool, message: str) -> None:
-    """Reject ambiguity before applying, acknowledging or deleting scientific data."""
-    if not condition:
-        raise GenerationPublicationError(message)
-
-
-def read_object(path: Path) -> dict[str, Any]:
-    """Read a required object without supplying transaction defaults."""
-    value = json.loads(path.read_bytes())
-    require(isinstance(value, dict), f"Expected transaction object: {path}")
-    assert isinstance(value, dict)
-    return value
-
-
-def file_digest(path: Path) -> str:
-    """Hash bytes with bounded RAM."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def sync_directory(path: Path) -> None:
-    """Require local POSIX directory durability; never silently skip a failure."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+from chipiron.bootstrap.integrity import (
+    GenerationPublicationError as GenerationPublicationError,
+)
+from chipiron.bootstrap.integrity import file_digest as file_digest
+from chipiron.bootstrap.integrity import object_digest as object_digest
+from chipiron.bootstrap.integrity import read_object as read_object
+from chipiron.bootstrap.integrity import require as require
+from chipiron.bootstrap.integrity import sync_directory as sync_directory

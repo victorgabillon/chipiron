@@ -11,18 +11,21 @@ from typing import TYPE_CHECKING
 
 from . import bounded_transitions as transitions
 from .bounded_contract import (
+    Context,
+    ControlRecord,
     JobRecord,
     Opportunity,
     Population,
     ReadyRecord,
     Ref,
+    Reservation,
     encode_record,
     record_ref,
     require,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
     from .bounded_contract import Record
@@ -118,3 +121,45 @@ def prepared_dataset_roots(records: Iterable[Record]) -> frozenset[str]:
         elif isinstance(payload, (Opportunity, Population)):
             roots.add(payload.accepted_dataset.descriptor_sha256)
     return frozenset(roots)
+
+
+def slot_records(
+    frame: transitions.Frame, read_record: Callable[[Ref, Context], Record]
+) -> dict[Ref, Record]:
+    """Resolve only active slot dependencies through the adapter's verified decoder."""
+    result: dict[Ref, Record] = {}
+    pending = [
+        r
+        for r in (
+            frame.state.dataset_job,
+            frame.state.ready,
+            frame.state.cohort,
+            frame.state.reserved_promotion,
+            frame.state.pending_promotion,
+        )
+        if r is not None
+    ]
+    while pending:
+        ref = pending.pop()
+        if ref in result:
+            continue
+        require(len(result) < 20, "Continuous live closure exceeds slot bound.")
+        record = read_record(ref, frame.context)
+        result[ref] = record
+        if isinstance(record, JobRecord) and record.payload.ready is not None:
+            pending.append(record.payload.ready)
+        if isinstance(record, ControlRecord) and isinstance(
+            record.payload, Reservation
+        ):
+            value = record.payload
+            pending.extend(
+                r
+                for r in (
+                    value.opportunity,
+                    value.population,
+                    value.comparison_job,
+                    value.comparison,
+                )
+                if r is not None
+            )
+    return result
