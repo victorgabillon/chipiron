@@ -116,3 +116,37 @@ Without the explicit source/extension paths, ordinary Python tests skip these
 experimental checks. The example reuses Anemone's existing comparison helpers;
 its `support.py` only adds that explicit development source to Python's import
 path. It installs no packages and modifies no environment.
+
+
+## Detached observations (R21)
+
+`observations.NativeObservations` adapts bounded native reads to the existing
+`TrainingNodeSnapshot` / Dataset source contracts. It retains an ordered ID list
+and one current value-contract row, not Python search nodes or a second graph.
+The existing compact sampler still owns canonical population selection and
+reachable-descendant labels. It reconstructs only one physical state at a time
+and rereads the selected cohort. A changed native source fence refuses the input.
+
+The native bridge supplies direct/tree/effective values, certainty, first-discovery
+frames and ordered edge witnesses. The adapter preserves Python's sorted child
+ID multiplicity for parallel edges and its legacy terminal-birth opening flag in
+the scientific value contract. Native structural completeness is unchanged.
+H's `search_backend.py` remains the shared operation/DTO contract; this Morpion
+projection adds bounded population windows, not a competing Bootstrap backend.
+
+`GrowthPredictionOrigins` also accepts explicit detached direct-write receipts.
+An epoch and persistent prediction revision distinguish an equal-value write
+from no write. The same application EMA planner, repeated-observation policy and
+exact-value predicate serve both representations. Cold rebinding requires an
+externally authenticated complete inventory and a fresh epoch; it grants no
+scientific acceptance. Python's existing object-identity audit remains intact.
+
+The source-only learning example uses a separately identified experimental
+producer under the shared origin-event builder. Production producer checks and
+production readers retain their exact installed-dependency guard. These
+experimental events cannot qualify a production capsule.
+
+Focused checks: `test_native_morpion_observations.py` compares actual Python and
+native 5T/5D projections (set both `ANEMONE_NATIVE_EXTENSION` and
+`ANEMONE_NATIVE_SOURCE`); `test_morpion_prediction_observations.py` covers direct
+receipt, EMA, stale/repeated and recovery boundaries without loading Rust.

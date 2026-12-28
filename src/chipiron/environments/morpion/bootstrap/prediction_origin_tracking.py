@@ -7,7 +7,7 @@ capsule and run-state commit authenticate its sealed form. No per-node history.
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
-from valanga.evaluations import Certainty
+from valanga.evaluations import Certainty, Value
 
 from .generation_publication_io import artifact_digest, object_digest, require
 from .pipeline_artifacts import MorpionReevaluationPatch
@@ -15,7 +15,44 @@ from .prediction_lineage import PatchDisposition, PredictionOrigin
 from .reevaluation_transaction import GROWTH_NUMERIC_POLICY
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
+
+
+@dataclass(frozen=True, slots=True)
+class DirectObservation:
+    """Detached direct slot; revision counts successful native estimate stores.
+
+    Terminal births have revision zero. Every estimate store, including an equal
+    score, advances the node's revision. This record owns no search state.
+    """
+
+    node_id: str
+    depth: int
+    direct_value: Value | None
+    terminal: bool
+    revision: int
+
+    def __post_init__(self) -> None:
+        """Reject malformed receipts before they can qualify a write."""
+        require(
+            isinstance(self.node_id, str) and bool(self.node_id), "Missing node ID."
+        )
+        require(type(self.depth) is int and self.depth >= 0, "Invalid node depth.")
+        require(type(self.revision) is int and self.revision >= 0, "Invalid revision.")
+        require(type(self.terminal) is bool, "Invalid terminal observation.")
+        require(
+            self.direct_value is None or isinstance(self.direct_value, Value),
+            "Invalid direct value observation.",
+        )
+
+
+def _direct(node: Any) -> Value | None:
+    return (
+        node.direct_value
+        if isinstance(node, DirectObservation)
+        else node.tree_evaluation.direct_value
+    )
 
 
 @dataclass
@@ -47,6 +84,9 @@ class GrowthPredictionOrigins:
     saved: tuple[str, int] | None = None
     valid: bool = True
     allowed_evaluator: object | None = None
+    direct_epoch: str | None = None
+    direct_revisions: dict[str, int] = field(default_factory=dict)
+    prepared_direct_patch: tuple[str, tuple[str, ...]] | None = None
     imported_origins: frozenset[str] = frozenset()
     imported_source: dict[str, Any] | None = None
     source_values: dict[str, Any] = field(default_factory=dict)
@@ -97,6 +137,7 @@ class GrowthPredictionOrigins:
         self.blend_sha256 = None
         self.repeated = ()
         self.saved = None
+        self.prepared_direct_patch = None
         self.operation = "growth_birth"
         self.live_source = None
 
@@ -118,7 +159,10 @@ class GrowthPredictionOrigins:
     def observe(self, node: Any, value: Any) -> None:
         """Record a successful native direct store, including an equal score."""
         require(self.valid, "Prediction-origin transaction was invalidated.")
-        key = str(node.id)
+        self._record(str(node.id), value)
+
+    def _record(self, key: str, value: Value | None) -> None:
+        """Share scientific write policy between Python and detached receipts."""
         self.revision += 1
         self.expected_values[key] = value
         self.scope_nodes.add(key)
@@ -133,6 +177,149 @@ class GrowthPredictionOrigins:
         else:
             self.current.pop(key, None)
             self.writes.pop(key, None)
+
+    def _observations(
+        self, observations: Mapping[str, DirectObservation], epoch: str | None
+    ) -> None:
+        require(
+            isinstance(epoch, str) and bool(epoch) and epoch == self.direct_epoch,
+            "Stale native graph epoch.",
+        )
+        require(
+            all(key == row.node_id for key, row in observations.items()),
+            "Native observation IDs differ.",
+        )
+
+    def bind_direct_observations(
+        self,
+        observations: Mapping[str, DirectObservation],
+        *,
+        epoch: str,
+        restored: bool = False,
+    ) -> None:
+        """Bind fresh genesis or an externally authenticated complete cold snapshot.
+
+        Restoration does not grant acceptance: the caller must first authenticate
+        the saved values, creation/current origin maps and evidence. A new public
+        epoch is mandatory; native per-node revisions survive restoration.
+        """
+        require(isinstance(epoch, str) and bool(epoch), "Invalid native graph epoch.")
+        require(epoch != self.direct_epoch, "Restoration needs a fresh graph epoch.")
+        require(self.valid and self.patch is None, "Unsettled prediction observations.")
+        require(
+            all(key == row.node_id for key, row in observations.items()),
+            "Native observation IDs differ.",
+        )
+        if restored:
+            require(
+                self.direct_epoch is not None
+                and set(self.direct_revisions) == set(observations),
+                "Restored native token inventory is missing.",
+            )
+            require(
+                set(observations) == set(self.creation) == set(self.expected_values)
+                and all(
+                    row.direct_value == self.expected_values[key]
+                    for key, row in observations.items()
+                ),
+                "Restored direct inventory or values differ.",
+            )
+            require(
+                {
+                    key
+                    for key, row in observations.items()
+                    if row.direct_value is not None
+                    and row.direct_value.certainty == Certainty.ESTIMATE
+                }
+                == set(self.current),
+                "Restored direct origin coverage differs.",
+            )
+            require(not self.writes, "Unaccepted writes cannot be rebound.")
+            require(
+                self.direct_revisions
+                == {key: row.revision for key, row in observations.items()},
+                "Restored native revisions differ.",
+            )
+            self.direct_epoch = epoch
+            self.direct_revisions = {
+                key: row.revision for key, row in observations.items()
+            }
+            self.expected_values = {
+                key: row.direct_value for key, row in observations.items()
+            }
+        else:
+            require(
+                len(observations) == 1
+                and not self.expected_values
+                and not self.direct_revisions
+                and not self.creation
+                and not self.current,
+                "Not a fresh native root birth.",
+            )
+            self.direct_epoch = epoch
+            self.operation = "genesis"
+            self.observe_direct(next(iter(observations.values())), epoch=epoch)
+
+    def observe_direct(self, row: DirectObservation, *, epoch: str) -> None:
+        """Record an actual native birth/refresh receipt, including equal scores."""
+        self._observations({row.node_id: row}, epoch)
+        require(self.valid, "Prediction-origin transaction was invalidated.")
+        expected = self.direct_revisions.get(row.node_id, 0)
+        if (
+            row.direct_value is not None
+            and row.direct_value.certainty == Certainty.ESTIMATE
+        ):
+            expected += 1
+        require(row.revision == expected, "Unobserved native direct write.")
+        require(
+            row.node_id not in self.direct_revisions
+            or (
+                row.direct_value is not None
+                and row.direct_value.certainty == Certainty.ESTIMATE
+            ),
+            "Repeated native birth requires an explicit patch receipt.",
+        )
+        self._record(row.node_id, row.direct_value)
+        self.direct_revisions[row.node_id] = row.revision
+
+    def audit_direct(
+        self, observations: Mapping[str, DirectObservation], *, epoch: str
+    ) -> None:
+        """Check complete owned inventory, including writes that kept the same value."""
+        self._observations(observations, epoch)
+        require(self.valid, "Prediction-origin transaction was invalidated.")
+        require(
+            self.blend_evidence is None
+            or object_digest(self.blend_evidence) == self.blend_sha256,
+            "EMA application evidence changed.",
+        )
+        require(
+            set(observations)
+            == set(self.expected_values)
+            == set(self.direct_revisions),
+            "Unobserved node birth or removal.",
+        )
+        for key, row in observations.items():
+            self._owned_direct(key, row)
+            if (
+                row.direct_value is not None
+                and row.direct_value.certainty == Certainty.ESTIMATE
+            ):
+                require(
+                    key in self.current or key in self.writes,
+                    "Direct estimate has no actual write origin.",
+                )
+
+    def _owned_direct(self, key: str, node: Any) -> Value | None:
+        value = _direct(node)
+        owned = (
+            node.revision == self.direct_revisions.get(key)
+            and value == self.expected_values.get(key)
+            if isinstance(node, DirectObservation)
+            else value is self.expected_values.get(key)
+        )
+        require(owned, "EMA predecessor changed outside owned writes.")
+        return value
 
     def attach(
         self, runtime: Any, *, fresh: bool = False, rollback: bool = False
@@ -208,7 +395,10 @@ class GrowthPredictionOrigins:
         patch: MorpionReevaluationPatch,
         protected: tuple[str, ...],
         result: Any,
-        nodes: dict[str, Any] | None = None,
+        nodes: Mapping[str, Any] | None = None,
+        *,
+        observations: Mapping[str, DirectObservation] | None = None,
+        epoch: str | None = None,
     ) -> None:
         """Partition native applied/missing results, preserving certificate semantics."""
         require(
@@ -217,6 +407,10 @@ class GrowthPredictionOrigins:
         require(
             not result.skipped_node_ids, "Unqualified native skipped prediction IDs."
         )
+        if observations is not None:
+            require(nodes is None, "Ambiguous native observation source.")
+            self._check_direct_patch(patch, protected, result, observations, epoch)
+            nodes = observations
         missing = set(result.missing_node_ids)
         skipped = set(protected) | set(self.repeated)
         if nodes is None:
@@ -230,7 +424,7 @@ class GrowthPredictionOrigins:
             if row.node_id in missing or row.node_id in skipped:
                 continue
             node = nodes[row.node_id]
-            value = node.tree_evaluation.direct_value
+            value = _direct(node)
             if row.metadata.get("source") == "active_model_reevaluation":
                 require(
                     value is not None and value.certainty == Certainty.ESTIMATE,
@@ -239,7 +433,8 @@ class GrowthPredictionOrigins:
                 assert value is not None
                 applied.append(row.node_id)
                 # External model generations are not Anemone's local counter.
-                node.tree_evaluation.direct_evaluation_version = None
+                if not isinstance(node, DirectObservation):
+                    node.tree_evaluation.direct_evaluation_version = None
                 # The accepted receipt supplies the patch model at sealing, never
                 # the evaluator currently loaded by Growth.
                 if self.blend_evidence is not None:
@@ -261,6 +456,8 @@ class GrowthPredictionOrigins:
                 self.current.pop(row.node_id, None)
                 self.writes.pop(row.node_id, None)
             self.expected_values[row.node_id] = value
+            if isinstance(node, DirectObservation):
+                self.direct_revisions[row.node_id] = node.revision
             self.scope_nodes.add(row.node_id)
             self.revision += 1
         disposition = PatchDisposition(
@@ -276,6 +473,75 @@ class GrowthPredictionOrigins:
             "Native applied count differs from observed IDs.",
         )
         self.disposition, self.patch = disposition, patch
+        self.prepared_direct_patch = None
+
+    def _check_direct_patch(
+        self,
+        patch: MorpionReevaluationPatch,
+        protected: tuple[str, ...],
+        result: Any,
+        observations: Mapping[str, DirectObservation],
+        epoch: str | None,
+    ) -> None:
+        """Validate complete post-write receipts before recording any patch effects."""
+        self._observations(observations, epoch)
+        require(
+            self.blend_evidence is None
+            or object_digest(self.blend_evidence) == self.blend_sha256,
+            "EMA application evidence changed.",
+        )
+        require(
+            self.prepared_direct_patch == (object_digest(asdict(patch)), protected),
+            "Native patch has no matching preflight.",
+        )
+        require(
+            set(observations) == set(self.expected_values), "Patch inventory changed."
+        )
+        skipped = set(protected) | set(self.repeated) | set(result.missing_node_ids)
+        rows = {row.node_id: row for row in patch.rows if row.node_id not in skipped}
+        require(set(rows) <= set(observations), "Applied native node is absent.")
+        require(
+            set(result.missing_node_ids)
+            == {row.node_id for row in patch.rows if row.node_id not in observations},
+            "Native missing disposition differs.",
+        )
+        require(result.applied_count == len(rows), "Native applied count differs.")
+        PatchDisposition(
+            tuple(
+                key
+                for key, row in rows.items()
+                if row.metadata.get("source") == "active_model_reevaluation"
+            ),
+            protected,
+            tuple(result.missing_node_ids),
+            tuple(
+                key
+                for key, row in rows.items()
+                if row.metadata.get("source") == "terminal_existing_value"
+            ),
+            self.repeated,
+        ).validate(tuple(row.node_id for row in patch.rows))
+        for key, observed in observations.items():
+            row = rows.get(key)
+            if row is None:
+                self._owned_direct(key, observed)
+                continue
+            model = row.metadata.get("source") == "active_model_reevaluation"
+            expected = self.direct_revisions[key] + int(model)
+            value = observed.direct_value
+            score = (
+                self.blend_evidence["updates"][key]["value"]
+                if model and self.blend_evidence is not None
+                else row.direct_value
+            )
+            require(
+                observed.revision == expected
+                and value is not None
+                and value.score == score
+                and value.certainty
+                == (Certainty.ESTIMATE if model else Certainty.TERMINAL),
+                "Native direct receipt differs from the planned write.",
+            )
 
     def preflight_patch(
         self,
@@ -283,7 +549,10 @@ class GrowthPredictionOrigins:
         patch: MorpionReevaluationPatch,
         blend: float,
         protected: tuple[str, ...] = (),
-        nodes: dict[str, Any] | None = None,
+        nodes: Mapping[str, Any] | None = None,
+        *,
+        observations: Mapping[str, DirectObservation] | None = None,
+        epoch: str | None = None,
     ) -> None:
         """Reject unsupported writes before any native mutation."""
         require(
@@ -295,6 +564,14 @@ class GrowthPredictionOrigins:
             len({row.node_id for row in patch.rows}) == len(patch.rows),
             "Duplicate prediction patch IDs.",
         )
+        if observations is not None:
+            require(
+                nodes is None and epoch is not None,
+                "Ambiguous native observation source.",
+            )
+            assert epoch is not None
+            self.audit_direct(observations, epoch=epoch)
+            nodes = observations
         if nodes is None:
             nodes = cast(
                 "dict[str, Any]",
@@ -306,9 +583,14 @@ class GrowthPredictionOrigins:
                 and row.node_id in nodes
             ):
                 node = nodes[row.node_id]
-                value = node.tree_evaluation.direct_value
+                value = _direct(node)
+                terminal = (
+                    node.terminal
+                    if isinstance(node, DirectObservation)
+                    else node.state.is_game_over()
+                )
                 require(
-                    node.state.is_game_over()
+                    terminal
                     and value is not None
                     and value.certainty == Certainty.TERMINAL
                     and value.score == row.direct_value,
@@ -332,10 +614,12 @@ class GrowthPredictionOrigins:
 
         if blend < 1:
             self._plan_blend(nodes, patch, blend, protected)
+        if observations is not None:
+            self.prepared_direct_patch = (object_digest(asdict(patch)), protected)
 
     def _plan_blend(
         self,
-        nodes: dict[str, Any],
+        nodes: Mapping[str, Any],
         patch: MorpionReevaluationPatch,
         alpha: float,
         protected: tuple[str, ...],
@@ -387,13 +671,12 @@ class GrowthPredictionOrigins:
             ):
                 continue
             node = nodes[key]
-            value = node.tree_evaluation.direct_value
-            require(
-                value is self.expected_values.get(key),
-                "EMA predecessor changed outside owned writes.",
+            value = self._owned_direct(key, node)
+            depth = (
+                node.depth if isinstance(node, DirectObservation) else node.tree_depth
             )
             require(
-                row.metadata.get("tree_depth") == node.tree_depth,
+                row.metadata.get("tree_depth") == depth,
                 "EMA prediction uses another depth convention.",
             )
             origin = self.current.get(key)
@@ -511,6 +794,7 @@ class GrowthPredictionOrigins:
             writes=dict(self.writes),
             scope_nodes=set(self.scope_nodes),
             expected_values=dict(self.expected_values),
+            direct_revisions=dict(self.direct_revisions),
             live_source=None
             if self.live_source is None
             else {**self.live_source, "source": dict(self.live_source["source"])},
