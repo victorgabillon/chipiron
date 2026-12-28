@@ -1113,6 +1113,13 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     assert (
         workflow["on"]["workflow_dispatch"]["inputs"]["pedantic"]["default"] == "false"
     )
+    capacity = workflow["env"]["CI_COVERED_WORKERS"]
+    assert "inputs.pedantic && '2'" in capacity
+    assert "inputs.covered_workers || '3'" in capacity
+    assert (
+        workflow["on"]["workflow_dispatch"]["inputs"]["covered_workers"]["default"]
+        == "3"
+    )
     profile = workflow["env"]["CHIPIRON_CI_PROFILE"]
     assert "workflow_dispatch" in profile and "inputs.pedantic" in profile
     assert "'pedantic' || 'normal'" in profile

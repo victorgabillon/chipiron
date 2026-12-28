@@ -32,7 +32,7 @@ make test-pedantic             # complete FULL selection, with coverage
 Set `PYTHON=/path/to/venv/bin/python` when needed. These commands use the existing
 test-identity reporter and `--dist=loadfile`. `CHIPIRON_TEST_WORKERS` configures the
 explicit local process count in both Make and Tox. Its portable compatibility
-default remains two; select the measured local recommendation explicitly. Hosted NORMAL uses six shards with two workers each; hosted pedantic also keeps two.
+default remains two; select the measured local recommendation explicitly. Hosted NORMAL uses six shards with three workers each; hosted pedantic keeps two.
 Local worker counts are independent.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.
@@ -304,7 +304,7 @@ pedantic profile on the intended candidate.
 
 GitHub runs six mostly file-preserving test shards, independent FAST and dashboard lanes,
 and integration. Each shard uses the original base tox exclusions and coverage
-configuration with two workers, filtered by the declared profile. An independent unsharded collection
+configuration with the declared covered-worker plan, filtered by the declared profile. An independent unsharded collection
 and the aggregate evidence gate require exactly the same selected identities,
 each executed once with complete phases. The final required check remains `test`;
 failed, cancelled, missing or unexpectedly skipped work cannot pass it. Matrix
