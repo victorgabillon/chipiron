@@ -158,7 +158,11 @@ def _command(paths: MorpionBootstrapPaths, action: str) -> list[str]:
 
 
 def _initialize(
-    root: Path, *, backend: str = "python", total_seconds: int = TOTAL_SECONDS
+    root: Path,
+    *,
+    backend: str = "python",
+    total_seconds: int = TOTAL_SECONDS,
+    checkpoint_reserve_seconds: int = CHECKPOINT_RESERVE_SECONDS,
 ) -> MorpionBootstrapPaths:
     """Prepare genuine tiny native science once; routine launch needs no activation."""
     policy = MorpionContinualLearningPolicy(
@@ -181,7 +185,7 @@ def _initialize(
         runtime_checkpoint_format="native-v1" if backend == "rust" else "json-zst",
         learning_schedule=Policy(),
         live_checkpoint_seconds=120,
-        live_checkpoint_reserve_seconds=CHECKPOINT_RESERVE_SECONDS,
+        live_checkpoint_reserve_seconds=checkpoint_reserve_seconds,
         queued_reevaluation=True,
         reevaluation_blend_alpha=0.1,
         max_growth_steps_per_cycle=2,
@@ -240,6 +244,7 @@ def _initialize(
                 root,
                 backend=backend,
                 seconds=total_seconds,
+                checkpoint_reserve_seconds=checkpoint_reserve_seconds,
                 nodes=100_000,
                 workspace_mb=2048,
                 growth_steps=2,
@@ -319,6 +324,7 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
     backend: str = "python",
     total_seconds: int = TOTAL_SECONDS,
     progress_timeout_seconds: int = 60,
+    checkpoint_reserve_seconds: int = CHECKPOINT_RESERVE_SECONDS,
 ) -> None:
     """Real accepted Growth, Ready, cohort, rolling patch and promotion survive pause."""
     for key in (
@@ -331,7 +337,10 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
     monkeypatch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")
     paths = _initialize(
-        tmp_path / "native-live", backend=backend, total_seconds=total_seconds
+        tmp_path / "native-live",
+        backend=backend,
+        total_seconds=total_seconds,
+        checkpoint_reserve_seconds=checkpoint_reserve_seconds,
     )
     assert load_bootstrap_config(paths.bootstrap_config_path).search.backend == backend
     script = (
@@ -396,7 +405,7 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             assert not summary["grants"]
             assert (
-                total_seconds - summary["consumed_seconds"] > CHECKPOINT_RESERVE_SECONDS
+                total_seconds - summary["consumed_seconds"] > checkpoint_reserve_seconds
             )
             first_incarnation = observed["incarnation"]
             saved = load_bootstrap_run_state(paths.run_state_path)

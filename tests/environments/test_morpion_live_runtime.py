@@ -214,6 +214,7 @@ def _prepare(
     seed_model: Path | None = None,
     evaluators_config: MorpionEvaluatorsConfig | None = None,
     max_rows: int = 32,
+    checkpoint_reserve_seconds: int = 30,
 ) -> tuple[MorpionBootstrapArgs, MorpionBootstrapPaths]:
     """Seal a genuine deliberately pessimistic incumbent before any live work."""
     limits = MorpionContinualLearningPolicy(
@@ -232,7 +233,7 @@ def _prepare(
         live_checkpoint_seconds=min(3600, max(300, seconds))
         if live_checkpoint_enabled
         else None,
-        live_checkpoint_reserve_seconds=30,
+        live_checkpoint_reserve_seconds=checkpoint_reserve_seconds,
         execution_profile="strict_math",
         torch_intra_op_threads=1,
         torch_inter_op_threads=1,
@@ -324,6 +325,7 @@ def native_runtime(
     seed_model: Path | None = None,
     evaluators_config: MorpionEvaluatorsConfig | None = None,
     max_rows: int = 32,
+    checkpoint_reserve_seconds: int = 30,
     response_timeout_seconds: float = 15.0,
     live_checkpoint_enabled: bool = True,
     _ordinary_cache: AcceptedGrowthRuntime | None = None,
@@ -384,6 +386,7 @@ def native_runtime(
                 seed_model=seed_model,
                 evaluators_config=evaluators_config,
                 max_rows=max_rows,
+                checkpoint_reserve_seconds=checkpoint_reserve_seconds,
             )
             original_deadline = time.monotonic() + seconds
         ticks = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
