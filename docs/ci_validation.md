@@ -52,8 +52,9 @@ required normal `test` check separate. Default manual and scheduled runs stay no
 ## Six validation shards and early feedback
 
 Hosted execution of `scripts/ci_test_metrics.py` retains the original exclusions,
-coverage, `--dist=loadfile` and timeouts. NORMAL uses three xdist workers per covered
-runner; pedantic retains two. Both use one Torch thread. FAST and integration retain
+coverage, `--dist=loadfile` and timeouts. NORMAL uses the existing capacity vector
+`[1,3,3,3,3,3]`: one serial covered runner and five with three xdist workers;
+pedantic retains two per runner. Both use one Torch thread. FAST and integration retain
 two workers and dashboard remains serial. Local invocations can explicitly set
 `CHIPIRON_TEST_WORKERS`, as described in [local validation parallelism](testing.md#local-validation-parallelism).
 Every candidate declares its covered-worker count, installer and Torch thread
@@ -61,7 +62,7 @@ limit before execution. The aggregate requires this identical plan in all lanes,
 checks observed worker collections and thread settings, and rejects ambiguity.
 Manual NORMAL comparisons may declare two, three or four workers per runner,
 or `[1,3,3,3,3,3]` / `[1,4,4,4,4,4]`; pedantic permits two.
-A vector gives each covered lane its authenticated capacity. The serial first lane
+A vector gives each covered lane its authenticated capacity. The default serial first lane
 keeps reviewed process/deadline witnesses away from competing pytest workers,
 while their real child processes and original timeouts remain unchanged.
 A local override cannot weaken that check. The metrics plugin
@@ -233,7 +234,14 @@ Failed attempts remain visible in GitHub's run history. The integration CI owner
 checks the final exact source and aggregate once; others use that receipt.
 
 Nine runtime environments remain: six suite shards, FAST, serial dashboard and
-integration. NORMAL suite shards use three workers; FAST and integration retain two. Four-worker
+integration. NORMAL uses one serial shard and five with three workers; FAST and
+integration retain two. The serial shard activates the reviewed `isolated_files`
+placement for real process/deadline witnesses. A retained three-worker failure
+overlapped the four-role lifecycle with producer-death and checkpoint-crash cases
+on a four-CPU runner; accepted Dataset, Training and Reevaluation were present,
+but promotion had not completed. Isolation removes those competing pytest calls
+without relaxing any deadline or claiming that contention alone caused the failure.
+Four-worker
 NORMAL trials repeatedly exposed the installed four-role lifecycle's real timing
 boundary, so four workers remain an explicit comparison rather than the default.
 There is no shared

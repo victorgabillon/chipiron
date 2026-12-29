@@ -35,6 +35,7 @@ class PerformanceSummary:
     warnings: list[str]
     diagnostics: dict[str, Any] = field(default_factory=dict)
     attempts: list[dict[str, Any]] = field(default_factory=list)
+    graph_history: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _number(value: object) -> float | None:
@@ -307,8 +308,17 @@ def load_performance_summary(work_dir: Path) -> PerformanceSummary:
         "Unattributed time describes missing interval coverage, not a diagnosed wait cause.",
         "Process CPU excludes children; reaped child CPU is separate and may omit live children. RSS peaks are process-lifetime peaks, not stage peaks.",
     ]
+    from chipiron.environments.morpion.bootstrap.graph_history import load_graph_history
+
+    graph_history = load_graph_history(reader)
     return PerformanceSummary(
-        generations, evaluators, timeline, warnings, diagnostics, reader.attempts
+        generations,
+        evaluators,
+        timeline,
+        warnings,
+        diagnostics,
+        reader.attempts,
+        graph_history,
     )
 
 

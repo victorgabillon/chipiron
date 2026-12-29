@@ -115,6 +115,70 @@ def test_unknown_sessions_do_not_connect_and_branches_stay_separate() -> None:
     assert values[0]["segment"] != values[1]["segment"]
 
 
+def test_verified_record_and_training_histories_get_lines_without_fake_clocks() -> None:
+    """Authenticated scientific history can connect while runtime time stays unknown."""
+    from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import (
+        history_rows,
+        loss_rows,
+    )
+
+    records = tuple(
+        {
+            "time": (START + index * HOUR).isoformat(),
+            "moves": index + 10,
+            "run_id": "same-run",
+            "origin": {"incarnation": "same-incarnation"},
+            "inherited": False,
+        }
+        for index in range(2)
+    )
+    data = snapshot(rows=records, complete=False)
+    data.time_mode = "Observation order"
+    data.dataset_history = ()
+    rows = history_rows(data, "record", "current_best_moves_since_start")
+    projected = project_rows(data, rows)
+    assert projected[0]["segment"] == projected[1]["segment"]
+    assert [row["value"] for row in projected] == [10, 11]
+    assert all(row["session"] is None for row in projected)
+    assert not active_available(data)
+    assert "not elapsed time" in projected[0]["elapsed_origin"]
+
+    data.training_history = tuple(
+        {
+            "updated_at_utc": row["time"],
+            "evaluator_results": {"linear": {"validation_loss": loss}},
+            "_dashboard": {
+                "run": "/verified/run",
+                "source": f"training/{index}/proposal.json",
+                "inherited": False,
+                "evidence_status": "accepted",
+            },
+        }
+        for index, (row, loss) in enumerate(zip(records, (3, 2), strict=True))
+    )
+    losses = loss_rows(data, "linear")
+    assert losses[0]["segment"] == losses[1]["segment"]
+    assert [row["value"] for row in losses] == [3, 2]
+    data.training_history[1]["_dashboard"]["branch"] = "rolled-back"
+    losses = loss_rows(data, "linear")
+    assert losses[0]["segment"] != losses[1]["segment"]
+
+
+def test_observation_series_never_erases_known_session_breaks() -> None:
+    """Visual history grouping must preserve a verified restart boundary."""
+    spans = (
+        ActiveSpan("a", HOUR, START, START + HOUR),
+        ActiveSpan("b", HOUR, START + 9 * HOUR, START + 10 * HOUR),
+    )
+    rows = (
+        {"time": START.isoformat(), "observation_series": "same-history"},
+        {"time": (START + 9 * HOUR).isoformat(), "observation_series": "same-history"},
+    )
+    data = snapshot(rows=rows, spans=spans, complete=False)
+    values = project_rows(data, list(rows), mode="Observation order")
+    assert values[0]["segment"] != values[1]["segment"]
+
+
 def test_clock_drift_needs_measured_offset_and_preserves_independent_date() -> None:
     """No inferred wall anchor or discarded observed date across a clock change."""
     row = {"segment": "drift", "offset_seconds": 1800, "time": START.isoformat()}

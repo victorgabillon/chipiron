@@ -110,3 +110,65 @@ def test_selected_count_links_chart_and_card_without_loading_a_checkpoint() -> N
     assert not app.exception
     assert app.metric[0].value == "5"
     assert app.metric[1].value == "4"
+
+
+def test_one_dated_tree_count_explains_missing_line_without_inventing_history() -> None:
+    """A sparse real count is shown on a useful scale beside explicit missing dates."""
+    import json
+
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_string(
+        "from types import SimpleNamespace\n"
+        "from pathlib import Path\n"
+        "from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import render_tree_growth\n"
+        "import streamlit as st\n"
+        "data = SimpleNamespace(work_dir=Path('/not-a-run'), time_mode='Observation order', "
+        "scientific_history={'graph': ({'time': '2026-01-01T00:00:00Z', 'nodes': 105584, 'source': 'root'}, "
+        "{'time': None, 'nodes': 59217, 'source': 'old-manifest'})}, "
+        "training_history=(), history=(), training={}, record={})\n"
+        "render_tree_growth(st, data)",
+        default_timeout=10,
+    ).run()
+    assert not app.exception
+    assert "Only one dated tree-size observation" in app.info[0].value
+    figure = json.loads(app.get("plotly_chart")[0].proto.spec)
+    assert figure["data"][0]["y"] == [105584]
+    assert figure["data"][0]["mode"] == "lines+markers"
+    assert figure["layout"]["yaxis"]["rangemode"] == "tozero"
+    assert app.metric[1].value == "unknown"
+    assert any(
+        item.label == "1 counts without measurement dates" and item.proto.expanded
+        for item in app.expander
+    )
+
+
+def test_saving_graph_status_separates_observation_publication_and_charge() -> None:
+    """Saving is visible without promoting a candidate or inventing a clock."""
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_string(
+        "from types import SimpleNamespace\n"
+        "from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import render_growth_status\n"
+        "import streamlit as st\n"
+        "incarnation = 'other' if st.checkbox('Different incarnation') else 'same'\n"
+        "data = SimpleNamespace(status='running', tree_nodes=115774, generation=160, recovery_credit={}, "
+        "run_state={'metadata': {'live_checkpoint_v1': {'incarnation': 'same'}}}, "
+        "live_progress={'phase': 'SAVING', 'incarnation': incarnation, 'revision': 1878, 'generation': 160, 'nodes': 128934}, "
+        "scientific_history={'timeline': ({'event': 'Latest native credit observation · not finalized', "
+        "'consumed_seconds': 12371, 'authorized_seconds': 36000, 'remaining_seconds': 23629},)})\n"
+        "render_growth_status(st, data)",
+        default_timeout=10,
+    ).run()
+    assert not app.exception
+    assert "SAVING" in app.markdown[0].value
+    assert "publication must complete" in app.info[0].value
+    assert [metric.value for metric in app.metric] == ["128,934", "115,774", "13,160"]
+    captions = "\n".join(item.value for item in app.caption)
+    assert "Measurement date/freshness: unknown" in captions
+    assert "Native charge observed: 12,371 seconds" in captions
+    assert "not finalized accounting" in captions
+    assert not app.get("plotly_chart")
+    app.checkbox[0].check().run()
+    assert not app.exception
+    assert app.metric[2].value == "unknown"

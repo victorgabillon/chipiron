@@ -1,6 +1,11 @@
 # Morpion dashboard and Record replay
 
 The five pages are Overview, Tree, Record, Evaluator and Operations.
+Evaluator curves use distinct colors, marker shapes and line patterns. Checkboxes
+show or hide each model; **Show all** and **Hide all** keep every model reachable.
+Hiding a model does not reassign the remaining models' styles or change their data.
+Training uses open markers and fine dotted lines; retained rolled-back history
+keeps its separate label and open markers.
 Overview and artifact-pipeline Operations are read-only. Legacy single-process
 controls remain available for old runs. No monitoring action launches scientific
 work, loads weights, probes GPU hardware or initializes Torch.
@@ -104,7 +109,14 @@ markers R1, R2, … and each dated observation's hover.
 
 Records use staircase curves, losses connected curves per candidate, and tree
 growth connected retained graph measurements. Lines between samples are visual
-guides, not reconstructed measurements. Undated checkpoint manifests stay in a
+guides, not reconstructed measurements or proof of uninterrupted execution.
+Verified record histories from the same run/incarnation and accepted training
+histories can have connected observations even before complete session timing is
+available. Known session boundaries and distinct branches still break the lines;
+unidentified histories remain isolated points. With only one dated tree count,
+the graph explicitly explains the single point and opens the undated-count table.
+Its count axis starts at zero rather than magnifying a one-node range.
+Undated checkpoint manifests stay in a
 table. Ancestor live endpoints have explicitly estimated display positions at
 their supervisor session end (an upper bound); no observation date is asserted.
 The Greek cross starts with 36 points; moves are separate from total points.

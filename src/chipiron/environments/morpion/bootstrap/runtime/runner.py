@@ -60,6 +60,8 @@ from anemone.tree_manager import InitialExpansionRejectedError, OpeningExpansion
 from anemone.value_updates import NodeValueUpdate
 from atomheart.games.morpion import initial_state
 
+from chipiron.bootstrap.observation import CURRENT, event, observed
+from chipiron.bootstrap.observation import count as observe_count
 from chipiron.environments.morpion.bootstrap.config import (
     DEFAULT_MORPION_TREE_BRANCH_LIMIT,
     MorpionBootstrapRolloutConfig,
@@ -909,6 +911,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._growth_batch_seconds = seconds
         self._growth_batch_feedback = feedback
 
+    @observed("growth.python_search")
     def grow(self, max_growth_steps: int) -> None:
         """Advance the live runtime by up to ``max_growth_steps`` iterations."""
         runtime = self._require_runtime()
@@ -922,6 +925,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 "Value-only Growth requires managed resources, node capacity and committed outcome context.",
             )
         initial_tree_size = _live_tree_node_count(runtime)
+        event("growth.before", nodes=initial_tree_size)
         LOGGER.info(
             "[growth] start max_steps=%s initial_tree_size=%s state_eviction_policy=%s state_eviction_recent_window=%s state_rematerialization_cache_size=%s state_eviction_scan_interval_steps=%s state_eviction_scan_node_limit=%s state_eviction_payload_mode=%s state_eviction_delta_chain_max_depth=%s",
             max_growth_steps,
@@ -1089,6 +1093,21 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 self._rollout_outcomes.capture(
                     runtime, step_report, self._prediction_origins
                 )
+            # Reuse native step timings; no extra per-node clock or log.
+            if CURRENT.get() is not None and step_report is not None:
+                for phase_name in (
+                    "select_s",
+                    "limit_s",
+                    "expand_s",
+                    "evaluate_s",
+                    "propagate_s",
+                ):
+                    phase_time = getattr(step_report, phase_name, None)
+                    if isinstance(phase_time, (int, float)) and not isinstance(
+                        phase_time, bool
+                    ):
+                        observe_count("growth.native." + phase_name, phase_time)
+                observe_count("growth.native.steps")
             self._capture_action_comparisons(runtime, step_report)
             tree = getattr(runtime, "tree", None)
             branch_count = getattr(tree, "branch_count", None)
@@ -1315,6 +1334,12 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                 break
         self.last_growth_stop_reason = stop_reason
         self.last_growth_expansion_seconds = expansion_seconds
+        event(
+            "growth.after",
+            nodes=getattr(getattr(runtime, "tree", None), "nodes_count", None),
+            steps=steps_executed,
+            expansion_s=expansion_seconds,
+        )
         self.last_growth_steps = steps_executed
         final_tree_size = _live_tree_node_count(runtime)
         if (
@@ -2296,6 +2321,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._node_budget_resources.close()
         self._node_budget_resources = ExitStack()
 
+    @observed("reevaluation.apply")
     def apply_reevaluation_patch(self, patch: MorpionReevaluationPatch) -> int:
         """Apply one reevaluation patch to the live runtime tree."""
         runtime = self._runtime
@@ -2928,6 +2954,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
             # Unknown external direct FORCED certificates have no admitted proof.
             validate_refresh_node(node, None)
 
+    @observed("checkpoint.python_graph_save")
     def save_checkpoint(self, output_path: str | Path) -> None:
         """Persist the live Anemone runtime as a checkpoint file."""
         assert_artifact_writable(Path(output_path))
@@ -3077,6 +3104,12 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         _log_checkpoint_metrics(
             "save",
             checkpoint_metrics,
+        )
+        event(
+            "checkpoint.graph",
+            nodes=node_count,
+            bytes=checkpoint_bytes,
+            serialization_elapsed_s=elapsed_s,
         )
         self._latest_checkpoint_metrics = checkpoint_io_metrics_to_dict(
             checkpoint_metrics

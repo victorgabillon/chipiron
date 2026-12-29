@@ -9,6 +9,7 @@ import copy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import observed
 from chipiron.environments.morpion.learning.mixed_source import (
     LIVE_CONTEXT_FIELDS,
     LIVE_SOURCE_CONTRACT,
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
 INPUT_NAME = "dataset_rows"
 
 
+@observed("dataset.population_materialization")
 def prepare_native_dataset_input(
     paths: MorpionBootstrapPaths,
     args: MorpionBootstrapArgs,
@@ -146,6 +148,7 @@ def live_dataset_source(
     )
 
 
+@observed("dataset.materialization")
 def prepare_dataset_input(
     paths: MorpionBootstrapPaths,
     args: MorpionBootstrapArgs,
@@ -272,6 +275,7 @@ def _accepted_input(
     return path, Ref.from_metadata(descriptor["inputs"][INPUT_NAME])
 
 
+@observed("dataset.authentication")
 def authenticate_dataset_rows(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,

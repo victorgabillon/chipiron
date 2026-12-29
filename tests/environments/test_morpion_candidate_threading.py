@@ -127,7 +127,11 @@ def test_fresh_identities_and_explicit_policy() -> None:
             1
         }
     parser = argparse.ArgumentParser()
-    add_continual_arguments(parser)
+    from chipiron.environments.morpion.bootstrap.launcher import (
+        _parse_optional_positive_int,
+    )
+
+    add_continual_arguments(parser, optional_positive_int=_parse_optional_positive_int)
     assert parser.parse_args([]).transformer_cpu_threads is None
     assert (
         parser.parse_args(["--transformer-cpu-threads", "2"]).transformer_cpu_threads

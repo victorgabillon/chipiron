@@ -23,6 +23,26 @@ if TYPE_CHECKING:
     )
 
 
+def model_checkboxes(st: Any, names: list[str]) -> list[str]:
+    """Keep every visibility control available, including after hiding all models."""
+    st.caption("Models shown")
+    show, hide, _space = st.columns([1, 1, 2])
+    show_all = show.button("Show all", key="evaluator_models_show_all")
+    hide_all = hide.button("Hide all", key="evaluator_models_hide_all")
+    previous = st.session_state.get("evaluator_models", names)
+    columns = st.columns(3)
+    chosen = []
+    for index, name in enumerate(names):
+        key = "evaluator_model:" + name
+        if show_all or hide_all:
+            st.session_state[key] = show_all
+        elif key not in st.session_state:
+            st.session_state[key] = name in previous
+        if columns[index % len(columns)].checkbox(name, key=key):
+            chosen.append(name)
+    return chosen
+
+
 def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     """Separate the active bundle's provenance from planned or subsequent training."""
     from chipiron.environments.morpion.bootstrap.dashboard.sections.evaluator_diagnostics import (
@@ -153,9 +173,7 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     st.caption(
         "Connected curves follow each candidate's retained history. Rolled-back acceptances have separate curves. Datasets change across rounds; losses are not a common test-set ranking."
     )
-    chosen_models = st.multiselect(
-        "Models shown", names, default=names, key="evaluator_models"
-    )
+    chosen_models = model_checkboxes(st, names)
     show_training = st.checkbox(
         "Include training loss", value=False, key="evaluator_show_train"
     )
@@ -348,19 +366,27 @@ def render_all_evaluator_losses(
     show_training: bool = False,
 ) -> None:
     """Show validation first and preserve shared bounds and session breaks."""
+    if models == []:
+        st.info(
+            "All evaluators are hidden. Tick a model or choose Show all to restore the curves."
+        )
+        return
     all_rows = loss_rows(snapshot, axis=axis)
     model_names = sorted({row["evaluator"] for row in all_rows})
-    colors = (
-        "#006757",
-        "#24617a",
-        "#ae632b",
-        "#755c99",
-        "#af4768",
-        "#526c29",
-        "#476481",
-        "#795648",
-        "#666666",
+    styles = (
+        ("#0072B2", "circle", "solid"),
+        ("#D55E00", "square", "dash"),
+        ("#8B2F97", "diamond", "dot"),
+        ("#007A3D", "triangle-up", "dashdot"),
+        ("#D03A83", "triangle-down", "longdash"),
+        ("#A07800", "pentagon", "longdashdot"),
+        ("#008C95", "hexagon", "solid"),
+        ("#332288", "cross", "dash"),
+        ("#222222", "x", "dot"),
     )
+    model_styles = {
+        name: styles[index % len(styles)] for index, name in enumerate(model_names)
+    }
     rows = [
         {
             **row,
@@ -368,7 +394,19 @@ def render_all_evaluator_losses(
             if show_training
             else row["evaluator"]
             + (" · rolled back" if row.get("branch") == "rolled-back" else ""),
-            "color": colors[model_names.index(row["evaluator"]) % len(colors)],
+            "color": model_styles[row["evaluator"]][0],
+            "marker_symbol": model_styles[row["evaluator"]][1]
+            + (
+                "-open"
+                if row.get("split") == "Train" or row.get("branch") == "rolled-back"
+                else ""
+            ),
+            "marker_size": 7,
+            "line_dash": "dash"
+            if row.get("branch") == "rolled-back"
+            else "2px,2px"
+            if row.get("split") == "Train"
+            else model_styles[row["evaluator"]][2],
         }
         for row in all_rows
         if (show_training or row.get("split") == "Validation")
@@ -385,4 +423,7 @@ def render_all_evaluator_losses(
         height=520,
         x_title=axis,
         snapshot=snapshot,
+    )
+    st.caption(
+        "Each evaluator keeps its color and marker when hidden or restored. Training uses open markers and fine dotted lines; rolled-back history remains separately labelled with open markers."
     )

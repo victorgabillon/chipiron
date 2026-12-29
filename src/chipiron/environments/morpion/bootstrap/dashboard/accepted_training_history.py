@@ -110,6 +110,7 @@ def load_accepted_training(
         result.append({
             **status,
             "_dashboard": {
+                "run": str(reader.root),
                 "attempt_id": attempt,
                 "descriptor_sha256": digest,
                 "learning_round": round_number,

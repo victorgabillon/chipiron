@@ -36,6 +36,7 @@ def trend(
     x_title: str | None = None,
     snapshot: BootstrapDashboardSnapshot | None = None,
     selected_index: int | None = None,
+    count_axis: bool = False,
 ) -> None:
     """Render bounded interactive time data without changing reusable plot APIs."""
     import plotly.graph_objects as go
@@ -106,14 +107,20 @@ def trend(
                             ][names.index(name) % 9]
                         ),
                         "width": 2,
-                        "dash": "dash"
-                        if "rolled back" in name
-                        else "dot"
-                        if "Train" in name
-                        else "solid",
+                        "dash": points[0].get("line_dash")
+                        or (
+                            "dash"
+                            if "rolled back" in name
+                            else "dot"
+                            if "Train" in name
+                            else "solid"
+                        ),
                         "shape": "hv" if staircase else "linear",
                     },
-                    marker={"size": 11 if markers_only else 4},
+                    marker={
+                        "size": points[0].get("marker_size", 11 if markers_only else 4),
+                        "symbol": points[0].get("marker_symbol", "circle"),
+                    },
                     customdata=[
                         [
                             p.get("origin", "Saved observation"),
@@ -180,6 +187,8 @@ def trend(
                 "automargin": True,
             },
         )
+        if count_axis:
+            figure.update_yaxes(rangemode="tozero", tickformat=",d")
         if snapshot is not None and x_title != "Learning round":
             figure.update_xaxes(**timeline_axis(snapshot, mode=snapshot.time_mode))
             if snapshot.time_mode == "Experiment budget":
@@ -205,6 +214,10 @@ def trend(
         st.plotly_chart(
             figure, width="stretch", config={"displayModeBar": False}, key=key
         )
+        if any(row.get("observation_series") for row in rows):
+            st.caption(
+                "Lines connect saved observations. They do not measure the intervals between samples or imply uninterrupted execution."
+            )
         if any("rolled back" in name for name in seen_names):
             st.caption(
                 "Dashed curves: retained ancestor acceptances later rolled back. Solid curves: selected ancestry. Legend controls apply to both."
@@ -278,19 +291,26 @@ def tree_rows(
 ) -> list[dict[str, Any]]:
     """Refresh is not a measurement: undated live counters remain in a table."""
     del observed_at  # Retained caller compatibility; never date science by refresh.
-    return relative_rows(
+    rows = relative_rows(
         snapshot,
         [
             {
                 **row,
                 "axis_mode": snapshot.time_mode,
                 "value": row["nodes"],
-                "series": "Retained graph measurements",
+                "series": row["kind"]
+                if row.get("history_segment")
+                else "Retained graph measurements",
                 "origin": row["source"],
             }
             for row in snapshot.scientific_history.get("graph", ())
         ],
     )
+    for row in rows:
+        if row.get("history_segment"):
+            # Display grouping never supplies a scientific clock/credit mapping.
+            row["segment"] = row["history_segment"]
+    return rows
 
 
 def observation_change(rows: list[dict[str, Any]], selected: int) -> dict[str, object]:
@@ -301,6 +321,7 @@ def observation_change(rows: list[dict[str, Any]], selected: int) -> dict[str, o
             row
             for row in reversed(rows[:selected])
             if row.get("branch", "") == current.get("branch", "")
+            and row.get("history_segment") == current.get("history_segment")
             and row["time"] < current["time"]
         ),
         None,
@@ -339,7 +360,19 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     """Link an accessible selector, chart and evidence card without new reads."""
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
 
+    render_growth_status(st, snapshot)
     rows = sorted(tree_rows(snapshot), key=lambda row: row["time"])
+    undated = [
+        row
+        for row in snapshot.scientific_history.get("graph", ())
+        if timestamp(row.get("time")) is None
+    ]
+    if len(rows) == 1:
+        st.info(
+            "Only one dated tree-size observation is available. This chart shows saved history, not whether the experiment is advancing. "
+            + ("Counts without measurement dates are listed below. " if undated else "")
+            + "Compare the last observed count and recovery root above; a growth curve needs at least two measured dates."
+        )
     selected = None
     if rows:
         identities = [
@@ -385,6 +418,7 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
             height=330,
             snapshot=snapshot,
             selected_index=selected,
+            count_axis=True,
         )
     with inspector, st.container(border=True):
         st.html(
@@ -416,17 +450,70 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     st.caption(
         "Nodes are retained graph measurements; connecting lines are visual guides between saved samples. Branches, principal variations and search-operation counts are not inferred from these totals."
     )
-    undated = [
-        row
-        for row in snapshot.scientific_history.get("graph", ())
-        if timestamp(row.get("time")) is None
-    ]
     if undated:
-        with st.expander(f"{len(undated)} counts without measurement dates"):
+        with st.expander(
+            f"{len(undated)} counts without measurement dates", expanded=len(rows) <= 1
+        ):
             st.dataframe(undated, hide_index=True, width="stretch")
             st.caption(
                 "No chronological ordering is claimed for undated manifests. A live file is an observation, not a certified recovery point."
             )
+
+
+def render_growth_status(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
+    """Explain live versus recoverable size using existing identity-checked readers."""
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        display,
+        recovery_summary,
+    )
+
+    live = getattr(snapshot, "live_progress", {})
+    if not live:
+        return
+    recovery = recovery_summary(snapshot)
+    phase = str(live.get("phase") or "Unknown")
+    st.markdown(f"**Latest observed phase: {phase}**")
+    if phase == "SAVING":
+        st.info(
+            "Saving a checkpoint. The observed graph can be ahead of the published recovery root. "
+            "Serialization finishing does not make a candidate recoverable; publication must complete."
+        )
+    elif phase == "RUNNING":
+        st.caption(
+            "RUNNING is the last identity-checked phase observation. It is not a new measurement of graph size or proof of current worker activity."
+        )
+    metric_row(
+        st,
+        [
+            ("Last observed graph · nodes", recovery["last_observed_nodes"]),
+            ("Published recovery root · nodes", recovery["published_nodes"]),
+            (
+                "Observed difference · not yet durable",
+                recovery["unpublished_observed_difference"],
+            ),
+        ],
+    )
+    st.caption(
+        f"Observation identity: incarnation {live.get('incarnation', 'unknown')} · "
+        f"revision {display(live.get('revision'))} · generation {display(live.get('generation'))}. "
+        "Measurement date/freshness: unknown when the producer did not record it. Refresh never supplies a scientific timestamp. "
+        "A count difference is not a count of search operations."
+    )
+    usage = next(
+        (
+            row
+            for row in reversed(snapshot.scientific_history.get("timeline", ()))
+            if row.get("event") == "Latest native credit observation · not finalized"
+        ),
+        None,
+    )
+    if usage is not None:
+        st.caption(
+            f"Native charge observed: {display(usage.get('consumed_seconds'))} seconds "
+            f"of {display(usage.get('authorized_seconds'))}; "
+            f"remaining observed: {display(usage.get('remaining_seconds'))} seconds. "
+            "This running usage observation is not finalized accounting, active learning time or permission to restart."
+        )
 
 
 def loss_scale(st: Any, *, key: str) -> bool:
@@ -474,11 +561,19 @@ def history_rows(
                 else row["total_points"]
             )
             best = max(best, value)
+            incarnation = mapping(row.get("origin")).get("incarnation")
+            run = row.get("run_id")
             rows.append({
                 **row,
                 "time": row["time"],
                 "value": best,
-                "incarnation": mapping(row.get("origin")).get("incarnation"),
+                "incarnation": incarnation,
+                "observation_series": repr(("certified-record", run, incarnation))
+                if isinstance(run, str)
+                and run
+                and isinstance(incarnation, str)
+                and incarnation
+                else None,
                 "origin": "Origin classification unavailable"
                 if row["inherited"] is None
                 else "Inherited certified record"
@@ -553,6 +648,16 @@ def loss_rows(
     rows = []
     for artifact in artifacts:
         provenance = mapping(artifact.get("_dashboard"))
+        run = provenance.get("run")
+        inherited = provenance.get("inherited")
+        observation_series = (
+            repr(("accepted-training", run, inherited))
+            if provenance.get("evidence_status") == "accepted"
+            and isinstance(run, str)
+            and run
+            and isinstance(inherited, bool)
+            else None
+        )
         time = artifact.get("updated_at_utc")
         if axis == "Learning round":
             time = provenance.get("learning_round")
@@ -574,6 +679,7 @@ def loss_rows(
                         "time": time,
                         "value": value,
                         "source": provenance.get("source", "history.jsonl"),
+                        "observation_series": observation_series,
                         "branch": "unknown"
                         if provenance.get("inherited", False) is None
                         else provenance.get("branch", "selected"),
