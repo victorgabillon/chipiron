@@ -5,7 +5,7 @@ import json
 import os
 import random
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -19,6 +19,9 @@ from chipiron.environments.morpion.bootstrap.phase_report import (
     render_html,
     summarize,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def records(root: Path) -> list[dict[str, Any]]:
@@ -516,12 +519,24 @@ def test_cumulative_survives_rollover_restart_and_unclosed_invocation(
 
 
 @pytest.mark.parametrize(
-    "damage", ["busy", "malformed", "linked", "capacity", "disk", "source"]
+    "damage",
+    [
+        "malformed",
+        "linked",
+        "linked_temp",
+        "linked_lock",
+        "capacity",
+        "disk",
+        "partial",
+        "source",
+    ],
 )
 def test_cumulative_loss_keeps_prior_bytes_and_scientific_exception(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
-    """Never reset invalid history, remove a foreign temporary, or mask science."""
+    """Never reset invalid history, follow links, or mask science on partial writes."""
+    from contextlib import contextmanager
+
     from chipiron.environments.morpion.bootstrap import runtime_performance as runtime
 
     monkeypatch.setenv(trace.ENV, str(tmp_path))
@@ -529,18 +544,34 @@ def test_cumulative_loss_keeps_prior_bytes_and_scientific_exception(
         observation.count("prior")
     root = tmp_path / "pipeline/performance/runtime"
     path = root / "cumulative-growth.json"
-    if damage == "busy":
-        (root / "cumulative-growth.tmp").write_text("foreign")
-    elif damage == "malformed":
+    if damage == "malformed":
         path.write_text("{")
-    elif damage == "linked":
+    elif damage.startswith("linked"):
         target = tmp_path / "foreign"
-        path.rename(target)
-        path.symlink_to(target)
+        linked_path = path.with_suffix(
+            {"linked": ".json", "linked_temp": ".tmp", "linked_lock": ".lock"}[damage]
+        )
+        target.write_text("foreign")
+        linked_path.unlink(missing_ok=True)
+        linked_path.symlink_to(target)
     elif damage == "capacity":
         monkeypatch.setattr(runtime, "MAX_SUMMARY_BYTES", 16)
     elif damage == "source":
         monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_SOURCE", "changed-source")
+    elif damage == "partial":
+        original_open = Path.open
+
+        @contextmanager
+        def partial_open(candidate: Path, *args: Any, **kwargs: Any) -> Iterator[Any]:
+            with original_open(candidate, *args, **kwargs) as stream:
+
+                class ShortWriter:
+                    def write(self, raw: str) -> int:
+                        return stream.write(raw[: len(raw) // 2])
+
+                yield ShortWriter() if candidate == path.with_suffix(".tmp") else stream
+
+        monkeypatch.setattr(Path, "open", partial_open)
     else:
         original = Path.replace
 
@@ -559,5 +590,110 @@ def test_cumulative_loss_keeps_prior_bytes_and_scientific_exception(
     assert path.read_bytes() == previous
     assert (root / "cumulative-growth.gap").is_file()
     assert load_traces(tmp_path)["warnings"]
-    if damage == "busy":
-        assert (root / "cumulative-growth.tmp").read_text() == "foreign"
+    if damage.startswith("linked"):
+        assert target.read_text() == "foreign"
+
+
+def test_cumulative_killed_writer_releases_ownership_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Active writer is excluded; SIGKILL leaves a recoverable, visibly lost update."""
+    import select
+    import subprocess
+    import sys
+
+    monkeypatch.setenv(trace.ENV, str(tmp_path))
+    with trace.trace_scope("growth"):
+        observation.count("prior")
+    path = tmp_path / "pipeline/performance/runtime/cumulative-growth.json"
+    previous = path.read_bytes()
+    # The child uses exactly the observer ownership seam, with no scientific work.
+    script = (
+        "import signal,sys; from pathlib import Path; "
+        "from chipiron.environments.morpion.bootstrap.runtime_performance "
+        "import _summary_writer; "
+        "owner=_summary_writer(Path(sys.argv[1])); temporary=owner.__enter__(); "
+        "temporary.write_text('partial'); print('ready',flush=True); signal.pause()"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-B", "-c", script, str(path)], stdout=subprocess.PIPE
+    ) as child:
+        try:
+            assert child.stdout is not None
+            ready, _, _ = select.select([child.stdout], [], [], 3)
+            assert ready and child.stdout.readline() == b"ready\n"
+            lock_inode = path.with_suffix(".lock").stat().st_ino
+            with trace.trace_scope("growth"):
+                observation.count("contended_update")
+            assert path.read_bytes() == previous
+            assert path.with_suffix(".tmp").read_text() == "partial"
+        finally:
+            child.kill()
+            child.wait(timeout=3)
+    assert child.returncode == -9
+    assert path.with_suffix(".tmp").read_text() == "partial"
+    with trace.trace_scope("growth"):
+        observation.count("restarted_update")
+    [total] = load_traces(tmp_path)["cumulative"]
+    assert total["counts"]["completed"] == 2
+    assert total["counters"] == {"prior": 1, "restarted_update": 1}
+    assert not path.with_suffix(".tmp").exists()
+    assert path.with_suffix(".lock").stat().st_ino == lock_inode
+    assert path.with_suffix(".gap").exists()
+    assert any("totals partial" in item for item in load_traces(tmp_path)["warnings"])
+
+
+def test_cumulative_boundary_rollover_restart_and_duplicate_measurements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Existing measured intervals survive collisions, duplicate delivery and restart."""
+    from chipiron.environments.morpion.bootstrap import runtime_performance as runtime
+
+    monkeypatch.setenv(trace.ENV, str(tmp_path))
+    monkeypatch.setattr(runtime, "_slot", lambda _: 0)
+    monkeypatch.setattr(trace, "process_identity", lambda: "boot-a:1:10")
+    with trace.trace_scope("growth", experiment_id=str(tmp_path)):
+        pass
+    measurement: dict[str, object] = {
+        "process_identity": "boot-a:1:10",
+        "started_unix_s": 100,
+        "finished_unix_s": 102,
+        "elapsed_s": 2.0,
+        "cpu_s": 0.25,
+        "children_cpu_s": None,
+        "evidence_status": "completed",
+    }
+    for job in range(1, 261):
+        for stage in runtime.SUMMARY_BOUNDARIES:
+            runtime.observe_worker_boundary(tmp_path, "growth", job, stage, measurement)
+            runtime.observe_worker_boundary(tmp_path, "growth", job, stage, measurement)
+    monkeypatch.setattr(trace, "process_identity", lambda: "boot-b:2:20")
+    with trace.trace_scope("growth", experiment_id=str(tmp_path)):
+        pass
+    measurement.update(process_identity="boot-b:2:20", evidence_status="incomplete")
+    runtime.observe_worker_boundary(tmp_path, "growth", 1, "worker_poll", measurement)
+    runtime.observe_worker_boundary(tmp_path, "growth", 1, "worker_poll", measurement)
+    [total] = load_traces(tmp_path)["cumulative"]
+    assert total["boundaries"]["worker_cleanup"] == {
+        "calls": 260,
+        "completed": 260,
+        "elapsed_s": 520.0,
+        "cpu_s": 65.0,
+    }
+    assert total["boundaries"]["worker_poll"] == {
+        "calls": 261,
+        "completed": 260,
+        "incomplete": 1,
+        "elapsed_s": 522.0,
+        "cpu_s": 65.25,
+    }
+    assert total["boundary_cursors"]["worker_poll"]["started_unix_s"] == 100
+    assert total["counts"]["process_segments"] == 2
+    assert total["counts"]["completed"] == 2  # Boundary writes are not invocations.
+    assert "worker_cleanup" in render_html(load_traces(tmp_path))
+    previous = total["boundaries"]
+    # An old process cannot replay its boundary into the current process segment.
+    measurement["process_identity"] = "boot-a:1:10"
+    runtime.observe_worker_boundary(tmp_path, "growth", 261, "worker_poll", measurement)
+    assert load_traces(tmp_path)["cumulative"][0]["boundaries"] == previous
+    assert load_traces(tmp_path)["warnings"]

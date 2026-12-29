@@ -315,7 +315,7 @@ def render_html(summary: dict[str, Any]) -> str:
     )
     cumulative_section = _table(
         summary.get("cumulative", []),
-        ["worker", "counts", "counters", "aggregates", "scope"],
+        ["worker", "counts", "counters", "aggregates", "boundaries", "scope"],
     )
     return f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Bootstrap performance report</title>
 <style>body{{font:16px/1.5 system-ui,sans-serif;background:#f4f6f9;color:#162338;margin:0}}main{{max-width:1200px;margin:auto;padding:32px}}h1{{font-size:2rem}}h2{{margin-top:32px}}.card{{background:white;padding:20px;border:1px solid #dce3ed;border-radius:10px;margin:16px 0}}.note{{color:#4b5c72}}.scroll{{overflow:auto}}table{{border-collapse:collapse;width:100%;font-size:13px}}td,th{{padding:8px;text-align:left;border-bottom:1px solid #e1e7ef;vertical-align:top}}th{{background:#edf2f8}}.lane{{font-size:12px;margin:8px 0}}.track{{background:#e8edf4;height:9px}}i{{display:block;background:#2d6c9e;height:9px}}code{{overflow-wrap:anywhere}}</style>

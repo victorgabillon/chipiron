@@ -187,10 +187,15 @@ invocation counts, phase sums and counters before detail-ring trimming. Unknown
 roles share `other`. They survive detail replacement and process restarts without
 resetting earlier totals. Each file and its exclusive temporary is at most64KiB;
 five first-loss markers add at most4KiB each (660KiB logical reserved capacity in
-total, plus filesystem overhead). No fsync, payload read, new process, blocking
-lock or scientific ownership is added. A busy/stale temporary, invalid prior
-record, capacity or disk failure preserves earlier bytes and reports a warning
-and first-loss marker when possible. A full disk can prevent that marker too.
+total, plus five empty stable lock files and filesystem overhead). No fsync,
+payload read, new process, blocking lock or scientific ownership is added. A
+nonblocking advisory lock per role excludes active observational writers. Its
+inode is never unlinked; the kernel releases ownership on process exit. Only
+after acquiring it can a restarted writer remove an abandoned temporary, mark
+the uncommitted update lost and continue from the last committed totals. Age is
+not an ownership test. Contention, invalid/linked prior records, capacity, short
+writes and disk failures preserve earlier bytes and report a warning and first-loss
+marker when possible. A full disk can prevent that marker too.
 Changed source/experiment identity refuses accumulation instead of mixing runs.
 
 Each role retains first/latest process/session/boot clock anchors and a process
@@ -202,8 +207,25 @@ from retained-detail costs. Phase sums overlap; they are not makespan or active
 time. Disabled collection, loss before the start write and unobserved work remain
 unknown. This is not a complete ten-hour interval/critical-path ledger.
 
+The existing persistent-worker cleanup/GC and post-dispatch poll measurements
+also accumulate in a separate `boundaries` map; no extra measurement or scientific
+operation is performed. Per-stage process/job cursors suppress repeated delivery;
+earlier jobs, conflicting intervals and old-process deliveries are refused visibly.
+The latest measurement's original UTC endpoints remain in the cursor; no new
+monotonic anchor or active-time estimate is invented. Restart registration permits
+job numbering to start again while preserving prior sums. Process CPU and measured
+elapsed time remain separate; child CPU has its own observation count and stays
+unavailable when absent. Incomplete polls contribute only the measured prefix.
+These intervals are not added to inclusive invocation phase costs.
+
+Failed cleanup before emission, pre-dispatch refusal sleeps, terminal waits,
+unsampled ownership waits and physical process shutdown remain outside these
+cumuls. Detail-ring intervals and cumulative intervals describe the same samples;
+they must not be added together. Summaries are separate from durable graph history.
+
 Each aggregate/counter map has128 keys; saturation is explicit. Summary writes
-add two bounded metadata updates per observed invocation. Enabled overhead has
+add two bounded metadata updates per observed invocation and one per emitted
+cleanup/poll interval. Boundary cursors have two fixed stage keys. Enabled overhead has
 not been production-qualified. Initialization/restoration regression coverage in
 this slice is synthetic caller coverage; native installed overhead and linked
 promotion milestones remain separate qualification work.

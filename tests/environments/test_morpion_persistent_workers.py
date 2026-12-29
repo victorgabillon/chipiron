@@ -728,3 +728,7 @@ def test_live_boundary_and_dispatch_observations_preserve_cleanup(
     assert total["counters"]["boundary.refused.paused"] == 1
     assert total["aggregates"]["worker.initialize"]["calls"] == 1
     assert total["aggregates"]["growth.initialize_restore"]["calls"] == 1
+    assert total["boundaries"]["worker_cleanup"]["completed"] == 3
+    assert total["boundaries"]["worker_poll"]["completed"] == 3
+    assert total["boundaries"]["worker_cleanup"]["elapsed_s"] > 0
+    assert total["boundaries"]["worker_poll"]["elapsed_s"] > 0
