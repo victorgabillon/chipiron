@@ -415,8 +415,11 @@ is recorded separately. No installation, environment or new trajectory is needed
 
 ### Final live-session pause and closure
 
-The native monitor schedules the final authenticated pause from its original
-managed start and consumed credit. It reserves checkpoint time and a separate
+For an explicitly scheduled final pause, set the operational environment variable
+`MORPION_FINAL_PAUSE_CHARGED_SECONDS` (for example `34740`). The native monitor
+authenticates its resolved deadlines in the managed launch and schedules the pause
+from its original managed start and consumed credit. Without this option, existing
+session behavior is unchanged. It reserves checkpoint time and a separate
 closure margin **inside** the existing allowance. With a 36,000-second allowance,
 1,200-second checkpoint reserve and 30-second shutdown grace, the pause is due at
 34,740 cumulative seconds. Checkpoint work stops by 35,940; graceful termination,

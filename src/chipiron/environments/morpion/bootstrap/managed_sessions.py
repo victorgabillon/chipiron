@@ -1042,6 +1042,8 @@ def begin_owned(
     identifier: str,
     started: float,
     supervisor_limit: int,
+    *,
+    operational_deadlines: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Durably reserve one launch before spawn, under monitor then Growth ownership."""
     with growth_receipt_ownership(paths, create=False):
@@ -1065,6 +1067,11 @@ def begin_owned(
             "consumed_seconds": data["consumed_seconds"],
             "previous_close": data["sessions"][-1] if data["sessions"] else None,
             "supervisor_limit_seconds": supervisor_limit,
+            **(
+                {"operational_deadlines": operational_deadlines}
+                if operational_deadlines is not None
+                else {}
+            ),
             **_anchor(state),
         }
         ref = _put(paths, "launch-" + identifier, value)

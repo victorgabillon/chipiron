@@ -41,6 +41,7 @@ def test_live_final_pause_and_absolute_closure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, consumed: float
 ) -> None:
     """Exercise the complete monitor, TERM/KILL and receipts, not an extracted condition."""
+    monkeypatch.setenv("MORPION_FINAL_PAUSE_CHARGED_SECONDS", "34740")
     _unmanaged_configuration(tmp_path)
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     monitor = tmp_path / "resource_monitor"
@@ -74,7 +75,7 @@ def test_live_final_pause_and_absolute_closure(
     monkeypatch.setattr(operator, "scientific_records", lambda _: [])
     monkeypatch.setattr(operator, "available_ram_mb", lambda: 20000.0)
     monkeypatch.setattr(
-        managed_sessions, "begin_owned", lambda *_: {"launch": "fixture"}
+        managed_sessions, "begin_owned", lambda *_a, **_kw: {"launch": "fixture"}
     )
     monkeypatch.setattr(
         managed_sessions, "pending_pause", lambda *_: pause_ref if requests else None

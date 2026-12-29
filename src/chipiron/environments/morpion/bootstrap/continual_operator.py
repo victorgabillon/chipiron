@@ -790,15 +790,16 @@ def _run_monitored(
         + (policy.max_elapsed_seconds if managed_ceiling is None else managed_ceiling)
         - consumed
     )
-    live_deadline = min(
-        absolute_deadline, started + 43200 - policy.shutdown_grace_seconds - 5
-    )
+    live_deadline = min(started + supervisor_limit, absolute_deadline)
     final_pause_at: float | None = None
+    pause_setting = os.environ.get("MORPION_FINAL_PAUSE_CHARGED_SECONDS")
+    bounded_closure = pause_setting is not None
+    if bounded_closure:
+        require(
+            live_enabled and managed_ceiling is not None,
+            "Scheduled native pause requires a managed live session.",
+        )
     if live_enabled:
-        # Reserve closure INSIDE original credit: grace, KILL confirmation and
-        # receipt/exit margin. No extra allowance and no checkpoint-owned wait.
-        live_deadline -= policy.shutdown_grace_seconds + 30
-        supervisor_limit = max(1, math.floor(live_deadline - started))
         from .live_continuation_origin import checkpoint_reserve
 
         reserve = checkpoint_reserve(
@@ -806,16 +807,28 @@ def _run_monitored(
             load_bootstrap_run_state(paths.run_state_path),
             live_runtime.live_checkpoint_reserve_seconds,
         )
+        if pause_setting is not None:
+            pause_seconds = float(pause_setting)
+            require(
+                math.isfinite(pause_seconds) and pause_seconds > 0,
+                "Invalid cumulative native pause clock.",
+            )
+            final_pause_at = started + pause_seconds - consumed
+            live_deadline = final_pause_at + reserve
+            require(
+                live_deadline + policy.shutdown_grace_seconds + 30 <= absolute_deadline,
+                "Scheduled pause cannot fit checkpoint and native closure reserves.",
+            )
+            supervisor_limit = max(1, math.floor(live_deadline - started))
         require(
             live_deadline - started > reserve,
-            "Remaining native credit cannot fit checkpoint and native closure reserves.",
+            "Remaining native credit cannot fit the explicit live checkpoint reserve.",
         )
-        final_pause_at = live_deadline - reserve
     environment: dict[str, str] = {}
 
     def shutdown_wait(seconds: float, *, final_margin: float = 20) -> float:
         """Clamp native waits; filesystem/kernel stalls remain observable failures."""
-        if not live_enabled:
+        if not bounded_closure:
             return seconds
         return max(
             0.0, min(seconds, absolute_deadline - final_margin - time.monotonic())
@@ -1029,7 +1042,7 @@ def _run_monitored(
             if shutdown is not None
             else now + policy.shutdown_grace_seconds
         )
-        if live_enabled:
+        if bounded_closure:
             closure_deadline = min(closure_deadline, absolute_deadline - 20)
         # Live role admission is already closed by the barrier or by native
         # group shutdown. Never mutate the older durable frame after a cut.
@@ -1251,6 +1264,18 @@ def _run_monitored(
                 identifier,
                 started,
                 supervisor_limit,
+                **(
+                    {
+                        "operational_deadlines": {
+                            "absolute_monotonic_s": absolute_deadline,
+                            "checkpoint_monotonic_s": live_deadline,
+                            "final_pause_monotonic_s": final_pause_at,
+                            "final_pause_charged_seconds": float(pause_setting),
+                        }
+                    }
+                    if pause_setting is not None
+                    else {}
+                ),
             )
         current = sample()
         decisive_now = time.monotonic()
@@ -1398,14 +1423,20 @@ def _run_monitored(
                             or reason in {"maximum_elapsed_time", "supervisor_deadline"}
                         )
                     ):
-                        if decisive_now >= live_deadline:
+                        if bounded_closure and decisive_now >= live_deadline:
                             # Never call into checkpoint ownership after its budget.
                             reason = "live_checkpoint_deadline_exhausted"
                         elif not live_stop_ready(
                             "pause" if reason == "operator_pause" else "termination"
                         ):
-                            reason = ""
-                    elif live_enabled and decisive_now >= live_deadline and not reason:
+                            reason = (
+                                "live_checkpoint_deadline_exhausted"
+                                if decisive_now >= live_deadline
+                                else ""
+                            )
+                    elif (
+                        bounded_closure and decisive_now >= live_deadline and not reason
+                    ):
                         reason = "live_checkpoint_deadline_exhausted"
                     atomic_json(
                         usage_path,
@@ -1581,7 +1612,7 @@ def _run_monitored(
                     "minimum": minimum,
                     "scratch": str(scratch),
                     "scratch_root": str(scratch_root),
-                    "scratch_retained_for_deadline": live_enabled,
+                    "scratch_retained_for_deadline": bounded_closure,
                     "supervisor_exit_code": None
                     if process is None
                     else process.returncode,
@@ -1595,7 +1626,7 @@ def _run_monitored(
                     "environment_owned_processes": owned_process_starts,
                 },
             )
-            if shutdown_confirmed and not live_enabled:
+            if shutdown_confirmed and not bounded_closure:
                 shutil.rmtree(scratch)
             # Live scratch remains accounted inside the workspace. Recursive
             # deletion has no duration bound and must not consume closing credit.
