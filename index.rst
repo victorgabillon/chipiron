@@ -1,10 +1,24 @@
 Chipiron documentation
 ======================
 
-Chipiron owns application, scientific orchestration and operator interfaces.
+.. container:: chipiron-intro
+
+   **Explore possible futures.**
+
+   How does a game engine choose a move? Chipiron explores different lines of
+   play and evaluates the positions it reaches. Each arm of the squid traces
+   one possibility. Its eyes follow the selected move, marked in orange.
+
+   `Play chess or checkers online <https://chipiron-759534873716.europe-west1.run.app/>`_
+
+To see how a search can teach a model, follow two rounds of learning in
+:doc:`Integer Reduction <docs/architecture/bootstrap_integer_reduction>`.
+For longer Morpion Solitaire experiments, see the
+:doc:`run and recovery guide <docs/morpion_run_lifecycle>`.
+
 Use the documentation version matching your installed package. ``latest`` follows
-this repository's default branch; ``stable`` must describe a released tag.
-A documentation build is not scientific runtime qualification.
+the default branch and ``stable`` tracks a released tag. A documentation build
+does not qualify a scientific runtime.
 
 .. toctree::
    :maxdepth: 2
