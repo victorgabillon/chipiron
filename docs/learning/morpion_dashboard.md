@@ -1,6 +1,11 @@
 # Morpion dashboard and Record replay
 
 The five pages are Overview, Tree, Record, Evaluator and Operations.
+Evaluator curves use distinct colors, marker shapes and line patterns. Checkboxes
+show or hide each model; **Show all** and **Hide all** keep every model reachable.
+Hiding a model does not reassign the remaining models' styles or change their data.
+Training uses open markers and fine dotted lines; retained rolled-back history
+keeps its separate label and open markers.
 Overview and artifact-pipeline Operations are read-only. Legacy single-process
 controls remain available for old runs. No monitoring action launches scientific
 work, loads weights, probes GPU hardware or initializes Torch.

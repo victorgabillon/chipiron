@@ -107,14 +107,20 @@ def trend(
                             ][names.index(name) % 9]
                         ),
                         "width": 2,
-                        "dash": "dash"
-                        if "rolled back" in name
-                        else "dot"
-                        if "Train" in name
-                        else "solid",
+                        "dash": points[0].get("line_dash")
+                        or (
+                            "dash"
+                            if "rolled back" in name
+                            else "dot"
+                            if "Train" in name
+                            else "solid"
+                        ),
                         "shape": "hv" if staircase else "linear",
                     },
-                    marker={"size": 11 if markers_only else 4},
+                    marker={
+                        "size": points[0].get("marker_size", 11 if markers_only else 4),
+                        "symbol": points[0].get("marker_symbol", "circle"),
+                    },
                     customdata=[
                         [
                             p.get("origin", "Saved observation"),

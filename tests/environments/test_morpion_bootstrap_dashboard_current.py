@@ -423,7 +423,14 @@ def test_legacy_wait_uses_verified_identity_and_freshness(
     assert vm.load_dashboard_snapshot(work).workers[0].state == "unknown"
 
 
-def test_populated_pages_read_only(run: tuple[Path, Path]) -> None:
+@pytest.mark.parametrize(
+    "pages",
+    [("Record", "Tree", "Operations", "Overview"), ("Evaluator",)],
+    ids=["navigation", "evaluator"],
+)
+def test_populated_pages_read_only(
+    run: tuple[Path, Path], pages: tuple[str, ...]
+) -> None:
     """Exercise real Overview/Operations/Evaluator rendering with nine candidate bundles."""
     from streamlit.testing.v1 import AppTest
 
@@ -494,7 +501,7 @@ def test_populated_pages_read_only(run: tuple[Path, Path]) -> None:
     assert expected_axis == timeline_axis(
         vm.load_dashboard_snapshot(work, root, record_only=True)
     )
-    for page in ("Record", "Tree", "Operations", "Evaluator", "Overview"):
+    for page in pages:
         app.radio(key="bootstrap_operator_page").set_value(page).run()
         assert not app.exception
         assert not {"Start", "Stop", "Restart", "Apply changes"}.intersection(
@@ -507,7 +514,29 @@ def test_populated_pages_read_only(run: tuple[Path, Path]) -> None:
             assert any(len(frame.value) == 9 for frame in app.dataframe)
             assert not app.checkbox(key="evaluator_show_train").value
             assert all("Train" not in trace["name"] for trace in figures[0]["data"])
-            app.multiselect(key="evaluator_models").set_value(["candidate_0"]).run()
+            styles = {
+                trace["name"]: (
+                    trace["line"]["color"],
+                    trace["line"]["dash"],
+                    trace["marker"]["symbol"],
+                )
+                for trace in figures[0]["data"]
+            }
+            assert len({style[0] for style in styles.values()}) == 9
+            assert len({style[2] for style in styles.values()}) == 9
+            assert len({style[1] for style in styles.values()}) > 1
+            app.button(key="evaluator_models_hide_all").click().run()
+            assert not any(
+                chart.key == "evaluator-all-losses" for chart in app.get("plotly_chart")
+            )
+            assert any("All evaluators are hidden" in item.value for item in app.info)
+            app.checkbox(key="evaluator_model:candidate_0").check().run()
+            alone = json.loads(app.get("plotly_chart")[0].proto.spec)["data"][0]
+            assert (
+                alone["line"]["color"],
+                alone["line"]["dash"],
+                alone["marker"]["symbol"],
+            ) == styles["candidate_0"]
             app.checkbox(key="evaluator_show_train").check().run()
             selected = json.loads(app.get("plotly_chart")[0].proto.spec)
             assert {trace["name"] for trace in selected["data"]} == {
@@ -516,6 +545,12 @@ def test_populated_pages_read_only(run: tuple[Path, Path]) -> None:
             }
             assert selected["layout"]["xaxis"] == figures[0]["layout"]["xaxis"]
             assert not app.exception
+            app.button(key="evaluator_models_show_all").click().run()
+            assert all(
+                app.checkbox(key=f"evaluator_model:candidate_{i}").value
+                for i in range(9)
+            )
+            assert len(json.loads(app.get("plotly_chart")[0].proto.spec)["data"]) == 18
     assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
