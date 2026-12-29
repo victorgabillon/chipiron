@@ -239,6 +239,43 @@ jobs:
         timeout-minutes: 30
         run: |
           .tox/py314/bin/python -m pytest --no-cov -n 2 --dist=loadfile tests/integration_test/one_match/test_integration.py tests/environments/test_morpion_continual_training.py tests/environments/test_morpion_continual_publication.py tests/environments/test_morpion_checkpoint_parity.py --junitxml=.ci-reports/scientific-integration.xml
+      - uses: actions/checkout@v7
+        if: matrix.lane == 'integration'
+        with:
+          repository: victorgabillon/valanga
+          ref: 7a7008655b69aa73aad3f1dac51830c460ceb2d2
+          path: .ci-native/valanga
+      - uses: actions/checkout@v7
+        if: matrix.lane == 'integration'
+        with:
+          repository: victorgabillon/atomheart
+          ref: e236f4b9b3d0a77ad03910a14d1a386b1ec29fc9
+          path: .ci-native/atomheart
+      - uses: actions/checkout@v7
+        if: matrix.lane == 'integration'
+        with:
+          repository: victorgabillon/anemone
+          ref: 9cf50e63f523f4c26ce4a431d9ba10aeed3394f9
+          path: .ci-native/anemone
+      - name: Build optional native scientific backend
+        if: matrix.lane == 'integration'
+        timeout-minutes: 10
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          PYO3_PYTHON="$GITHUB_WORKSPACE/.tox/py314/bin/python" cargo +1.99.0 build --manifest-path .ci-native/anemone/bindings/python/Cargo.toml --release --locked --jobs 1
+      - name: Installed selective native learning and recovery
+        if: matrix.lane == 'integration'
+        timeout-minutes: 20
+        env:
+          ANEMONE_NATIVE_EXTENSION: ${{ github.workspace }}/.ci-native/anemone/bindings/python/target/release/libanemone_native_consumer.so
+          PYTEST_PLUGINS: ""
+        run: >-
+          .tox/py314/bin/python -m pytest -q -x --no-cov -n 0
+          tests/environments/test_native_rollout_reports.py
+          tests/environments/test_morpion_native_backend.py::test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation
+          tests/environments/test_morpion_native_backend.py::test_rust_worker_death_fences_and_cold_restore_preserves_credit
+          tests/environments/test_morpion_native_backend.py::test_installed_rust_real_operator_pause_and_remaining_credit
+          --junitxml=.ci-reports/native-scientific.xml
       - name: Target native recovery when numerical pins change
         if: matrix.lane == 'integration' && env.CHIPIRON_CI_PROFILE == 'normal'
         timeout-minutes: 30

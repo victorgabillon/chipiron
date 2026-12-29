@@ -41,6 +41,7 @@ from .generation_publication_io import (
     PUBLICATION_KEY,
     GrowthAdmissionContendedError,
     GrowthOwnershipBlockingIOError,
+    artifact_digest,
     capsule_lease,
     capsule_path,
     committed_evaluator,
@@ -65,11 +66,11 @@ from .reevaluation_transaction import (
 )
 from .run_state import load_bootstrap_run_state
 from .runtime.runner import (
-    AnemoneMorpionSearchRunner,
     AnemoneMorpionSearchRunnerArgs,
     default_search_args,
 )
 from .runtime_capabilities import (
+    EvaluatorRefreshRuntime,
     EvaluatorSwitchRuntime,
     ModelActivationRuntime,
     supports_runtime_capability,
@@ -133,7 +134,7 @@ def _runner(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
     *,
-    retained: AnemoneMorpionSearchRunner | None = None,
+    retained: Any = None,
 ) -> tuple[ModelActivationRuntime, MorpionBootstrapEffectiveRuntimeConfig]:
     config = load_bootstrap_config(paths.bootstrap_config_path)
     validate_confidence_policy("selected_value_v2", config.dataset.family_target_policy)
@@ -149,12 +150,15 @@ def _runner(
         if effective is None
         else MorpionBootstrapEffectiveRuntimeConfig(**effective)
     )
-    return retained if retained is not None else AnemoneMorpionSearchRunner(
+    from .backend_selection import construct_search_runner
+
+    return retained if retained is not None else construct_search_runner(
+        config,
         AnemoneMorpionSearchRunnerArgs(
             search_args=default_search_args(rollout=config.search.rollout),
             rollout_evidence_mode=config.search.rollout.evidence_mode,
             runtime_checkpoint_format=config.runtime.runtime_checkpoint_format,
-        )
+        ),
     ), runtime_config
 
 
@@ -162,6 +166,8 @@ def validate_activation_genesis(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
     producer: Mapping[str, str],
+    *,
+    retained: Any = None,
 ) -> dict[str, Any]:
     """Cold-check the explicitly new workspace; no historical adoption or rewriting."""
     model = current_model_identity(paths)
@@ -169,22 +175,38 @@ def validate_activation_genesis(
         producer["evaluator"] == model["sha256"],
         "Genesis producer must bind the full model digest.",
     )
-    runner, effective = _runner(paths, state)
+    runner, effective = _runner(paths, state, retained=retained)
     require(
         supports_runtime_capability(runner, ModelActivationRuntime),
         "Activation requires a complete model activation runtime.",
     )
     assert state.latest_runtime_checkpoint_path is not None
     try:
-        with torch.random.fork_rng(devices=[]):
-            runner.load_or_create(
-                inside(paths.work_dir, state.latest_runtime_checkpoint_path),
-                inside(paths.work_dir, model["path"]),
-                effective,
+        if retained is not None:
+            tracker = retained.prediction_origins()
+            require(
+                tracker is not None
+                and tracker.saved
+                == (
+                    artifact_digest(
+                        inside(paths.work_dir, state.latest_runtime_checkpoint_path)
+                    ),
+                    tracker.revision,
+                )
+                and tracker.model_sha256 == model["sha256"],
+                "Fresh retained graph differs from its saved checkpoint/model.",
             )
+        else:
+            with torch.random.fork_rng(devices=[]):
+                runner.load_or_create(
+                    inside(paths.work_dir, state.latest_runtime_checkpoint_path),
+                    inside(paths.work_dir, model["path"]),
+                    effective,
+                )
         runner.validate_model_refresh_certificates()
     finally:
-        runner.discard_uncommitted_runtime()
+        if retained is None:
+            runner.discard_uncommitted_runtime()
     return model
 
 
@@ -544,6 +566,16 @@ def activate_model(
             supports_runtime_capability(runtime[0], ModelActivationRuntime),
             "Activation requires a complete model activation runtime.",
         )
+        if activation_policy(paths, captured) == MODEL_ONLY_POLICY:
+            require(
+                supports_runtime_capability(runtime[0], EvaluatorSwitchRuntime),
+                "Activation runtime requires the evaluator switch capability.",
+            )
+        else:
+            require(
+                supports_runtime_capability(runtime[0], EvaluatorRefreshRuntime),
+                "Activation runtime requires the evaluator refresh capability.",
+            )
     from . import reevaluation_queue as queue
 
     # Fence production before taking Growth ownership; never wait for the
@@ -765,8 +797,18 @@ def activate_model(
                         "switch_performance": optional_finish(refresh_measurement),
                     }
                 else:
+                    refresh_runtime = runner
+                    require(
+                        supports_runtime_capability(
+                            refresh_runtime, EvaluatorRefreshRuntime
+                        ),
+                        "Runtime capability does not support full-refresh activation.",
+                    )
+                    assert supports_runtime_capability(
+                        refresh_runtime, EvaluatorRefreshRuntime
+                    )
                     with activation_inputs(paths.work_dir) as cache_observation:
-                        refresh = runner.refresh_model_estimates(model_path)
+                        refresh = refresh_runtime.refresh_model_estimates(model_path)
                     operation = {
                         "refresh": asdict(refresh),
                         "refresh_performance": optional_finish(refresh_measurement),

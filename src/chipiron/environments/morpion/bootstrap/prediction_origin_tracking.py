@@ -18,7 +18,7 @@ from .prediction_lineage import PatchDisposition, PredictionOrigin
 from .reevaluation_transaction import GROWTH_NUMERIC_POLICY
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
 
@@ -333,6 +333,59 @@ class GrowthPredictionOrigins:
         That one birth is qualified by the constructor, not an imported local stamp.
         Subsequent writes are observed at the native store itself.
         """
+        direct = getattr(runtime, "direct_observations", None)
+        if callable(direct):
+            observations, epoch = cast(
+                "Callable[[], tuple[Mapping[str, DirectObservation], str]]", direct
+            )()
+            if fresh:
+                self.bind_direct_observations(observations, epoch=epoch)
+            else:
+                require(
+                    set(observations) == set(self.creation),
+                    "Restored origin inventory differs.",
+                )
+                require(
+                    {
+                        key
+                        for key, row in observations.items()
+                        if row.direct_value is not None
+                        and row.direct_value.certainty == Certainty.ESTIMATE
+                    }
+                    == set(self.current),
+                    "Restored direct origin coverage differs.",
+                )
+                require(
+                    not self.expected_values
+                    or all(
+                        row.direct_value == self.expected_values.get(key)
+                        for key, row in observations.items()
+                    ),
+                    "Restored direct values differ from accepted observations.",
+                )
+                require(
+                    not self.source_values
+                    or all(
+                        row.direct_value is None
+                        or self.source_values.get(key) == row.direct_value.score
+                        for key, row in observations.items()
+                    ),
+                    "Restored direct values differ from authenticated source.",
+                )
+                require(
+                    not self.direct_revisions
+                    or self.direct_revisions
+                    == {key: row.revision for key, row in observations.items()},
+                    "Restored direct write revisions differ.",
+                )
+                self.expected_values = {
+                    key: row.direct_value for key, row in observations.items()
+                }
+                self.direct_revisions = {
+                    key: row.revision for key, row in observations.items()
+                }
+                self.direct_epoch = epoch
+            return
         nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
         if fresh:
             require(len(nodes) == 1 and not self.creation, "Not a fresh root birth.")
@@ -763,6 +816,13 @@ class GrowthPredictionOrigins:
             or object_digest(self.blend_evidence) == self.blend_sha256,
             "EMA application evidence changed.",
         )
+        direct = getattr(runtime, "direct_observations", None)
+        if callable(direct):
+            observations, epoch = cast(
+                "Callable[[], tuple[Mapping[str, DirectObservation], str]]", direct
+            )()
+            self.audit_direct(observations, epoch=epoch)
+            return
         nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
         require(
             set(self.expected_values) == set(nodes), "Unobserved node birth or removal."

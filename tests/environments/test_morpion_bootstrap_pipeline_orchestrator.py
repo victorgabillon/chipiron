@@ -17,6 +17,7 @@ from atomheart.games.morpion import MorpionDynamics as AtomMorpionDynamics
 from atomheart.games.morpion import initial_state as morpion_initial_state
 from atomheart.games.morpion.checkpoints import MorpionStateCheckpointCodec
 
+import chipiron.environments.morpion.bootstrap.backend_selection as backend_selection_module
 import chipiron.environments.morpion.bootstrap.launcher as launcher_module
 import chipiron.environments.morpion.bootstrap.pipeline_orchestrator as pipeline_orchestrator_module
 from chipiron.environments.morpion.bootstrap import (
@@ -1765,9 +1766,9 @@ def test_single_process_loop_keeps_using_full_bootstrap_loop(
         raise AssertionError
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        _fake_runner_constructor,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, runner_args: _fake_runner_constructor(runner_args),
     )
     monkeypatch.setattr(launcher_module, "run_morpion_bootstrap_loop", _fake_loop)
     monkeypatch.setattr(

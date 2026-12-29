@@ -253,10 +253,13 @@ class ModelActivationRuntime(  # pylint: disable=too-many-ancestors
     RuntimeDiscard,
     ReevaluationPatchRuntime,
     ClosedScientificExportRuntime,
-    EvaluatorRefreshRuntime,
     Protocol,
 ):
     """Private runtime used by the existing atomic model activation transaction."""
+
+    def validate_model_refresh_certificates(self) -> None:
+        """Validate proofs before a model-only switch or optional full refresh."""
+        ...
 
 
 def supports_runtime_capability[T](

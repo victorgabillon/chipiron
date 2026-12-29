@@ -65,6 +65,10 @@ from .sharded_training_v2_contract import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from anemone.training_export import TrainingNodeSnapshot
+
+    from .runtime.observations import NativeObservations, PythonObservations
+
 
 def save_closed_scientific_snapshot(
     *,
@@ -80,6 +84,7 @@ def save_closed_scientific_snapshot(
     _validation_result: dict[str, Any] | None = None,
     previous_producer: Mapping[str, str] | None = None,
     encoding: str | None = None,
+    observations: NativeObservations | PythonObservations | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Create a new standalone directory atomically, without committing a run.
 
@@ -205,23 +210,32 @@ def save_closed_scientific_snapshot(
                     _encode(closed_envelope("updates", generation=generation)).encode()
                 )
                 node_count = 0
-                for order, node in enumerate(nodes):
+                population = nodes if observations is None else observations
+                for order, node in enumerate(population):
                     node_count += 1
                     update_started = perf_counter()
-                    snapshot = build_training_node_snapshot(
-                        node,
-                        state_ref_dumper=None,
-                        direct_value_extractor=value_score,
-                        tree_value_extractor=value_score,
-                        effective_value_extractor=value_score,
-                        target_value_extractor=value_score,
-                        target_source=target_source,
+                    snapshot = (
+                        cast("TrainingNodeSnapshot", node)
+                        if observations is not None
+                        else build_training_node_snapshot(
+                            node,
+                            state_ref_dumper=None,
+                            direct_value_extractor=value_score,
+                            tree_value_extractor=value_score,
+                            effective_value_extractor=value_score,
+                            target_value_extractor=value_score,
+                            target_source=target_source,
+                        )
                     )
                     row = _snapshot_dict(snapshot)
                     del row["state_ref_payload"]
                     row.update(
                         order_index=order,
-                        value_contract=_value_contract(node, snapshot, target_source),
+                        value_contract=(
+                            observations.contract(snapshot.node_id)
+                            if observations is not None
+                            else _value_contract(node, snapshot, target_source)
+                        ),
                     )
                     _validate_update(row)
                     encoded_update = _encode(row)
@@ -238,10 +252,15 @@ def save_closed_scientific_snapshot(
                         )
                         continue
                     canonical_started = perf_counter()
-                    state = getattr(node, "state")  # noqa: B009
-                    if isinstance(state, MorpionState):
-                        state = state.to_atomheart_state()
-                    ref = checkpoint_payload_to_jsonable(_CODEC.dump_state_ref(state))
+                    if observations is None:
+                        state = getattr(node, "state")  # noqa: B009
+                        if isinstance(state, MorpionState):
+                            state = state.to_atomheart_state()
+                        ref = checkpoint_payload_to_jsonable(
+                            _CODEC.dump_state_ref(state)
+                        )
+                    else:
+                        ref = checkpoint_payload_to_jsonable(snapshot.state_ref_payload)
                     _require(
                         ref is not None
                         and checkpoint_payload_to_jsonable(
@@ -259,6 +278,8 @@ def save_closed_scientific_snapshot(
                     )
                     timings["new_state_encodings"] += 1
                     timings["state_encoding_s"] += perf_counter() - canonical_started
+                if observations is not None:
+                    observations.validate()
                 if source is not None:
                     assert connection is not None
                     copying = perf_counter()

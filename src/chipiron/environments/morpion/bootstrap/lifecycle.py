@@ -91,6 +91,7 @@ def _recipe(
 
     policy_fields = {f.name for f in fields(MorpionContinualLearningPolicy)}
     special = {
+        "search_backend",
         "evaluator_family",
         "growth_lookahead_cycles",
         "ready_growth_max_cycles",
@@ -140,6 +141,11 @@ def _recipe(
                 expected, actual = (
                     getattr(saved.continual_learning, name),
                     getattr(parsed.continual_policy, name),
+                )
+            elif name == "search_backend":
+                expected, actual = (
+                    saved.search.backend,
+                    parsed.bootstrap_args.search.backend,
                 )
             elif name in search:
                 expected, actual = (

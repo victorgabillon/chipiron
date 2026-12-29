@@ -142,7 +142,9 @@ def _invalid_min_available_ram_mb_error() -> ValueError:
 
 def _invalid_runtime_checkpoint_format_error() -> ValueError:
     """Return the canonical runtime checkpoint format validation error."""
-    return ValueError("runtime_checkpoint_format must be 'json-zst' or 'sharded'.")
+    return ValueError(
+        "runtime_checkpoint_format must be 'json-zst', 'sharded' or 'native-v1'."
+    )
 
 
 def _invalid_diagnostic_stop_after_growth_error() -> TypeError:
@@ -500,7 +502,7 @@ class MorpionBootstrapArgs:
             or self.candidate_checkpoint_load_min_headroom_mb < 0
         ):
             raise _invalid_candidate_checkpoint_load_min_headroom_mb_error()
-        if self.runtime_checkpoint_format not in {"json-zst", "sharded"}:
+        if self.runtime_checkpoint_format not in {"json-zst", "sharded", "native-v1"}:
             raise _invalid_runtime_checkpoint_format_error()
         from .config import validate_live_checkpoint
 

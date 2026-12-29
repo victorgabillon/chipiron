@@ -157,11 +157,17 @@ def _command(paths: MorpionBootstrapPaths, action: str) -> list[str]:
     ]
 
 
-def _initialize(root: Path) -> MorpionBootstrapPaths:
+def _initialize(
+    root: Path,
+    *,
+    backend: str = "python",
+    total_seconds: int = TOTAL_SECONDS,
+    checkpoint_reserve_seconds: int = CHECKPOINT_RESERVE_SECONDS,
+) -> MorpionBootstrapPaths:
     """Prepare genuine tiny native science once; routine launch needs no activation."""
     policy = MorpionContinualLearningPolicy(
         automatic_activation=True,
-        max_elapsed_seconds=TOTAL_SECONDS,
+        max_elapsed_seconds=total_seconds,
         max_tree_nodes=100_000,
         min_available_ram_mb=1,
         min_free_disk_mb=1,
@@ -176,9 +182,10 @@ def _initialize(root: Path) -> MorpionBootstrapPaths:
         torch_intra_op_threads=1,
         torch_inter_op_threads=1,
         continual_learning=policy,
+        runtime_checkpoint_format="native-v1" if backend == "rust" else "json-zst",
         learning_schedule=Policy(),
         live_checkpoint_seconds=120,
-        live_checkpoint_reserve_seconds=CHECKPOINT_RESERVE_SECONDS,
+        live_checkpoint_reserve_seconds=checkpoint_reserve_seconds,
         queued_reevaluation=True,
         reevaluation_blend_alpha=0.1,
         max_growth_steps_per_cycle=2,
@@ -192,13 +199,14 @@ def _initialize(root: Path) -> MorpionBootstrapPaths:
         dataset_target_source="effective",
         use_backed_up_value=None,
         search=MorpionBootstrapSearchConfig(
+            backend=backend,
             rollout=MorpionBootstrapRolloutConfig(
                 enabled=True,
                 allocation_count=1,
                 allocation_random_seed=29,
                 random_seed=19,
                 evidence_mode="value_only",
-            )
+            ),
         ),
         evaluators_config=MorpionEvaluatorsConfig(
             evaluators={
@@ -208,9 +216,47 @@ def _initialize(root: Path) -> MorpionBootstrapPaths:
         ),
     )
     with bootstrap_execution(args, process_start=True):
-        prepare_continual_experiment(
-            args, policy, managed_sessions=True, model_only_activation=True
-        )
+        if backend == "rust":
+            import torch
+
+            from chipiron.environments.morpion.bootstrap.evaluator_family import (
+                canonical_value_v1_morpion_evaluator_family_config,
+            )
+            from chipiron.environments.morpion.players.evaluators.neural_networks import (
+                build_morpion_regressor,
+                morpion_evaluator_v1_model_args,
+                save_morpion_model_bundle,
+            )
+            from tests.environments.test_morpion_live_runtime import _prepare
+
+            # A zero incumbent can legitimately beat a tiny learned candidate.
+            # Use an explicit poor seed so this witness can require real promotion;
+            # never mock the common-population comparison or relax its decision.
+            model_args = morpion_evaluator_v1_model_args()
+            model = build_morpion_regressor(model_args)
+            with torch.no_grad():
+                for parameter in model.parameters():
+                    parameter.zero_()
+                list(model.parameters())[-1].fill_(-100.0)
+            seed = root.with_name(root.name + "-transformer-seed")
+            save_morpion_model_bundle(model, seed, model_args=model_args)
+            _prepare(
+                root,
+                backend=backend,
+                seconds=total_seconds,
+                checkpoint_reserve_seconds=checkpoint_reserve_seconds,
+                nodes=100_000,
+                workspace_mb=2048,
+                growth_steps=2,
+                evaluators_config=canonical_value_v1_morpion_evaluator_family_config(
+                    preserve_legacy_subsets=True
+                ),
+                seed_model=seed,
+            )
+        else:
+            prepare_continual_experiment(
+                args, policy, managed_sessions=True, model_only_activation=True
+            )
     return MorpionBootstrapPaths.from_work_dir(root)
 
 
@@ -272,7 +318,13 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
 
 
 def test_installed_live_four_worker_start_pause_resume_clean_termination(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    backend: str = "python",
+    total_seconds: int = TOTAL_SECONDS,
+    progress_timeout_seconds: int = 60,
+    checkpoint_reserve_seconds: int = CHECKPOINT_RESERVE_SECONDS,
 ) -> None:
     """Real accepted Growth, Ready, cohort, rolling patch and promotion survive pause."""
     for key in (
@@ -284,7 +336,13 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
     monkeypatch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")
-    paths = _initialize(tmp_path / "native-live")
+    paths = _initialize(
+        tmp_path / "native-live",
+        backend=backend,
+        total_seconds=total_seconds,
+        checkpoint_reserve_seconds=checkpoint_reserve_seconds,
+    )
+    assert load_bootstrap_config(paths.bootstrap_config_path).search.backend == backend
     script = (
         Path(__file__).resolve().parents[2] / "scripts/launch_morpion_gnome_cluster.sh"
     )
@@ -302,7 +360,7 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             # Four real independently polling workers must finish comparison and
             # activation, then leave credit for a second cold process incarnation.
-            end = time.monotonic() + 60
+            end = time.monotonic() + progress_timeout_seconds
             observed = None
             while time.monotonic() < end and first.poll() is None:
                 observed = _live_progress(paths)
@@ -343,16 +401,21 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
                 0
                 < summary["consumed_seconds"]
                 < summary["authorized_seconds"]
-                == TOTAL_SECONDS
+                == total_seconds
             )
             assert not summary["grants"]
             assert (
-                TOTAL_SECONDS - summary["consumed_seconds"] > CHECKPOINT_RESERVE_SECONDS
+                total_seconds - summary["consumed_seconds"] > checkpoint_reserve_seconds
             )
             first_incarnation = observed["incarnation"]
             saved = load_bootstrap_run_state(paths.run_state_path)
             assert saved.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
             accepted_generation = saved.generation
+            if backend == "rust":
+                assert saved.latest_runtime_checkpoint_path is not None
+                checkpoint = paths.work_dir / saved.latest_runtime_checkpoint_path
+                assert (checkpoint / "graph.native").is_file()
+                assert (checkpoint / "owner.json").is_file()
             assert saved.metadata[live_state.KEY]["closure"]
             second = subprocess.Popen(
                 command, env=environment, stdout=log, stderr=subprocess.STDOUT
@@ -374,9 +437,9 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             assert resumed["state"]["generation"] >= accepted_generation
             assert (
                 resumed["deadline"] - time.monotonic()
-                <= TOTAL_SECONDS - summary["consumed_seconds"]
+                <= total_seconds - summary["consumed_seconds"]
             )
-            assert second.wait(timeout=TOTAL_SECONDS + 60) == 0, _failure_context(
+            assert second.wait(timeout=total_seconds + 60) == 0, _failure_context(
                 paths, log_path
             )
             final_root = json.loads(live_state.root_path(paths).read_text())
@@ -418,12 +481,12 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             final = _summary(paths)
             assert final["status"] == "clean-time-ended"
             assert final["active"] is None and len(final["sessions"]) == 2
-            assert final["authorized_seconds"] == TOTAL_SECONDS and not final["grants"]
-            assert max(0, TOTAL_SECONDS - final["consumed_seconds"]) < 1
+            assert final["authorized_seconds"] == total_seconds and not final["grants"]
+            assert max(0, total_seconds - final["consumed_seconds"]) < 1
             endpoint = final["last_endpoint"]
             assert endpoint["reason"] in managed_sessions.TIME_ENDS
             if endpoint["reason"] == "maximum_elapsed_time":
-                assert endpoint["decision"]["budget_elapsed_seconds"] >= TOTAL_SECONDS
+                assert endpoint["decision"]["budget_elapsed_seconds"] >= total_seconds
             else:
                 assert isinstance(endpoint["decision"]["supervisor_shutdown"], dict)
         finally:

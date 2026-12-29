@@ -53,7 +53,7 @@ if TYPE_CHECKING:
         MorpionPipelineStage,
     )
 
-type MorpionRuntimeCheckpointFormat = Literal["json-zst", "sharded"]
+type MorpionRuntimeCheckpointFormat = Literal["json-zst", "sharded", "native-v1"]
 type MorpionGrowthStateEvictionPolicy = Literal[
     "none", "cold_expanded", "frontier_cold", "expanded"
 ]
@@ -155,7 +155,7 @@ class MorpionBootstrapRuntimeConfig:
             raise MalformedMorpionBootstrapConfigError.invalid_int(
                 "runtime.candidate_checkpoint_load_min_headroom_mb"
             )
-        if self.runtime_checkpoint_format not in {"json-zst", "sharded"}:
+        if self.runtime_checkpoint_format not in {"json-zst", "sharded", "native-v1"}:
             raise MalformedMorpionBootstrapConfigError.invalid_required_str(
                 "runtime.runtime_checkpoint_format"
             )
@@ -361,9 +361,17 @@ class MorpionBootstrapRolloutConfig:
 class MorpionBootstrapSearchConfig:
     """Search behavior controls for one persistent Morpion bootstrap run."""
 
+    backend: str = field(default="python", kw_only=True)
+
     rollout: MorpionBootstrapRolloutConfig = field(
         default_factory=MorpionBootstrapRolloutConfig
     )
+
+    def __post_init__(self) -> None:
+        """Reject unknown persisted backend identities."""
+        if self.backend not in ("python", "rust"):
+            message = "search.backend must be python or rust."
+            raise MalformedMorpionBootstrapConfigError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,14 +614,24 @@ def bootstrap_config_from_args(args: MorpionBootstrapArgs) -> MorpionBootstrapCo
             and isinstance(args.learning_schedule, Policy)
             and args.learning_schedule.activation == "owned_cold_model_only_v1"
             and args.queued_reevaluation
-            and args.runtime_checkpoint_format == "sharded"
-            and args.search.rollout.evidence_mode == "value_only"
+            and (
+                (
+                    args.search.backend == "python"
+                    and args.runtime_checkpoint_format == "sharded"
+                    and args.search.rollout.evidence_mode == "value_only"
+                )
+                or (
+                    args.search.backend == "rust"
+                    and args.runtime_checkpoint_format == "native-v1"
+                    and args.search.rollout.evidence_mode == "value_only"
+                )
+            )
             and args.dataset_sampling_policy is not None
             and args.max_rows is not None
             and args.max_rows > 0
             and args.training_max_rows is None
         ):
-            message = "Live checkpoints require explicit continuous model-only activation, queued value-only rollout, representative sampling and a finite Dataset cap without a Training prefix."
+            message = "Live checkpoints require explicit continuous model-only activation, queued reevaluation, a supported backend search profile, representative sampling and a finite Dataset cap without a Training prefix."
             raise ValueError(message)
     if args.learning_schedule is not None:
         args.learning_schedule.validate_supported(args)
@@ -798,6 +816,11 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
             "family_prediction_blend": config.dataset.family_prediction_blend,
         },
         "search": {
+            **(
+                {"backend": config.search.backend}
+                if config.search.backend != "python"
+                else {}
+            ),
             "rollout": {
                 "enabled": config.search.rollout.enabled,
                 "max_extra_steps": config.search.rollout.max_extra_steps,
@@ -817,7 +840,7 @@ def bootstrap_config_to_dict(config: MorpionBootstrapConfig) -> dict[str, object
                     if config.search.rollout.allocation_count is not None
                     else {}
                 ),
-            }
+            },
         },
         "evaluators": _evaluators_config_to_dict(config.evaluators),
         "validation_fraction": config.validation_fraction,
@@ -1205,6 +1228,8 @@ def diff_bootstrap_configs(
     differences.extend(
         _diff_dataclass_section(previous.dataset, current.dataset, prefix="dataset")
     )
+    if previous.search.backend != current.search.backend:
+        differences.append("search.backend")
     if previous.evaluators != current.evaluators:
         differences.append("evaluators")
     differences.extend(
@@ -1241,6 +1266,8 @@ def validate_bootstrap_config_change(
             prefix="experiment",
         )
     )
+    if previous.search.backend != current.search.backend:
+        unsafe_changes.append("search.backend")
     if (
         previous.search.rollout.allocation_count is not None
         or current.search.rollout.allocation_count is not None
@@ -1570,6 +1597,9 @@ def _search_config_from_payload(value: object) -> MorpionBootstrapSearchConfig:
         search.get("rollout"), section_name="search.rollout"
     )
     return MorpionBootstrapSearchConfig(
+        backend=_required_str(
+            search.get("backend", "python"), field_name="search.backend"
+        ),
         rollout=MorpionBootstrapRolloutConfig(
             enabled=_required_bool(
                 rollout.get("enabled"),
@@ -1604,7 +1634,7 @@ def _search_config_from_payload(value: object) -> MorpionBootstrapSearchConfig:
                 rollout.get("allocation_random_seed"),
                 field_name="search.rollout.allocation_random_seed",
             ),
-        )
+        ),
     )
 
 

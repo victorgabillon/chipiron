@@ -203,6 +203,7 @@ def _run(
 def _prepare(
     root: Path,
     *,
+    backend: str = "python",
     seconds: int = 600,
     nodes: int = 5000,
     workspace_mb: int = 1024,
@@ -211,6 +212,9 @@ def _prepare(
     growth_batch_new_nodes: int | None = None,
     live_checkpoint_enabled: bool = True,
     seed_model: Path | None = None,
+    evaluators_config: MorpionEvaluatorsConfig | None = None,
+    max_rows: int = 32,
+    checkpoint_reserve_seconds: int = 30,
 ) -> tuple[MorpionBootstrapArgs, MorpionBootstrapPaths]:
     """Seal a genuine deliberately pessimistic incumbent before any live work."""
     limits = MorpionContinualLearningPolicy(
@@ -229,13 +233,13 @@ def _prepare(
         live_checkpoint_seconds=min(3600, max(300, seconds))
         if live_checkpoint_enabled
         else None,
-        live_checkpoint_reserve_seconds=30,
+        live_checkpoint_reserve_seconds=checkpoint_reserve_seconds,
         execution_profile="strict_math",
         torch_intra_op_threads=1,
         torch_inter_op_threads=1,
         training_device="cpu",
         pipeline_mode="artifact_pipeline",
-        runtime_checkpoint_format="sharded",
+        runtime_checkpoint_format="native-v1" if backend == "rust" else "sharded",
         training_export_mode="sharded",
         queued_reevaluation=True,
         reevaluation_blend_alpha=0.1,
@@ -248,7 +252,7 @@ def _prepare(
         use_backed_up_value=None,
         value_supervision_policy="D",
         dataset_sampling_policy=sampling_policy(),
-        max_rows=32,
+        max_rows=max_rows,
         training_max_rows=None,
         validation_fraction=0.25,
         validation_seed=17,
@@ -258,15 +262,17 @@ def _prepare(
         candidate_checkpoint_load_headroom_factor=0.0,
         candidate_checkpoint_load_min_headroom_mb=0,
         search=MorpionBootstrapSearchConfig(
+            backend=backend,
             rollout=MorpionBootstrapRolloutConfig(
                 enabled=True,
                 allocation_count=1,
                 allocation_random_seed=29,
                 random_seed=19,
                 evidence_mode="value_only",
-            )
+            ),
         ),
-        evaluators_config=MorpionEvaluatorsConfig(
+        evaluators_config=evaluators_config
+        or MorpionEvaluatorsConfig(
             evaluators={
                 name: MorpionEvaluatorSpec(name, "linear", None, 1, 4, rate)
                 for name, rate in (("linear_a", 0.001), ("linear_b", 0.003))
@@ -307,6 +313,7 @@ def native_runtime(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    backend: str = "python",
     seconds: int = 600,
     nodes: int = 5000,
     workspace_mb: int = 1024,
@@ -316,6 +323,10 @@ def native_runtime(
     managed_resume: bool = False,
     terminated_roles: set[str] | None = None,
     seed_model: Path | None = None,
+    evaluators_config: MorpionEvaluatorsConfig | None = None,
+    max_rows: int = 32,
+    checkpoint_reserve_seconds: int = 30,
+    response_timeout_seconds: float = 15.0,
     live_checkpoint_enabled: bool = True,
     _ordinary_cache: AcceptedGrowthRuntime | None = None,
 ) -> Iterator[tuple[Any, ...]]:
@@ -364,6 +375,7 @@ def native_runtime(
         else:
             args, paths = _prepare(
                 root,
+                backend=backend,
                 seconds=seconds,
                 nodes=nodes,
                 workspace_mb=workspace_mb,
@@ -372,6 +384,9 @@ def native_runtime(
                 growth_batch_new_nodes=growth_batch_new_nodes,
                 live_checkpoint_enabled=live_checkpoint_enabled,
                 seed_model=seed_model,
+                evaluators_config=evaluators_config,
+                max_rows=max_rows,
+                checkpoint_reserve_seconds=checkpoint_reserve_seconds,
             )
             original_deadline = time.monotonic() + seconds
         ticks = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
@@ -429,7 +444,7 @@ def native_runtime(
                     },
                 )
             for role, child in children.items():
-                ready = _reply(child)
+                ready = _reply(child, timeout_seconds=response_timeout_seconds)
                 identities[role] = ready["identity"]
                 assert (
                     Path(ready["module"]).resolve() == Path(chipiron.__file__).resolve()
@@ -616,6 +631,10 @@ def native_cut(runtime: tuple[Any, ...], *, reason: str = "periodic") -> None:
 def native_interactions(
     runtime: tuple[Any, ...],
     completed: Callable[[str], None] = lambda _: None,
+    *,
+    round_number: int = 1,
+    response_timeout_seconds: float = 15.0,
+    initial_growth: bool = True,
 ) -> list[str]:
     """Execute the same native learning/EMA/activation trace in tests and probes."""
     _, paths, growth, children, _, advance = runtime
@@ -626,10 +645,20 @@ def native_interactions(
         counts.append(name)
         completed(name)
 
-    done("growth", advance())
-    done("dataset", _run(children["dataset_worker"]))
-    done("training", _run(children["training_worker"]))
-    done("comparison", _run(children["training_worker"]))
+    if initial_growth:
+        done("growth", advance())
+    done(
+        "dataset",
+        _run(children["dataset_worker"], timeout_seconds=response_timeout_seconds),
+    )
+    done(
+        "training",
+        _run(children["training_worker"], timeout_seconds=response_timeout_seconds),
+    )
+    done(
+        "comparison",
+        _run(children["training_worker"], timeout_seconds=response_timeout_seconds),
+    )
     with growth_receipt_ownership(paths):
         state = live_state.scientific_state(
             live_state.read_owned(paths, growth.incarnation)
@@ -644,8 +673,13 @@ def native_interactions(
         )
         assert isinstance(comparison, ControlRecord)
         assert isinstance(comparison.payload, Comparison)
-        assert comparison.payload.decision == "promote"
-    done("reevaluation", _run(children["reevaluation"]))
+        assert comparison.payload.decision in {"promote", "retain"}
+        if round_number == 1:
+            assert comparison.payload.decision == "promote"
+    done(
+        "reevaluation",
+        _run(children["reevaluation"], timeout_seconds=response_timeout_seconds),
+    )
     done("ema_drain", advance())
     done("activation", advance())
     with growth_receipt_ownership(paths):
@@ -653,8 +687,10 @@ def native_interactions(
             live_state.read_owned(paths, growth.incarnation)
         )
         frame = continuous_publication.load_frame(paths, state)
-        assert frame.state.incumbent_epoch == 1
-        assert frame.state.last_accepted_round == 1
+        assert frame.state.incumbent_epoch >= 1
+        if round_number == 1:
+            assert frame.state.incumbent_epoch == 1
+        assert frame.state.last_accepted_round == round_number
         assert state.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
     return counts
 
@@ -781,7 +817,9 @@ def test_checkpoint_cadence_preserves_complete_scientific_oracle(
         assert object_digest(results[0][key]) == object_digest(results[1][key]), key
 
 
-def _failure_and_resume_fixture(root: Path, *, resume: bool) -> None:
+def _failure_and_resume_fixture(
+    root: Path, *, resume: bool, backend: str = "python"
+) -> None:
     """Domain recovery under the original deadline, not managed launch approval.
 
     Each invocation is a new process with three real children. The managed ledger
@@ -797,7 +835,7 @@ def _failure_and_resume_fixture(root: Path, *, resume: bool) -> None:
     with (
         pytest.MonkeyPatch.context() as patch,
         native_runtime(
-            root, patch, resume=resume, terminated_roles=terminated
+            root, patch, backend=backend, resume=resume, terminated_roles=terminated
         ) as runtime,
     ):
         _, paths, growth, children, owner, advance = runtime

@@ -1,10 +1,14 @@
 # Native Morpion Bootstrap backend readiness
 
-The integrated native ecosystem is a working independent search engine and an
-optional experimental application consumer. Python remains Chipiron's default
-backend. Rust can already supply meaningful learning observations and sustain
-bounded learning/recovery cycles; selecting it as a production Morpion backend
-still requires application acceptance and recovery integration.
+The native ecosystem has an optional, explicitly selectable Morpion application
+runner. Python remains Chipiron's default. The explicit one-ply and selective-natural profiles reuse
+the existing four-worker application, scientific authority and recovery closure;
+local bounded learning/cold-continuation evidence is available. Installed, hosted,
+platform/model-matrix qualification and production activation remain separate.
+
+See [the current backend guide](native_morpion_backend.md) for selection, ownership,
+refusals and the R27–R28 proposal. The table and performance figures below retain
+the original R18–R23 evidence scope rather than claiming new measurements.
 
 ## What the evidence establishes
 
@@ -59,37 +63,21 @@ reviewed opt-ins bounded at 100k nodes, one million edges and 256 MiB snapshots.
 Evaluation requests admit at most 4,096 positions. Larger bounds require validation
 of memory, serialization and recovery costs; removing safeguards is not readiness.
 
-## Smallest maintainable production path
+## Application acceptance and next qualification
 
-1. Compose a selectable native implementation through the existing Morpion runner
-   factory and H's `SearchBackend` operations. Keep Python as the default and load
-   the optional bridge only on explicit native construction. Unsupported recipes
-   must refuse before creating or mutating an experiment.
-2. Give production population consumers bounded immutable observation windows from
-   that runner. Preserve ordered IDs, direct/tree/effective slots, certainty,
-   opening completeness, physical-frame identity and source fencing. Reuse the
-   existing compact Dataset and descendant-label implementation.
-3. Connect native direct-write receipts to the existing accepted lineage and model
-   activation mechanisms. Qualify actual installed source/binary/model/numerical
-   identities; experimental example receipts cannot become accepted evidence by
-   relabeling them. Retain one-use/repeat/stale checks and exact-value protection.
-4. Extend the existing application recovery closure to native snapshots alongside
-   candidate-specific weights/Adam/RNG, queues, certified records and provenance.
-   Exercise crash, refusal, interruption and clean-pause boundaries under existing
-   supervision. Keep C's live durability architecture as the application authority.
-5. Qualify representative complete learning workloads, including actual Transformer
-   Training and larger Dataset populations, before a production activation decision.
-   Include all finalization, checkpoint and cold-next-learning costs. Investigate
-   certificate/feature materialization first; no additional inference framework or
-   persistent cache is justified by the current evidence alone.
+The R24–R26 owner now supplies factory selection, shared observations, direct-write
+receipts and native graph bytes within the existing complete cut. It does not own
+a second Bootstrap or durability system. Supported configurations refuse backend
+changes on recovery and authenticate the native binary, model, input mode and ABI.
 
-These are remaining readiness requirements, not development started by this
-integration. A production backend should reuse the application scheduler and
-learning machinery rather than acquire a second Bootstrap implementation. Native
-Rust libraries continue to work without Python or Torch; Python users continue to
-install and run the ordinary package without Rust. Optional bridge packaging and
-platform support remain separate release decisions. No package release, scientific
-launch or production activation follows from merging this work.
+The next gate is qualification of the supported profile: independent Python
+installation, real Transformer Training, larger populations and the actual
+operator supervisor/platform matrix. The selective-natural profile now projects existing source-fenced scientific
+outcomes, including honest interruption and passive K64. Full-refresh activation,
+actor comparison and Python eviction remain outside the admitted application
+profile. Do not equate the broader native search library's capabilities with the
+narrower qualified application surface. The [backend guide](native_morpion_backend.md)
+records the concrete R27–R28 sequence and local evidence limits.
 
 ## Reproduction and retained evidence
 

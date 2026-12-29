@@ -231,7 +231,9 @@ def _prepare_continual_experiment(
         args,
         continual_learning=policy,
         pipeline_mode="artifact_pipeline",
-        runtime_checkpoint_format="sharded",
+        runtime_checkpoint_format="native-v1"
+        if args.search.backend == "rust"
+        else "sharded",
         training_export_mode="sharded",
         tree_branch_limit=2_000_000_000,
         save_after_seconds=0.0,

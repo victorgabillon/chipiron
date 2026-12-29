@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import pipeline_config
 from .derived.provenance import inside
 from .generation_publication_io import (
     PUBLICATION_KEY,
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
     from .config import MorpionBootstrapConfig
     from .run_state import MorpionBootstrapRunState
     from .runtime_capabilities import PredictionOriginRuntime
+
+
+SCIENTIFIC_SEARCH_SEED = pipeline_config.SCIENTIFIC_SEARCH_SEED
 
 
 def initialize_scientific_v2_publication(
@@ -266,7 +270,12 @@ def initialize_scientific_v2_publication(
                 "Model activation requires the complete fresh scientific protocol.",
             )
             publication.active_evaluator = validate_activation_genesis(
-                paths, state, producer
+                paths,
+                state,
+                producer,
+                retained=prediction_origin_runner
+                if producer.get("search_backend") == "rust"
+                else None,
             )
             publication.evaluator_contract = True
         require(
@@ -397,6 +406,17 @@ def initialize_scientific_experiment(
     model_only_activation: bool | None = None,
 ) -> MorpionBootstrapRunState:
     """Create progressive genesis by default; explicit historical policies stay exact."""
+    from .backend_selection import validate_search_backend
+
+    require(
+        args.search.backend == config.search.backend,
+        "Requested and configured search backends differ.",
+    )
+    validate_search_backend(args, config)
+    if config.search.backend == "rust":
+        from .backend_selection import validate_native_model
+
+        validate_native_model(seed_model)
     from .continuous_contract import Policy as ContinuousPolicy
 
     require(
@@ -404,6 +424,10 @@ def initialize_scientific_experiment(
         "Value-only genesis is root-only; natural search starts under the managed monitor.",
     )
     model_only_activation = resolve_model_only_activation(args, model_only_activation)
+    require(
+        config.search.backend != "rust" or model_only_activation,
+        "Rust application search requires explicit model-only activation with queued reevaluation.",
+    )
     require(
         (args.live_checkpoint_seconds, args.live_checkpoint_reserve_seconds)
         == (
@@ -415,6 +439,7 @@ def initialize_scientific_experiment(
     ema = args.reevaluation_blend_alpha < 1.0
     prediction_origin_tracking = (
         prediction_origin_tracking
+        or config.search.backend == "rust"
         or model_only_activation
         or ema
         or args.queued_reevaluation
@@ -470,7 +495,6 @@ def initialize_scientific_experiment(
     )
     from .run_state import initialize_bootstrap_run_state
     from .runtime.runner import (
-        AnemoneMorpionSearchRunner,
         AnemoneMorpionSearchRunnerArgs,
         default_search_args,
     )
@@ -546,17 +570,22 @@ def initialize_scientific_experiment(
             args.tree_branch_limit,
             reevaluation_blend_alpha=args.reevaluation_blend_alpha,
         )
-        runner = AnemoneMorpionSearchRunner(
+        from .backend_selection import construct_search_runner, native_producer_fields
+
+        if config.search.backend == "rust":
+            producer.update(native_producer_fields())
+        runner = construct_search_runner(
+            config,
             AnemoneMorpionSearchRunnerArgs(
-                random_seed=4,
+                random_seed=SCIENTIFIC_SEARCH_SEED,
                 prediction_origin_tracking=prediction_origin_tracking,
-                runtime_checkpoint_format="sharded",
+                runtime_checkpoint_format=config.runtime.runtime_checkpoint_format,
                 max_tree_nodes=None
                 if args.continual_learning is None
                 else args.continual_learning.max_tree_nodes,
                 search_args=default_search_args(rollout=config.search.rollout),
                 rollout_evidence_mode=config.search.rollout.evidence_mode,
-            )
+            ),
         )
         action_data = None
         action_policy = runner.action_comparison_policy()

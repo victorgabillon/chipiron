@@ -17,6 +17,7 @@ from atomheart.games.morpion import MorpionDynamics as AtomMorpionDynamics
 from atomheart.games.morpion import initial_state as morpion_initial_state
 from atomheart.games.morpion.checkpoints import MorpionStateCheckpointCodec
 
+import chipiron.environments.morpion.bootstrap.backend_selection as backend_selection_module
 import chipiron.environments.morpion.bootstrap.cycle_training as cycle_training_module
 import chipiron.environments.morpion.bootstrap.launcher as launcher_module
 import chipiron.environments.morpion.bootstrap.pipeline.stages as pipeline_stages_module
@@ -3198,8 +3199,8 @@ def test_artifact_pipeline_reevaluation_stage_does_not_build_runner(
         raise _unexpected_reevaluation_runner_error()
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
+        backend_selection_module,
+        "construct_search_runner",
         _unexpected_runner,
     )
     monkeypatch.setattr(
@@ -3277,7 +3278,7 @@ def test_artifact_pipeline_dataset_worker_dispatches_autonomous_worker(
         raise _unexpected_pipeline_worker_runner_error()
 
     monkeypatch.setattr(
-        launcher_module, "AnemoneMorpionSearchRunner", _unexpected_runner
+        backend_selection_module, "construct_search_runner", _unexpected_runner
     )
     monkeypatch.setattr(
         launcher_module,
@@ -3511,9 +3512,11 @@ def test_growth_stage_uses_requested_tree_branch_limit(
     captured_runner_args: list[object] = []
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        lambda runner_args: captured_runner_args.append(runner_args) or object(),
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, runner_args: (
+            captured_runner_args.append(runner_args) or object()
+        ),
     )
 
     def _fake_growth_stage(
@@ -3575,7 +3578,7 @@ def test_artifact_pipeline_training_worker_dispatches_autonomous_worker(
         raise _unexpected_pipeline_worker_runner_error()
 
     monkeypatch.setattr(
-        launcher_module, "AnemoneMorpionSearchRunner", _unexpected_runner
+        backend_selection_module, "construct_search_runner", _unexpected_runner
     )
     monkeypatch.setattr(
         launcher_module,

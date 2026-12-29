@@ -224,7 +224,8 @@ def validate_supported(args: MorpionBootstrapArgs) -> None:
         and policy.automatic_activation
         and policy.dataset_every_generations == policy.training_every_generations
         and args.pipeline_mode == "artifact_pipeline"
-        and args.runtime_checkpoint_format == "sharded"
+        and args.runtime_checkpoint_format
+        == ("native-v1" if args.search.backend == "rust" else "sharded")
         and args.training_export_mode == "sharded"
         and args.save_after_seconds == 0
         and not args.growth_skip_training_export
