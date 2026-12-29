@@ -23,6 +23,7 @@ from .bounded_contract import (
     record_ref,
     require,
 )
+from .observation import hashed, observed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from .bounded_contract import Record
 
 
+@observed("io.closure_reference", detail=False)
 def file_reference(root: Path, path: Path) -> Ref:
     """Describe a contained file; reject symlinked paths before opening."""
     require(
@@ -41,6 +43,7 @@ def file_reference(root: Path, path: Path) -> Ref:
     require(path.is_file(), "Expected regular evidence file.")
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        hashed(path, stream, digest)
     return Ref(path.relative_to(root).as_posix(), digest, path.stat().st_size)
 
 

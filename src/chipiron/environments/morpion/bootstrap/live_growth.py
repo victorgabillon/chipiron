@@ -12,6 +12,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
+from chipiron.bootstrap.observation import observed
+from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
 from chipiron.environments.morpion.learning.mixed_source import LIVE_CONTEXT_FIELDS
 
 from . import continuous_publication as continuous
@@ -180,6 +182,7 @@ def initialize_live_growth(
     return runner, state, sources, models
 
 
+@observed("growth.consumer_inputs")
 def prepare_inputs(
     paths: MorpionBootstrapPaths,
     previous: MorpionBootstrapRunState,
@@ -286,6 +289,7 @@ def _pending(
     return pending, application, raw, envelope["next_cursor"]
 
 
+@observed("growth.requested_inputs")
 def prepare_requested_inputs(
     launcher: MorpionBootstrapLauncherArgs,
     paths: MorpionBootstrapPaths,
@@ -514,6 +518,7 @@ def _configure_outcomes(
     return str(reference["run_id"])
 
 
+@observed("growth.promotion")
 def _promotion(
     paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
 ) -> tuple[ControlRecord, ControlRecord, dict[str, Any]] | None:
@@ -546,6 +551,7 @@ def _promotion(
     )
 
 
+@observed_job("growth")
 def run_live_growth(
     launcher: MorpionBootstrapLauncherArgs,
     paths: MorpionBootstrapPaths,

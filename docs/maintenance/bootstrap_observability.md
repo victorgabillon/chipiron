@@ -1,0 +1,186 @@
+# Bootstrap performance observability
+
+Bootstrap has boundary measurements in `performance.py`, bounded worker/wait and
+ownership observations in `runtime_performance.py`, and an optional nested phase
+collector. All are diagnostic evidence. Acceptance, durable roots, scientific
+clocks, limits and recovery remain with their existing owners.
+
+## Collect and export
+
+Collection is disabled unless `CHIPIRON_BOOTSTRAP_TRACE_DIR` is set. Use a separate
+accounted diagnostic directory, never a frozen installation or historical run.
+Apply this configuration only to a separately authorized future execution:
+
+```bash
+export CHIPIRON_BOOTSTRAP_TRACE_DIR=/approved/diagnostics
+export CHIPIRON_BOOTSTRAP_TRACE_SOURCE=exact-source-identity
+export CHIPIRON_BOOTSTRAP_TRACE_EXPERIMENT=explicit-experiment-identity
+# Optional explicit session override; otherwise the native monitor session is used.
+export CHIPIRON_BOOTSTRAP_TRACE_SESSION=explicit-session-identity
+# Supply the original cumulative accounting offset at THIS session's start.
+export CHIPIRON_BOOTSTRAP_TRACE_BUDGET_OFFSET_SECONDS=0
+```
+
+The offset is an owner-supplied accounting observation. It neither grants credit
+nor represents continuous active computation. If unavailable, it stays `null`.
+Every invocation carries its own restart anchor, boot/process birth identity,
+native session, experiment, source and (for persistent jobs) job ID. Persistent
+workers supply their already-known work directory as an experiment fallback.
+Standalone callers should supply the explicit experiment identity.
+
+UTC and monotonic readings are paired at entry and exit, with sampling uncertainty.
+The domain is host monotonic, qualified by boot and process identity. These are
+operation anchors, not a reconstruction of preceding imports, experiment launch
+or unobserved work. C's launcher owns the first launch anchor and original budget
+offset; it can configure these observations without changing scientific clocks.
+Unknown anchors, boots and resource counters remain unknown. Cross-boot monotonic
+subtraction and interpolation through restarts are forbidden.
+
+The existing JSON report entry point is unchanged:
+
+```bash
+python -m chipiron.environments.morpion.bootstrap.performance_report --work-dir RUN
+```
+
+For phase-only export, `--work-dir` names the diagnostic root:
+
+```bash
+python -m chipiron.environments.morpion.bootstrap.performance_report \
+  --work-dir DIAGNOSTICS --phases --html > report.html
+```
+
+To join existing worker lifecycle, sampled waits, ownership and accepted-attempt
+evidence through G's unchanged Operations reader:
+
+```bash
+python -m chipiron.environments.morpion.bootstrap.performance_report \
+  --work-dir RUN --phases --trace-dir DIAGNOSTICS --html > report.html
+```
+
+Omit `--html` for JSON. No tree, model, recovery routine or external web resource
+is needed. The joined Operations reader retains its existing metadata limits,
+validation, warnings and scientific-acceptance distinctions; the phase report
+retains at most512 Operations timeline rows and declares truncation. No dashboard
+source or frontend is added by this feature.
+
+## What the measurements mean
+
+`bootstrap_phases_v1` extends the existing schema-version1 runtime sink. Fields are
+additive; `format` identifies the phase payload. Each invocation has:
+
+- Paired UTC/Unix/monotonic anchors, explicit domain/boot/session/experiment/source
+  identities, original accounting offset if supplied, and process/job identity.
+- `phases`: bounded synchronous spans with invocation-local ID/parent, elapsed
+  wall time, process CPU, observed self time, outcome and scalar events.
+- `aggregates`: call/failure counts and inclusive/self/process-CPU sums by phase.
+  These include calls whose individual timeline rows were dropped.
+- `counters`: existing native/learning timings, completed hash logical bytes,
+  file/stat inventories, copied bytes and completed synchronization calls.
+- Current-process IO deltas and scoped `StageMeasurement` resources. RSS is a
+  process-lifetime peak; child CPU covers reaped children only. CUDA completion
+  remains unverified unless an existing measurement explicitly establishes it.
+- Original failure type and bounded traceback on a failed observed invocation.
+  Publication failure never causes telemetry to retry, repair or accept science.
+
+Elapsed intervals use monotonic clocks. Self time subtracts observed synchronous
+direct children; it still contains uninstrumented work, waits and observer cost.
+It is neither exclusive CPU nor proof of a bottleneck. Inclusive parent/child CPU
+and elapsed costs must not be added. Native step-report and existing learning
+phase durations can overlap and are labelled as existing counters.
+
+The static report reuses G's finite-number, wall-clock consistency and interval
+union functions. A wall adjustment invalidates placement while preserving valid
+monotonic costs. Observed coverage/overlap is not a causal critical path,
+utilization or a diagnosis of idle time. Different boots/sessions stay separate;
+no line fills a missing interval. Observations alone never prove scientific
+acceptance. Root-replacement attempted/returned markers describe those calls,
+not unconditional completed checkpoint acknowledgement.
+
+Hash accounting observes already consumed streams with `tell`/`fstat`, without
+another payload read. Successful instrumented hashes report total logical bytes
+and unique observed paths, inodes and SHA256 content identities. Hardlinks share
+an inode; separate copies can share content. These are not allocated disk sizes.
+An inode or path can also change contents during an invocation; these inventories
+do not replace mutation fencing. A saturated inventory is explicitly partial.
+Third-party/native reads outside these hooks are not included.
+
+Linux `rchar` includes cached logical reads. `read_bytes` is current-process
+kernel-attributed storage IO, not whole-device traffic or per-phase physical IO.
+Read-ahead, other workers, shared cache, writeback and child processes prevent
+subtraction of these counters from wall time to obtain exclusive IO/wait costs.
+
+## Coverage and remaining uncertainty
+
+| Area | Observation seam |
+| --- | --- |
+| Growth | Existing public stage/live dispatch and backend-independent `grow_runtime_batch`; Python native step reports supply selection/expansion/evaluation/backup counters where present. |
+| Dataset | Population/sampling/materialization, row authentication and acceptance/publication boundaries. |
+| Training | Round and candidate service, shared preparation/split, model/Adam load/save, existing learning phase durations, validation and acceptance/publication. |
+| Reevaluation / EMA / activation | Existing worker services, patch application, origin audits and existing activation phase contexts. |
+| Workers | Persistent job identity and existing runtime lifecycle/wait/ownership records; observed file/JSON handoff operations. |
+| Checkpoints | Barrier request/worker park/frozen events; dependency/source/origin/closure validation; graph save; copies/sync/authority replacement; post-commit rebinding, owner release and disposal. |
+
+Backend-independent macro intervals cover both existing runners. Python-specific
+step subcosts are absent when a backend does not expose them; no hooks are injected
+into Anemone, native transports or R's parity backend. Native IPC serialization,
+execution and wait therefore remain combined inside their existing macro call.
+File-based handoff observations are not end-to-end IPC latency. An in-progress
+preparation can legitimately overlap draining. Records, optimizer histories,
+queues and original fatal/retry decisions retain their existing implementation.
+
+The graph-save wrapper includes origin binding/cleanup done inside the runner;
+its earlier serialization marker is nested and may end before those operations.
+The checkpoint lifecycle continues after root publication through binding and
+owner release. A root-completion-to-deadline gap cannot all be labelled idle.
+
+## Bounds and failures
+
+The phase ring has256 final slots, at most16KiB each, across all processes:4MiB
+logical payload. At most one exclusive temporary per slot adds another4MiB
+logical bound (roughly8MiB plus filesystem allocation/namespace overhead).
+A busy or stale temporary drops that slot's observation; it is never removed by
+another writer or made a launch prerequisite. No synchronization or scientific
+ownership lock is introduced by this sink. Slot collisions and restarts can
+replace observations. This is intentionally lossy, not a permanent event ledger.
+
+Each invocation retains the most recent64 span/event rows,128 aggregate/counter
+keys, and8192 identities per hash inventory. Oversized path identities are omitted
+with a saturation flag. Wire trimming drops older rows first; discarded rows or
+aggregate keys are counted. There is no per-node log, graph traversal for metrics,
+background thread or process sampler. Recording more than8192 unique files leaves
+logical total counters usable and uniqueness explicitly partial.
+
+Ordinary observer, permissions, encoding and sink failures are isolated from the
+operation's return or original exception. A hard process death can leave only an
+incomplete start record, or lose its record entirely. Neither is silently closed
+by a restarted process. Disabled collection uses existing code paths and creates
+no phase output. Optional resources can be unavailable while phase clocks remain
+valid. A missing ring is unmeasured, not zero cost.
+
+## Controlled demonstration and validation
+
+This standalone synthetic fixture is not a scientific launch or qualification:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src /existing/python -B \
+  scripts/demo_bootstrap_observability.py --output /new/approved/demo-directory
+```
+
+It runs five alternating enabled/disabled pairs, four invocations per arm. Each
+invocation sums one million integers, hashes the same992-byte fixture four times,
+and records four counters. It retains actual timings, cache assumptions, sample
+sizes and absolute/relative overhead in `overhead.json`, `actual-summary.json` and
+`actual-report.html`. A separate `four-worker-example.html` explicitly uses
+illustrative concurrent coordinates. The actual work executes sequentially; its
+example graph-size values are fixture scalars, not measured scientific progress.
+
+The microfixture limits itself to30CPU-seconds and small outputs. It measures
+collector/writer overhead for that workload; it cannot bound large-cut, threaded,
+GPU, filesystem-contention or per-node production overhead. No cache eviction or
+large-payload qualification is part of it. Source, dependency and execution-mode
+identities must accompany any result. See `test_morpion_phase_trace.py` and the
+nearest existing performance/recovery regressions for fault and semantic parity.
+
+Before adoption M reconciles this diagnostic candidate with C's exact recovery
+corrections and current integrated source, then owns applicable hosted acceptance.
+Scientific execution and any change to checkpoint/resource policy remain separate.

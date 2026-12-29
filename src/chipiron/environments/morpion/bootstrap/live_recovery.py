@@ -15,6 +15,8 @@ import uuid
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import count, observed, phase
+
 from . import live_prediction_origins, live_source, worker_result_io
 from .config import bootstrap_config_sha256, load_bootstrap_config
 from .continuous_contract import Ref, Source
@@ -55,6 +57,7 @@ _check_declared_closure = worker_result_io.check_declared_closure
 _scientific_identity = worker_result_io.scientific_identity
 
 
+@observed("checkpoint.closure_validation")
 def validate_recovery_closure(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -81,6 +84,7 @@ def validate_recovery_closure(
     )
 
 
+@observed("checkpoint.mutable_inventory")
 def _mutable_paths(paths: MorpionBootstrapPaths) -> list[Path]:
     """Collect the bounded existing mailbox, cursor and advisory projections."""
     from . import reevaluation_queue
@@ -156,6 +160,7 @@ def _retired_input_files(
     return result
 
 
+@observed("checkpoint.dependencies")
 def _runtime_dependencies(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -186,6 +191,7 @@ def _runtime_dependencies(
     def add(path: Path) -> None:
         checked = inside(paths.work_dir, paths.relative_to_work_dir(path))
         files = sorted(checked.rglob("*")) if checked.is_dir() else [checked]
+        count("inventory.entries", len(files))
         for item in files:
             require(not item.is_symlink(), "Symlinked recovery dependency.")
             if item.is_file():
@@ -343,6 +349,7 @@ def _runtime_dependencies(
     return refs, models
 
 
+@observed("checkpoint.source_bindings")
 def _source_bindings(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -369,6 +376,7 @@ def _source_bindings(
     return values
 
 
+@observed("checkpoint.prepare")
 def prepare_runtime_cut(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -400,7 +408,8 @@ def prepare_runtime_cut(
     directory = paths.pipeline_dir / KEY / "cuts" / uuid.uuid4().hex
     directory.mkdir(parents=True, exist_ok=False)
     checkpoint = directory / "checkpoint"
-    runner.save_checkpoint(checkpoint)
+    with phase("checkpoint.graph_save"):
+        runner.save_checkpoint(checkpoint)
     origins = live_prediction_origins.bind_checkpoint(
         tracker, runner.scientific_runtime(), checkpoint
     )
@@ -411,6 +420,7 @@ def prepare_runtime_cut(
         target.parent.mkdir(exist_ok=True)
         with target.open("xb") as output, original.open("rb") as source:
             shutil.copyfileobj(source, output)
+            count("copy.logical_bytes", output.tell())
             output.flush()
             os.fsync(output.fileno())
         require(
@@ -457,6 +467,7 @@ def prepare_runtime_cut(
     return result
 
 
+@observed("checkpoint.validate")
 def validate_runtime_cut(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,

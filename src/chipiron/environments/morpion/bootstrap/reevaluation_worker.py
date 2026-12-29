@@ -20,6 +20,7 @@ from anemone.training_export import (
 from anemone.training_export.serialization import MalformedNodesFieldError
 from atomheart.games.morpion.checkpoints import MorpionStateCheckpointCodec
 
+from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
 from chipiron.environments.morpion.types import MorpionDynamics, MorpionState
 
 from .bootstrap_paths import MorpionBootstrapPaths
@@ -776,6 +777,7 @@ def node_values_to_patch_rows(
     return tuple(rows)
 
 
+@observed_job("reevaluation")
 def run_morpion_reevaluation_worker_once(
     args: MorpionBootstrapArgs,
     *,
@@ -1843,6 +1845,7 @@ __all__ = [
 ]
 
 
+@observed_job("reevaluation")
 def run_live_reevaluation(
     args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,

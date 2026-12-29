@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 
 from chipiron.bootstrap import attempts
+from chipiron.bootstrap.observation import observed
 from chipiron.environments.morpion.learning import load_morpion_supervised_rows_metadata
 from chipiron.environments.morpion.learning.target_policy import (
     training_target_metadata,
@@ -504,6 +505,7 @@ def admit_training(
                 pass
 
 
+@observed("training.validation")
 def _validate(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -925,6 +927,7 @@ def project_training(
     )
 
 
+@observed("training.publication")
 def publish_training(
     paths: MorpionBootstrapPaths,
     attempt: TrainingAttempt,
@@ -1065,6 +1068,7 @@ def _acceptance_deadline(
     return reader_deadline(paths, job)
 
 
+@observed("training.acceptance")
 def accept_training_owned(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,
@@ -1322,6 +1326,7 @@ def compute_training_status(
     )
 
 
+@observed("training.round")
 def run_training(
     args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,

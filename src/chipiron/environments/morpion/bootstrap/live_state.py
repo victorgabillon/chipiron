@@ -14,6 +14,9 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from chipiron.bootstrap.observation import event, observed, phase
+from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
+
 from . import live_source
 from .continuous_contract import Ref, Source
 from .derived.provenance import atomic_json
@@ -274,6 +277,7 @@ def admit_owned(
     return value
 
 
+@observed("science.accept")
 def accept_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -456,6 +460,7 @@ def checkpoint_due(value: dict[str, Any], *, now: float | None = None) -> bool:
     return current >= complete_by - reserve
 
 
+@observed_job("barrier")
 def request_barrier_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -478,6 +483,12 @@ def request_barrier_owned(
         require(time.monotonic() < barrier["deadline"], "Recovery-cut target exceeded.")
         barrier["reason"] = reason
         _write(paths, value)
+        event(
+            "checkpoint.barrier",
+            incarnation=incarnation,
+            phase=value["phase"],
+            **value["barrier"],
+        )
         return value
     require(value["phase"] == "RUNNING", "A live checkpoint barrier is already active.")
     end = min(value["deadline"], value["last_cut_started"] + value["max_loss_seconds"])
@@ -493,9 +504,16 @@ def request_barrier_owned(
         "requested": time.monotonic(),
     }
     _write(paths, value)
+    event(
+        "checkpoint.barrier",
+        incarnation=incarnation,
+        phase=value["phase"],
+        **value["barrier"],
+    )
     return value
 
 
+@observed_job("barrier")
 def park_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -518,6 +536,14 @@ def park_owned(
     if all(w["parked"] == barrier_id for w in value["workers"].values()):
         value["phase"] = "FROZEN"
     _write(paths, value)
+    event(
+        "checkpoint.park",
+        incarnation=incarnation,
+        role=role,
+        phase=value["phase"],
+        barrier_id=barrier_id,
+        requested=value["barrier"]["requested"],
+    )
     return value
 
 
@@ -533,6 +559,7 @@ def fail_owned(paths: MorpionBootstrapPaths, incarnation: str, reason: str) -> N
     _write(paths, value)
 
 
+@observed("checkpoint.commit")
 def commit_cut_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -604,7 +631,10 @@ def commit_cut_owned(
             actual == value and time.monotonic() < barrier["deadline"],
             "Live authority or completion deadline changed during the cut.",
         )
-        save_bootstrap_run_state(prepared, paths.run_state_path, durable=True)
+        event("checkpoint.root_replace_attempted", generation=prepared.generation)
+        with phase("checkpoint.authority_publication"):
+            save_bootstrap_run_state(prepared, paths.run_state_path, durable=True)
+            event("checkpoint.root_replace_returned", generation=prepared.generation)
         require(
             load_bootstrap_run_state(paths.run_state_path) == prepared,
             "Published recovery root does not match the complete cut.",

@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from valanga.evaluations import Certainty
 
+from chipiron.bootstrap.observation import observed
+
 from .continuous_contract import Source
 from .generation_publication_io import artifact_digest, object_digest, require
 from .pipeline_artifacts import reevaluation_patch_from_dict
@@ -260,6 +262,7 @@ def accept_observations(
     tracker.generation += 1
 
 
+@observed("checkpoint.bind_origins")
 def bind_checkpoint(
     tracker: GrowthPredictionOrigins, runtime: Any, checkpoint: Path
 ) -> dict[str, Any]:
@@ -310,6 +313,7 @@ def bind_checkpoint(
     }
 
 
+@observed("checkpoint.accept_binding")
 def accept_checkpoint_binding(
     tracker: GrowthPredictionOrigins, checkpoint: Path, payload: Mapping[str, Any]
 ) -> None:
