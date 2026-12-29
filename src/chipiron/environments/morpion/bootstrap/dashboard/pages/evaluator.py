@@ -12,9 +12,10 @@ from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
     display,
     mapping,
     number,
+    timestamp,
 )
 
-from .overview import loss_plot_rows, loss_rows, loss_scale, trend
+from .overview import loss_rows, loss_scale, trend
 
 if TYPE_CHECKING:
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
@@ -48,6 +49,17 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         )
         st.caption("Architecture: " + display(summary["Architecture"]))
         st.caption(
+            "Active bundle validation loss: "
+            + display(summary["Validation loss"])
+            + " · objective: "
+            + display(summary["Loss name"])
+            + " · model source generation: "
+            + display(summary["Source generation"])
+            + ". Latest accepted training generation: "
+            + display(snapshot.training.get("generation"))
+            + ". Acceptance and activation are distinct; metrics below identify their own source."
+        )
+        st.caption(
             "Representation: "
             + display(summary["Representation"])
             + " · relation_bias_scale: "
@@ -80,8 +92,41 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         resource_summary,
     )
 
-    st.subheader("Candidate continuation lineages")
-    st.dataframe(candidate_lineages(snapshot), hide_index=True, width="stretch")
+    with st.expander("Candidate continuation lineages"):
+        st.dataframe(candidate_lineages(snapshot), hide_index=True, width="stretch")
+    retained = tuple(
+        row
+        for row in snapshot.training_history
+        + tuple(snapshot.scientific_history.get("historical_training", ()))
+        if mapping(row.get("_dashboard")).get("attempt_id")
+    )
+    with st.expander(
+        f"Retained candidate histories · {len(retained)} training observations"
+    ):
+        st.caption(
+            "Selected ancestry and rolled-back ancestor acceptances are separate. A historical acceptance does not activate a descendant model."
+        )
+        st.dataframe(
+            [
+                {
+                    "Candidate": name,
+                    "Learning round": mapping(row.get("_dashboard")).get(
+                        "learning_round"
+                    ),
+                    "Generation": row.get("generation"),
+                    "History": mapping(row.get("_dashboard")).get(
+                        "branch", "selected ancestry"
+                    ),
+                    "Validation loss": mapping(result).get("validation_loss"),
+                    "Train loss": mapping(result).get("train_loss"),
+                    "Source": mapping(row.get("_dashboard")).get("source"),
+                }
+                for row in retained
+                for name, result in mapping(row.get("evaluator_results")).items()
+            ],
+            hide_index=True,
+            width="stretch",
+        )
     with st.expander("Configured versus reported execution"):
         st.dataframe(
             [
@@ -96,7 +141,95 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     )
     st.subheader("All evaluator loss curves")
     logarithmic = loss_scale(st, key="evaluator-loss-scale")
-    render_all_evaluator_losses(st, snapshot, log_scale=logarithmic)
+    axis = st.radio(
+        "Learning X-axis",
+        (
+            "Shared experiment axis",
+            "Learning round",
+        ),
+        horizontal=True,
+        key="evaluator_learning_axis",
+    )
+    st.caption(
+        "Connected curves follow each candidate's retained history. Rolled-back acceptances have separate curves. Datasets change across rounds; losses are not a common test-set ranking."
+    )
+    chosen_models = st.multiselect(
+        "Models shown", names, default=names, key="evaluator_models"
+    )
+    show_training = st.checkbox(
+        "Include training loss", value=False, key="evaluator_show_train"
+    )
+    render_all_evaluator_losses(
+        st,
+        snapshot,
+        log_scale=logarithmic,
+        axis=axis,
+        models=chosen_models,
+        show_training=show_training,
+    )
+    if snapshot.time_mode == "Active elapsed":
+        with st.expander(
+            "All retained losses · including unplaced active-time observations"
+        ):
+            st.caption(
+                "Original dates and rounds remain independent evidence. Missing active positions do not erase saved measurements."
+            )
+            st.dataframe(
+                [
+                    {
+                        "Evaluator": name,
+                        "Validation loss": mapping(result).get("validation_loss"),
+                        "Train loss": mapping(result).get("train_loss"),
+                        "Recorded date": row.get("updated_at_utc"),
+                        "Round": mapping(row.get("_dashboard")).get("round"),
+                        "Source": mapping(row.get("_dashboard")).get(
+                            "source", "Legacy saved training"
+                        ),
+                    }
+                    for row in snapshot.training_history
+                    for name, result in mapping(row.get("evaluator_results")).items()
+                ],
+                hide_index=True,
+                width="stretch",
+            )
+    undated = [
+        row
+        for row in snapshot.training_history
+        if timestamp(row.get("updated_at_utc")) is None
+    ]
+    if undated:
+        with st.expander(f"{len(undated)} training observations without dates"):
+            st.caption(
+                "These saved values have no trustworthy time position and are not plotted."
+            )
+            st.dataframe(
+                [
+                    {
+                        "Evaluator": name,
+                        "Validation loss": mapping(result).get("validation_loss"),
+                        "Train loss": mapping(result).get("train_loss"),
+                        "Generation": row.get("generation"),
+                        "Source": mapping(row.get("_dashboard")).get(
+                            "source", "Legacy saved training"
+                        ),
+                    }
+                    for row in undated
+                    for name, result in mapping(row.get("evaluator_results")).items()
+                ],
+                hide_index=True,
+                width="stretch",
+            )
+    with st.expander("Accepted training identities and model activations"):
+        st.dataframe(
+            [mapping(row.get("_dashboard")) for row in snapshot.training_history],
+            hide_index=True,
+        )
+        st.caption(
+            "Activation epochs establish model binding, independently of training acceptance. Exact activation wall times are unavailable where not retained."
+        )
+        st.dataframe(
+            snapshot.scientific_history.get("activations", ()), hide_index=True
+        )
     comparison: list[dict[str, Any]] = [
         {
             "Evaluator": name,
@@ -112,12 +245,29 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         st.caption(
             "Latest saved training comparison · generation "
             + display(snapshot.training.get("generation"))
-            + " · lower validation loss is better within the same objective and dataset."
+            + " · grouped by objective, then sorted by loss. Cross-cohort comparisons are not rankings."
         )
         st.dataframe(
-            sorted(comparison, key=lambda row: row["Validation loss"]),
+            sorted(
+                comparison,
+                key=lambda row: (str(row["Objective"]), row["Validation loss"]),
+            ),
             hide_index=True,
             width="stretch",
+        )
+    provenance = mapping(snapshot.training.get("_dashboard"))
+    st.caption(
+        "Accepted attempt: "
+        + display(provenance.get("attempt_id"))
+        + " · learning round "
+        + display(provenance.get("learning_round"))
+    )
+    if provenance.get("dataset"):
+        with st.expander("Exact comparison cohort"):
+            st.json(provenance["dataset"])
+    else:
+        st.caption(
+            "Shared comparison cohort is not established by this legacy observation."
         )
     selected = st.selectbox(
         "Inspect evaluator",
@@ -147,7 +297,11 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     st.caption(
         "Validation loss uses the configured objective on that generation's Dataset. Values across generations are descriptive."
     )
-    losses = loss_rows(snapshot, selected)
+    losses = [
+        row
+        for row in loss_rows(snapshot, selected, axis=axis)
+        if show_training or row.get("split") == "Validation"
+    ]
     trend(
         st,
         title="Learning history · " + selected,
@@ -155,6 +309,8 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         color=PALETTE["green"],
         key="evaluator-loss",
         log_scale=logarithmic,
+        x_title=axis,
+        snapshot=snapshot,
     )
     metric_row(
         st,
@@ -183,41 +339,50 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
 
 
 def render_all_evaluator_losses(
-    st: Any, snapshot: BootstrapDashboardSnapshot, *, log_scale: bool = False
+    st: Any,
+    snapshot: BootstrapDashboardSnapshot,
+    *,
+    log_scale: bool = False,
+    axis: str = "Shared experiment axis",
+    models: list[str] | None = None,
+    show_training: bool = False,
 ) -> None:
-    """Keep each evaluator identifiable by color, with train/validation line styles."""
-    import plotly.express as px
-
-    rows = loss_rows(snapshot)
-    if not rows:
-        st.caption("Waiting for the first saved observation.")
-        return
-    rows = loss_plot_rows(st, rows, log_scale=log_scale)
-    for row in rows:
-        row["evaluator"], row["split"] = row["series"].rsplit(" · ", 1)
-    figure = px.line(
-        rows,
-        x="time",
-        y="value",
-        color="evaluator",
-        line_dash="split",
-        color_discrete_sequence=px.colors.qualitative.Safe,
-        markers=True,
-        height=420,
-        labels={
-            "time": "Recorded training time",
-            "value": "Loss",
-            "evaluator": "Evaluator",
-            "split": "Split",
-        },
+    """Show validation first and preserve shared bounds and session breaks."""
+    all_rows = loss_rows(snapshot, axis=axis)
+    model_names = sorted({row["evaluator"] for row in all_rows})
+    colors = (
+        "#006757",
+        "#24617a",
+        "#ae632b",
+        "#755c99",
+        "#af4768",
+        "#526c29",
+        "#476481",
+        "#795648",
+        "#666666",
     )
-    figure.update_layout(
-        margin={"l": 8, "r": 8, "t": 12, "b": 8}, legend_title_text="Evaluator · split"
-    )
-    figure.update_yaxes(type="log" if log_scale else "linear")
-    st.plotly_chart(
-        figure,
-        width="stretch",
-        config={"displayModeBar": False},
+    rows = [
+        {
+            **row,
+            "series": row["series"]
+            if show_training
+            else row["evaluator"]
+            + (" · rolled back" if row.get("branch") == "rolled-back" else ""),
+            "color": colors[model_names.index(row["evaluator"]) % len(colors)],
+        }
+        for row in all_rows
+        if (show_training or row.get("split") == "Validation")
+        and (models is None or row.get("evaluator") in models)
+    ]
+    trend(
+        st,
+        title="Evaluator learning · "
+        + ("training and validation" if show_training else "validation"),
+        rows=rows,
+        color=PALETTE["green"],
         key="evaluator-all-losses",
+        log_scale=log_scale,
+        height=520,
+        x_title=axis,
+        snapshot=snapshot,
     )
