@@ -70,6 +70,7 @@ from .runtime.runner import (
     default_search_args,
 )
 from .runtime_capabilities import (
+    EvaluatorRefreshRuntime,
     EvaluatorSwitchRuntime,
     ModelActivationRuntime,
     supports_runtime_capability,
@@ -565,6 +566,16 @@ def activate_model(
             supports_runtime_capability(runtime[0], ModelActivationRuntime),
             "Activation requires a complete model activation runtime.",
         )
+        if activation_policy(paths, captured) == MODEL_ONLY_POLICY:
+            require(
+                supports_runtime_capability(runtime[0], EvaluatorSwitchRuntime),
+                "Activation runtime requires the evaluator switch capability.",
+            )
+        else:
+            require(
+                supports_runtime_capability(runtime[0], EvaluatorRefreshRuntime),
+                "Activation runtime requires the evaluator refresh capability.",
+            )
     from . import reevaluation_queue as queue
 
     # Fence production before taking Growth ownership; never wait for the
@@ -786,8 +797,6 @@ def activate_model(
                         "switch_performance": optional_finish(refresh_measurement),
                     }
                 else:
-                    from .runtime_capabilities import EvaluatorRefreshRuntime
-
                     refresh_runtime = runner
                     require(
                         supports_runtime_capability(
