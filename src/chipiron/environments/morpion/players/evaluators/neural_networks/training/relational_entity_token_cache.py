@@ -1,5 +1,6 @@
 """Packed relational entity-token cache for Morpion supervised rows."""
 
+import hashlib
 import json
 import os
 from dataclasses import asdict, dataclass
@@ -60,6 +61,8 @@ class MorpionRelationalEntityTokenCachePaths:
 
     tensor_path: Path
     manifest_path: Path
+    # Only content-authenticated shared bundles supply this relocation binding.
+    source_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,6 +405,7 @@ def _try_load_valid_relational_entity_token_cache(
         manifest,
         rows_path=rows_path,
         entity_max_tokens=entity_max_tokens,
+        source_sha256=paths.source_sha256,
     ):
         return None
     payload = _read_relational_entity_token_cache_payload(paths.tensor_path)
@@ -583,11 +587,16 @@ def _manifest_matches_rows(
     *,
     rows_path: str | os.PathLike[str],
     entity_max_tokens: int,
+    source_sha256: str | None = None,
 ) -> bool:
     """Return whether a manifest matches its source and relational schema."""
     source = Path(rows_path).resolve()
     try:
         source_stat = source.stat()
+        if source_sha256 is not None:
+            with source.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != source_sha256:
+                    return False
     except OSError:
         return False
     return (
@@ -595,9 +604,12 @@ def _manifest_matches_rows(
         and manifest.input_representation == MORPION_ENTITY_TOKEN_INPUT_REPRESENTATION
         and manifest.relation_schema == MORPION_ENTITY_RELATION_SCHEMA
         and manifest.relation_type_count == MORPION_ENTITY_RELATION_TYPE_COUNT
-        and manifest.source_rows_path == str(source)
+        and (source_sha256 is not None or manifest.source_rows_path == str(source))
         and manifest.source_rows_size == source_stat.st_size
-        and manifest.source_rows_mtime_ns == source_stat.st_mtime_ns
+        and (
+            source_sha256 is not None
+            or manifest.source_rows_mtime_ns == source_stat.st_mtime_ns
+        )
         and manifest.entity_max_tokens == entity_max_tokens
         and manifest.input_feature_dim == MORPION_ENTITY_TOKEN_FEATURE_DIM
         and manifest.packed_input_shape[1] == MORPION_ENTITY_TOKEN_FEATURE_DIM

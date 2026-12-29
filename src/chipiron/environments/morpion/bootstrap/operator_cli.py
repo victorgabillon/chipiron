@@ -209,6 +209,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-elapsed-seconds", type=positive_seconds, required=True
     )
     continuation.add_argument("--dry-run", action="store_true")
+    continuation.add_argument(
+        "--live-checkpoint-reserve-seconds",
+        type=positive_seconds,
+        help="Authenticate a larger operational reserve without changing the scientific recipe",
+    )
     commands.add_parser(
         "settled-discard",
         parents=[shared],
@@ -255,7 +260,10 @@ def main(argv: list[str] | None = None) -> int:
             from .live_continuation import continue_live
 
             result = continue_live(
-                args.parent, args.max_elapsed_seconds, dry_run=args.dry_run
+                args.parent,
+                args.max_elapsed_seconds,
+                dry_run=args.dry_run,
+                checkpoint_reserve_seconds=args.live_checkpoint_reserve_seconds,
             )
             print(json.dumps(result, indent=2))
             return 0
