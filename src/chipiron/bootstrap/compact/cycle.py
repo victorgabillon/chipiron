@@ -464,8 +464,9 @@ class Bootstrap:
                 previous = read_json(self.root, Ref.from_metadata(expected_parent))
                 require(
                     manifest["before"]
-                    == {k: previous[k] for k in ("weights", "adam", "steps")},
-                    "Candidate did not continue its own accepted Adam history.",
+                    == {k: previous[k] for k in ("weights", "adam", "steps")}
+                    and manifest["rng_before"] == previous["rng_after"],
+                    "Candidate did not continue its own accepted optimizer/RNG history.",
                 )
             measured = validation_loss(model, self.validation)
             require(

@@ -70,13 +70,17 @@ configure_torch_process_threads(intra_op=1, inter_op=1)
 settings = replace(
     DEFAULT_SETTINGS,
     rounds=2,
-    candidates=(Candidate("small", 4, 0.03, 72),
-                Candidate("smooth", 6, 0.01, 93, "tanh")),
+    candidates=(
+        Candidate("small", 4, 0.03, 72),
+        Candidate("smooth", 6, 0.01, 93, "tanh"),
+    ),
 )
 with ownership(Path("/tmp/custom-nim")):
     run = fresh(
-        Path("/tmp/custom-nim"), problem=problem(11, "black"),
-        settings=settings, backend=NimBackend(root_stones=11, turn="black"),
+        Path("/tmp/custom-nim"),
+        problem=problem(11, "black"),
+        settings=settings,
+        backend=NimBackend(root_stones=11, turn="black"),
     )
     for _ in range(settings.rounds):
         run.run_round()

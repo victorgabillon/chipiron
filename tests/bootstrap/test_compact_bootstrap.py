@@ -1,12 +1,22 @@
 """Actual game learning, configuration and cold continuation through one coordinator."""
 
+import io
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+import torch
 
+from chipiron.bootstrap.attempts import Pending
 from chipiron.bootstrap.bounded_contract import Ref
-from chipiron.bootstrap.compact.artifacts import ownership, read_json
+from chipiron.bootstrap.compact.artifacts import (
+    ownership,
+    put_bytes,
+    put_json,
+    read_bytes,
+    read_json,
+)
+from chipiron.bootstrap.compact.learning import load_candidate
 from chipiron.bootstrap.compact.problem import Candidate, Settings, holdout, partition
 from chipiron.bootstrap.compact.recovery import fresh, restore, save
 from chipiron.bootstrap.compact.runner import (
@@ -208,3 +218,59 @@ def test_failed_next_operation_requires_cold_restore(
             backend=NIM.backend("python", NIM.profile),
         )
         assert len(restored.pending) == 1
+
+
+def test_other_candidate_rng_and_false_parent_lineage_refuse(tmp_path: Path) -> None:
+    """Reject valid but foreign RNG bytes and a false resumed-candidate RNG claim."""
+    with ownership(tmp_path):
+        run = fresh(
+            tmp_path,
+            problem=NIM.problem,
+            settings=NIM.defaults,
+            backend=NIM.backend("python", NIM.profile),
+        )
+        run.run_round()
+        save(run)
+        parents = [run.parents[spec.name] for spec in run.settings.candidates]
+        assert all(parent is not None for parent in parents)
+        first, second = [
+            read_json(tmp_path, parent) for parent in parents if parent is not None
+        ]
+        assert first["rng_after"] != second["rng_after"]
+
+        def checkpoint(manifest: dict[str, Any]) -> dict[str, Any]:
+            return torch.load(
+                io.BytesIO(read_bytes(tmp_path, Ref.from_metadata(manifest["state"]))),
+                weights_only=True,
+            )
+
+        altered = checkpoint(second)
+        altered["rng"] = checkpoint(first)["rng"]
+        buffer = io.BytesIO()
+        torch.save(altered, buffer)
+        second["state"] = put_bytes(tmp_path, buffer.getvalue(), "pt").to_metadata()
+        before = (tmp_path / "accepted.json").read_bytes()
+        with pytest.raises(ValueError, match="Candidate RNG changed"):
+            load_candidate(
+                tmp_path, put_json(tmp_path, second), run.settings.candidates[1]
+            )
+        assert (tmp_path / "accepted.json").read_bytes() == before
+
+        ready, _ = run.prepare_dataset(2)
+        with run.admit_training(ready, 2) as admitted:
+            assert isinstance(admitted, Pending)
+            result = run.publish_training(
+                admitted.attempt, run.compute_training(admitted.attempt)
+            )
+            forged = read_json(tmp_path, result)
+            name = run.settings.candidates[0].name
+            manifest = read_json(
+                tmp_path, Ref.from_metadata(forged["candidates"][name])
+            )
+            manifest["rng_before"] = second["rng_after"]
+            forged["candidates"][name] = put_json(tmp_path, manifest).to_metadata()
+            with pytest.raises(ValueError, match="optimizer/RNG history"):
+                run.accept_training(put_json(tmp_path, forged))
+            assert run.frame.state.last_accepted_round == 1
+            run.accept_training(result)
+            assert run.frame.state.last_accepted_round == 2

@@ -48,7 +48,9 @@ Recovery authenticates the complete file closure and semantic references before
 constructing one mutable search graph. It validates each candidate parent and
 the accepted incumbent, binds the actual root to the game recipe, and checks
 the restored graph fingerprint and evaluator generation. Missing Adam is an
-error, never permission to start a fresh optimizer. Losing candidates continue
+error, never permission to start a fresh optimizer. Saved candidate RNG bytes
+must match their recorded digest, and resumed training must start from that
+candidate parent's recorded RNG; another candidate's valid stream is refused. Losing candidates continue
 their own history rather than adopting the winner's weights.
 
 ## Interruption boundaries

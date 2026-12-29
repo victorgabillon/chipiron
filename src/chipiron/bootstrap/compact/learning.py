@@ -133,11 +133,13 @@ def adam_identity(optimizer: torch.optim.Adam) -> str:
     return object_digest(state)
 
 
-def rng_identity() -> str:
-    """Identify the two candidate-owned streams without advancing either one."""
+def rng_identity(state: dict[str, Any] | None = None) -> str:
+    """Identify current or saved candidate streams without advancing either one."""
+    if state is None:
+        state = {"python": random.getstate(), "torch": torch.get_rng_state()}
     return object_digest({
-        "python": random.getstate(),
-        "torch": torch.get_rng_state().tolist(),
+        "python": state["python"],
+        "torch": state["torch"].tolist(),
     })
 
 
@@ -164,6 +166,10 @@ def load_candidate(
     require(
         isinstance(state, dict) and "adam" in state and "rng" in state,
         "Missing optimizer state or candidate RNG.",
+    )
+    require(
+        rng_identity(state["rng"]) == manifest["rng_after"],
+        "Candidate RNG changed.",
     )
     model = make_model(
         candidate.width, input_size=input_size, activation=candidate.activation

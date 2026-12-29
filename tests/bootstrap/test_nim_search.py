@@ -1,5 +1,7 @@
 """Independent fixed-White Nim witnesses through the shared Python adapter."""
 
+from copy import deepcopy
+from dataclasses import replace
 from random import Random
 from typing import TYPE_CHECKING
 
@@ -84,26 +86,29 @@ def test_partial_winning_proof_and_incomplete_loss(turn: str) -> None:
     assert parent.metadata["search_observation_v1"]["proofs"]["effective"] is None
 
 
-def test_shared_parent_increases_decreases_and_future_evaluator() -> None:
-    """A shared leaf reaches all minimizing parents, then the maximizing root."""
-    search = NimBackend(10).fresh(lambda _: 0.0)
+@pytest.mark.parametrize("turn", ["white", "black"])
+def test_shared_parent_increases_decreases_and_future_evaluator(turn: str) -> None:
+    """A shared leaf reaches every parent and the root for either minimax role."""
+    sign = 1 if turn == "white" else -1
+    search = NimBackend(10, turn).fresh(lambda _: 0.0)
     search.grow(2)
     rows = search.observe(limit=32)
     shared = next(
-        row for row in rows if row.depth == 2 and row.state_ref_payload == (6, 1)
+        row for row in rows if row.depth == 2 and row.state_ref_payload == (6, sign)
     )
     by_id = {row.node_id: row for row in rows}
     assert {by_id[parent].state_ref_payload for parent in shared.parent_ids} == {
-        (7, -1),
-        (8, -1),
-        (9, -1),
+        (7, -sign),
+        (8, -sign),
+        (9, -sign),
     }
     before = search.observe(limit=32)
     generation = search.generation
     search.switch(lambda _: 0.25)
     assert search.generation == generation + 1
     assert search.observe(limit=32) == before
-    for score, expected in ((-7.0, -7.0), (7.0, 0.0), (-4.0, -4.0)):
+    for raw, backed in ((-7.0, -7.0), (7.0, 0.0), (-4.0, -4.0)):
+        score, expected = sign * raw, sign * backed
         result = search.apply((
             NodeValueUpdate(shared.node_id, score, is_exact=False, is_terminal=False),
         ))
@@ -194,3 +199,20 @@ def test_codec_cold_continuation_and_proof_protection(tmp_path: Path) -> None:
             delta_ref=codec.dump_anchor_ref(NimState(3, Color.BLACK)),
             branch_from_parent=True,
         )
+
+
+def test_training_rejects_contradictory_proof_and_ignores_estimated_win() -> None:
+    """Number +1 alone cannot enter the proved-target dataset; winner mismatch refuses."""
+    from chipiron.environments.nim.bootstrap.learning import exact_rows
+
+    search = NimBackend(3).fresh(lambda _: 1.0)
+    estimate = search.observe(limit=4)[0]
+    search.grow()
+    rows = search.observe(limit=16)
+    assert estimate.effective_value_scalar == 1.0 and not estimate.is_exact
+    assert exact_rows((estimate, *rows)) == exact_rows(rows)
+    proved = rows[0]
+    metadata = deepcopy(proved.metadata)
+    metadata["search_observation_v1"]["proofs"]["effective"]["winner"] = "black"
+    with pytest.raises(ValueError, match="scalar disagree"):
+        exact_rows((replace(proved, metadata=metadata),))

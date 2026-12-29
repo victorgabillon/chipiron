@@ -32,17 +32,41 @@ dataset or reevaluation. Recovery constructs one graph after verifying closure.
 
 Against integrated baseline `3433d364`, the six Integer modules `artifacts`,
 `cycle`, `learning`, `recovery`, `search` and `__main__` contained **2,071 physical
-lines**, including docstrings/blanks. They now contain **514 lines** of
-game composition and compatibility entry points. The removed orchestration
-lives once in `bootstrap/compact`, rather than being copied for Nim. Both games
-also reuse `bootstrap/python_search.py` for Python graph operations.
+lines**, including docstrings/blanks. They now contain **514 lines** of game
+composition and compatibility entry points. That relocation alone does not
+establish a net reduction. The complete production accounting is:
 
-This is relocation and reuse, not a claim of a smaller total repository. The
-new game, configuration, stronger checks, tests and tutorials add code. The
-important reductions are **one** candidate training/round/recovery implementation
-for two complete games, **zero** Nim-specific learning engines, and configurable
-rounds/model counts without coordinator edits. Existing Integer imports remain
-small bridges because the established tests and contributor commands use them.
+| Production scope | Before | After | Net lines |
+|---|---:|---:|---:|
+| New compact modules + Python adapter + existing backend contract | 86 | 2,370 | +2,284 |
+| Complete Integer Bootstrap package, including native adapter/diagnostics | 2,714 | 1,162 | −1,552 |
+| Complete Nim environment/Bootstrap package, including oracle/diagnostics | 0 | 509 | +509 |
+| **Total** | **2,800** | **4,041** | **+1,241** |
+
+These are physical lines, not a complexity score. Unchanged lower shared
+mechanisms and Morpion source contribute zero to the delta and are excluded.
+The three affected test files add **511 net lines** separately; tutorials,
+diagrams, navigation and README add **742 net documentation lines**, not runtime behavior.
+No dependencies, production scheduler, native engine or storage provider were added.
+
+The repository grows: a new adversarial game, configuration, stronger checks and
+explanation have costs. The concrete reuse improvement is **one** candidate
+training/round/recovery implementation for two complete games, **zero**
+Nim-specific learning engines, and configurable rounds/model counts without
+coordinator edits. Existing Integer imports remain small bridges because the
+established tests and contributor commands use them. Removing those bridges now
+would add caller churn without deleting a second implementation.
+
+For a next supported game, the delivered Nim integration gives an honest
+boilerplate reference: **233 lines** of search/codec composition, **134 lines** of
+features/proof-aware rows and **35 lines** of entrypoint composition; another
+**105 lines** provide the independent oracle and diagnostic report. Two package
+markers add two lines. The entrypoint only selects the factory and passes a
+`Problem`, `Settings` and report callback to `Application`/`main`. A shorter
+inline report is possible, but does not remove the need to validate a game's
+science. The [runnable custom composition](adding_a_game.md#a-complete-custom-composition)
+changes root/player/models/rounds through these same owners. No fourth game or
+second learning engine is needed to demonstrate that seam.
 
 ## Observation review against integrated R work
 
