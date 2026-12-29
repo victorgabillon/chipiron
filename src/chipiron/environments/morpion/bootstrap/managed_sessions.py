@@ -1308,7 +1308,7 @@ def validate_scientific_termination(
     require(isinstance(terminal, dict), "Missing scientific termination.")
     assert isinstance(terminal, dict)
     if state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live":
-        from .live_state import KEY as LIVE
+        from .live_source import KEY as LIVE
         from .worker_result_io import (
             CUT,
             ORIGINS,

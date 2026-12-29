@@ -767,7 +767,7 @@ def _train_morpion_regressor_streaming(
         from .supervision_diagnostics import diagnostic_rows, observe_supervision
 
         observation_rows = diagnostic_rows(training_args.dataset_file, args.max_rows)
-        observed, predictions_before = observe_supervision(
+        observations_before, predictions_before = observe_supervision(
             model,
             cached_prediction_batch_builder,
             observation_rows,
@@ -775,7 +775,7 @@ def _train_morpion_regressor_streaming(
             device,
             target_metadata[SUPERVISION_KEY]["policy"],
         )
-        supervision_observations["before"] = observed
+        supervision_observations["before"] = observations_before
 
     optimizer_steps = 0
     training_examples_seen = 0
@@ -1154,7 +1154,7 @@ def _train_morpion_regressor_streaming(
     if observation_rows and cached_prediction_batch_builder is not None:
         from .supervision_diagnostics import observe_supervision
 
-        observed, _ = observe_supervision(
+        observations_after, _ = observe_supervision(
             model,
             cached_prediction_batch_builder,
             observation_rows,
@@ -1163,7 +1163,7 @@ def _train_morpion_regressor_streaming(
             target_metadata[SUPERVISION_KEY]["policy"],
             before=predictions_before,
         )
-        supervision_observations["after"] = observed
+        supervision_observations["after"] = observations_after
     training_metadata: dict[str, object] = {
         **(
             {"supervision_diagnostics": supervision_observations}

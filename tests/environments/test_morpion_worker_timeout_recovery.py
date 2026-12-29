@@ -229,6 +229,35 @@ def test_recovery_keeps_worker_failure(
 
 
 @pytest.mark.fast
+def test_operator_recovery_delegates_to_launcher(
+    endpoint: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the explicit recovery command bound to the existing launcher checks."""
+    from chipiron.environments.morpion.bootstrap import launcher, operator_cli
+
+    paths, _, _ = endpoint
+    calls = []
+
+    def execute(
+        selected: MorpionBootstrapPaths, expected: str, *, dry_run: bool = False
+    ) -> int:
+        calls.append((selected.work_dir, expected, dry_run))
+        return 7
+
+    monkeypatch.setattr(launcher, "execute_worker_timeout_recovery", execute)
+    result = operator_cli.main([
+        "recover-worker-timeout",
+        "--work-dir",
+        str(paths.work_dir),
+        "--expect-close",
+        "a" * 64,
+        "--dry-run",
+    ])
+    assert result == 7
+    assert calls == [(paths.work_dir, "a" * 64, True)]
+
+
+@pytest.mark.fast
 def test_operator_exposes_explicit_recovery() -> None:
     """Expose the predecessor-bound recovery action through the public CLI."""
     args = build_parser().parse_args([

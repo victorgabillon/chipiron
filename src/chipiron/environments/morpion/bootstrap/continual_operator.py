@@ -63,6 +63,7 @@ from .worker_result_io import scientific_records
 
 if TYPE_CHECKING:
     from argparse import ArgumentParser
+    from collections.abc import Callable
 
     from .bootstrap_args import MorpionBootstrapArgs
     from .bootstrap_paths import MorpionBootstrapPaths
@@ -70,7 +71,11 @@ if TYPE_CHECKING:
     from .run_state import MorpionBootstrapRunState
 
 
-def add_continual_arguments(parser: ArgumentParser) -> None:
+def add_continual_arguments(
+    parser: ArgumentParser,
+    *,
+    optional_positive_int: Callable[[str], int | None],
+) -> None:
     """Expose the explicit experiment policy through the existing launcher."""
     schedules = parser.add_mutually_exclusive_group()
     schedules.add_argument(
@@ -110,14 +115,9 @@ def add_continual_arguments(parser: ArgumentParser) -> None:
             )
             continue
         if name == "worker_max_seconds":
-            # Deferred until launcher parsing, after both modules are initialized.
-            from .launcher import (
-                _parse_optional_positive_int,  # pylint: disable=cyclic-import
-            )
-
             parser.add_argument(
                 "--worker-max-seconds",
-                type=_parse_optional_positive_int,
+                type=optional_positive_int,
                 default=default,
                 help="Optional per-worker timeout in seconds; default none. Total run and resource limits always apply.",
             )
@@ -450,46 +450,6 @@ def plan_worker_timeout_recovery(
             paths, plan["managed_session"], expected_close
         ),
     }
-
-
-def execute_worker_timeout_recovery(
-    paths: MorpionBootstrapPaths, expected_close: str, *, dry_run: bool = False
-) -> int:
-    """Use ordinary numerical setup and the native monitor for explicit recovery."""
-    from .bootstrap_args import MorpionBootstrapArgs
-    from .execution_profile import bootstrap_execution
-    from .launcher import _scientific_args
-
-    plan = plan_worker_timeout_recovery(paths, expected_close)
-    policy = policy_from_metadata(
-        load_bootstrap_config(paths.bootstrap_config_path).metadata
-    )
-    assert policy is not None
-    # Conservatively reserve the entire workspace cap again, plus scratch and
-    # free-space floor; no old data or environment is removed to meet admission.
-    required = (
-        policy.max_workspace_mb + policy.max_scratch_mb + policy.min_free_disk_mb
-    ) * 2**20
-    free = shutil.disk_usage(paths.work_dir).free
-    plan["disk_preflight"] = {"free_bytes": free, "required_bytes": required}
-    print(json.dumps(plan, indent=2), flush=True)
-    require(
-        free >= required,
-        "Insufficient disk for retained workspace, scratch and free-space floor.",
-    )
-    if dry_run:
-        return 0
-    args = _scientific_args(
-        MorpionBootstrapArgs(work_dir=paths.work_dir),
-        load_bootstrap_config(paths.bootstrap_config_path),
-    )
-    with bootstrap_execution(args, process_start=True):
-        run_monitored_continual_experiment(
-            paths,
-            Path(plan["supervisor"]["path"]),
-            recover_worker_timeout=expected_close,
-        )
-    return 0
 
 
 def run_monitored_continual_experiment(

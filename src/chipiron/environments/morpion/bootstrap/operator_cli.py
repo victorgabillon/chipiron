@@ -338,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         work_dir = resolve_work_dir(args.work_dir)
         if args.command == "recover-worker-timeout":
             from .bootstrap_paths import MorpionBootstrapPaths
-            from .continual_operator import execute_worker_timeout_recovery
+            from .launcher import execute_worker_timeout_recovery
 
             try:
                 return execute_worker_timeout_recovery(

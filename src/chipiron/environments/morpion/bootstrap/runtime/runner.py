@@ -60,7 +60,8 @@ from anemone.tree_manager import InitialExpansionRejectedError, OpeningExpansion
 from anemone.value_updates import NodeValueUpdate
 from atomheart.games.morpion import initial_state
 
-from chipiron.bootstrap.observation import CURRENT, count, event, observed
+from chipiron.bootstrap.observation import CURRENT, event, observed
+from chipiron.bootstrap.observation import count as observe_count
 from chipiron.environments.morpion.bootstrap.config import (
     DEFAULT_MORPION_TREE_BRANCH_LIMIT,
     MorpionBootstrapRolloutConfig,
@@ -1105,8 +1106,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
                     if isinstance(phase_time, (int, float)) and not isinstance(
                         phase_time, bool
                     ):
-                        count("growth.native." + phase_name, phase_time)
-                count("growth.native.steps")
+                        observe_count("growth.native." + phase_name, phase_time)
+                observe_count("growth.native.steps")
             self._capture_action_comparisons(runtime, step_report)
             tree = getattr(runtime, "tree", None)
             branch_count = getattr(tree, "branch_count", None)
