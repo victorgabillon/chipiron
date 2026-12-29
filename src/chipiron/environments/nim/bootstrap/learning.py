@@ -77,6 +77,7 @@ def exact_rows(observations: tuple[TrainingNodeSnapshot, ...]) -> tuple[Row, ...
             and proof["winner"] in ("white", "black"),
             "Exact Nim value lacks a structured winner.",
         )
+        proof = cast("dict[str, Any]", proof)
         require(
             selected[0] == (1.0 if proof["winner"] == "white" else -1.0),
             "Nim proof and fixed-White scalar disagree.",

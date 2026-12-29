@@ -77,7 +77,7 @@ def observations(
                 effective_value_extractor=scalar,
             )
             evaluation = node.tree_evaluation
-            metadata = {
+            metadata: dict[str, Any] = {
                 "edges": tuple(
                     (dynamics.action_name(node.state, action), str(child.id))
                     for action, child in node.iter_child_links()

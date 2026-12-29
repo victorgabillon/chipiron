@@ -40,8 +40,8 @@ establish a net reduction. The complete production accounting is:
 |---|---:|---:|---:|
 | New compact modules + Python adapter + existing backend contract | 86 | 2,370 | +2,284 |
 | Complete Integer Bootstrap package, including native adapter/diagnostics | 2,714 | 1,162 | −1,552 |
-| Complete Nim environment/Bootstrap package, including oracle/diagnostics | 0 | 509 | +509 |
-| **Total** | **2,800** | **4,041** | **+1,241** |
+| Complete Nim environment/Bootstrap package, including oracle/diagnostics | 0 | 510 | +510 |
+| **Total** | **2,800** | **4,042** | **+1,242** |
 
 These are physical lines, not a complexity score. Unchanged lower shared
 mechanisms and Morpion source contribute zero to the delta and are excluded.
@@ -58,7 +58,7 @@ established tests and contributor commands use them. Removing those bridges now
 would add caller churn without deleting a second implementation.
 
 For a next supported game, the delivered Nim integration gives an honest
-boilerplate reference: **233 lines** of search/codec composition, **134 lines** of
+boilerplate reference: **233 lines** of search/codec composition, **135 lines** of
 features/proof-aware rows and **35 lines** of entrypoint composition; another
 **105 lines** provide the independent oracle and diagnostic report. Two package
 markers add two lines. The entrypoint only selects the factory and passes a

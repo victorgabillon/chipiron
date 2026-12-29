@@ -23,7 +23,7 @@ def select_backend(name: str, profile: str) -> SearchFactory:
 
 
 APPLICATION = Application(
-    __package__,
+    "chipiron.environments.nim.bootstrap",
     problem(),
     select_backend,
     report,
