@@ -12,6 +12,8 @@ from pathlib import Path
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING
 
+from chipiron.bootstrap.observation import count, phase
+
 from .bootstrap_paths import MorpionBootstrapPaths
 from .execution_profile import launcher_execution
 from .generation_publication_io import (
@@ -223,7 +225,11 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
         if launcher.bootstrap_args.live_checkpoint_seconds is not None:
             from .live_worker import LiveWorker
 
-            live = LiveWorker(launcher, paths, growth_session)
+            with (
+                trace_scope(launcher.pipeline_stage, experiment_id=str(paths.work_dir)),
+                phase("worker.registration"),
+            ):
+                live = LiveWorker(launcher, paths, growth_session)
         for sig in (signal.SIGINT, signal.SIGTERM):
             previous = signal.signal(sig, _interrupt)
             resources.callback(signal.signal, sig, previous)
@@ -254,13 +260,20 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     # Preserve the original process/start clock during cold
                     # initialization; it is not an idle interval or a fresh job.
                     state.update("starting")
-                if live is not None and not live.boundary(
-                    jobs_exhausted=launcher.worker_max_jobs is not None
-                    and job_id >= launcher.worker_max_jobs
-                ):
-                    state.update("idle", completed_jobs=job_id)
-                    time.sleep(min(1.0, launcher.worker_poll_seconds))
-                    continue
+                if live is not None:
+                    with trace_scope(
+                        launcher.pipeline_stage, experiment_id=str(paths.work_dir)
+                    ):
+                        count("boundary.calls")
+                        allowed = live.boundary(
+                            jobs_exhausted=launcher.worker_max_jobs is not None
+                            and job_id >= launcher.worker_max_jobs
+                        )
+                        count("boundary.allowed" if allowed else "boundary.refused")
+                    if not allowed:
+                        state.update("idle", completed_jobs=job_id)
+                        time.sleep(min(1.0, launcher.worker_poll_seconds))
+                        continue
                 try:
                     require_managed_execution(paths)
                 except ManagedScientificTerminationError:
@@ -323,18 +336,29 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                             reader_cache_dir=reader.next() if live is None else None,
                         )
                         try:
+                            count("dispatch.calls")
                             if live is None:
                                 _run_launcher_cli(configured, _job_id=job_id)
+                                count("dispatch.returned_outcome_unknown")
                             else:
-                                live.dispatch(configured)
+                                progressed = live.dispatch(configured)
+                                count(
+                                    "dispatch.progress_reported"
+                                    if progressed
+                                    else "dispatch.no_work_reported"
+                                )
                         except GrowthAdmissionContendedError:
                             if live is None and launcher.pipeline_stage != "growth":
                                 raise
                             # Nonblocking admission contention owns no lease. Skip
                             # this job and poll normally; computation errors fail.
+                            count("dispatch.refused.ownership_contended")
                             LOGGER.info(
                                 "[persistent-worker] initial ownership contended"
                             )
+                        except BaseException:
+                            count("dispatch.failed")
+                            raise
                 except ManagedScientificTerminationError:
                     # The terminal commit may race the boundary read. This typed
                     # refusal is emitted only after native and seal authentication.

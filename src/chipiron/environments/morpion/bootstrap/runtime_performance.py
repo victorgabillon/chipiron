@@ -7,11 +7,14 @@ between worker decisions, including polling/restart overhead, not CPU blocking.
 import hashlib
 import json
 import logging
+import math
 import os
 import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+
+from chipiron.bootstrap.integrity import require
 
 from .performance import StageMeasurement, process_identity
 
@@ -320,3 +323,216 @@ def observe_worker_boundary(
             "generation": None,
         },
     )
+
+
+# Fixed role names keep this addition bounded independently of invocation count.
+SUMMARY_WORKERS = (
+    "growth",
+    "dataset_worker",
+    "training_worker",
+    "reevaluation",
+    "other",
+)
+MAX_SUMMARY_BYTES = 64 * 1024
+SUMMARY_KEYS = 128
+SUMMARY_FORMAT = "bootstrap_cumulative_v1"
+
+
+def _summary_read(path: Path) -> dict[str, Any]:
+    """Refuse linked, oversized or malformed totals rather than resetting them."""
+    require(
+        not any(part.is_symlink() for part in (path, *path.parents)),
+        "Linked cumulative evidence",
+    )
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_SUMMARY_BYTES + 1)
+    require(len(raw) <= MAX_SUMMARY_BYTES, "Oversized cumulative evidence")
+    value = json.loads(raw)
+    require(
+        isinstance(value, dict) and value.get("format") == SUMMARY_FORMAT,
+        "Invalid cumulative format",
+    )
+    assert isinstance(value, dict)
+    for key in ("counts", "counters"):
+        _summary_numbers(value[key])
+    aggregates = value["aggregates"]
+    require(
+        isinstance(aggregates, dict) and len(aggregates) <= SUMMARY_KEYS,
+        "Invalid cumulative aggregates",
+    )
+    for name, metrics in aggregates.items():
+        require(
+            isinstance(name, str) and len(name) <= 96,
+            "Invalid cumulative phase",
+        )
+        _summary_numbers(metrics)
+    for key in ("first_anchor", "last_anchor"):
+        require(isinstance(value[key], dict), "Invalid cumulative anchor")
+    return value
+
+
+def _summary_numbers(values: Any) -> None:
+    """Validate the bounded finite numeric vocabulary before updating or display."""
+    require(
+        isinstance(values, dict) and len(values) <= SUMMARY_KEYS,
+        "Invalid cumulative metrics",
+    )
+    for name, value in values.items():
+        valid_number = type(value) in (int, float) and math.isfinite(value)
+        require(
+            isinstance(name, str) and len(name) <= 96 and valid_number,
+            "Invalid cumulative metric",
+        )
+
+
+def _summary_add(target: dict[str, Any], delta: dict[str, Any]) -> int:
+    dropped = 0
+    _summary_numbers(delta)
+    for name, value in delta.items():
+        if name in target or len(target) < SUMMARY_KEYS:
+            target[name] = target.get(name, 0) + value
+        else:
+            dropped += 1
+    return dropped
+
+
+def _summary_update(total: dict[str, Any], record: dict[str, Any]) -> None:
+    invocation = record["invocation_id"]
+    counts = total["counts"]
+    if record["outcome"] == "incomplete":
+        if total["pending_invocation"] == invocation:
+            return
+        counts["unclosed"] += int(total["pending_invocation"] is not None)
+        counts["started"] += 1
+        anchor = record["restart_anchor"]
+        counts["process_segments"] += int(
+            anchor["process_identity"] != total["last_anchor"]["process_identity"]
+        )
+        total.update(pending_invocation=invocation, last_anchor=anchor)
+        return
+    if total.get("last_completed_invocation") == invocation:
+        return
+    require(
+        total["pending_invocation"] == invocation,
+        "Cumulative completion has no matching start",
+    )
+    counts[record["outcome"]] += 1
+    counts["detail_rows_dropped"] += record["dropped_rows"]
+    counts["observer_errors"] += record["observer_errors"]
+    counts["keys_dropped"] += _summary_add(total["counters"], record["counters"])
+    for name, values in record["aggregates"].items():
+        if name in total["aggregates"] or len(total["aggregates"]) < SUMMARY_KEYS:
+            target = total["aggregates"].setdefault(name, {})
+            counts["keys_dropped"] += _summary_add(target, values)
+        else:
+            counts["keys_dropped"] += 1
+    total.update(pending_invocation=None, last_completed_invocation=invocation)
+
+
+def observe_cumulative(work_dir: Path, record: dict[str, Any]) -> None:
+    """Accumulate before detail trimming; never wait, reset old evidence or fsync.
+
+    One exclusive fixed temporary serializes observational updates without blocking.
+    Collision, stale temporary or disk failure retains old totals and a first-loss
+    marker when possible. A missing end is counted on the next start, never timed.
+    """
+    worker = record["worker"] if record["worker"] in SUMMARY_WORKERS else "other"
+    root = work_dir / "pipeline" / "performance" / "runtime"
+    path = root / f"cumulative-{worker}.json"
+    temporary = path.with_suffix(".tmp")
+    owned = False
+    try:
+        require(
+            not any(part.is_symlink() for part in (path, *path.parents)),
+            "Linked cumulative destination",
+        )
+        root.mkdir(parents=True, exist_ok=True)
+        with temporary.open("x", encoding="utf-8") as stream:
+            owned = True
+            try:
+                total = _summary_read(path)
+            except FileNotFoundError:
+                total = {
+                    "format": SUMMARY_FORMAT,
+                    "worker": worker,
+                    "experiment_id": record["experiment_id"],
+                    "source_identity": record["source_identity"],
+                    "first_anchor": record["restart_anchor"],
+                    "last_anchor": record["restart_anchor"],
+                    "pending_invocation": None,
+                    "counts": dict.fromkeys(
+                        (
+                            "started",
+                            "completed",
+                            "failed",
+                            "unclosed",
+                            "keys_dropped",
+                            "detail_rows_dropped",
+                            "observer_errors",
+                        ),
+                        0,
+                    )
+                    | {"process_segments": 1},
+                    "aggregates": {},
+                    "counters": {},
+                    "scope": "Observed invocations only; gaps, disabled collection and offline time unknown. Inclusive phases overlap; never active time or makespan. First/latest anchors only; segment history not retained.",
+                }
+            require(
+                all(
+                    total[key] == record[key]
+                    for key in ("experiment_id", "source_identity")
+                ),
+                "Cumulative source or experiment changed",
+            )
+            _summary_update(total, record)
+            raw = json.dumps(total, allow_nan=False)
+            require(
+                len(raw.encode()) <= MAX_SUMMARY_BYTES,
+                "Cumulative capacity exhausted",
+            )
+            require(stream.write(raw) == len(raw), "Incomplete cumulative write")
+        temporary.replace(path)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        LOGGER.warning("Cumulative observations incomplete: %s", type(exc).__name__)
+        try:
+            # Never follow a linked root to write even the diagnostic loss marker.
+            if not any(part.is_symlink() for part in (root, *root.parents)):
+                with (root / f"cumulative-{worker}.gap").open("x") as stream:
+                    stream.write(type(exc).__name__[:96] + "\n")
+        except OSError:
+            pass
+    finally:
+        if owned:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+
+
+def load_cumulative(work_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """Read five known summary files; expose failures and unresolved starts."""
+    records, warnings = [], []
+    root = work_dir / "pipeline" / "performance" / "runtime"
+    for worker in SUMMARY_WORKERS:
+        name = f"cumulative-{worker}"
+        if (root / f"{name}.gap").exists() or (root / f"{name}.tmp").exists():
+            warnings.append(
+                f"{name}: lost update or interrupted writer; totals partial"
+            )
+        try:
+            record = _summary_read(root / f"{name}.json")
+            records.append(record)
+            counts = record["counts"]
+            if record["pending_invocation"] or any(
+                counts[key] for key in ("unclosed", "keys_dropped", "observer_errors")
+            ):
+                warnings.append(
+                    f"{name}: unfinished or missing observations; totals partial"
+                )
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            warnings.append(
+                f"{name}: {type(exc).__name__}; cumulative costs unavailable"
+            )
+    if not records:
+        warnings.append("No cumulative observations; historical totals unavailable")
+    return records, warnings

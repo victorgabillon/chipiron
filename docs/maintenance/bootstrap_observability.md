@@ -171,6 +171,43 @@ its earlier serialization marker is nested and may end before those operations.
 The checkpoint lifecycle continues after root publication through binding and
 owner release. A root-completion-to-deadline gap cannot all be labelled idle.
 
+## Cumulative totals and live boundaries
+
+The persistent loop opens a separate trace for live registration and each
+pre-dispatch boundary, including cold initialization/restoration and requested
+input preparation. These are separate from job dispatch, cleanup and polling;
+the scientific scheduling and cleanup decisions are unchanged. Counters separate
+boundary refusal (paused, initialization or barrier), dispatch calls, returned
+progress/no-work, ownership contention and failed dispatch. A progress return can
+be coordination only: it is not a count of accepted samples or new graph nodes.
+Non-live return values remain explicitly unclassified.
+
+Five fixed `cumulative-{role}.json` files in the existing runtime sink retain
+invocation counts, phase sums and counters before detail-ring trimming. Unknown
+roles share `other`. They survive detail replacement and process restarts without
+resetting earlier totals. Each file and its exclusive temporary is at most64KiB;
+five first-loss markers add at most4KiB each (660KiB logical reserved capacity in
+total, plus filesystem overhead). No fsync, payload read, new process, blocking
+lock or scientific ownership is added. A busy/stale temporary, invalid prior
+record, capacity or disk failure preserves earlier bytes and reports a warning
+and first-loss marker when possible. A full disk can prevent that marker too.
+Changed source/experiment identity refuses accumulation instead of mixing runs.
+
+Each role retains first/latest process/session/boot clock anchors and a process
+segment count, not the entire segment timeline. An invocation start is persisted
+before work; an unmatched start remains open or is counted as unclosed when a
+later invocation begins. Missing duration is never interpolated. The existing
+phase JSON/HTML report exposes these cumulative records and gap warnings separately
+from retained-detail costs. Phase sums overlap; they are not makespan or active
+time. Disabled collection, loss before the start write and unobserved work remain
+unknown. This is not a complete ten-hour interval/critical-path ledger.
+
+Each aggregate/counter map has128 keys; saturation is explicit. Summary writes
+add two bounded metadata updates per observed invocation. Enabled overhead has
+not been production-qualified. Initialization/restoration regression coverage in
+this slice is synthetic caller coverage; native installed overhead and linked
+promotion milestones remain separate qualification work.
+
 ## Bounds and failures
 
 The phase ring has256 final slots, at most16KiB each, across all processes:4MiB

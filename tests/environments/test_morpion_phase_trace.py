@@ -479,3 +479,85 @@ def test_static_report_reuses_operations_reader_without_dashboard_edits(
         == 0
     )
     assert "learning_boundary" in capsys.readouterr().out
+
+
+def test_cumulative_survives_rollover_restart_and_unclosed_invocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Detail collisions cannot erase totals; a lost end never invents elapsed time."""
+    monkeypatch.setenv(trace.ENV, str(tmp_path))
+    monkeypatch.setattr(trace, "_slot", lambda _: 0)
+    monkeypatch.setattr(trace, "process_identity", lambda: "boot-a:1:10")
+    for _ in range(260):
+        with trace.trace_scope("growth"), observation.phase("growth.search"):
+            observation.count("dispatch.no_work_reported")
+    trace.PhaseTrace(tmp_path, "growth")  # Simulated interrupted invocation.
+    monkeypatch.setattr(trace, "process_identity", lambda: "boot-b:2:20")
+    with trace.trace_scope("growth"), observation.phase("growth.search"):
+        observation.count("dispatch.progress_reported")
+        completed = observation.CURRENT.get()
+    assert isinstance(completed, trace.PhaseTrace)
+    completed.persist("completed")  # Repeated final flush cannot double-count.
+    summary = load_traces(tmp_path)
+    [total] = summary["cumulative"]
+    assert summary["records"] == 1
+    assert total["counts"]["started"] == 262
+    assert total["counts"]["completed"] == 261
+    assert total["counts"]["unclosed"] == 1
+    assert total["counts"]["process_segments"] == 2
+    assert total["aggregates"]["growth.search"]["calls"] == 261
+    assert total["counters"]["dispatch.no_work_reported"] == 260
+    assert total["first_anchor"]["boot_id"] == "boot-a"
+    assert total["last_anchor"]["boot_id"] == "boot-b"
+    assert total["pending_invocation"] is None
+    assert any("totals partial" in warning for warning in summary["warnings"])
+    assert "Cumulative observed totals" in render_html(summary)
+    assert "dispatch.no_work_reported" in render_html(summary)
+
+
+@pytest.mark.parametrize(
+    "damage", ["busy", "malformed", "linked", "capacity", "disk", "source"]
+)
+def test_cumulative_loss_keeps_prior_bytes_and_scientific_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    """Never reset invalid history, remove a foreign temporary, or mask science."""
+    from chipiron.environments.morpion.bootstrap import runtime_performance as runtime
+
+    monkeypatch.setenv(trace.ENV, str(tmp_path))
+    with trace.trace_scope("growth"):
+        observation.count("prior")
+    root = tmp_path / "pipeline/performance/runtime"
+    path = root / "cumulative-growth.json"
+    if damage == "busy":
+        (root / "cumulative-growth.tmp").write_text("foreign")
+    elif damage == "malformed":
+        path.write_text("{")
+    elif damage == "linked":
+        target = tmp_path / "foreign"
+        path.rename(target)
+        path.symlink_to(target)
+    elif damage == "capacity":
+        monkeypatch.setattr(runtime, "MAX_SUMMARY_BYTES", 16)
+    elif damage == "source":
+        monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_SOURCE", "changed-source")
+    else:
+        original = Path.replace
+
+        def fail_summary(source: Path, target: Path) -> Path:
+            if target == path:
+                message = "disk full"
+                raise OSError(message)
+            return original(source, target)
+
+        monkeypatch.setattr(Path, "replace", fail_summary)
+    previous = path.read_bytes()
+    error = RuntimeError("original science")
+    with pytest.raises(RuntimeError) as caught, trace.trace_scope("growth"):
+        raise error
+    assert caught.value is error
+    assert path.read_bytes() == previous
+    assert (root / "cumulative-growth.gap").is_file()
+    assert load_traces(tmp_path)["warnings"]
+    if damage == "busy":
+        assert (root / "cumulative-growth.tmp").read_text() == "foreign"

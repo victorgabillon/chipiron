@@ -89,6 +89,7 @@ if TYPE_CHECKING:
     from .runtime.runner import AnemoneMorpionSearchRunner
 
 
+@observed("growth.initialize_restore")
 def initialize_live_growth(
     launcher: MorpionBootstrapLauncherArgs,
     paths: MorpionBootstrapPaths,

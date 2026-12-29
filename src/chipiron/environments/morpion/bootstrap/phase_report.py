@@ -12,7 +12,7 @@ from .dashboard.performance_timeline import interval
 from .dashboard.performance_timeline import number as _number
 from .dashboard.performance_timeline import union_seconds as interval_union
 from .performance_trace import FORMAT
-from .runtime_performance import MAX_RUNTIME_BYTES, RUNTIME_SLOTS
+from .runtime_performance import MAX_RUNTIME_BYTES, RUNTIME_SLOTS, load_cumulative
 
 
 def _record(path: Path) -> dict[str, Any]:
@@ -55,7 +55,10 @@ def load_traces(directory: Path) -> dict[str, Any]:
             warnings.append(f"{path.name}: {type(exc).__name__}")
     if not records:
         warnings.append("No retained phase records; costs and coverage are unmeasured.")
-    return summarize(records, warnings)
+    cumulative, gaps = load_cumulative(directory)
+    summary = summarize(records, [*warnings, *gaps])
+    summary["cumulative"] = cumulative
+    return summary
 
 
 def summarize(
@@ -310,6 +313,10 @@ def render_html(summary: dict[str, Any]) -> str:
             "Clock quality",
         ],
     )
+    cumulative_section = _table(
+        summary.get("cumulative", []),
+        ["worker", "counts", "counters", "aggregates", "scope"],
+    )
     return f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Bootstrap performance report</title>
 <style>body{{font:16px/1.5 system-ui,sans-serif;background:#f4f6f9;color:#162338;margin:0}}main{{max-width:1200px;margin:auto;padding:32px}}h1{{font-size:2rem}}h2{{margin-top:32px}}.card{{background:white;padding:20px;border:1px solid #dce3ed;border-radius:10px;margin:16px 0}}.note{{color:#4b5c72}}.scroll{{overflow:auto}}table{{border-collapse:collapse;width:100%;font-size:13px}}td,th{{padding:8px;text-align:left;border-bottom:1px solid #e1e7ef;vertical-align:top}}th{{background:#edf2f8}}.lane{{font-size:12px;margin:8px 0}}.track{{background:#e8edf4;height:9px}}i{{display:block;background:#2d6c9e;height:9px}}code{{overflow-wrap:anywhere}}</style>
 <main><h1>Bootstrap performance</h1><p class="note">Bounded observational evidence · {FORMAT} · {summary["records"]} retained invocations</p>
@@ -323,4 +330,4 @@ def render_html(summary: dict[str, Any]) -> str:
 <h2>Existing worker lifecycle, waits and ownership</h2><p class="note">Optional existing Operations reader via --trace-dir. Empty means unavailable/unrequested; wait decisions and IPC handoff intervals do not establish idle CPU or network latency. Original reader warnings and diagnostics remain in JSON.</p>{runtime_section}
 <h2>Accepted graph snapshots</h2><p class="note">Bounded point history. Active and charged time require established owner evidence; counts are not search operations. Restart segments remain separate.</p>{_table(operations.get("graph_history", []) if isinstance(operations, dict) else [], ["kind", "incarnation", "revision", "generation", "nodes", "observed_utc", "active_elapsed_s", "charged_elapsed_s", "checkpoint_path", "evidence_status"])}
 <h2>Resources and repeated work</h2>{_table(summary["resources"], ["worker", "invocation", "cpu_s", "rss_peak_mb", "io_delta", "hash_inventory", "counters"])}
-<p class="note">Compare hash.logical_bytes with retained unique path/inode/content bytes only when inventory saturation is false. These describe successful instrumented hashing, not all reads or allocated disk usage. Repeated authentication is an opportunity to investigate, not proof it is safe to remove.</p></main></html>"""
+<p class="note">Compare hash.logical_bytes with retained unique path/inode/content bytes only when inventory saturation is false. These describe successful instrumented hashing, not all reads or allocated disk usage. Repeated authentication is an opportunity to investigate, not proof it is safe to remove.</p><h2>Cumulative observed totals</h2>{cumulative_section}</main></html>"""
