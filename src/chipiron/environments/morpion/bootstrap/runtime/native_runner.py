@@ -664,7 +664,7 @@ class NativeMorpionSearchRunner:
         proposed = tuple(row.node_id for row in patch.rows if row.node_id in before)
         engine = peer.transport.search
         fence = json.loads(engine.source())
-        slots = {}
+        slots: dict[str, dict[str, Any]] = {}
         for start in range(0, len(proposed), 4096):
             page = json.loads(
                 engine.observation_nodes(

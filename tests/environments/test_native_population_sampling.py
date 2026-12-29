@@ -138,6 +138,16 @@ def test_native_population_facts_match_exact_old_anchor_without_replaying(
     with pytest.raises(ValueError, match="geometry inventory"):
         observations._population_state(changed)
 
+    changed = copy.deepcopy(row)
+    points = changed["physical_state"]["points"]
+    root_points = initial_state(variant).points
+    extra_point = next(point for point in points if point not in root_points)
+    points.remove(extra_point)
+    points.append((1000, 1000))
+    assert len(points) == len(state.points)
+    with pytest.raises(ValueError, match="physical points differ from lines"):
+        observations._population_state(changed)
+
 
 @pytest.mark.fast
 @pytest.mark.parametrize("supervision", [None, "A", "D"])

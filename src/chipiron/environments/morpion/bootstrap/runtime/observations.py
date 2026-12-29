@@ -258,7 +258,11 @@ def _population_state(
                 "Native physical lines violate directional constraints",
             )
             usage[key] = prior | (1 if endpoint else 2)
-    require(reached_points == state.points, "Native physical points differ from lines")
+    require(
+        len(reached_points) == len(state.points)
+        and reached_points.issubset(state.points),
+        "Native physical points differ from lines",
+    )
     return state, NativePopulationFacts(
         played_moves=state.moves,
         canonical_identity=canonical_moves_key(state.variant.value, state.played_moves),
