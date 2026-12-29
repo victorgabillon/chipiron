@@ -12,6 +12,8 @@ import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from chipiron.bootstrap.integrity import require
+
 from .performance import process_identity
 from .runtime_performance import _write
 
@@ -110,6 +112,45 @@ def record_graph(
         mono = time.monotonic()
         active = _elapsed(active_elapsed_s, active_clock_evidence)
         charged = _elapsed(charged_elapsed_s, charged_clock_evidence)
+        clock_anchor = None
+        clock_gap = None
+        session_elapsed = None
+        if (
+            charged is None
+            and isinstance(managed.get("active"), dict)
+            and managed.get("enrollment_id")
+        ):
+            try:
+                from .managed_sessions import observation_clock_anchor
+
+                require(
+                    managed.get("work_dir") == str(paths.work_dir.resolve()),
+                    "Observation workspace differs from managed enrollment",
+                )
+                reference = managed["active"]
+                started, consumed, authorized, proof = observation_clock_anchor(
+                    paths.work_dir,
+                    incarnation,
+                    managed["enrollment_id"],
+                    (reference["id"], reference["sha256"]),
+                    (
+                        os.environ.get("MORPION_RESOURCE_MONITOR_SESSION", ""),
+                        os.environ.get("MORPION_RESOURCE_MONITOR_PID", ""),
+                        os.environ.get("MORPION_RESOURCE_MONITOR_START_TICKS", ""),
+                    ),
+                )
+                require(mono >= started, "Observation precedes managed launch")
+                charged = consumed + mono - started
+                session_elapsed = mono - started
+                charged_clock_evidence = proof
+                clock_anchor = {
+                    "started_monotonic_s": started,
+                    "consumed_seconds": consumed,
+                    "authorized_seconds": authorized,
+                    "scope": "managed-launch-monotonic-observation",
+                }
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                clock_gap = str(exc)[:256]
         row: dict[str, Any] = {
             "format": FORMAT,
             "stage": "accepted_graph_snapshot",
@@ -151,6 +192,9 @@ def record_graph(
             else None,
             "session_id": os.environ.get("MORPION_RESOURCE_MONITOR_SESSION"),
             "source_identity": os.environ.get("CHIPIRON_BOOTSTRAP_TRACE_SOURCE"),
+            "clock_anchor": clock_anchor,
+            "clock_gap": clock_gap,
+            "session_elapsed_s": session_elapsed,
             "active_elapsed_s": active,
             "active_clock_evidence": active_clock_evidence
             if active is not None

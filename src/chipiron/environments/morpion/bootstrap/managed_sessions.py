@@ -12,6 +12,7 @@ import re
 import socket
 import time
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -171,6 +172,47 @@ def _read(
     value = reader.read(path)
     require(object_digest(value) == ref["sha256"], "Managed descriptor changed.")
     return value
+
+
+@lru_cache(maxsize=16)
+def observation_clock_anchor(
+    work_dir: Path,
+    incarnation: str,
+    enrollment: str,
+    reference: tuple[str, str],
+    monitor: tuple[str, str, str],
+) -> tuple[float, float, float, str]:
+    """Authenticate one immutable launch for diagnostics, never grant credit.
+
+    Cache only this small descriptor per incarnation/process. The scientific
+    supervisor already owns full history validation; observations do not repeat
+    closure hashing or claim a final accounting receipt.
+    """
+    from .bootstrap_paths import MorpionBootstrapPaths
+
+    require(bool(incarnation), "Missing observation incarnation.")
+    paths = MorpionBootstrapPaths.from_work_dir(work_dir)
+    identifier, digest = reference
+    launch = _read(paths, {"id": identifier, "sha256": digest}, _reader())
+    session, pid, ticks = monitor
+    require(
+        identifier == "launch-" + session
+        and launch["native_session"] == session
+        and launch["enrollment_id"] == enrollment,
+        "Observation differs from the active managed launch.",
+    )
+    owner = launch["owner"]
+    require(
+        _same_scope(owner)
+        and str(owner["pid"]) == pid
+        and owner["start_ticks"] == ticks,
+        "Observation monitor identity differs.",
+    )
+    started = _number(launch["started_monotonic_s"])
+    consumed = _number(launch["consumed_seconds"])
+    authorized = _number(launch["authorized_seconds"])
+    require(consumed <= authorized, "Observation offset exceeds launch allowance.")
+    return started, consumed, authorized, identifier + ":" + digest
 
 
 def _put(

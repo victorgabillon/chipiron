@@ -1264,24 +1264,22 @@ def _run_monitored(
         if managed_ceiling is not None:
             from .managed_sessions import begin_owned
 
+            deadline_options: dict[str, dict[str, float]] = {}
+            if pause_setting is not None:
+                assert final_pause_at is not None
+                deadline_options["operational_deadlines"] = {
+                    "absolute_monotonic_s": absolute_deadline,
+                    "checkpoint_monotonic_s": live_deadline,
+                    "final_pause_monotonic_s": final_pause_at,
+                    "final_pause_charged_seconds": float(pause_setting),
+                }
             managed_link = begin_owned(
                 paths,
                 load_bootstrap_config(paths.bootstrap_config_path),
                 identifier,
                 started,
                 supervisor_limit,
-                **(
-                    {
-                        "operational_deadlines": {
-                            "absolute_monotonic_s": absolute_deadline,
-                            "checkpoint_monotonic_s": live_deadline,
-                            "final_pause_monotonic_s": final_pause_at,
-                            "final_pause_charged_seconds": float(pause_setting),
-                        }
-                    }
-                    if pause_setting is not None
-                    else {}
-                ),
+                **deadline_options,
             )
         current = sample()
         decisive_now = time.monotonic()
@@ -1512,7 +1510,9 @@ def _run_monitored(
                                     timeout=shutdown_wait(
                                         policy.shutdown_grace_seconds + 10
                                         if shutdown is None
-                                        else max(0.0, shutdown.deadline - time.monotonic())
+                                        else max(
+                                            0.0, shutdown.deadline - time.monotonic()
+                                        )
                                     )
                                 )
                         except subprocess.TimeoutExpired:

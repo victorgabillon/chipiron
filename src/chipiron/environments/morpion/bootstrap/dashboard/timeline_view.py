@@ -123,6 +123,54 @@ def _ordered_dates(snapshot: BootstrapDashboardSnapshot) -> list[datetime]:
     })
 
 
+def _observed_charge(row: dict[str, Any]) -> float | None:
+    """Use a recorded launch-bound observation, never a final credit receipt."""
+    anchor = row.get("clock_anchor")
+    if (
+        not isinstance(anchor, dict)
+        or anchor.get("scope") != "managed-launch-monotonic-observation"
+        or not row.get("charged_clock_evidence")
+    ):
+        return None
+    values = [
+        row.get("charged_elapsed_s"),
+        row.get("monotonic_s"),
+        anchor.get("started_monotonic_s"),
+        anchor.get("consumed_seconds"),
+        anchor.get("authorized_seconds"),
+    ]
+    numbers: list[float] = []
+    for value in values:
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            return None
+        numbers.append(float(value))
+    charge = numbers[0]
+    observed = numbers[1]
+    started = numbers[2]
+    consumed = numbers[3]
+    authorized = numbers[4]
+    if (
+        observed < started
+        or consumed > authorized
+        or authorized <= 0
+        or not math.isclose(charge, consumed + observed - started, abs_tol=0.000001)
+    ):
+        return None
+    return charge
+
+
+def _budget_available(snapshot: BootstrapDashboardSnapshot) -> bool:
+    return bool(budget_limit(snapshot)) and (
+        bool(snapshot.scientific_history.get("clock", {}).get("prefix_complete"))
+        or any(_observed_charge(row) is not None for row in _rows(snapshot))
+    )
+
+
 def active_available(snapshot: BootstrapDashboardSnapshot) -> bool:
     """Expose the same eligibility decision to controls and every chart."""
     return _clock(snapshot)[0] is not None
@@ -132,10 +180,15 @@ def timeline_status(snapshot: BootstrapDashboardSnapshot) -> str:
     """Distinguish ordinal position, exact elapsed placement and original dates."""
     requested = getattr(snapshot, "time_mode", ACTIVE)
     if requested == BUDGET:
-        if not budget_limit(snapshot) or not snapshot.scientific_history.get(
-            "clock", {}
-        ).get("prefix_complete"):
+        if not _budget_available(snapshot):
             return "Experiment budget timing unavailable · Observation order fallback for dated observations; learning rounds for losses. No duration is inferred."
+        if any(_observed_charge(row) is not None for row in _rows(snapshot)):
+            return (
+                "Observed cumulative charge · retained same-boot monotonic observations "
+                "plus the managed launch's prior consumed credit. Includes saving and "
+                "shutdown; excludes stopped intervals. These are observations, not final "
+                "accounting receipts or scientific exposure time. Unplaced losses use rounds."
+            )
         return (
             "Cumulative experiment budget · interruptions excluded. Session durations and credit come from supervisor receipts. "
             "Calendar placement estimated from native session creation timestamps; scientific values are unchanged. "
@@ -216,9 +269,7 @@ def project_rows(
 ) -> list[dict[str, Any]]:
     """Position only evidenced observations; never date by refresh or file mtime."""
     if (mode or getattr(snapshot, "time_mode", ACTIVE)) == BUDGET:
-        if budget_limit(snapshot) and snapshot.scientific_history.get("clock", {}).get(
-            "prefix_complete"
-        ):
+        if _budget_available(snapshot):
             return budget_rows(snapshot, rows)
         return project_rows(snapshot, rows, mode=ORDER)
     mode = _mode(snapshot, mode)
@@ -282,9 +333,7 @@ def timeline_axis(
     """Use fixed shared bounds and paired restart labels, never filtered bounds."""
     if (mode or getattr(snapshot, "time_mode", ACTIVE)) == BUDGET:
         seconds = budget_limit(snapshot)
-        if not seconds or not snapshot.scientific_history.get("clock", {}).get(
-            "prefix_complete"
-        ):
+        if not _budget_available(snapshot):
             return timeline_axis(snapshot, mode=ORDER)
         return {
             "range": [0, seconds / 3600],
@@ -348,6 +397,11 @@ def budget_limit(snapshot: BootstrapDashboardSnapshot) -> float:
     """Use the original authorization, never scale the chart to filtered samples."""
     segments = snapshot.scientific_history.get("clock", {}).get("segments", ())
     values = [s.get("authorized_seconds") for s in segments]
+    values.extend(
+        row["clock_anchor"]["authorized_seconds"]
+        for row in _rows(snapshot)
+        if _observed_charge(row) is not None
+    )
     return next(
         (float(v) for v in values if isinstance(v, (int, float)) and v > 0), 0.0
     )
@@ -363,12 +417,24 @@ def budget_rows(
     estimated even when worker wall/monotonic pairs happen to agree.
     """
     evidence = snapshot.scientific_history.get("clock", {})
-    if not evidence.get("prefix_complete"):
-        return []
     segments = evidence.get("segments", ())
     result = []
     for row in rows:
         stamp = _observed(row)
+        charge = _observed_charge(row)
+        if charge is not None:
+            result.append({
+                **row,
+                "time": charge / 3600,
+                "segment": row.get("history_segment", row.get("session_id")),
+                "observed_at": stamp.isoformat() if stamp is not None else None,
+                "paris_time": _paris(stamp),
+                "position_kind": "Observed cumulative charge · not finalized accounting",
+                "elapsed_origin": "Managed launch offset + same-boot monotonic observation",
+            })
+            continue
+        if not evidence.get("prefix_complete"):
+            continue
         display = row.get("display_budget_seconds")
         if (
             isinstance(display, (int, float))

@@ -568,3 +568,151 @@ with t.trace_scope(sys.argv[2]), phase("fixture.overlap"):
             if child.poll() is None:
                 child.kill()
                 child.communicate(timeout=5)
+
+
+def test_managed_charge_anchor_restart_and_live_budget_plot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use actual immutable launch records once per incarnation, never wall estimates."""
+    from chipiron.environments.morpion.bootstrap import managed_sessions
+    from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import (
+        tree_rows,
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
+        timeline_status,
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        load_dashboard_snapshot,
+    )
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        object_digest,
+    )
+
+    owner = managed_sessions._local_identity()
+    monkeypatch.setenv("MORPION_RESOURCE_MONITOR_PID", str(owner["pid"]))
+    monkeypatch.setenv("MORPION_RESOURCE_MONITOR_START_TICKS", owner["start_ticks"])
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    reads = []
+    original_read = managed_sessions._read
+
+    def counted(*args: Any) -> dict[str, Any]:
+        reads.append(args[1]["id"])
+        return original_read(*args)
+
+    monkeypatch.setattr(managed_sessions, "_read", counted)
+    for session, consumed in (("100", 0), ("101", 10000.25)):
+        monkeypatch.setenv("MORPION_RESOURCE_MONITOR_SESSION", session)
+        launch = {
+            "native_session": session,
+            "enrollment_id": "fixture-enrollment",
+            "owner": owner,
+            "started_monotonic_s": time.monotonic() - 5,
+            "consumed_seconds": consumed,
+            "authorized_seconds": 36000,
+        }
+        path = (
+            tmp_path
+            / "resource_monitor/managed_v1/objects"
+            / ("launch-" + session)
+            / "record.json"
+        )
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(launch))
+        managed = {
+            "work_dir": str(tmp_path),
+            "enrollment_id": "fixture-enrollment",
+            "active": {"id": "launch-" + session, "sha256": object_digest(launch)},
+        }
+        for revision in range(2):
+            candidate = replace(
+                state(2 + revision),
+                metadata={
+                    "tree": {"node_count": 12 + revision},
+                    "managed_sessions_v1": managed,
+                },
+            )
+            history.record_graph(
+                paths, candidate, kind="live", incarnation=session, revision=revision
+            )
+    rows = read(tmp_path)
+    assert reads == ["launch-100", "launch-101"]
+    assert len(rows) == 4
+    assert all(
+        row["active_elapsed_s"] is None and row["clock_gap"] is None for row in rows
+    )
+    assert 5 <= rows[0]["charged_elapsed_s"] < 10
+    assert 10005.25 <= rows[2]["charged_elapsed_s"] < 10010.25
+    assert rows[2]["session_elapsed_s"] < 10
+    snapshot = replace(load_dashboard_snapshot(tmp_path), time_mode="Experiment budget")
+    plotted = tree_rows(snapshot)
+    assert len(plotted) == 4
+    assert [row["time"] * 3600 for row in plotted] == pytest.approx([
+        row["charged_elapsed_s"] for row in rows
+    ])
+    assert plotted[0]["segment"] != plotted[2]["segment"]
+    assert "Observed cumulative charge" in timeline_status(snapshot)
+    assert all("not finalized" in row["position_kind"] for row in plotted)
+
+
+@pytest.mark.parametrize(
+    "mutation", ["boot", "session", "enrollment", "digest", "future"]
+)
+def test_unbound_launch_clock_keeps_graph_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str
+) -> None:
+    """Refuse misleading clock anchors without losing accepted graph scalars."""
+    from chipiron.environments.morpion.bootstrap import managed_sessions
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        object_digest,
+    )
+
+    owner = managed_sessions._local_identity()
+    monkeypatch.setenv("MORPION_RESOURCE_MONITOR_PID", str(owner["pid"]))
+    monkeypatch.setenv("MORPION_RESOURCE_MONITOR_START_TICKS", owner["start_ticks"])
+    monkeypatch.setenv("MORPION_RESOURCE_MONITOR_SESSION", "100")
+    launch = {
+        "native_session": "100",
+        "enrollment_id": "fixture",
+        "owner": owner
+        | (
+            {"boot": "00000000-0000-0000-0000-000000000000"}
+            if mutation == "boot"
+            else {}
+        ),
+        "started_monotonic_s": time.monotonic() + (100 if mutation == "future" else -5),
+        "consumed_seconds": 0,
+        "authorized_seconds": 36000,
+    }
+    if mutation == "session":
+        launch["native_session"] = "101"
+    if mutation == "enrollment":
+        launch["enrollment_id"] = "different"
+    path = tmp_path / "resource_monitor/managed_v1/objects/launch-100/record.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(launch))
+    candidate = replace(
+        state(),
+        metadata={
+            "tree": {"node_count": 12},
+            "managed_sessions_v1": {
+                "work_dir": str(tmp_path),
+                "enrollment_id": "fixture",
+                "active": {
+                    "id": "launch-100",
+                    "sha256": "0" * 64
+                    if mutation == "digest"
+                    else object_digest(launch),
+                },
+            },
+        },
+    )
+    history.record_graph(
+        MorpionBootstrapPaths.from_work_dir(tmp_path),
+        candidate,
+        kind="live",
+        incarnation="fixture",
+        revision=1,
+    )
+    [row] = read(tmp_path)
+    assert row["nodes"] == 12 and row["charged_elapsed_s"] is None
+    assert row["active_elapsed_s"] is None and row["clock_gap"]

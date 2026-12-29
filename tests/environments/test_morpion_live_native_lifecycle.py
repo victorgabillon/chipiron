@@ -265,7 +265,7 @@ def _live_progress(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
     path = live_state.root_path(paths)
     if not path.exists():
         return None
-    root = json.loads(path.read_text())
+    root: dict[str, Any] = json.loads(path.read_text())
     assert root["phase"] != "FAILED", root.get("failure")
     state = root["state"]
     sources = state["metadata"].get(live_state.KEY, {}).get("sources", [])
@@ -317,6 +317,32 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
     )
 
 
+def _retained_growth_history(paths: MorpionBootstrapPaths) -> list[dict[str, Any]]:
+    """Require installed accepted observations to reach the actual Overview curve."""
+    from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import (
+        tree_rows,
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.performance_evidence import (
+        EvidenceReader,
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        load_dashboard_snapshot,
+    )
+    from chipiron.environments.morpion.bootstrap.graph_history import load_graph_history
+
+    reader = EvidenceReader(paths.work_dir, [])
+    rows = load_graph_history(reader)
+    assert rows and not reader.warnings
+    assert all(row["observed_utc"] and row["monotonic_s"] >= 0 for row in rows)
+    assert all(row["charged_elapsed_s"] is not None for row in rows)
+    assert all(row["active_elapsed_s"] is None for row in rows)
+    snapshot = replace(load_dashboard_snapshot(paths.work_dir), time_mode="Wall time")
+    plotted = [row for row in tree_rows(snapshot) if row.get("history_segment")]
+    assert len(plotted) == len(rows)
+    assert {row["nodes"] for row in plotted} == {row["nodes"] for row in rows}
+    return rows
+
+
 def test_installed_live_four_worker_start_pause_resume_clean_termination(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -343,6 +369,8 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
         checkpoint_reserve_seconds=checkpoint_reserve_seconds,
     )
     assert load_bootstrap_config(paths.bootstrap_config_path).search.backend == backend
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_GRAPH_HISTORY_MAX_BYTES", str(1024 * 1024))
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(paths.work_dir))
     script = (
         Path(__file__).resolve().parents[2] / "scripts/launch_morpion_gnome_cluster.sh"
     )
@@ -417,6 +445,22 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
                 assert (checkpoint / "graph.native").is_file()
                 assert (checkpoint / "owner.json").is_file()
             assert saved.metadata[live_state.KEY]["closure"]
+            first_history = _retained_growth_history(paths)
+            assert {row["kind"] for row in first_history} == {
+                "restored",
+                "live",
+                "checkpoint",
+            }
+            assert len({row["nodes"] for row in first_history}) > 1
+            assert any(
+                row["kind"] == "checkpoint"
+                and row["checkpoint_path"] == saved.latest_runtime_checkpoint_path
+                for row in first_history
+            )
+            journal = (
+                paths.work_dir / "pipeline/performance/runtime/graph-history.jsonl"
+            )
+            original_history = journal.read_bytes()
             second = subprocess.Popen(
                 command, env=environment, stdout=log, stderr=subprocess.STDOUT
             )
@@ -477,6 +521,16 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             # independently authenticate the bytes selected by its final cut.
             live_recovery.validate_recovery_closure(
                 paths, durable, validate_scientific=lambda _state: None
+            )
+            assert journal.read_bytes().startswith(original_history)
+            retained = _retained_growth_history(paths)
+            assert {first_incarnation, resumed["incarnation"]} <= {
+                row["incarnation"] for row in retained
+            }
+            assert any(
+                row["kind"] == "checkpoint"
+                and row["checkpoint_path"] == durable.latest_runtime_checkpoint_path
+                for row in retained
             )
             final = _summary(paths)
             assert final["status"] == "clean-time-ended"

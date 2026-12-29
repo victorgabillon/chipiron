@@ -89,9 +89,16 @@ accepted state scalars without loading the graph. UTC/monotonic anchors date the
 observation after acceptance, not individual discoveries or root replacement.
 Boot/process/session identities and incarnation boundaries are retained; chart
 lines and count comparisons do not cross these boundaries or mix live and durable
-points. Active and charged elapsed time remain explicitly unavailable unless
-supplied with established owner evidence. Recording failures never change accepted
-progress, credit, RNG or recovery authority. Older diagnostic ring files are left
+points. Managed native observations authenticate their small immutable launch
+record once per process/incarnation: enrollment, workspace, session, monitor birth,
+host, boot and PID namespace must agree. Their observed cumulative charge is the
+launch's already consumed credit plus same-boot monotonic session elapsed time.
+The Experiment budget view can plot these points during execution without waiting
+for a final receipt; it labels them observational, never finalized accounting.
+Restart offsets come from the next authenticated launch, not wall-clock gaps.
+Unbound clocks stay unavailable. Scientific active/exposure time remains unavailable
+unless separately established; saving and shutdown are included in observed charge.
+Recording failures never change accepted progress, credit, RNG or recovery authority. Older diagnostic ring files are left
 untouched; they are not silently promoted into this append-only history.
 
 ## What the measurements mean
