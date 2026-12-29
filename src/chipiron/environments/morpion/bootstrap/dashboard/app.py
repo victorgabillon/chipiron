@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .navigation import PAGES, REFRESH_OPTIONS, refresh_seconds, selected_page
-from .theme import apply_theme
+from .theme import apply_theme, family_brand
 from .view_model import load_dashboard_snapshot
 
 
@@ -34,24 +34,27 @@ def run_dashboard_app(work_dir: Path, runtime_root: Path | None = None) -> None:
     """Route only the active page; auto-refresh never evaluates hidden pages."""
     st = _get_streamlit()
     st.set_page_config(
-        page_title="Morpion · Bootstrap",
+        page_title="Chipiron · Morpion research",
         page_icon="◈",
         layout="wide",
         initial_sidebar_state="expanded",
     )
     apply_theme(st)
+    state_key = "bootstrap_operator_page"
+    st.session_state[state_key] = selected_page(st.session_state.get(state_key))
+    page = st.radio(
+        "Research views",
+        PAGES,
+        key=state_key,
+        horizontal=True,
+        label_visibility="collapsed",
+    )
     with st.sidebar:
-        st.markdown("### Morpion")
-        st.caption("BOOTSTRAP OPERATOR")
-        state_key = "bootstrap_operator_page"
-        st.session_state[state_key] = selected_page(st.session_state.get(state_key))
-        page = st.radio(
-            "Workspace views", PAGES, key=state_key, label_visibility="collapsed"
-        )
+        family_brand(st)
         st.divider()
         time_mode = st.radio(
             "Experiment time",
-            ("Experiment budget", "Active elapsed", "Wall time", "Observation order"),
+            ("Observation order", "Experiment budget", "Active elapsed", "Wall time"),
             key="experiment_time_mode",
             help="Experiment budget excludes interruptions using retained supervisor receipts. Estimated display positions are labelled; Active elapsed keeps only exact offsets. Wall time retains calendar gaps.",
         )

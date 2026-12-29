@@ -264,3 +264,15 @@ def test_participant_row_models_follow_game_topology() -> None:
     assert morpion_rows[0].label_text == "Solo"
     assert len(chess_rows) == 2
     assert len(checkers_rows) == 2
+
+
+def test_match_summary_uses_real_registry_choices() -> None:
+    """A solo preview must not invent a second player or unsupported strength."""
+    from chipiron.scripts.gui_launcher.ui_ctk import match_summary_for_state
+
+    args = ArgsChosenByUser(game_kind=GameKind.MORPION)
+    summary = match_summary_for_state(args)
+    assert "Morpion · Standard" in summary
+    assert "Solo: Human Player" in summary
+    assert "Black" not in summary
+    assert "strength" not in summary

@@ -97,6 +97,9 @@ package-dir = { "" = "src" }
 [tool.setuptools.package-data]
 chipiron = [
   "py.typed",
+  "data/visual_identity/README.md",
+    "data/visual_identity/brand/*",
+  "data/visual_identity/fonts/*",
   "environments/morpion/bootstrap/streamlit_morpion_clickable_board_frontend/*.html",
   "environments/morpion/bootstrap/dashboard/record_replay_frontend/*.html",
   "data/players/**/*.yaml",
