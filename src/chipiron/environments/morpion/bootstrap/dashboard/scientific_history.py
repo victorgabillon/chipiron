@@ -9,7 +9,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from chipiron.environments.morpion.bootstrap.generation_publication_io import require
+from chipiron.bootstrap.integrity import require
 
 from .accepted_training_history import load_accepted_training
 from .archive_history import load_archive_history

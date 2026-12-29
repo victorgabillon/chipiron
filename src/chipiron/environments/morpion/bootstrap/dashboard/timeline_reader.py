@@ -9,7 +9,7 @@ import re
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+from chipiron.bootstrap.integrity import (
     object_digest,
     require,
 )

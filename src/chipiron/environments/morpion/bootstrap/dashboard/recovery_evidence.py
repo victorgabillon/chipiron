@@ -5,15 +5,15 @@ import math
 import re
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.integrity import (
+    object_digest,
+    require,
+)
 from chipiron.environments.morpion.bootstrap import managed_sessions
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
 )
 from chipiron.environments.morpion.bootstrap.config import bootstrap_config_from_dict
-from chipiron.environments.morpion.bootstrap.generation_publication_io import (
-    object_digest,
-    require,
-)
 from chipiron.environments.morpion.bootstrap.run_state import _run_state_from_dict
 
 from .formatting import object_mapping as mapping
