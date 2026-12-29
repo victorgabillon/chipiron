@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
-from chipiron.bootstrap.observation import observed
+from chipiron.bootstrap.observation import observed, phase
 from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
 from chipiron.environments.morpion.learning.mixed_source import LIVE_CONTEXT_FIELDS
 
@@ -697,7 +697,8 @@ def _execute(
         require(
             artifact_digest(physical) == model["sha256"], "Promotion candidate changed."
         )
-        runner.switch_model_evaluator(physical)
+        with phase("activation.live_model_switch"):
+            runner.switch_model_evaluator(physical)
         producer["evaluator"] = model["sha256"]
         epoch += 1
     elif activation is None:

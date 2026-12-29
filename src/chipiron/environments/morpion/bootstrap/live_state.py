@@ -6,6 +6,7 @@ owners still validate their proposals before calling accept_owned. No graph, mod
 or journal is copied here, and no scientific algorithm is implemented here.
 """
 
+import logging
 import math
 import os
 import time
@@ -20,6 +21,7 @@ from chipiron.environments.morpion.bootstrap.performance_trace import observed_j
 from . import live_source
 from .continuous_contract import Ref, Source
 from .derived.provenance import atomic_json
+from .graph_history import record_graph
 from .persistent_worker_state import STAGES
 from .publication_integrity import read_object, require
 from .run_state import (
@@ -33,6 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from .bootstrap_paths import MorpionBootstrapPaths
+
+LOGGER = logging.getLogger(__name__)
 
 KEY = live_source.KEY
 ROLES = STAGES
@@ -191,6 +195,7 @@ def create_owned(
         "reserve_seconds": reserve_seconds,
     }
     atomic_json(root_path(paths), value)
+    record_graph(paths, initial, kind="restored", incarnation=incarnation, revision=0)
     return value
 
 
@@ -274,6 +279,14 @@ def admit_owned(
     # merely until Growth finishes preparing a payload that may be coalesced.
     worker.pop("input_request", None)
     _write(paths, value)
+    event(
+        "science.admitted",
+        role=role,
+        job_id=job_id,
+        incarnation=incarnation,
+        revision=value["revision"],
+        generation=value["state"]["generation"],
+    )
     return value
 
 
@@ -311,6 +324,23 @@ def accept_owned(
     if finish:
         worker["job"] = None
     _write(paths, value)
+    event(
+        "science.accepted",
+        role=role,
+        job_id=job_id,
+        incarnation=incarnation,
+        revision=value["revision"],
+        generation=proposed.generation,
+    )
+    if role == "growth":
+        record_graph(
+            paths,
+            proposed,
+            kind="live",
+            incarnation=incarnation,
+            revision=value["revision"],
+            job_id=job_id,
+        )
     return value
 
 
@@ -544,6 +574,12 @@ def park_owned(
         barrier_id=barrier_id,
         requested=value["barrier"]["requested"],
     )
+    if value["phase"] == "FROZEN":
+        event(
+            "checkpoint.frozen",
+            barrier_id=barrier_id,
+            participants=len(value["workers"]),
+        )
     return value
 
 
@@ -654,7 +690,18 @@ def commit_cut_owned(
                 worker["parked"] = None
             value["barrier"] = None
         _write(paths, value)
+        record_graph(
+            paths,
+            prepared,
+            kind="checkpoint",
+            incarnation=incarnation,
+            revision=value["revision"],
+            barrier_id=barrier["id"],
+        )
     except BaseException:
+        LOGGER.exception(
+            "Live checkpoint failed before cleanup; publication may be uncertain"
+        )
         # Replacement may have succeeded. Fence all participants and let an
         # independent recovery read the root; never retry the uncertain commit.
         fail_owned(paths, incarnation, "checkpoint construction/publication failed")

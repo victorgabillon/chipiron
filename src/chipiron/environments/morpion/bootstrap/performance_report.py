@@ -50,6 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "timeline": operations["timeline"][:512],
                 "warnings": operations["warnings"][:64],
                 "diagnostics": operations["diagnostics"],
+                "graph_history": operations.get("graph_history", []),
                 "truncated_timeline_rows": max(0, len(operations["timeline"]) - 512),
             }
         print(

@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
+from chipiron.bootstrap.observation import phase
+
 from .config import (
     bootstrap_config_from_args,
     load_bootstrap_config,
@@ -40,6 +42,7 @@ from .generation_publication_io import (
     require,
 )
 from .learning_policy import MorpionContinualLearningPolicy, policy_from_metadata
+from .performance_trace import observed_job
 from .persistent_worker_state import (
     MAX_STATUS_BYTES,
     SupervisorShutdown,
@@ -703,6 +706,7 @@ def run_monitored_continual_experiment(
         lock.close()
 
 
+@observed_job("supervisor")
 def _run_monitored(
     paths: MorpionBootstrapPaths,
     script: Path,
@@ -1431,11 +1435,12 @@ def _run_monitored(
                         if control is not None:
                             control.close()
                         try:
-                            process.wait(
-                                timeout=policy.shutdown_grace_seconds + 10
-                                if shutdown is None
-                                else max(0.0, shutdown.deadline - time.monotonic())
-                            )
+                            with phase("supervisor.reap"):
+                                process.wait(
+                                    timeout=policy.shutdown_grace_seconds + 10
+                                    if shutdown is None
+                                    else max(0.0, shutdown.deadline - time.monotonic())
+                                )
                         except subprocess.TimeoutExpired:
                             shutdown_grace_expired = True
                             forced_group_cleanup = True
@@ -1443,7 +1448,8 @@ def _run_monitored(
                             for group in owned_groups:
                                 with suppress(ProcessLookupError):
                                     os.killpg(group, signal.SIGKILL)
-                            process.wait(timeout=5)
+                            with phase("supervisor.reap"):
+                                process.wait(timeout=5)
                     # Dispatch can race the pre-TERM scan and Bash's PID registration.
                     # Once the supervisor is reaped, recover any final detached group.
                     remember_owned_groups()
@@ -1488,7 +1494,8 @@ def _run_monitored(
                         for group in owned_groups:
                             with suppress(ProcessLookupError):
                                 os.killpg(group, signal.SIGKILL)
-                        process.wait(timeout=5)
+                        with phase("supervisor.reap"):
+                            process.wait(timeout=5)
                     raise
             if (
                 shutdown_confirmed

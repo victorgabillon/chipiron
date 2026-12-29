@@ -7,7 +7,7 @@ clocks, limits and recovery remain with their existing owners.
 
 ## Collect and export
 
-Collection is disabled unless `CHIPIRON_BOOTSTRAP_TRACE_DIR` is set. Use a separate
+Phase collection is disabled unless `CHIPIRON_BOOTSTRAP_TRACE_DIR` is set. Use a separate
 accounted diagnostic directory, never a frozen installation or historical run.
 Apply this configuration only to a separately authorized future execution:
 
@@ -62,6 +62,17 @@ is needed. The joined Operations reader retains its existing metadata limits,
 validation, warnings and scientific-acceptance distinctions; the phase report
 retains at most512 Operations timeline rows and declares truncation. No dashboard
 source or frontend is added by this feature.
+
+Accepted graph snapshots are retained separately in the existing runtime sink
+after live Growth acceptance, checkpoint publication and restoration. Set
+`CHIPIRON_BOOTSTRAP_GRAPH_HISTORY=0` to disable these observations. Each kind has
+256 slots of at most 4 KiB; newer generations and restarts can replace old points.
+The Operations JSON and joined phase report include this incomplete history.
+Counts reuse accepted state scalars without loading the graph. Observation UTC
+and monotonic anchors do not establish discovery time or recovery acceptance;
+active and charged elapsed time remain unknown unless supplied with established
+owner clock evidence. Incarnations retain separate revision sequences. Optional
+clock or telemetry failures do not change accepted progress.
 
 ## What the measurements mean
 

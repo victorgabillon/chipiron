@@ -146,7 +146,11 @@ def train_morpion_regressor(
     timing_mode: TrainingTimingMode = "synchronized",
 ) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
     """Train with explicit operational timing and device-complete service bounds."""
-    event("training.candidate", model_kind=str(args.model_kind))
+    event(
+        "training.candidate",
+        model_kind=str(args.model_kind),
+        candidate_output=str(args.output_dir),
+    )
     validate_training_timing_mode(timing_mode)
     device = resolve_torch_device(args.device)
     synchronize_cuda = synchronize_training_phases(timing_mode, device)
@@ -493,7 +497,11 @@ def train_morpion_regressor_streaming(
     _prepared: _PreparedInputs | None = None,
 ) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
     """Train row chunks with captured operational timing and complete service bounds."""
-    event("training.candidate", model_kind=str(args.training_args.model_kind))
+    event(
+        "training.candidate",
+        model_kind=str(args.training_args.model_kind),
+        candidate_output=str(args.training_args.output_dir),
+    )
     device = resolve_torch_device(args.training_args.device)
     synchronize_cuda = synchronize_training_phases(args.timing_mode, device)
     with device_complete_scope(device):
