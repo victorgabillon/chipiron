@@ -238,14 +238,14 @@ class MainWindow(QWidget):
         self.pause_button = QPushButton("Pause")
         self.pause_button.setProperty("primary", True)
         self.pause_button.setShortcut("Space")
-        self.pause_button.clicked.connect(self.toggle_play_status)
+        self.pause_button.clicked.connect(self.toggle_play_status)  # pylint: disable=no-member
         self.pause_button.setToolTip("Pause or resume the game (Space)")
         self.back_button = QPushButton("Back one move")
-        self.back_button.clicked.connect(self.back_button_clicked)
+        self.back_button.clicked.connect(self.back_button_clicked)  # pylint: disable=no-member
         self.back_button.setToolTip("Return to the previous position")
         self.close_button = QPushButton("Close")
         self.close_button.setShortcut("Ctrl+D")
-        self.close_button.clicked.connect(self.stopppy)
+        self.close_button.clicked.connect(self.stopppy)  # pylint: disable=no-member
         for control in (self.pause_button, self.back_button, self.close_button):
             controls.addWidget(control)
         board_column.addLayout(controls)
@@ -312,14 +312,14 @@ class MainWindow(QWidget):
             inspector_layout.addWidget(label)
         self.legal_actions_mode_button = QPushButton("Action view: unique")
         self.legal_actions_mode_button.setCheckable(True)
-        self.legal_actions_mode_button.clicked.connect(
+        self.legal_actions_mode_button.clicked.connect(  # pylint: disable=no-member
             self.toggle_morpion_legal_actions_view
         )
         inspector_layout.addWidget(self.legal_actions_mode_button)
         self.legal_actions_mode_button.hide()
         side_layout.addWidget(self.inspector)
         self.inspector.hide()
-        self.inspector_toggle.toggled.connect(self._toggle_inspector)
+        self.inspector_toggle.toggled.connect(self._toggle_inspector)  # pylint: disable=no-member
         side_layout.addStretch()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)

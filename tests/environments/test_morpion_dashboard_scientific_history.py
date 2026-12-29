@@ -375,7 +375,15 @@ def test_failed_header_refresh_changes_only_last_checked(
     )
 
     _write(tmp_path, "bootstrap_config.json", {})
-    _write(tmp_path, "run_state.json", {"generation": 5, "tree_size_at_last_save": 30})
+    _write(
+        tmp_path,
+        "run_state.json",
+        {
+            "generation": 5,
+            "tree_size_at_last_save": 30,
+            "last_save_unix_s": datetime(2026, 12, 28, 8, tzinfo=UTC).timestamp(),
+        },
+    )
     snapshot = replace(
         load_dashboard_snapshot(tmp_path),
         status="failed",
@@ -384,26 +392,32 @@ def test_failed_header_refresh_changes_only_last_checked(
 
     class Capture:
         captions: list[str]
+        markup: list[str]
+        sources: list[str]
+        details: list[str]
 
         def __init__(self) -> None:
             self.captions = []
+            self.markup = []
+            self.sources = []
+            self.details = []
 
         def caption(self, value: str, **kwargs: Any) -> None:
             self.captions.append(value)
 
-        def html(self, *args: Any) -> None:
-            pass
+        def html(self, value: str) -> None:
+            self.markup.append(value)
 
         def expander(self, *args: Any) -> Any:
             from contextlib import nullcontext
 
             return nullcontext()
 
-        def code(self, *args: Any) -> None:
-            pass
+        def code(self, value: str) -> None:
+            self.sources.append(value)
 
-        def write(self, *args: Any) -> None:
-            pass
+        def write(self, value: str) -> None:
+            self.details.append(value)
 
         def warning(self, *args: Any) -> None:
             pass
@@ -421,12 +435,30 @@ def test_failed_header_refresh_changes_only_last_checked(
     theme.page_header(first, snapshot, "Overview", "Saved evidence")
     Clock.hour = 11
     theme.page_header(second, snapshot, "Overview", "Saved evidence")
-    assert (
-        first.captions[0].split(" · Last checked:")[0]
-        == second.captions[0].split(" · Last checked:")[0]
+    first_metadata = next(
+        value for value in first.markup if 'class="operator-meta"' in value
     )
-    assert first.captions[0] != second.captions[0]
-    assert first.captions[1:] == second.captions[1:]
+    second_metadata = next(
+        value for value in second.markup if 'class="operator-meta"' in value
+    )
+    assert "Durable save: 28 Dec 2026 09:00:00 CET" in first_metadata
+    assert "Last dated artifact: 28 Dec 2026 10:00:00 CET" in first_metadata
+    assert "Checked: 28 Dec 2026 11:00:00 CET" in first_metadata
+    assert "Checked: 28 Dec 2026 12:00:00 CET" in second_metadata
+    assert (
+        first_metadata.replace(
+            "Checked: 28 Dec 2026 11:00:00 CET", "Checked: 28 Dec 2026 12:00:00 CET"
+        )
+        == second_metadata
+    )
+    assert first_metadata != second_metadata
+    assert [value for value in first.markup if value != first_metadata] == [
+        value for value in second.markup if value != second_metadata
+    ]
+    assert first.captions == second.captions
+    assert first.sources == second.sources == [str(tmp_path)]
+    assert first.details == second.details == [snapshot.status_detail]
+    assert snapshot.updated_at == "2026-12-28T09:00:00Z"
     assert timeline_axis(snapshot) == axis
 
 

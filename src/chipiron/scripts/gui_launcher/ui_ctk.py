@@ -285,15 +285,15 @@ def build_script_gui(root: Any, args_chosen_by_user: ArgsChosenByUser) -> None:
     )
     error.grid(row=4, column=0, padx=20)
 
-    menu_style = dict(
-        fg_color=KELP,
-        button_color=KELP,
-        button_hover_color="#125449",
-        height=44,
-        font=body_font,
-        dropdown_font=body_font,
-        anchor="w",
-    )
+    menu_style = {
+        "fg_color": KELP,
+        "button_color": KELP,
+        "button_hover_color": "#125449",
+        "height": 44,
+        "font": body_font,
+        "dropdown_font": body_font,
+        "anchor": "w",
+    }
     ctk.CTkLabel(
         options,
         text="1 · Choose a game",
@@ -351,7 +351,10 @@ def build_script_gui(root: Any, args_chosen_by_user: ArgsChosenByUser) -> None:
             GameKind(cast("str", game_var.get())), cast("str", row.player_var.get())
         )
         for widget in (row.strength_label, row.strength_menu):
-            widget.grid() if option.supports_strength else widget.grid_remove()
+            if option.supports_strength:
+                widget.grid()
+            else:
+                widget.grid_remove()
         row.strength_menu.configure(
             state="normal" if option.supports_strength else "disabled"
         )

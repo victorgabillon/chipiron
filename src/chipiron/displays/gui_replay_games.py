@@ -63,15 +63,15 @@ class MainWindow(QWidget):
         self.board_surface.resized.connect(self.draw_board)
         controls = QHBoxLayout()
         self.back_button = QPushButton("Previous")
-        self.back_button.clicked.connect(self.step_back)
+        self.back_button.clicked.connect(self.step_back)  # pylint: disable=no-member
         self.play_button = QPushButton("Play replay")
         self.play_button.setProperty("primary", True)
-        self.play_button.clicked.connect(self.toggle_replay)
+        self.play_button.clicked.connect(self.toggle_replay)  # pylint: disable=no-member
         self.next_button = QPushButton("Next")
-        self.next_button.clicked.connect(self.step_forward)
+        self.next_button.clicked.connect(self.step_forward)  # pylint: disable=no-member
         self.close_button = QPushButton("Close")
         self.close_button.setShortcut("Ctrl+D")
-        self.close_button.clicked.connect(self.close)
+        self.close_button.clicked.connect(self.close)  # pylint: disable=no-member
         for control in (
             self.back_button,
             self.play_button,
@@ -96,10 +96,10 @@ class MainWindow(QWidget):
         )
         layout.addWidget(self.position_label)
         self.position_label.hide()
-        self.inspector_toggle.toggled.connect(self._toggle_inspector)
+        self.inspector_toggle.toggled.connect(self._toggle_inspector)  # pylint: disable=no-member
         self.replay_timer = QTimer(self)
         self.replay_timer.setInterval(1100)
-        self.replay_timer.timeout.connect(self.step_forward)
+        self.replay_timer.timeout.connect(self.step_forward)  # pylint: disable=no-member
         self.draw_board()
 
     def _toggle_inspector(self, expanded: bool) -> None:
