@@ -260,12 +260,19 @@ def _initialize(
     return MorpionBootstrapPaths.from_work_dir(root)
 
 
-def _live_progress(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
+def _read_live_root(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
     """Observe an atomic advisory snapshot; this reader grants no write authority."""
     path = live_state.root_path(paths)
     if not path.exists():
         return None
     root: dict[str, Any] = json.loads(path.read_text())
+    return root
+
+
+def _live_progress(root: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Evaluate exactly the captured snapshot retained for failure diagnostics."""
+    if root is None:
+        return None
     assert root["phase"] != "FAILED", root.get("failure")
     state = root["state"]
     sources = state["metadata"].get(live_state.KEY, {}).get("sources", [])
@@ -290,15 +297,15 @@ def _summary(paths: MorpionBootstrapPaths) -> dict[str, Any]:
     return result
 
 
-def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
-    """Keep the actual last worker milestone when an installed lifecycle fails."""
+def _failure_context(
+    paths: MorpionBootstrapPaths, log_path: Path, value: dict[str, Any] | None
+) -> str:
+    """Keep the tested snapshot unchanged; log tails are read separately at failure."""
     files = [log_path, *sorted((paths.work_dir / "logs").glob("*.log"))]
     files.extend(sorted((paths.work_dir / "resource_monitor").glob("session_*.log")))
     files.extend(sorted((paths.pipeline_dir / "worker_processes").glob("*.json")))
-    root = live_state.root_path(paths)
     summary = "No live root"
-    if root.exists():
-        value = json.loads(root.read_text())
+    if value is not None:
         metadata = value["state"]["metadata"]
         sources = metadata.get(live_state.KEY, {}).get("sources", [])
         continuous = metadata.get(CONTINUOUS_KEY, {})
@@ -311,6 +318,8 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
             "last_cut_completed": value.get("last_cut_completed"),
             "workers": value.get("workers"),
             "generation": value["state"]["generation"],
+            "revision": value.get("revision"),
+            "incarnation": value.get("incarnation"),
             "progress_requirements": {
                 "running": value.get("phase") == "RUNNING",
                 "accepted_dataset": any("accepted_dataset" in r for r in sources),
@@ -376,16 +385,47 @@ def test_progress_failure_context_identifies_unmet_requirement(
     root = live_state.root_path(paths)
     root.parent.mkdir(parents=True, exist_ok=True)
     root.write_text(json.dumps(value))
-    assert (_live_progress(paths) is not None) is (missing == "none")
-    summary = json.loads(
-        _failure_context(paths, tmp_path / "absent.log").splitlines()[0]
+    snapshot = _read_live_root(paths)
+    assert (_live_progress(snapshot) is not None) is (missing == "none")
+    # The producer may advance immediately after the final failed observation.
+    # Diagnostics must not replace that observation with the now-successful root.
+    current = json.loads(root.read_text())
+    current["phase"] = "RUNNING"
+    current["state"]["generation"] = 8
+    current_metadata = current["state"]["metadata"]
+    current_metadata[live_state.KEY]["sources"][0].update(
+        accepted_dataset={}, accepted_training={}
     )
+    current_metadata[TRANSACTION_KEY]["accepted_cursor"] = {
+        "last_patch_id": "new-patch"
+    }
+    current_metadata[CONTINUOUS_KEY]["incumbent_epoch"] = 2
+    root.write_text(json.dumps(current))
+    assert _live_progress(_read_live_root(paths)) is not None
+    summary = json.loads(
+        _failure_context(paths, tmp_path / "absent.log", snapshot).splitlines()[0]
+    )
+    assert summary["generation"] == 7
     assert {
         key for key, passed in summary["progress_requirements"].items() if not passed
     } == (set() if missing == "none" else {missing})
     assert summary["recent_sources"] == sources
     assert summary["continuous"] == continuous
     assert summary["accepted_cursor"] == transaction["accepted_cursor"]
+
+
+def test_missing_observation_is_not_replaced_by_a_later_root(tmp_path: Path) -> None:
+    """An absent final observation stays absent even if a root appears afterward."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    snapshot = _read_live_root(paths)
+    assert snapshot is None and _live_progress(snapshot) is None
+    root = live_state.root_path(paths)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    root.write_text('{"later": "must not be read"}')
+    assert (
+        _failure_context(paths, tmp_path / "absent.log", snapshot).splitlines()[0]
+        == "No live root"
+    )
 
 
 def _retained_growth_history(paths: MorpionBootstrapPaths) -> list[dict[str, Any]]:
@@ -461,12 +501,16 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             # activation, then leave credit for a second cold process incarnation.
             end = time.monotonic() + progress_timeout_seconds
             observed = None
+            last_observed = None
             while time.monotonic() < end and first.poll() is None:
-                observed = _live_progress(paths)
+                last_observed = _read_live_root(paths)
+                observed = _live_progress(last_observed)
                 if observed is not None:
                     break
                 time.sleep(0.1)
-            assert observed is not None, _failure_context(paths, log_path)
+            assert observed is not None, _failure_context(
+                paths, log_path, last_observed
+            )
             identities = {
                 role: worker["identity"] for role, worker in observed["workers"].items()
             }
@@ -493,7 +537,9 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             assert paused.returncode == 0, paused.stdout + paused.stderr
             assert json.loads(paused.stdout)["status"] == "pause-requested"
-            assert first.wait(timeout=60) == 0, _failure_context(paths, log_path)
+            assert first.wait(timeout=60) == 0, _failure_context(
+                paths, log_path, _read_live_root(paths)
+            )
             summary = _summary(paths)
             assert summary["status"] == "paused"
             assert (
@@ -537,29 +583,32 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             end = time.monotonic() + 45
             resumed = None
+            last_observed = None
             while time.monotonic() < end:
                 exited = second.poll() is not None
-                path = live_state.root_path(paths)
-                if path.exists():
-                    value = json.loads(path.read_text())
-                    if _resumed(value, first_incarnation):
-                        resumed = value
-                        break
+                last_observed = _read_live_root(paths)
+                if last_observed is not None and _resumed(
+                    last_observed, first_incarnation
+                ):
+                    resumed = last_observed
+                    break
                 if exited:
                     break
                 time.sleep(0.1)
-            assert resumed is not None, _failure_context(paths, log_path)
+            assert resumed is not None, _failure_context(paths, log_path, last_observed)
             assert resumed["state"]["generation"] >= accepted_generation
             assert (
                 resumed["deadline"] - time.monotonic()
                 <= total_seconds - summary["consumed_seconds"]
             )
             assert second.wait(timeout=total_seconds + 60) == 0, _failure_context(
-                paths, log_path
+                paths, log_path, _read_live_root(paths)
             )
             final_root = json.loads(live_state.root_path(paths).read_text())
             assert final_root["incarnation"] == resumed["incarnation"]
-            assert _completed_termination(final_root), _failure_context(paths, log_path)
+            assert _completed_termination(final_root), _failure_context(
+                paths, log_path, final_root
+            )
             fresh_identities = {
                 (worker["identity"]["pid"], worker["identity"]["start_ticks"])
                 for worker in final_root["workers"].values()
