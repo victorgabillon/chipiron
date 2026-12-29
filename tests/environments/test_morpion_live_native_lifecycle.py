@@ -260,25 +260,167 @@ def _initialize(
     return MorpionBootstrapPaths.from_work_dir(root)
 
 
-def _live_progress(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
+def _progress_observation(
+    root: dict[str, Any], elapsed: float, diagnostics: dict[str, Any]
+) -> bool:
+    """Retain bounded evidence from the same atomic read as the acceptance gate."""
+    state = root["state"]
+    metadata = state["metadata"]
+    sources = metadata.get(live_state.KEY, {}).get("sources", [])
+    continuous = metadata.get(CONTINUOUS_KEY, {})
+    counts = {
+        key: sum(key in record for record in sources)
+        for key in ("accepted_dataset", "accepted_training")
+    }
+    cursor = metadata[TRANSACTION_KEY]["accepted_cursor"]
+    predicates = {
+        "running": root["phase"] == "RUNNING",
+        "accepted_dataset": counts["accepted_dataset"] > 0,
+        "accepted_training": counts["accepted_training"] > 0,
+        "accepted_cursor": cursor is not None,
+        "incumbent_promoted": continuous.get("incumbent_epoch", 0) > 0,
+    }
+    first_seen = diagnostics.setdefault("first_observed_seconds", {})
+    for name, passed in predicates.items():
+        if passed:
+            first_seen.setdefault(name, elapsed)
+    diagnostics["last_observation"] = {
+        "elapsed_seconds": elapsed,
+        "generation": state["generation"],
+        "predicates": predicates,
+        "accepted_reference_counts": counts,
+        "accepted_cursor": cursor,
+        "continuous": continuous,
+        # References identify comparison/disposition evidence without opening it.
+        # Preserve only three source records and three disposition refs per record.
+        "recent_sources": [
+            {
+                key: value[-3:] if key == "continuous_dispositions" else value
+                for key, value in record.items()
+                if key
+                in {
+                    "source",
+                    "generation",
+                    "publication_id",
+                    "accepted_dataset",
+                    "accepted_training",
+                    "continuous_dispositions",
+                }
+            }
+            for record in sources[-3:]
+        ],
+    }
+    return all(predicates.values())
+
+
+def _read_live_root(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
     """Observe an atomic advisory snapshot; this reader grants no write authority."""
     path = live_state.root_path(paths)
     if not path.exists():
         return None
-    root = json.loads(path.read_text())
+    root: dict[str, Any] = json.loads(path.read_text())
+    return root
+
+
+def _live_progress(
+    root: dict[str, Any] | None, diagnostics: dict[str, Any], elapsed: float
+) -> dict[str, Any] | None:
+    """Evaluate exactly the captured snapshot retained for failure diagnostics."""
+    if root is None:
+        return None
     assert root["phase"] != "FAILED", root.get("failure")
-    state = root["state"]
-    sources = state["metadata"].get(live_state.KEY, {}).get("sources", [])
-    continuous = state["metadata"].get(CONTINUOUS_KEY, {})
-    if (
-        root["phase"] == "RUNNING"
-        and any("accepted_dataset" in record for record in sources)
-        and any("accepted_training" in record for record in sources)
-        and state["metadata"][TRANSACTION_KEY]["accepted_cursor"] is not None
-        and continuous.get("incumbent_epoch", 0) > 0
-    ):
+    if _progress_observation(root, elapsed, diagnostics):
         return root
     return None
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        None,
+        "running",
+        "accepted_dataset",
+        "accepted_training",
+        "accepted_cursor",
+        "incumbent_promoted",
+    ],
+)
+def test_progress_diagnostics_preserve_every_acceptance_condition(
+    missing: str | None,
+) -> None:
+    """Diagnostics must identify a missing stage without turning it into progress."""
+    source: dict[str, Any] = {"accepted_dataset": {}, "accepted_training": {}}
+    if missing is not None:
+        source.pop(missing, None)
+    root = {
+        "phase": "PAUSED" if missing == "running" else "RUNNING",
+        "state": {
+            "generation": 7,
+            "metadata": {
+                live_state.KEY: {"sources": [source]},
+                TRANSACTION_KEY: {
+                    "accepted_cursor": None if missing == "accepted_cursor" else {}
+                },
+                CONTINUOUS_KEY: {
+                    "incumbent_epoch": 0 if missing == "incumbent_promoted" else 1
+                },
+            },
+        },
+    }
+    before = json.dumps(root)
+    diagnostics: dict[str, Any] = {}
+    assert _progress_observation(root, 2.0, diagnostics) == (missing is None)
+    predicates = diagnostics["last_observation"]["predicates"]
+    assert {name for name, passed in predicates.items() if not passed} == (
+        {missing} if missing is not None else set()
+    )
+    assert _progress_observation(root, 3.0, diagnostics) == (missing is None)
+    assert set(diagnostics["first_observed_seconds"].values()) == {2.0}
+    assert json.dumps(root) == before
+
+
+def test_progress_diagnostics_bound_history_and_preserve_slot_references() -> None:
+    """Keep first observed milestones and last references, never a polling history."""
+    root = {
+        "phase": "RUNNING",
+        "state": {
+            "generation": 7,
+            "metadata": {
+                live_state.KEY: {
+                    "sources": [
+                        {
+                            "generation": index,
+                            "accepted_dataset": {},
+                            "continuous_dispositions": list(range(20)),
+                        }
+                        for index in range(10)
+                    ]
+                },
+                TRANSACTION_KEY: {"accepted_cursor": None},
+                CONTINUOUS_KEY: {"incumbent_epoch": 0, "cohort": {"sha256": "a"}},
+            },
+        },
+    }
+    diagnostics: dict[str, Any] = {}
+    for elapsed in range(100):
+        assert not _progress_observation(root, elapsed, diagnostics)
+    assert set(diagnostics) == {"first_observed_seconds", "last_observation"}
+    assert diagnostics["first_observed_seconds"] == {
+        "running": 0,
+        "accepted_dataset": 0,
+    }
+    last = diagnostics["last_observation"]
+    assert last["elapsed_seconds"] == 99
+    assert last["accepted_reference_counts"] == {
+        "accepted_dataset": 10,
+        "accepted_training": 0,
+    }
+    assert [record["generation"] for record in last["recent_sources"]] == [7, 8, 9]
+    assert all(
+        record["continuous_dispositions"] == [17, 18, 19]
+        for record in last["recent_sources"]
+    )
+    assert last["continuous"]["cohort"] == {"sha256": "a"}
 
 
 def _summary(paths: MorpionBootstrapPaths) -> dict[str, Any]:
@@ -290,15 +432,19 @@ def _summary(paths: MorpionBootstrapPaths) -> dict[str, Any]:
     return result
 
 
-def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
-    """Keep the actual last worker milestone when an installed lifecycle fails."""
+def _failure_context(
+    paths: MorpionBootstrapPaths, log_path: Path, value: dict[str, Any] | None
+) -> str:
+    """Keep the tested snapshot unchanged; log tails are read separately at failure."""
     files = [log_path, *sorted((paths.work_dir / "logs").glob("*.log"))]
     files.extend(sorted((paths.work_dir / "resource_monitor").glob("session_*.log")))
     files.extend(sorted((paths.pipeline_dir / "worker_processes").glob("*.json")))
-    root = live_state.root_path(paths)
     summary = "No live root"
-    if root.exists():
-        value = json.loads(root.read_text())
+    if value is not None:
+        metadata = value["state"]["metadata"]
+        sources = metadata.get(live_state.KEY, {}).get("sources", [])
+        continuous = metadata.get(CONTINUOUS_KEY, {})
+        transaction = metadata.get(TRANSACTION_KEY, {})
         summary = json.dumps({
             "phase": value.get("phase"),
             "failure": value.get("failure"),
@@ -307,6 +453,19 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
             "last_cut_completed": value.get("last_cut_completed"),
             "workers": value.get("workers"),
             "generation": value["state"]["generation"],
+            "revision": value.get("revision"),
+            "incarnation": value.get("incarnation"),
+            "progress_requirements": {
+                "running": value.get("phase") == "RUNNING",
+                "accepted_dataset": any("accepted_dataset" in r for r in sources),
+                "accepted_training": any("accepted_training" in r for r in sources),
+                "accepted_reevaluation": transaction.get("accepted_cursor") is not None,
+                "promoted_incumbent": continuous.get("incumbent_epoch", 0) > 0,
+            },
+            "accepted_cursor": transaction.get("accepted_cursor"),
+            "source_count": len(sources),
+            "recent_sources": sources[-8:],
+            "continuous": continuous,
         })
     return (
         summary
@@ -315,6 +474,119 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
             f"{path}:\n{path.read_text()[-5000:]}" for path in files if path.is_file()
         )
     )
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "none",
+        "running",
+        "accepted_dataset",
+        "accepted_training",
+        "accepted_reevaluation",
+        "promoted_incumbent",
+    ],
+)
+def test_progress_failure_context_identifies_unmet_requirement(
+    tmp_path: Path, missing: str
+) -> None:
+    """Retain the missing admission milestone without loosening the progress gate."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    sources = [
+        {"source": {"generation": 7}, "accepted_dataset": {}, "accepted_training": {}}
+    ]
+    continuous = {"incumbent_epoch": 1}
+    transaction = {"accepted_cursor": {"last_patch_id": "accepted-patch"}}
+    value = {
+        "phase": "RUNNING",
+        "state": {
+            "generation": 7,
+            "metadata": {
+                live_state.KEY: {"sources": sources},
+                CONTINUOUS_KEY: continuous,
+                TRANSACTION_KEY: transaction,
+            },
+        },
+    }
+    match missing:
+        case "running":
+            value["phase"] = "SAVING"
+        case "accepted_dataset" | "accepted_training":
+            sources[0].pop(missing)
+        case "accepted_reevaluation":
+            transaction["accepted_cursor"] = None
+        case "promoted_incumbent":
+            continuous["incumbent_epoch"] = 0
+    root = live_state.root_path(paths)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    root.write_text(json.dumps(value))
+    snapshot = _read_live_root(paths)
+    assert (_live_progress(snapshot, {}, 0.0) is not None) is (missing == "none")
+    # The producer may advance immediately after the final failed observation.
+    # Diagnostics must not replace that observation with the now-successful root.
+    current = json.loads(root.read_text())
+    current["phase"] = "RUNNING"
+    current["state"]["generation"] = 8
+    current_metadata = current["state"]["metadata"]
+    current_metadata[live_state.KEY]["sources"][0].update(
+        accepted_dataset={}, accepted_training={}
+    )
+    current_metadata[TRANSACTION_KEY]["accepted_cursor"] = {
+        "last_patch_id": "new-patch"
+    }
+    current_metadata[CONTINUOUS_KEY]["incumbent_epoch"] = 2
+    root.write_text(json.dumps(current))
+    assert _live_progress(_read_live_root(paths), {}, 0.0) is not None
+    summary = json.loads(
+        _failure_context(paths, tmp_path / "absent.log", snapshot).splitlines()[0]
+    )
+    assert summary["generation"] == 7
+    assert {
+        key for key, passed in summary["progress_requirements"].items() if not passed
+    } == (set() if missing == "none" else {missing})
+    assert summary["recent_sources"] == sources
+    assert summary["continuous"] == continuous
+    assert summary["accepted_cursor"] == transaction["accepted_cursor"]
+
+
+def test_missing_observation_is_not_replaced_by_a_later_root(tmp_path: Path) -> None:
+    """An absent final observation stays absent even if a root appears afterward."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    snapshot = _read_live_root(paths)
+    assert snapshot is None and _live_progress(snapshot, {}, 0.0) is None
+    root = live_state.root_path(paths)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    root.write_text('{"later": "must not be read"}')
+    assert (
+        _failure_context(paths, tmp_path / "absent.log", snapshot).splitlines()[0]
+        == "No live root"
+    )
+
+
+def _retained_growth_history(paths: MorpionBootstrapPaths) -> list[dict[str, Any]]:
+    """Require installed accepted observations to reach the actual Overview curve."""
+    from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import (
+        tree_rows,
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.performance_evidence import (
+        EvidenceReader,
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        load_dashboard_snapshot,
+    )
+    from chipiron.environments.morpion.bootstrap.graph_history import load_graph_history
+
+    reader = EvidenceReader(paths.work_dir, [])
+    rows = load_graph_history(reader)
+    assert rows and not reader.warnings
+    assert all(row["observed_utc"] and row["monotonic_s"] >= 0 for row in rows)
+    assert all(row["charged_elapsed_s"] is not None for row in rows)
+    assert all(row["active_elapsed_s"] is None for row in rows)
+    snapshot = replace(load_dashboard_snapshot(paths.work_dir), time_mode="Wall time")
+    plotted = [row for row in tree_rows(snapshot) if row.get("history_segment")]
+    assert len(plotted) == len(rows)
+    assert {row["nodes"] for row in plotted} == {row["nodes"] for row in rows}
+    return rows
 
 
 def test_installed_live_four_worker_start_pause_resume_clean_termination(
@@ -343,6 +615,8 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
         checkpoint_reserve_seconds=checkpoint_reserve_seconds,
     )
     assert load_bootstrap_config(paths.bootstrap_config_path).search.backend == backend
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_GRAPH_HISTORY_MAX_BYTES", str(1024 * 1024))
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(paths.work_dir))
     script = (
         Path(__file__).resolve().parents[2] / "scripts/launch_morpion_gnome_cluster.sh"
     )
@@ -360,14 +634,29 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             # Four real independently polling workers must finish comparison and
             # activation, then leave credit for a second cold process incarnation.
-            end = time.monotonic() + progress_timeout_seconds
+            started = time.monotonic()
+            end = started + progress_timeout_seconds
+            diagnostics: dict[str, Any] = {}
             observed = None
+            last_observed = None
             while time.monotonic() < end and first.poll() is None:
-                observed = _live_progress(paths)
+                last_observed = _read_live_root(paths)
+                observed = _live_progress(
+                    last_observed, diagnostics, time.monotonic() - started
+                )
                 if observed is not None:
                     break
                 time.sleep(0.1)
-            assert observed is not None, _failure_context(paths, log_path)
+            assert observed is not None, (
+                json.dumps({
+                    **diagnostics,
+                    "deadline_seconds": progress_timeout_seconds,
+                    "elapsed_seconds": time.monotonic() - started,
+                    "parent_returncode": first.poll(),
+                })
+                + "\n"
+                + _failure_context(paths, log_path, last_observed)
+            )
             identities = {
                 role: worker["identity"] for role, worker in observed["workers"].items()
             }
@@ -394,7 +683,9 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             assert paused.returncode == 0, paused.stdout + paused.stderr
             assert json.loads(paused.stdout)["status"] == "pause-requested"
-            assert first.wait(timeout=60) == 0, _failure_context(paths, log_path)
+            assert first.wait(timeout=60) == 0, _failure_context(
+                paths, log_path, _read_live_root(paths)
+            )
             summary = _summary(paths)
             assert summary["status"] == "paused"
             assert (
@@ -417,34 +708,53 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
                 assert (checkpoint / "graph.native").is_file()
                 assert (checkpoint / "owner.json").is_file()
             assert saved.metadata[live_state.KEY]["closure"]
+            first_history = _retained_growth_history(paths)
+            assert {row["kind"] for row in first_history} == {
+                "restored",
+                "live",
+                "checkpoint",
+            }
+            assert len({row["nodes"] for row in first_history}) > 1
+            assert any(
+                row["kind"] == "checkpoint"
+                and row["checkpoint_path"] == saved.latest_runtime_checkpoint_path
+                for row in first_history
+            )
+            journal = (
+                paths.work_dir / "pipeline/performance/runtime/graph-history.jsonl"
+            )
+            original_history = journal.read_bytes()
             second = subprocess.Popen(
                 command, env=environment, stdout=log, stderr=subprocess.STDOUT
             )
             end = time.monotonic() + 45
             resumed = None
+            last_observed = None
             while time.monotonic() < end:
                 exited = second.poll() is not None
-                path = live_state.root_path(paths)
-                if path.exists():
-                    value = json.loads(path.read_text())
-                    if _resumed(value, first_incarnation):
-                        resumed = value
-                        break
+                last_observed = _read_live_root(paths)
+                if last_observed is not None and _resumed(
+                    last_observed, first_incarnation
+                ):
+                    resumed = last_observed
+                    break
                 if exited:
                     break
                 time.sleep(0.1)
-            assert resumed is not None, _failure_context(paths, log_path)
+            assert resumed is not None, _failure_context(paths, log_path, last_observed)
             assert resumed["state"]["generation"] >= accepted_generation
             assert (
                 resumed["deadline"] - time.monotonic()
                 <= total_seconds - summary["consumed_seconds"]
             )
             assert second.wait(timeout=total_seconds + 60) == 0, _failure_context(
-                paths, log_path
+                paths, log_path, _read_live_root(paths)
             )
             final_root = json.loads(live_state.root_path(paths).read_text())
             assert final_root["incarnation"] == resumed["incarnation"]
-            assert _completed_termination(final_root), _failure_context(paths, log_path)
+            assert _completed_termination(final_root), _failure_context(
+                paths, log_path, final_root
+            )
             fresh_identities = {
                 (worker["identity"]["pid"], worker["identity"]["start_ticks"])
                 for worker in final_root["workers"].values()
@@ -477,6 +787,16 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             # independently authenticate the bytes selected by its final cut.
             live_recovery.validate_recovery_closure(
                 paths, durable, validate_scientific=lambda _state: None
+            )
+            assert journal.read_bytes().startswith(original_history)
+            retained = _retained_growth_history(paths)
+            assert {first_incarnation, resumed["incarnation"]} <= {
+                row["incarnation"] for row in retained
+            }
+            assert any(
+                row["kind"] == "checkpoint"
+                and row["checkpoint_path"] == durable.latest_runtime_checkpoint_path
+                for row in retained
             )
             final = _summary(paths)
             assert final["status"] == "clean-time-ended"

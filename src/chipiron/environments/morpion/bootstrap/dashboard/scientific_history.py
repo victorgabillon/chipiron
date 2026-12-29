@@ -304,6 +304,30 @@ def load_scientific_history(
     if live_state:
         graph.append(_frame(live_state, "Current live observation"))
     graph.extend(historical_graph)
+    from chipiron.environments.morpion.bootstrap.graph_history import load_graph_history
+
+    labels = {
+        "live": "Accepted live graph observation",
+        "checkpoint": "Completed checkpoint observation",
+        "restored": "Restored graph observation",
+    }
+    graph.extend(
+        {
+            **row,
+            "journal_kind": row["kind"],
+            "kind": labels[row["kind"]],
+            "time": row["observed_utc"],
+            "source": row["evidence_path"],
+            "history_segment": repr((
+                row["incarnation"],
+                row.get("session_id"),
+                row.get("process_identity"),
+                row["kind"],
+            )),
+            "observation_series": True,
+        }
+        for row in load_graph_history(reader)
+    )
     # Immutable manifests retain additional real counts even when no historical
     # timestamp/generation was saved. Keep those in a table, never date by mtime.
     closure = _live_metadata(reader.authority).get("closure", [])

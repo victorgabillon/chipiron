@@ -575,6 +575,52 @@ def _scientific_args(
     )
 
 
+def execute_worker_timeout_recovery(
+    paths: MorpionBootstrapPaths, expected_close: str, *, dry_run: bool = False
+) -> int:
+    """Use ordinary numerical setup and the native monitor for explicit recovery."""
+    import shutil
+
+    from .continual_operator import (
+        plan_worker_timeout_recovery,
+        run_monitored_continual_experiment,
+    )
+    from .execution_profile import bootstrap_execution
+    from .generation_publication_io import require
+    from .learning_policy import policy_from_metadata
+
+    plan = plan_worker_timeout_recovery(paths, expected_close)
+    policy = policy_from_metadata(
+        load_bootstrap_config(paths.bootstrap_config_path).metadata
+    )
+    assert policy is not None
+    # Conservatively reserve the entire workspace cap again, plus scratch and
+    # free-space floor; no old data or environment is removed to meet admission.
+    required = (
+        policy.max_workspace_mb + policy.max_scratch_mb + policy.min_free_disk_mb
+    ) * 2**20
+    free = shutil.disk_usage(paths.work_dir).free
+    plan["disk_preflight"] = {"free_bytes": free, "required_bytes": required}
+    print(json.dumps(plan, indent=2), flush=True)
+    require(
+        free >= required,
+        "Insufficient disk for retained workspace, scratch and free-space floor.",
+    )
+    if dry_run:
+        return 0
+    args = _scientific_args(
+        MorpionBootstrapArgs(work_dir=paths.work_dir),
+        load_bootstrap_config(paths.bootstrap_config_path),
+    )
+    with bootstrap_execution(args, process_start=True):
+        run_monitored_continual_experiment(
+            paths,
+            Path(plan["supervisor"]["path"]),
+            recover_worker_timeout=expected_close,
+        )
+    return 0
+
+
 def _parsed_continual_policy(parsed: argparse.Namespace) -> object:
     """Resolve the small policy dataclass only for explicit fresh preparation."""
     from dataclasses import fields
@@ -1432,7 +1478,7 @@ def build_launcher_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--initial-nodes", type=_parse_positive_int, default=100)
     from .continual_operator import add_continual_arguments
 
-    add_continual_arguments(parser)
+    add_continual_arguments(parser, optional_positive_int=_parse_optional_positive_int)
     parser.add_argument(
         "--training-device",
         type=str,

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
+from chipiron.bootstrap.observation import observed
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     artifact_digest,
     file_digest,
@@ -73,6 +74,7 @@ class MorpionTrainingContinuation:
         )
 
 
+@observed("training.model_adam_load")
 def initialize_training(
     model_args: MorpionRegressorArgs,
     continuation: MorpionTrainingContinuation | None,
@@ -210,6 +212,7 @@ def initialize_training(
     return model, optimizer, provenance
 
 
+@observed("training.model_adam_save")
 def finish_training(
     model: MorpionRegressor,
     optimizer: torch.optim.Adam,

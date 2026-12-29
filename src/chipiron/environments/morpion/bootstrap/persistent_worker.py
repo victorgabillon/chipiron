@@ -21,6 +21,7 @@ from .generation_publication_io import (
 )
 from .learning_worker import monitored_identity
 from .performance import StageMeasurement
+from .performance_trace import trace_scope
 from .persistent_worker_state import STAGES, WorkerJobState
 from .pipeline_memory import reader_cache_directory
 from .process_control import (
@@ -296,7 +297,14 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 # Re-read configuration and state through the ordinary launcher;
                 # neither admission nor permitted-source selection is duplicated.
                 try:
-                    with launcher_execution(launcher) as configured:
+                    with (
+                        trace_scope(
+                            launcher.pipeline_stage,
+                            experiment_id=str(paths.work_dir),
+                            job_id=job_id,
+                        ),
+                        launcher_execution(launcher) as configured,
+                    ):
                         _validate(configured)
                         require(
                             configured.bootstrap_args.training_device == process_device,

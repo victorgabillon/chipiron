@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import observed
 from chipiron.environments.morpion.learning.target_policy import validate_target_policy
 from chipiron.environments.morpion.learning.tree_to_dataset import (
     iter_morpion_supervised_rows_from_path,
@@ -578,6 +579,7 @@ def admit_dataset(
                 pass  # Advisory claim may expire; never obscure accepted state.
 
 
+@observed("dataset.publication")
 def publish_dataset(
     paths: MorpionBootstrapPaths,
     attempt: DatasetAttempt,
@@ -668,6 +670,7 @@ def _acceptance_deadline(
     return float(read_ref(paths, budget.clock_evidence)["deadline"])
 
 
+@observed("dataset.acceptance")
 def accept_dataset_owned(
     paths: MorpionBootstrapPaths,
     state: MorpionBootstrapRunState,

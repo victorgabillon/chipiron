@@ -6,6 +6,7 @@ owners still validate their proposals before calling accept_owned. No graph, mod
 or journal is copied here, and no scientific algorithm is implemented here.
 """
 
+import logging
 import math
 import os
 import time
@@ -14,9 +15,13 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from chipiron.bootstrap.observation import event, observed, phase
+from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
+
 from . import live_source
 from .continuous_contract import Ref, Source
 from .derived.provenance import atomic_json
+from .graph_history import record_graph
 from .persistent_worker_state import STAGES
 from .publication_integrity import read_object, require
 from .run_state import (
@@ -30,6 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from .bootstrap_paths import MorpionBootstrapPaths
+
+LOGGER = logging.getLogger(__name__)
 
 KEY = live_source.KEY
 ROLES = STAGES
@@ -188,6 +195,7 @@ def create_owned(
         "reserve_seconds": reserve_seconds,
     }
     atomic_json(root_path(paths), value)
+    record_graph(paths, initial, kind="restored", incarnation=incarnation, revision=0)
     return value
 
 
@@ -271,9 +279,18 @@ def admit_owned(
     # merely until Growth finishes preparing a payload that may be coalesced.
     worker.pop("input_request", None)
     _write(paths, value)
+    event(
+        "science.admitted",
+        role=role,
+        job_id=job_id,
+        incarnation=incarnation,
+        revision=value["revision"],
+        generation=value["state"]["generation"],
+    )
     return value
 
 
+@observed("science.accept")
 def accept_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -307,6 +324,23 @@ def accept_owned(
     if finish:
         worker["job"] = None
     _write(paths, value)
+    event(
+        "science.accepted",
+        role=role,
+        job_id=job_id,
+        incarnation=incarnation,
+        revision=value["revision"],
+        generation=proposed.generation,
+    )
+    if role == "growth":
+        record_graph(
+            paths,
+            proposed,
+            kind="live",
+            incarnation=incarnation,
+            revision=value["revision"],
+            job_id=job_id,
+        )
     return value
 
 
@@ -456,6 +490,7 @@ def checkpoint_due(value: dict[str, Any], *, now: float | None = None) -> bool:
     return current >= complete_by - reserve
 
 
+@observed_job("barrier")
 def request_barrier_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -478,6 +513,12 @@ def request_barrier_owned(
         require(time.monotonic() < barrier["deadline"], "Recovery-cut target exceeded.")
         barrier["reason"] = reason
         _write(paths, value)
+        event(
+            "checkpoint.barrier",
+            incarnation=incarnation,
+            phase=value["phase"],
+            **value["barrier"],
+        )
         return value
     require(value["phase"] == "RUNNING", "A live checkpoint barrier is already active.")
     end = min(value["deadline"], value["last_cut_started"] + value["max_loss_seconds"])
@@ -493,9 +534,16 @@ def request_barrier_owned(
         "requested": time.monotonic(),
     }
     _write(paths, value)
+    event(
+        "checkpoint.barrier",
+        incarnation=incarnation,
+        phase=value["phase"],
+        **value["barrier"],
+    )
     return value
 
 
+@observed_job("barrier")
 def park_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -518,6 +566,20 @@ def park_owned(
     if all(w["parked"] == barrier_id for w in value["workers"].values()):
         value["phase"] = "FROZEN"
     _write(paths, value)
+    event(
+        "checkpoint.park",
+        incarnation=incarnation,
+        role=role,
+        phase=value["phase"],
+        barrier_id=barrier_id,
+        requested=value["barrier"]["requested"],
+    )
+    if value["phase"] == "FROZEN":
+        event(
+            "checkpoint.frozen",
+            barrier_id=barrier_id,
+            participants=len(value["workers"]),
+        )
     return value
 
 
@@ -533,6 +595,7 @@ def fail_owned(paths: MorpionBootstrapPaths, incarnation: str, reason: str) -> N
     _write(paths, value)
 
 
+@observed("checkpoint.commit")
 def commit_cut_owned(
     paths: MorpionBootstrapPaths,
     incarnation: str,
@@ -604,7 +667,10 @@ def commit_cut_owned(
             actual == value and time.monotonic() < barrier["deadline"],
             "Live authority or completion deadline changed during the cut.",
         )
-        save_bootstrap_run_state(prepared, paths.run_state_path, durable=True)
+        event("checkpoint.root_replace_attempted", generation=prepared.generation)
+        with phase("checkpoint.authority_publication"):
+            save_bootstrap_run_state(prepared, paths.run_state_path, durable=True)
+            event("checkpoint.root_replace_returned", generation=prepared.generation)
         require(
             load_bootstrap_run_state(paths.run_state_path) == prepared,
             "Published recovery root does not match the complete cut.",
@@ -624,7 +690,18 @@ def commit_cut_owned(
                 worker["parked"] = None
             value["barrier"] = None
         _write(paths, value)
+        record_graph(
+            paths,
+            prepared,
+            kind="checkpoint",
+            incarnation=incarnation,
+            revision=value["revision"],
+            barrier_id=barrier["id"],
+        )
     except BaseException:
+        LOGGER.exception(
+            "Live checkpoint failed before cleanup; publication may be uncertain"
+        )
         # Replacement may have succeeded. Fence all participants and let an
         # independent recovery read the root; never retry the uncertain commit.
         fail_owned(paths, incarnation, "checkpoint construction/publication failed")

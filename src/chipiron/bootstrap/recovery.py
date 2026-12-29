@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from .coordination import file_reference
 from .integrity import require
+from .observation import count, observed
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from .bounded_contract import Ref
 
 
+@observed("io.stat_inventory", detail=False)
 def artifact_stat_identity(path: Path) -> dict[str, tuple[int, ...]]:
     """Fence a pinned, already hashed private artifact without rereading payloads.
 
@@ -23,6 +25,7 @@ def artifact_stat_identity(path: Path) -> dict[str, tuple[int, ...]]:
     for entry in [path, *sorted(path.rglob("*"))] if path.is_dir() else [path]:
         require(not entry.is_symlink(), "Symlinked prepared publication artifact.")
         value = entry.stat()
+        count("stat.entries")
         result[entry.relative_to(path).as_posix()] = (
             value.st_dev,
             value.st_ino,

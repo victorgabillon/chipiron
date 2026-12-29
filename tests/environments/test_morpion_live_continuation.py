@@ -66,14 +66,20 @@ def _science(runtime: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def _close(paths: MorpionBootstrapPaths, *, failed: bool) -> None:
+def _close(paths: MorpionBootstrapPaths, *, failed: bool, forced: bool = False) -> None:
     """Use actual measured clocks and the fixture's real monitor identity."""
     state = load_bootstrap_run_state(paths.run_state_path)
     data = state.metadata[managed_sessions.KEY]
     launch = managed_sessions._read(paths, data["active"], managed_sessions._reader())
     now = time.monotonic()
     spent = data["consumed_seconds"] + now - launch["started_monotonic_s"]
-    reason = "persistent_worker_failed" if failed else "operator_pause"
+    reason = (
+        "operator_SIGTERM"
+        if forced
+        else "persistent_worker_failed"
+        if failed
+        else "operator_pause"
+    )
     link = {
         "enrollment_id": data["enrollment_id"],
         "launch": data["active"],
@@ -83,7 +89,9 @@ def _close(paths: MorpionBootstrapPaths, *, failed: bool) -> None:
         "reason": reason,
         "monotonic_s": now,
         "budget_elapsed_seconds": spent,
-        "worker_failures": [[123, "injected fixture death"]] if failed else [],
+        "worker_failures": [[123, "injected fixture death"]]
+        if failed and not forced
+        else [],
         "control_failure": None,
         "managed_session": link,
     }
@@ -103,12 +111,15 @@ def _close(paths: MorpionBootstrapPaths, *, failed: bool) -> None:
         "budget_elapsed_seconds": spent,
         "shutdown_confirmed": True,
         "admission_closed": True,
-        "forced_group_cleanup": False,
+        "forced_group_cleanup": forced,
         "shutdown_grace_expired": False,
-        "supervisor_exit_code": 1 if failed else 0,
+        "supervisor_exit_code": -15 if forced else 1 if failed else 0,
         "managed_owned_groups": [],
         "managed_session": link,
     }
+    if forced:
+        receipt["elapsed_seconds"] = now - launch["started_monotonic_s"]
+        receipt["cleanup_confirmed_monotonic_s"] = now
     monitor = paths.work_dir / "resource_monitor"
     (monitor / "owner.lock").touch(exist_ok=True)
     for name, value in [
@@ -144,10 +155,13 @@ def _parent(root: Path) -> None:
         _close(paths, failed=True)
 
 
-def _resume(root: Path, *, first: bool) -> None:
+def _resume(root: Path, *, first: bool, forced: bool = False) -> None:
     with pytest.MonkeyPatch.context() as patch:
-        with native_runtime(root, patch, resume=True, managed_resume=True) as runtime:
-            _, paths, _, children, _owner, advance = runtime
+        terminated: set[str] = set()
+        with native_runtime(
+            root, patch, resume=True, managed_resume=True, terminated_roles=terminated
+        ) as runtime:
+            _, paths, growth, children, _owner, advance = runtime
             if first:
                 oracle = json.loads((root.parent / "oracle.json").read_text())
                 assert _science(runtime) == oracle
@@ -158,6 +172,29 @@ def _resume(root: Path, *, first: bool) -> None:
                 assert _science(runtime) == json.loads(
                     (root.parent / "continued-oracle.json").read_text()
                 )
+            atomic_json(root.parent / "last-science.json", _science(runtime))
+            native_cut(runtime, reason="periodic" if forced else "pause")
+            if forced:
+                atomic_json(root.parent / "oracle.json", _science(runtime))
+                assert advance()
+                assert _run(children["dataset_worker"])
+                assert _run(children["training_worker"])
+                atomic_json(root.parent / "continued-oracle.json", _science(runtime))
+                terminated.add("dataset_worker")
+                children["dataset_worker"].kill()
+                children["dataset_worker"].wait(timeout=5)
+                with pytest.raises((OSError, ValueError)):
+                    growth.boundary()
+        _close(paths, failed=forced, forced=forced)
+
+
+def _restore(root: Path) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        with native_runtime(root, patch, resume=True, managed_resume=True) as runtime:
+            assert _science(runtime) == json.loads(
+                (root.parent / "last-science.json").read_text()
+            )
+            paths = runtime[1]
             native_cut(runtime, reason="pause")
         _close(paths, failed=False)
 
@@ -174,7 +211,7 @@ def _child(root: Path, action: str, *, source: str | None = None) -> None:
         coverage.data_file = str(reference / ".coverage")
         environment["COVERAGE_PROCESS_CONFIG"] = coverage.serialize()
     source = source or str(Path(chipiron.__file__).resolve().parents[1])
-    command = "from pathlib import Path; import sys; from tests.environments.test_morpion_live_continuation import _parent,_resume; p=Path(sys.argv[1]); _parent(p) if sys.argv[2]=='parent' else _resume(p,first=sys.argv[2]=='resume')"
+    command = "from pathlib import Path; import sys; from tests.environments.test_morpion_live_continuation import _parent,_resume,_restore; p=Path(sys.argv[1]); _parent(p) if sys.argv[2]=='parent' else _restore(p) if sys.argv[2]=='restore' else _resume(p,first=sys.argv[2] in {'resume','forced'},forced=sys.argv[2]=='forced')"
     completed = subprocess.run(
         [sys.executable, "-B", "-c", command, str(root), action],
         env={
@@ -217,7 +254,7 @@ def test_failed_live_cut_continues_without_renewal_or_scientific_reset(
     usage = json.loads(usage_bytes)
     atomic_json(usage_path, {**usage, "elapsed_seconds": 0})
     with pytest.raises(ValueError, match="credit"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     usage_path.write_bytes(usage_bytes)
     live_path = live_state.root_path(paths)
     live_bytes = live_path.read_bytes()
@@ -231,24 +268,24 @@ def test_failed_live_cut_continues_without_renewal_or_scientific_reset(
     })
     atomic_json(live_path, live)
     with pytest.raises(ValueError, match="remains active"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     live_path.write_bytes(live_bytes)
     checkpoint = parent / saved.latest_runtime_checkpoint_path
     item = next(path for path in checkpoint.rglob("*") if path.is_file())
     contents = item.read_bytes()
     item.write_bytes(contents + b" ")
     with pytest.raises(ValueError, match="changed"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     item.write_bytes(contents)
     config_bytes = paths.bootstrap_config_path.read_bytes()
     paths.bootstrap_config_path.write_bytes(config_bytes + b" ")
     with pytest.raises(ValueError, match="changed"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     paths.bootstrap_config_path.write_bytes(config_bytes)
     with pytest.raises(ValueError, match="renew"):
         continue_live(parent, 600, dry_run=True)
-    plan = continue_live(parent, 300, dry_run=True)
-    result = continue_live(parent, 300)
+    plan = continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
+    result = continue_live(parent, 300, checkpoint_reserve_seconds=60)
     child = MorpionBootstrapPaths.from_work_dir(Path(result["target"]))
     inherited = load_bootstrap_run_state(child.run_state_path)
     assert scientific_identity(inherited) == scientific_identity(saved)
@@ -259,8 +296,16 @@ def test_failed_live_cut_continues_without_renewal_or_scientific_reset(
     assert paths.run_state_path.read_bytes() == original
     assert managed_sessions.inspect(child, config, inherited)["consumed_seconds"] == 300
     assert read_origin(child, inherited)["request_sha256"] == plan["request_sha256"]
+    assert live_continuation_origin.checkpoint_reserve(child, inherited, 30) == 60
+    assert read_origin(child, inherited)["request"]["checkpoint_reserve"] == {
+        "before": 30,
+        "after": 60,
+    }
     child_original = child.run_state_path.read_bytes()
-    assert continue_live(parent, 300)["action"] == "existing-continuation"
+    assert (
+        continue_live(parent, 300, checkpoint_reserve_seconds=60)["action"]
+        == "existing-continuation"
+    )
     assert child.run_state_path.read_bytes() == child_original
     with pytest.raises(ValueError, match="Conflicting"):
         continue_live(parent, 299)
@@ -311,3 +356,122 @@ def test_explicit_code_transition_preserves_other_producer_guards(
     origin["target_producer"] = {**after, "torch": "different"}
     with pytest.raises(ValueError, match="Unsupported"):
         live_continuation_origin.effective_producer(paths, state, before)
+
+
+def test_reboot_recovers_a_descendant_without_refunding_lost_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reap real workers, simulate a new boot, restore the cut and learn again."""
+    parent = tmp_path / "parent"
+    _child(parent, "parent")
+    first = Path(continue_live(parent, 300, checkpoint_reserve_seconds=60)["target"])
+    _child(first, "forced")
+    paths = MorpionBootstrapPaths.from_work_dir(first)
+    # Reproduce historical cuts whose exact Ready Ref was saved in metadata
+    # but omitted from the redundant physical closure inventory.
+    historical = json.loads(paths.run_state_path.read_text())
+    closure = historical["metadata"]["live_checkpoint_v1"]["closure"]
+    ready = [
+        entry["ready"]
+        for entry in historical["metadata"]["prepared_dataset_v1"].values()
+    ]
+    assert ready and all(ref in closure for ref in ready)
+    historical["metadata"]["live_checkpoint_v1"]["closure"] = [
+        ref for ref in closure if ref not in ready
+    ]
+    atomic_json(paths.run_state_path, historical)
+    state = load_bootstrap_run_state(paths.run_state_path)
+    original = paths.run_state_path.read_bytes()
+    config = load_bootstrap_config(paths.bootstrap_config_path)
+    with pytest.raises(ValueError, match="different boot"):
+        managed_sessions.failed_live_endpoint(paths, config, state)
+    actual = managed_sessions._local_identity()
+    with monkeypatch.context() as patch:
+        current = {**actual, "boot": "00000000-0000-0000-0000-000000000001"}
+        patch.setattr(managed_sessions, "_local_identity", lambda: current)
+        with pytest.raises(ValueError, match=r"unclosed.*reboot"):
+            managed_sessions.inspect(paths, config, state)
+        current["host"] = "unrelated"
+        with pytest.raises(ValueError, match="same host"):
+            managed_sessions.failed_live_endpoint(paths, config, state)
+        current["host"] = actual["host"]
+        endpoint = managed_sessions.failed_live_endpoint(paths, config, state)
+        native = (
+            first
+            / f"resource_monitor/session_{endpoint['close']['native_session']}.json"
+        )
+        raw = native.read_bytes()
+        receipt = json.loads(raw)
+        for field, value in [
+            ("shutdown_confirmed", False),
+            ("elapsed_seconds", 0),
+            ("cleanup_confirmed_monotonic_s", None),
+        ]:
+            atomic_json(native, {**receipt, field: value})
+            with pytest.raises(ValueError):
+                managed_sessions.failed_live_endpoint(paths, config, state)
+        native.write_bytes(raw)
+        # A reused current PID/tick from a former boot is not a surviving worker.
+        live_path = live_state.root_path(paths)
+        live = json.loads(live_path.read_text())
+        live["phase"] = "RUNNING"
+        live["workers"]["dataset_worker"]["identity"].update({
+            "pid": actual["pid"],
+            "start_ticks": actual["start_ticks"],
+        })
+        atomic_json(live_path, live)
+        with pytest.raises(ValueError, match="renew"):
+            continue_live(first, 300, dry_run=True)
+        result = continue_live(first, 200)
+        assert continue_live(first, 200)["action"] == "existing-continuation"
+        with pytest.raises(ValueError, match="Conflicting"):
+            continue_live(first, 199)
+    child = MorpionBootstrapPaths.from_work_dir(Path(result["target"]))
+    restored = load_bootstrap_run_state(child.run_state_path)
+    assert all(
+        ref in restored.metadata["live_checkpoint_v1"]["closure"] for ref in ready
+    )
+    assert scientific_identity(restored) == scientific_identity(state)
+    assert paths.run_state_path.read_bytes() == original
+    origin = read_origin(child, restored)
+    assert origin is not None
+    assert live_continuation_origin.checkpoint_reserve(child, restored, 30) == 60
+    assert origin["request"]["checkpoint_reserve"] == {"before": 60, "after": 60}
+    assert origin["credit"]["charged_seconds"] == 400
+    assert origin["credit"]["parent_consumed_seconds"] > 300
+    assert (
+        origin["request"]["endpoint"]["reboot_recovery"]["prior_boot"] == actual["boot"]
+    )
+    _child(child.work_dir, "resume")
+    _child(child.work_dir, "restore")
+    final = load_bootstrap_run_state(child.run_state_path)
+    assert managed_sessions.inspect(child, config, final)["status"] == "paused"
+    assert managed_sessions.inspect(child, config, final)["consumed_seconds"] > 400
+
+
+@pytest.mark.parametrize(
+    "before,after,horizon,seconds",
+    [
+        (900, True, 3600, 3055),
+        (900, 899, 3600, 3055),
+        (900, 3600, 3600, 4000),
+        (900, 1200, 3601, 3055),
+        (900, 1200, None, 3055),
+        (900, 1200, 3600, 1200),
+    ],
+)
+def test_reserve_transition_refuses_weaker_or_unfunded_contract(
+    before: int,
+    after: int,
+    horizon: int | None,
+    seconds: int,
+) -> None:
+    """The operational transition cannot renew credit or relax maximum loss."""
+    with pytest.raises(ValueError, match="checkpoint reserve"):
+        live_continuation_origin.validate_reserve(before, after, horizon, seconds)
+
+
+def test_reserve_transition_accepts_approved_b3_limits() -> None:
+    """A 1200-second construction allowance fits inside 3055 seconds and one hour."""
+    live_continuation_origin.validate_reserve(900, 1200, 3600, 3055)

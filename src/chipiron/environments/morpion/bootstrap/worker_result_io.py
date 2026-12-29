@@ -9,6 +9,7 @@ from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from chipiron.bootstrap import result_reference
+from chipiron.bootstrap.observation import observed
 from chipiron.bootstrap.recovery import verify_file_closure
 
 from . import live_source
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
     from .run_state import MorpionBootstrapRunState
 
 
+@observed("checkpoint.declared_closure")
 def check_declared_closure(
     paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
 ) -> dict[Path, dict[str, tuple[int, ...]]]:

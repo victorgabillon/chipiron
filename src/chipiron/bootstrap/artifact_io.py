@@ -10,7 +10,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .observation import count, observed
 
+
+@observed("io.atomic_json", detail=False)
 def atomic_json(path: Path, data: dict[str, Any]) -> None:
     """Commit a small journal or pointer only after flushing its complete payload."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -22,6 +25,7 @@ def atomic_json(path: Path, data: dict[str, Any]) -> None:
         handle.write("\n")
         handle.flush()
         os.fsync(handle.fileno())
+        count("sync.file_calls")
     os.replace(temporary, path)
     directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -30,14 +34,17 @@ def atomic_json(path: Path, data: dict[str, Any]) -> None:
         os.close(directory)
 
 
+@observed("io.sync_checkpoint")
 def sync_checkpoint(directory: Path) -> None:
     """Flush a complete checkpoint before committing the journal's restore pointer."""
     if directory.is_file():
         with directory.open("rb") as handle:
             os.fsync(handle.fileno())
+            count("sync.file_calls")
         descriptor = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(descriptor)
+            count("sync.directory_calls")
         finally:
             os.close(descriptor)
         return
@@ -45,6 +52,7 @@ def sync_checkpoint(directory: Path) -> None:
         if path.is_file():
             with path.open("rb") as handle:
                 os.fsync(handle.fileno())
+                count("sync.file_calls")
     for path in [
         *sorted((p for p in directory.rglob("*") if p.is_dir()), reverse=True),
         directory,
@@ -53,5 +61,6 @@ def sync_checkpoint(directory: Path) -> None:
         descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(descriptor)
+            count("sync.directory_calls")
         finally:
             os.close(descriptor)

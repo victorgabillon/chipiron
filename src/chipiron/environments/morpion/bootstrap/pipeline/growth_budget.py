@@ -4,6 +4,8 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from chipiron.bootstrap.observation import observed
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -146,6 +148,7 @@ def growth_batch_feedback(
     return feedback
 
 
+@observed("growth.search")
 def grow_runtime_batch(
     runner: AnemoneMorpionSearchRunner,
     args: MorpionBootstrapArgs,

@@ -347,5 +347,6 @@ def test_all_evaluator_curves_are_distinguishable(tmp_path: Path) -> None:
     traces = json.loads(chart.proto.spec)["data"]
     assert len(traces) == 4
     assert len({trace["line"]["color"] for trace in traces}) == 2
-    assert len({trace["line"]["dash"] for trace in traces}) == 2
+    assert len({trace["line"]["dash"] for trace in traces}) == 3
+    assert len({trace["marker"]["symbol"] for trace in traces}) == 4
     assert sorted(float(trace["y"][0]) for trace in traces) == [1, 2, 3, 4]

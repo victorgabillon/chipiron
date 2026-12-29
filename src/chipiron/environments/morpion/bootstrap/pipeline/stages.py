@@ -157,6 +157,7 @@ from chipiron.environments.morpion.bootstrap.performance import (
     optional_measurement,
     persist_stage_measurement,
 )
+from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
 from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
     MorpionPipelineActiveModel,
     MorpionPipelineDatasetStatusArtifact,
@@ -431,6 +432,7 @@ def _training_active_model_cursor_summary(
     )
 
 
+@observed_job("growth")
 def run_pipeline_growth_stage(
     args: MorpionBootstrapArgs,
     runner: MorpionSearchRunner,
@@ -1957,6 +1959,7 @@ def _log_growth_profile_if_enabled(
         )
 
 
+@observed_job("dataset")
 def run_pipeline_dataset_stage(
     args: MorpionBootstrapArgs,
     *,
@@ -2506,6 +2509,7 @@ def _run_pipeline_dataset_stage(
             )
 
 
+@observed_job("training")
 def run_pipeline_training_stage(
     args: MorpionBootstrapArgs,
     *,
