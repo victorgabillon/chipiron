@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="380" viewBox="0 0 1000 380" role="img" aria-labelledby="title"><title id="title">One persistent Bootstrap round</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526579"/></marker></defs>
+<rect width="1000" height="380" rx="12" fill="#f5f8fc"/>
+<text x="25" y="36" font-family="sans-serif" font-size="25" fill="#18324b">One round: search evidence becomes accepted learning</text>
+<rect x="25" y="65" width="215" height="100" rx="8" fill="#e4edf7" stroke="#9db2c9"/>
+<text x="39" y="92" font-family="sans-serif" font-size="18" fill="#18324b">1. Observe / partition</text>
+<text x="39" y="116" font-family="sans-serif" font-size="16" fill="#18324b">Proved effective targets</text>
+<text x="39" y="140" font-family="sans-serif" font-size="16" fill="#18324b">Frozen game identities</text>
+<rect x="270" y="65" width="215" height="100" rx="8" fill="#e4edf7" stroke="#9db2c9"/>
+<text x="284" y="92" font-family="sans-serif" font-size="18" fill="#18324b">2. Admit / train</text>
+<text x="284" y="116" font-family="sans-serif" font-size="16" fill="#18324b">Independent candidates</text>
+<text x="284" y="140" font-family="sans-serif" font-size="16" fill="#18324b">Weights + Adam + RNG</text>
+<rect x="515" y="65" width="215" height="100" rx="8" fill="#e4edf7" stroke="#9db2c9"/>
+<text x="529" y="92" font-family="sans-serif" font-size="18" fill="#18324b">3. Compare / activate</text>
+<text x="529" y="116" font-family="sans-serif" font-size="16" fill="#18324b">Same validation rows</text>
+<text x="529" y="140" font-family="sans-serif" font-size="16" fill="#18324b">Future evaluator only</text>
+<rect x="760" y="65" width="215" height="100" rx="8" fill="#e4edf7" stroke="#9db2c9"/>
+<text x="774" y="92" font-family="sans-serif" font-size="18" fill="#18324b">4. Reevaluate / grow</text>
+<text x="774" y="116" font-family="sans-serif" font-size="16" fill="#18324b">Protect exact values</text>
+<text x="774" y="140" font-family="sans-serif" font-size="16" fill="#18324b">All-parent propagation</text>
+<path d="M240 115 L269 115" stroke="#526579" fill="none" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M485 115 L514 115" stroke="#526579" fill="none" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M730 115 L759 115" stroke="#526579" fill="none" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="235" y="215" width="530" height="85" rx="8" fill="#e0f0e9" stroke="#9db2c9"/>
+<text x="249" y="242" font-family="sans-serif" font-size="18" fill="#18324b">5. Commit accepted.json</text>
+<text x="249" y="266" font-family="sans-serif" font-size="16" fill="#18324b">Application closure + backend checkpoint</text>
+<path d="M867 165 L765 245" stroke="#526579" fill="none" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M235 245 L130 165" stroke="#526579" fill="none" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="25" y="342" font-family="sans-serif" font-size="18" fill="#18324b">Failure fences the incarnation. Cold recovery returns to the accepted durable root.</text>
+</svg>

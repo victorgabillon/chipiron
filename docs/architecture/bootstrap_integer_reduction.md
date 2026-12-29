@@ -1,5 +1,17 @@
 # Bootstrap through a complete second game
 
+For the current configurable application, start with the [Bootstrap tutorials](../bootstrap/index.md).
+The original objective/backend fixtures and H6 result below remain the detailed
+integration reference. The historical H8 proposal is now implemented by the shared
+compact engine and adversarial Nim; it no longer describes pending work.
+
+```{toctree}
+:maxdepth: 1
+
+../bootstrap/index
+```
+
+
 Bootstrap coordinates a repeated interaction: search produces evidence, learning
 produces candidate evaluators, comparison decides whether to activate one, and
 search continues with that evaluator. Recovery must preserve the whole accepted
@@ -426,7 +438,7 @@ evidence. The Integer snapshot metadata is useful diagnostic evidence, but is no
 a substitute for Morpion's authenticated lineage or live ownership lease. No
 production Morpion/B3 extraction is included in H7.
 
-Integer itself still embeds the `(value, steps)` row shape, two-feature Coral MLP
+At the original H7 review, Integer still embedded the `(value, steps)` row shape, two-feature Coral MLP
 construction, fixed `(2,3)` holdout, two-round limits, source-file recipe hashing,
 and `pipeline/prepared_inputs_v1` path spelling. Model construction removes the
 MLP's final activation to support negative returns. These are explicit example
@@ -434,7 +446,11 @@ choices, not yet a general game recipe. The real third consumer below would just
 small injected row/feature/holdout/model/recipe functions. It does not justify a
 registry, a second graph, a new storage service or generalizing live recovery now.
 
-## H8 proposal: adversarial Nim, not yet implemented
+## Historical H8 proposal: now implemented
+
+The [Nim tutorial](../bootstrap/nim.md) and [shared architecture](../bootstrap/architecture.md)
+describe the implemented application. The proposal below records its original
+scientific choices; its closing sequencing restriction has been superseded.
 
 Recommend **`nim-fixed-white-v1`** using Atomheart's existing single-pile Nim and
 Anemone's existing minimax implementation. State identity is `(stones, turn)`;
