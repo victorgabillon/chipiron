@@ -135,6 +135,10 @@ backend activation, scientific launch, package release or publication is implied
 
 ## Qualification and capacity
 
+The [engineering parity contract](engineering_parity.md) defines owned capability
+decisions, actual extension discovery and authenticated optional consumer tests.
+It also explains the canonical edge-metadata versus physical-state frame boundary.
+
 The installed optional witness is
 `tests/environments/test_morpion_native_backend.py::test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation`.
 It requires the bridge and an installed Chipiron wheel, exercises the exact nine
