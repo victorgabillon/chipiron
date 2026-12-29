@@ -412,3 +412,21 @@ the same native recovery entrypoint, without replacing installed modules or
 changing scientific child-process imports. The native producer checks continue
 to verify the original installed scientific sources. The new controller's digest
 is recorded separately. No installation, environment or new trajectory is needed.
+
+### Final live-session pause and closure
+
+The native monitor schedules the final authenticated pause from its original
+managed start and consumed credit. It reserves checkpoint time and a separate
+closure margin **inside** the existing allowance. With a 36,000-second allowance,
+1,200-second checkpoint reserve and 30-second shutdown grace, the pause is due at
+34,740 cumulative seconds. Checkpoint work stops by 35,940; graceful termination,
+forced termination and exit verification use the remaining credit. A resumed
+session subtracts credit already consumed; it never receives another ten hours.
+
+The monitor does not wait for checkpoint ownership at the final cutoff. A stalled
+or uncertain publication remains a failure, never a successful pause or a reason
+to retry. Its last authenticated recovery root remains authoritative. Native waits
+are bounded by the original deadline, and live scratch stays accounted in the
+workspace for later authorized retirement rather than an unbounded recursive
+delete during closure. Kernel scheduling and uninterruptible I/O prevent an OS
+hard-real-time guarantee; failed exit verification must remain explicit.

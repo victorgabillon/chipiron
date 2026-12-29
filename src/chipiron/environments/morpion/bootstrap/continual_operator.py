@@ -785,13 +785,20 @@ def _run_monitored(
     current: dict[str, Any] = {}
     live_runtime = load_bootstrap_config(paths.bootstrap_config_path).runtime
     live_enabled = live_runtime.live_checkpoint_seconds is not None
-    live_deadline = min(
-        started + supervisor_limit,
+    absolute_deadline = (
         started
         + (policy.max_elapsed_seconds if managed_ceiling is None else managed_ceiling)
-        - consumed,
+        - consumed
     )
+    live_deadline = min(
+        absolute_deadline, started + 43200 - policy.shutdown_grace_seconds - 5
+    )
+    final_pause_at: float | None = None
     if live_enabled:
+        # Reserve closure INSIDE original credit: grace, KILL confirmation and
+        # receipt/exit margin. No extra allowance and no checkpoint-owned wait.
+        live_deadline -= policy.shutdown_grace_seconds + 30
+        supervisor_limit = max(1, math.floor(live_deadline - started))
         from .live_continuation_origin import checkpoint_reserve
 
         reserve = checkpoint_reserve(
@@ -801,12 +808,21 @@ def _run_monitored(
         )
         require(
             live_deadline - started > reserve,
-            "Remaining native credit cannot fit the explicit live checkpoint reserve.",
+            "Remaining native credit cannot fit checkpoint and native closure reserves.",
         )
+        final_pause_at = live_deadline - reserve
     environment: dict[str, str] = {}
 
+    def shutdown_wait(seconds: float, *, final_margin: float = 20) -> float:
+        """Clamp native waits; filesystem/kernel stalls remain observable failures."""
+        if not live_enabled:
+            return seconds
+        return max(
+            0.0, min(seconds, absolute_deadline - final_margin - time.monotonic())
+        )
+
     def live_stop_ready(kind: Literal["pause", "termination"]) -> bool:
-        """Request a cut in the existing worker authority, never stop its owner early."""
+        """Request a cut nonblocking; the monitor independently bounds final closure."""
         from . import live_state
         from .generation_publication_io import (
             GrowthOwnershipBlockingIOError,
@@ -994,6 +1010,12 @@ def _run_monitored(
             "control_failure": control_failure,
             "worker_failures": worker_failures,
             "ordinary_worker": {"pid": ordinary_pid, "age_s": ordinary_age},
+            "native_deadlines": {
+                "absolute_monotonic_s": absolute_deadline,
+                "checkpoint_monotonic_s": live_deadline,
+                "final_pause_monotonic_s": final_pause_at,
+                "initial_consumed_seconds": consumed,
+            },
             "supervisor_pid": None if process is None else process.pid,
             "supervisor_exit_code": None if process is None else process.returncode,
         }
@@ -1007,6 +1029,8 @@ def _run_monitored(
             if shutdown is not None
             else now + policy.shutdown_grace_seconds
         )
+        if live_enabled:
+            closure_deadline = min(closure_deadline, absolute_deadline - 20)
         # Live role admission is already closed by the barrier or by native
         # group shutdown. Never mutate the older durable frame after a cut.
         admission_closed = True if live_enabled else close_admission(paths)
@@ -1349,6 +1373,14 @@ def _run_monitored(
                         from .managed_sessions import pending_pause
 
                         pause_request = pending_pause(paths, managed_link)
+                        if (
+                            pause_request is None
+                            and final_pause_at is not None
+                            and decisive_now >= final_pause_at
+                        ):
+                            from .managed_sessions import request_pause
+
+                            pause_request = request_pause(paths)["request"]
                     reason = (
                         "operator_" + interrupted[-1]
                         if interrupted
@@ -1366,15 +1398,15 @@ def _run_monitored(
                             or reason in {"maximum_elapsed_time", "supervisor_deadline"}
                         )
                     ):
-                        ready = live_stop_ready(
+                        if decisive_now >= live_deadline:
+                            # Never call into checkpoint ownership after its budget.
+                            reason = "live_checkpoint_deadline_exhausted"
+                        elif not live_stop_ready(
                             "pause" if reason == "operator_pause" else "termination"
-                        )
-                        if not ready:
-                            reason = (
-                                "live_checkpoint_deadline_exhausted"
-                                if decisive_now >= live_deadline
-                                else ""
-                            )
+                        ):
+                            reason = ""
+                    elif live_enabled and decisive_now >= live_deadline and not reason:
+                        reason = "live_checkpoint_deadline_exhausted"
                     atomic_json(
                         usage_path,
                         {
@@ -1439,18 +1471,22 @@ def _run_monitored(
                             control.close()
                         try:
                             process.wait(
-                                timeout=policy.shutdown_grace_seconds + 10
-                                if shutdown is None
-                                else max(0.0, shutdown.deadline - time.monotonic())
+                                timeout=shutdown_wait(
+                                    policy.shutdown_grace_seconds + 10
+                                    if shutdown is None
+                                    else max(0.0, shutdown.deadline - time.monotonic())
+                                )
                             )
                         except subprocess.TimeoutExpired:
                             shutdown_grace_expired = True
                             forced_group_cleanup = True
-                            kill_confirmation_deadline = time.monotonic() + 5
+                            kill_confirmation_deadline = (
+                                time.monotonic() + shutdown_wait(5, final_margin=15)
+                            )
                             for group in owned_groups:
                                 with suppress(ProcessLookupError):
                                     os.killpg(group, signal.SIGKILL)
-                            process.wait(timeout=5)
+                            process.wait(timeout=shutdown_wait(5, final_margin=15))
                     # Dispatch can race the pre-TERM scan and Bash's PID registration.
                     # Once the supervisor is reaped, recover any final detached group.
                     remember_owned_groups()
@@ -1460,7 +1496,9 @@ def _run_monitored(
                     if live:
                         forced_group_cleanup = True
                         if kill_confirmation_deadline is None:
-                            kill_confirmation_deadline = time.monotonic() + 5
+                            kill_confirmation_deadline = (
+                                time.monotonic() + shutdown_wait(5, final_margin=15)
+                            )
                         while live and time.monotonic() < kill_confirmation_deadline:
                             for group in owned_groups:
                                 with suppress(ProcessLookupError):
@@ -1495,7 +1533,7 @@ def _run_monitored(
                         for group in owned_groups:
                             with suppress(ProcessLookupError):
                                 os.killpg(group, signal.SIGKILL)
-                        process.wait(timeout=5)
+                        process.wait(timeout=shutdown_wait(5, final_margin=15))
                     raise
             if (
                 shutdown_confirmed
@@ -1543,6 +1581,7 @@ def _run_monitored(
                     "minimum": minimum,
                     "scratch": str(scratch),
                     "scratch_root": str(scratch_root),
+                    "scratch_retained_for_deadline": live_enabled,
                     "supervisor_exit_code": None
                     if process is None
                     else process.returncode,
@@ -1556,8 +1595,10 @@ def _run_monitored(
                     "environment_owned_processes": owned_process_starts,
                 },
             )
-            if shutdown_confirmed:
+            if shutdown_confirmed and not live_enabled:
                 shutil.rmtree(scratch)
+            # Live scratch remains accounted inside the workspace. Recursive
+            # deletion has no duration bound and must not consume closing credit.
             require(
                 shutdown_confirmed,
                 "Worker group shutdown is unconfirmed; scratch retained.",
