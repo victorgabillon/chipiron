@@ -255,7 +255,7 @@ jobs:
         if: matrix.lane == 'integration'
         with:
           repository: victorgabillon/anemone
-          ref: 9cf50e63f523f4c26ce4a431d9ba10aeed3394f9
+          ref: e3fc71b9e779acc34ccfce78db1c1f0b9a49ce9f
           path: .ci-native/anemone
       - name: Build optional native scientific backend
         if: matrix.lane == 'integration'
