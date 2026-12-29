@@ -255,7 +255,7 @@ jobs:
         if: matrix.lane == 'integration'
         with:
           repository: victorgabillon/anemone
-          ref: 9cf50e63f523f4c26ce4a431d9ba10aeed3394f9
+          ref: e3fc71b9e779acc34ccfce78db1c1f0b9a49ce9f
           path: .ci-native/anemone
       - name: Build optional native scientific backend
         if: matrix.lane == 'integration'
@@ -263,14 +263,27 @@ jobs:
         run: |
           rustup toolchain install 1.99.0 --profile minimal
           PYO3_PYTHON="$GITHUB_WORKSPACE/.tox/py314/bin/python" cargo +1.99.0 build --manifest-path .ci-native/anemone/bindings/python/Cargo.toml --release --locked --jobs 1
+      - name: Qualify Anemone model and bridge contracts
+        if: matrix.lane == 'integration'
+        timeout-minutes: 5
+        run: |
+          set -eu
+          py="$GITHUB_WORKSPACE/.tox/py314/bin/python"
+          upstream="$GITHUB_WORKSPACE/.ci-native/anemone"
+          binary="$upstream/bindings/python/target/release/libanemone_native_consumer.so"
+          source="$(git -C "$upstream" rev-parse HEAD)"
+          "$py" -I .github/scripts/check_anemone_contracts.py record-native --anemone "$upstream" --source "$source" --binary "$binary" --native-receipt .ci-reports/anemone-native-build.json
+          "$py" -I .github/scripts/check_anemone_contracts.py run --anemone "$upstream" --source "$source" --binary "$binary" --native-receipt .ci-reports/anemone-native-build.json --chipiron-source "$GITHUB_SHA" --output .ci-reports
       - name: Installed selective native learning and recovery
         if: matrix.lane == 'integration'
         timeout-minutes: 20
         env:
           ANEMONE_NATIVE_EXTENSION: ${{ github.workspace }}/.ci-native/anemone/bindings/python/target/release/libanemone_native_consumer.so
+          ANEMONE_NATIVE_SOURCE: ${{ github.workspace }}/.ci-native/anemone
           PYTEST_PLUGINS: ""
         run: >-
           .tox/py314/bin/python -m pytest -q -x --no-cov -n 0
+          tests/environments/test_native_learning_parity.py
           tests/environments/test_native_rollout_reports.py
           tests/environments/test_morpion_native_backend.py::test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation
           tests/environments/test_morpion_native_backend.py::test_rust_worker_death_fences_and_cold_restore_preserves_credit

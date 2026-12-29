@@ -44,6 +44,9 @@ REQUIRED_JOBS = {
 }
 INPUTS = (
     "tests",
+    "specs",
+    "examples",
+    ".github/anemone-contracts.json",
     "src/chipiron",
     "scripts",
     ".github/scripts",

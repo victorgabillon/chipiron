@@ -5,6 +5,8 @@ application owners. These projections retain no second graph or scientific state
 """
 
 import json
+import struct
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast
 
@@ -14,14 +16,25 @@ from anemone.node_evaluation.common.value_snapshot import (
     NodeValueSnapshot,
 )
 from anemone.training_export import TrainingNodeSnapshot
-from atomheart.games.morpion.checkpoints import MorpionStateCheckpointCodec
-from atomheart.games.morpion.state import MorpionState, Variant, norm_seg
+from atomheart.games.morpion.checkpoints import (
+    MorpionStateCheckpointCodec,
+    _decode_move_code,
+    _encode_move_code,
+)
+from atomheart.games.morpion.state import MorpionState, Variant, initial_state, norm_seg
 from valanga.evaluations import Certainty, Value
 
-from chipiron.environments.morpion.bootstrap.generation_publication_io import require
+from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+    object_digest,
+    require,
+)
 from chipiron.environments.morpion.bootstrap.sharded_training_v2 import (
     _value_contract,
     observed_value_contract,
+)
+from chipiron.environments.morpion.learning.state_identity import canonical_moves_key
+from chipiron.environments.morpion.learning.value_supervision import (
+    state_reference_digest,
 )
 from chipiron.environments.morpion.players.evaluators.morpion_state_evaluator import (
     _terminal_over_event,
@@ -35,6 +48,7 @@ if TYPE_CHECKING:
     )
 
 _CODEC = MorpionStateCheckpointCodec()
+_ROOT_POINTS = initial_state().points
 _SOURCES = {
     "none": ValueCandidateSource.NONE,
     "direct": ValueCandidateSource.DIRECT_SELF,
@@ -123,11 +137,10 @@ def values(row: dict[str, Any]) -> NodeValueSnapshot:
     )
 
 
-def snapshot(row: dict[str, Any]) -> TrainingNodeSnapshot:
-    """Keep Python's unique parents and sorted child multiplicity, plus edge order."""
-    slots = values(row)
-    board = row["physical_state"]
-    state = state_from_geometry(board["variant"], board["points"], board["lines"])
+def _snapshot(
+    row: dict[str, Any], state_ref: object, slots: NodeValueSnapshot
+) -> TrainingNodeSnapshot:
+    """Keep Python's scalar and adjacency contract independently of anchor encoding."""
     direct, tree, effective = (
         slots.direct_value,
         slots.tree_value,
@@ -139,7 +152,7 @@ def snapshot(row: dict[str, Any]) -> TrainingNodeSnapshot:
         parent_ids=tuple(sorted({str(edge["parent"]) for edge in row["incoming"]})),
         child_ids=tuple(sorted(str(edge["child"]) for edge in row["outgoing"])),
         depth=row["depth"],
-        state_ref_payload=_CODEC.dump_state_ref(state),
+        state_ref_payload=state_ref,
         direct_value_scalar=None if direct is None else direct.score,
         tree_value_scalar=None if tree is None else tree.score,
         effective_value_scalar=None if effective is None else effective.score,
@@ -169,6 +182,98 @@ def snapshot(row: dict[str, Any]) -> TrainingNodeSnapshot:
     )
 
 
+def snapshot(row: dict[str, Any]) -> TrainingNodeSnapshot:
+    """Keep the existing complete physical-frame snapshot and deterministic anchor."""
+    board = row["physical_state"]
+    state = state_from_geometry(board["variant"], board["points"], board["lines"])
+    return _snapshot(row, _CODEC.dump_state_ref(state), values(row))
+
+
+@dataclass(frozen=True, slots=True)
+class NativePopulationFacts:
+    """Fenced reached-state facts, without inventing or retaining a replay anchor."""
+
+    played_moves: int
+    canonical_identity: str
+    physical_sha256: str
+    anchor_sha256: str | None = None
+
+
+def _population_state(
+    row: dict[str, Any],
+) -> tuple[MorpionState, NativePopulationFacts]:
+    """Check every transported geometry; native dynamics owns reached-state validity.
+
+    Complete-population analysis needs physical move counts and canonical identity,
+    not a Python replay of each known-valid native history. Selected output still
+    uses the independent historical codec and its exact deterministic anchor.
+    """
+    board = row["physical_state"]
+    require(
+        all(
+            len(point) == 2
+            and all(
+                isinstance(value, int) and not isinstance(value, bool)
+                for value in point
+            )
+            for point in board["points"]
+        )
+        and all(
+            len(line) == 4
+            and all(
+                isinstance(value, int) and not isinstance(value, bool) for value in line
+            )
+            for line in board["lines"]
+        ),
+        "Malformed native physical geometry",
+    )
+    state = state_from_geometry(board["variant"], board["points"], board["lines"])
+    require(
+        len(state.points) == len(board["points"])
+        and state.moves == len(board["lines"])
+        and len(state.points) == len(_ROOT_POINTS) + state.moves
+        and state.points >= _ROOT_POINTS,
+        "Native physical geometry inventory changed",
+    )
+    reached_points = set(_ROOT_POINTS)
+    usage: dict[tuple[tuple[int, int], int], int] = {}
+    directions = ((1, 0), (0, 1), (1, 1), (1, -1))
+    for move in state.played_moves:
+        require(
+            _decode_move_code(_encode_move_code(move)) == move,
+            "Native played line is not a canonical compact move",
+        )
+        x, y, xx, yy = move
+        dx, dy = (xx - x) // 4, (yy - y) // 4
+        direction = directions.index((dx, dy))
+        for index in range(5):
+            point = (x + index * dx, y + index * dy)
+            reached_points.add(point)
+            key = point, direction
+            endpoint = index in (0, 4)
+            prior = usage.get(key, 0)
+            require(
+                not prior
+                or (state.variant == Variant.TOUCHING_5T and endpoint and prior == 1),
+                "Native physical lines violate directional constraints",
+            )
+            usage[key] = prior | (1 if endpoint else 2)
+    require(
+        len(reached_points) == len(state.points)
+        and reached_points.issubset(state.points),
+        "Native physical points differ from lines",
+    )
+    return state, NativePopulationFacts(
+        played_moves=state.moves,
+        canonical_identity=canonical_moves_key(state.variant.value, state.played_moves),
+        physical_sha256=object_digest({
+            "variant": state.variant.value,
+            "points": sorted(state.points),
+            "lines": sorted(state.played_moves),
+        }),
+    )
+
+
 class NativeObservations:
     """Sized, source-fenced projection consumed by compact_dataset_stream.
 
@@ -190,23 +295,26 @@ class NativeObservations:
         self.root_node_id = str(self.fence["root"])
         self.metadata: dict[str, Any] = {}
         order: list[tuple[int, int]] = []
-        for start in range(0, self.fence["nodes"], window):
-            page = json.loads(
-                search.observation_page(
-                    self.fence["epoch"],
-                    self.fence["revision"],
-                    start,
-                    window,
-                    include_edges=False,
-                )
+        # Ordering needs only depth and creation ID, not JSON values/adjacency.
+        layout = struct.Struct("<IIdBBQ")
+        for start in range(0, self.fence["nodes"], 4096):
+            data = search.direct_page(
+                self.fence["epoch"], self.fence["revision"], start, 4096
             )
-            order.extend((row["depth"], row["id"]) for row in page["nodes"])
+            require(
+                len(data) == min(4096, self.fence["nodes"] - start) * layout.size,
+                "Incomplete native order inventory",
+            )
+            for expected, row in enumerate(layout.iter_unpack(data), start):
+                require(row[0] == expected, "Invalid native creation order")
+                order.append((row[1], row[0]))
         self.ids = tuple(str(key) for _, key in sorted(order))
         require(
             len(self.ids) == self.fence["nodes"], "Incomplete observation population"
         )
         self.nodes = self
         self._current: tuple[str, dict[str, Any]] | None = None
+        self._current_facts: tuple[str, NativePopulationFacts] | None = None
         self.validate()
 
     def validate(self) -> None:
@@ -261,15 +369,43 @@ class NativeObservations:
     def selected(self, ids: tuple[str, ...]) -> Iterator[TrainingNodeSnapshot]:
         """Load exactly the selected cohort with the same physical-frame contract."""
         for row in self.records(ids):
-            item = snapshot(row)
+            state, facts = _population_state(row)
+            slots = values(row)
+            anchor = _CODEC.dump_state_ref(state)
+            item = _snapshot(row, anchor, slots)
             # Python's historical export records terminal births before opening;
             # the native graph structurally knows their empty legal inventory.
             opening = row["opening_complete"] and not row["terminal"]
             self._current = (
                 item.node_id,
-                observed_value_contract(item, values(row), opening),
+                observed_value_contract(item, slots, opening),
+            )
+            self._current_facts = (
+                item.node_id,
+                replace(facts, anchor_sha256=state_reference_digest(anchor)),
             )
             yield item
+
+    def population_nodes(self) -> Iterator[TrainingNodeSnapshot]:
+        """Yield the complete native population without encoding replay histories."""
+        for row in self.records(self.ids):
+            _, facts = _population_state(row)
+            slots = values(row)
+            item = _snapshot(row, None, slots)
+            opening = row["opening_complete"] and not row["terminal"]
+            self._current = item.node_id, observed_value_contract(item, slots, opening)
+            self._current_facts = item.node_id, facts
+            yield item
+
+    def reference_facts(self, key: str) -> NativePopulationFacts:
+        """Associate only the current fenced DTO, never another graph inventory."""
+        self.validate()
+        require(
+            self._current_facts is not None and self._current_facts[0] == key,
+            "Native population reference is not the current observed row",
+        )
+        assert self._current_facts is not None
+        return self._current_facts[1]
 
     def __iter__(self) -> Iterator[TrainingNodeSnapshot]:
         """Preserve Python depth/creation export order."""

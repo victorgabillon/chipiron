@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "required": [
+    "tests/test_native_consumer_bridge.py::test_accepted_f64_patch_and_all_child_boundary[5D]",
+    "tests/test_native_consumer_bridge.py::test_accepted_f64_patch_and_all_child_boundary[5T]",
+    "tests/test_native_consumer_bridge.py::test_arbitrary_geometry_root_is_exported_in_supplied_frame",
+    "tests/test_native_consumer_bridge.py::test_asymmetric_root_replacement_and_cold_continuation",
+    "tests/test_native_consumer_bridge.py::test_bounded_binary_envelope_and_legacy_reader",
+    "tests/test_native_consumer_bridge.py::test_independent_threads_and_safe_owner_transfer",
+    "tests/test_native_consumer_bridge.py::test_labelled_replies_cancellation_and_retry",
+    "tests/test_native_consumer_bridge.py::test_model_exception_keeps_pending_work_retryable",
+    "tests/test_native_consumer_bridge.py::test_owned_buffers_and_atomic_refusals",
+    "tests/test_native_consumer_bridge.py::test_terminal_bypasses_model",
+    "tests/test_native_consumer_bridge.py::test_wrapper_generation_fence_and_restored_population[native]",
+    "tests/test_native_consumer_bridge.py::test_wrapper_generation_fence_and_restored_population[python]",
+    "tests/test_native_consumer_contract.py::test_close_real_predictions_can_reverse_a_decision",
+    "tests/test_native_consumer_contract.py::test_input_validation_and_empty_request",
+    "tests/test_native_consumer_contract.py::test_model_replacement_and_changed_profile_refuse_identity_reuse",
+    "tests/test_native_consumer_contract.py::test_ordered_schema_frame_and_scalar_forward",
+    "tests/test_native_consumer_contract.py::test_partial_cache_keeps_original_chunk_and_cold_values",
+    "tests/test_native_consumer_contract.py::test_python_cold_continuation_after_model_replacement",
+    "tests/test_native_consumer_contract.py::test_scalar_batch_and_partial_miss_numerical_observation[linear]",
+    "tests/test_native_consumer_contract.py::test_scalar_batch_and_partial_miss_numerical_observation[mlp20]",
+    "tests/test_native_consumer_contract.py::test_scalar_batch_and_partial_miss_numerical_observation[mlp41]",
+    "tests/test_native_entity_buffers.py::test_native_tensor_views_match_actual_converter[relational-5D]",
+    "tests/test_native_entity_buffers.py::test_native_tensor_views_match_actual_converter[relational-5T]",
+    "tests/test_native_entity_buffers.py::test_native_tensor_views_match_actual_converter[transformer-5D]",
+    "tests/test_native_entity_buffers.py::test_native_tensor_views_match_actual_converter[transformer-5T]"
+  ],
+  "additions": {},
+  "expansion_policy": "New cases in the three complete suites fail until explicitly reviewed here. Additions map exact node IDs to a reason; removals/replacements require contract review, never a count adjustment."
+}

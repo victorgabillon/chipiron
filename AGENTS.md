@@ -6,6 +6,9 @@ revision and relevant edits; distinguish source changes from the package used by
 - Start with the actual caller and nearest regression. Use [CONTRIBUTING.md](CONTRIBUTING.md)
   and [docs/testing.md](docs/testing.md) for checks. Implement one observable behavior
   through the existing interface before expanding the change.
+- For shared Python/native search changes, follow the scoped
+  [parity guidance](specs/AGENTS.md) and maintained capability inventory. Preserve
+  the first divergence; never change scientific meaning merely to make a comparator pass.
 - Identify the [owner](docs/ecosystem.md) and the guarantee the current design protects.
   Use parameters when only values vary. Compose independent behaviors at setup;
   a function often suffices for one operation. Add a layer only when it hides a
