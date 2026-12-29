@@ -141,3 +141,34 @@ def test_one_dated_tree_count_explains_missing_line_without_inventing_history() 
         item.label == "1 counts without measurement dates" and item.proto.expanded
         for item in app.expander
     )
+
+
+def test_saving_graph_status_separates_observation_publication_and_charge() -> None:
+    """Saving is visible without promoting a candidate or inventing a clock."""
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_string(
+        "from types import SimpleNamespace\n"
+        "from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import render_growth_status\n"
+        "import streamlit as st\n"
+        "incarnation = 'other' if st.checkbox('Different incarnation') else 'same'\n"
+        "data = SimpleNamespace(status='running', tree_nodes=115774, generation=160, recovery_credit={}, "
+        "run_state={'metadata': {'live_checkpoint_v1': {'incarnation': 'same'}}}, "
+        "live_progress={'phase': 'SAVING', 'incarnation': incarnation, 'revision': 1878, 'generation': 160, 'nodes': 128934}, "
+        "scientific_history={'timeline': ({'event': 'Latest native credit observation · not finalized', "
+        "'consumed_seconds': 12371, 'authorized_seconds': 36000, 'remaining_seconds': 23629},)})\n"
+        "render_growth_status(st, data)",
+        default_timeout=10,
+    ).run()
+    assert not app.exception
+    assert "SAVING" in app.markdown[0].value
+    assert "publication must complete" in app.info[0].value
+    assert [metric.value for metric in app.metric] == ["128,934", "115,774", "13,160"]
+    captions = "\n".join(item.value for item in app.caption)
+    assert "Measurement date/freshness: unknown" in captions
+    assert "Native charge observed: 12,371 seconds" in captions
+    assert "not finalized accounting" in captions
+    assert not app.get("plotly_chart")
+    app.checkbox[0].check().run()
+    assert not app.exception
+    assert app.metric[2].value == "unknown"

@@ -352,6 +352,7 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     """Link an accessible selector, chart and evidence card without new reads."""
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
 
+    render_growth_status(st, snapshot)
     rows = sorted(tree_rows(snapshot), key=lambda row: row["time"])
     undated = [
         row
@@ -360,9 +361,9 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     ]
     if len(rows) == 1:
         st.info(
-            "Only one dated tree-size observation is available. The retained data cannot form a time-based growth curve. "
+            "Only one dated tree-size observation is available. This chart shows saved history, not whether the experiment is advancing. "
             + ("Counts without measurement dates are listed below. " if undated else "")
-            + "The live node count above is separate from the last durable checkpoint."
+            + "Compare the last observed count and recovery root above; a growth curve needs at least two measured dates."
         )
     selected = None
     if rows:
@@ -449,6 +450,62 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
             st.caption(
                 "No chronological ordering is claimed for undated manifests. A live file is an observation, not a certified recovery point."
             )
+
+
+def render_growth_status(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
+    """Explain live versus recoverable size using existing identity-checked readers."""
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        display,
+        recovery_summary,
+    )
+
+    live = getattr(snapshot, "live_progress", {})
+    if not live:
+        return
+    recovery = recovery_summary(snapshot)
+    phase = str(live.get("phase") or "Unknown")
+    st.markdown(f"**Latest observed phase: {phase}**")
+    if phase == "SAVING":
+        st.info(
+            "Saving a checkpoint. The observed graph can be ahead of the published recovery root. "
+            "Serialization finishing does not make a candidate recoverable; publication must complete."
+        )
+    elif phase == "RUNNING":
+        st.caption(
+            "RUNNING is the last identity-checked phase observation. It is not a new measurement of graph size or proof of current worker activity."
+        )
+    metric_row(
+        st,
+        [
+            ("Last observed graph · nodes", recovery["last_observed_nodes"]),
+            ("Published recovery root · nodes", recovery["published_nodes"]),
+            (
+                "Observed difference · not yet durable",
+                recovery["unpublished_observed_difference"],
+            ),
+        ],
+    )
+    st.caption(
+        f"Observation identity: incarnation {live.get('incarnation', 'unknown')} · "
+        f"revision {display(live.get('revision'))} · generation {display(live.get('generation'))}. "
+        "Measurement date/freshness: unknown when the producer did not record it. Refresh never supplies a scientific timestamp. "
+        "A count difference is not a count of search operations."
+    )
+    usage = next(
+        (
+            row
+            for row in reversed(snapshot.scientific_history.get("timeline", ()))
+            if row.get("event") == "Latest native credit observation · not finalized"
+        ),
+        None,
+    )
+    if usage is not None:
+        st.caption(
+            f"Native charge observed: {display(usage.get('consumed_seconds'))} seconds "
+            f"of {display(usage.get('authorized_seconds'))}; "
+            f"remaining observed: {display(usage.get('remaining_seconds'))} seconds. "
+            "This running usage observation is not finalized accounting, active learning time or permission to restart."
+        )
 
 
 def loss_scale(st: Any, *, key: str) -> bool:
