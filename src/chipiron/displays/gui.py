@@ -5,21 +5,25 @@
 It provides the `MainWindow` class, which creates a surface for the chessboard and handles user interactions.
 """
 
-import os
 import time
 import typing
 from dataclasses import dataclass
+from html import escape
+from importlib.resources import files
 
-from PySide6 import QtGui
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QIcon
-from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
     QLabel,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 from valanga import Color, StateTag
@@ -43,16 +47,22 @@ from chipiron.displays.gui_protocol import (
     UpdParticipantsInfo,
     UpdStateGeneric,
 )
+from chipiron.displays.native_theme import (
+    FOCUS,
+    BoardSurface,
+    apply_native_theme,
+    mascot_widget,
+)
 from chipiron.displays.svg_adapter_factory import make_svg_adapter
 from chipiron.environments.types import GameKind
 from chipiron.games.domain.game.game_playing_status import PlayingStatus
 from chipiron.utils.logger import chipiron_logger
-from chipiron.utils.path_variables import GUI_DIR
 
 if typing.TYPE_CHECKING:
     import queue
 
     from atomheart.games.chess.board import BoardFactory
+    from PySide6 import QtGui
     from valanga.evaluations import Value
 
     from chipiron.core.request_context import RequestContext
@@ -178,124 +188,144 @@ class MainWindow(QWidget):
         self.participant_history_labels: list[str] = []
         self.participant_rows: list[ParticipantRowWidgets] = []
         self.participant_rows_by_role: dict[GameRole, ParticipantRowWidgets] = {}
-        # Set window icon with existence check
-        window_icon_path = os.path.join(GUI_DIR, "chipicon.png")
-        if os.path.exists(window_icon_path):
-            self.setWindowIcon(QIcon(window_icon_path))
-        else:
-            chipiron_logger.warning("Window icon file not found: %s", window_icon_path)
+        self._position_status = "Waiting for the game…"
+        self.setWindowIcon(
+            QIcon(
+                str(
+                    files("chipiron").joinpath(
+                        "data/visual_identity/brand/Chipiron.svg"
+                    )
+                )
+            )
+        )
 
-        self.setWindowTitle("🐙 Chipiron GUI 🐙")
-        self.setGeometry(300, 300, 1400, 800)
+        self.setWindowTitle("Chipiron · Play and explore")
+        self.resize(1120, 800)
+        self.setMinimumSize(820, 620)
+        apply_native_theme(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 16, 24, 20)
+        layout.setSpacing(14)
+        heading = QHBoxLayout()
+        heading.addWidget(mascot_widget("Chipiron", self))
+        title = QLabel("Play. Observe. Understand.")
+        title.setProperty("heading", True)
+        heading.addWidget(title)
+        heading.addStretch()
+        layout.addLayout(heading)
 
-        self.widget_svg = QSvgWidget(parent=self)
-        self.widget_svg.setGeometry(10, 10, 600, 600)
-
-        self.close_button = QPushButton(self)
-        self.close_button.setText("Close")  # text
-        self._check_and_set_icon(
-            self.close_button, os.path.join(GUI_DIR, "close.png")
-        )  # icon
-        self.close_button.setShortcut("Ctrl+D")  # shortcut key
-        self.close_button.clicked.connect(self.stopppy)  # pylint: disable=no-member
-        self.close_button.setToolTip("Close the widget")  # Tool tip
-        self.close_button.move(800, 20)
-
-        self.pause_button = QPushButton(self)
-        self.pause_button.setText("Pause")  # text
-        self._check_and_set_icon(
-            self.pause_button, os.path.join(GUI_DIR, "pause.png")
-        )  # icon
-        self.pause_button.clicked.connect(self.pause_button_clicked)  # pylint: disable=no-member
-        self.pause_button.setToolTip("pause the game")  # Tool tip
-        self.pause_button.move(700, 100)
-
-        self.back_button = QPushButton(self)
-        self.back_button.setText("Back")  # text
-        self._check_and_set_icon(
-            self.back_button, os.path.join(GUI_DIR, "back.png")
-        )  # icon
+        content = QHBoxLayout()
+        content.setSpacing(24)
+        layout.addLayout(content, 1)
+        board_column = QVBoxLayout()
+        self.turn_label = QLabel("Waiting for the game…")
+        self.turn_label.setAccessibleName("Game status")
+        self.last_action_label = QLabel("Starting position")
+        self.last_action_label.setWordWrap(True)
+        self.last_action_label.setTextFormat(Qt.TextFormat.RichText)
+        self.last_action_label.setProperty("secondary", True)
+        board_column.addWidget(self.turn_label)
+        board_column.addWidget(self.last_action_label)
+        self.board_surface = BoardSurface(self)
+        self.widget_svg = self.board_surface.svg
+        board_column.addWidget(self.board_surface, 1)
+        self.board_size = 600
+        self.coordinates = True
+        self.margin = 0.05 * self.board_size
+        self.square_size = (self.board_size - 2 * self.margin) / 8.0
+        self.board_surface.resized.connect(self._resize_board)
+        controls = QHBoxLayout()
+        self.pause_button = QPushButton("Pause")
+        self.pause_button.setProperty("primary", True)
+        self.pause_button.setShortcut("Space")
+        self.pause_button.clicked.connect(self.toggle_play_status)  # pylint: disable=no-member
+        self.pause_button.setToolTip("Pause or resume the game (Space)")
+        self.back_button = QPushButton("Back one move")
         self.back_button.clicked.connect(self.back_button_clicked)  # pylint: disable=no-member
-        self.back_button.setToolTip("back one move")  # Tool tip
-        self.back_button.move(900, 100)
+        self.back_button.setToolTip("Return to the previous position")
+        self.close_button = QPushButton("Close")
+        self.close_button.setShortcut("Ctrl+D")
+        self.close_button.clicked.connect(self.stopppy)  # pylint: disable=no-member
+        for control in (self.pause_button, self.back_button, self.close_button):
+            controls.addWidget(control)
+        board_column.addLayout(controls)
+        content.addLayout(board_column, 3)
 
-        self.tablewidget = QTableWidget(1, 2, self)
-        self.tablewidget.setGeometry(1140, 200, 250, 330)
-
-        self.score_button = QPushButton(self)
-        self.score_button.setText("⚖ Score 0-0")  # text
-        self.score_button.setStyleSheet(
-            "QPushButton {background-color: white; color: black;}"
+        side = QWidget()
+        side.setMinimumWidth(290)
+        side.setMaximumWidth(420)
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 8, 0)
+        self.participants_layout = QVBoxLayout()
+        side_layout.addLayout(self.participants_layout)
+        history_label = QLabel("The game so far")
+        history_label.setProperty("heading", True)
+        side_layout.addWidget(history_label)
+        self.tablewidget = QTableWidget(0, 2)
+        self.tablewidget.setMinimumHeight(190)
+        self.tablewidget.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
         )
-        self.score_button.setGeometry(620, 400, 370, 30)
-
-        self.round_button = QPushButton(self)
-        self.round_button.setText("🎲 Round")  # text
-        self.round_button.setStyleSheet(
-            "QPushButton {background-color: white; color: black;}"
+        self.tablewidget.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.tablewidget.setAccessibleName("Played moves")
+        side_layout.addWidget(self.tablewidget, 1)
+        self.score_button = QLabel("Match score · No result yet")
+        self.score_button.setWordWrap(True)
+        self.round_button = QLabel("Round · —")
+        side_layout.addWidget(self.score_button)
+        side_layout.addWidget(self.round_button)
+        self.inspector_toggle = QToolButton()
+        self.inspector_toggle.setText("Position and evaluation details")
+        self.inspector_toggle.setCheckable(True)
+        self.inspector_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.inspector_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )
-        self.round_button.setGeometry(620, 500, 370, 30)
-
-        self.fen_button = QLabel(self)
-        self.fen_button.setText("fen")  # text
-        self.fen_button.setStyleSheet(
-            "QPushButton { background-color: white; color: black;}"
+        side_layout.addWidget(self.inspector_toggle)
+        self.inspector = QWidget()
+        inspector_layout = QVBoxLayout(self.inspector)
+        inspector_layout.setContentsMargins(0, 8, 0, 0)
+        explanation = QLabel(
+            "Coral · Understanding evaluations\n"
+            "Values are reported by each evaluator. Estimates are not proven outcomes; "
+            "certainty is shown when supplied. Different evaluators may use different scales."
         )
-        self.fen_button.setGeometry(20, 620, 550, 30)
-        self.fen_button.setTextInteractionFlags(
-            QtGui.Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-
-        self.legal_moves_button = QLabel(self)
-        self.legal_moves_button.setText("legal moves")  # text
-        self.legal_moves_button.setStyleSheet(
-            "QPushButton { background-color: white; color: black;}"
-        )
-        self.legal_moves_button.setGeometry(20, 650, 550, 80)
-        self.legal_moves_button.setTextInteractionFlags(
-            QtGui.Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-
-        self.legal_actions_mode_button = QPushButton(self)
+        explanation.setWordWrap(True)
+        inspector_layout.addWidget(explanation)
+        self.fen_button = QLabel("Position · —")
+        self.legal_moves_button = QLabel("Legal moves · —")
+        self.eval_button = QLabel("Oracle · —")
+        self.eval_button_chi = QLabel("Chipiron · —")
+        self.eval_button_white = QLabel("White evaluator · —")
+        self.eval_button_black = QLabel("Black evaluator · —")
+        for label in (
+            self.eval_button,
+            self.eval_button_chi,
+            self.eval_button_white,
+            self.eval_button_black,
+            self.fen_button,
+            self.legal_moves_button,
+        ):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            inspector_layout.addWidget(label)
+        self.legal_actions_mode_button = QPushButton("Action view: unique")
         self.legal_actions_mode_button.setCheckable(True)
         self.legal_actions_mode_button.clicked.connect(  # pylint: disable=no-member
             self.toggle_morpion_legal_actions_view
         )
-        self.legal_actions_mode_button.setGeometry(20, 740, 240, 30)
+        inspector_layout.addWidget(self.legal_actions_mode_button)
         self.legal_actions_mode_button.hide()
-
-        self.eval_button = QPushButton(self)
-        self.eval_button.setText("🐟 Eval")  # text
-        self.eval_button.setStyleSheet(
-            "QPushButton {background-color: white; color: black;}"
-        )
-        self.eval_button.setGeometry(620, 600, 470, 30)
-
-        self.eval_button_chi = QPushButton(self)
-        self.eval_button_chi.setText("🐙 Eval")  # text
-        self.eval_button_chi.setStyleSheet(
-            "QPushButton {background-color: white; color: black;}"
-        )
-        self.eval_button_chi.setGeometry(620, 650, 470, 30)
-
-        self.eval_button_white = QPushButton(self)
-        self.eval_button_white.setText("♕ White Eval")  # text
-        self.eval_button_white.setStyleSheet(
-            "QPushButton {background-color: white; color: black;}"
-        )
-        self.eval_button_white.setGeometry(620, 700, 470, 30)
-
-        self.eval_button_black = QPushButton(self)
-        self.eval_button_black.setText("♛ Black Eval")  # text
-        self.eval_button_black.setStyleSheet(
-            "QPushButton {background-color: white; color: black;}"
-        )
-        self.eval_button_black.setGeometry(620, 750, 470, 30)
-
-        self.board_size = min(self.widget_svg.width(), self.widget_svg.height())
-        self.coordinates = True
-        self.margin = 0.05 * self.board_size if self.coordinates else 0
-        self.square_size = (self.board_size - 2 * self.margin) / 8.0
+        side_layout.addWidget(self.inspector)
+        self.inspector.hide()
+        self.inspector_toggle.toggled.connect(self._toggle_inspector)  # pylint: disable=no-member
+        side_layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setMinimumWidth(310)
+        scroll.setWidget(side)
+        content.addWidget(scroll, 2)
 
         self.check_thread_timer = QTimer(self)
         self.check_thread_timer.setInterval(5)  # .5 seconds
@@ -322,35 +352,36 @@ class MainWindow(QWidget):
             and incoming.match_id != self.scope.match_id
         )
 
-    def _check_and_set_icon(self, button: QPushButton, icon_path: str) -> None:
-        """Check if icon file exists and set it, otherwise log a warning.
+    def _resize_board(self, size: int) -> None:
+        """Keep rendered geometry and click coordinates synchronized after resize."""
+        self.board_size = size
+        self.margin = 0.05 * size if self.coordinates else 0
+        self.square_size = (size - 2 * self.margin) / 8.0
+        self._refresh_current_render()
 
-        Args:
-            button: The button to set the icon for
-            icon_path: The path to the icon file
+    def _toggle_inspector(self, expanded: bool) -> None:
+        """Reveal exact source values without crowding the playing field."""
+        self.inspector.setVisible(expanded)
+        self.inspector_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
 
-        """
-        if os.path.exists(icon_path):
-            button.setIcon(QIcon(icon_path))
+    def toggle_play_status(self) -> None:
+        """Route one click to one runtime command, even after repeated pauses."""
+        if self.playing_status == PlayingStatus.PAUSE:
+            self.play_button_clicked()
         else:
-            chipiron_logger.warning("Icon file not found: %s", icon_path)
-            # Set a default icon or leave empty
-            button.setIcon(QIcon())  # Empty icon
-
-    def _participant_row_top(self, index: int) -> int:
-        """Return the top y-position for a participant row."""
-        return 200 + index * 70
+            self.pause_button_clicked()
 
     def _ensure_participant_rows(self, count: int) -> None:
         """Create enough participant widgets for the current metadata payload."""
         while len(self.participant_rows) < count:
-            index = len(self.participant_rows)
-            top = self._participant_row_top(index)
             button = QPushButton(self)
             button.setText("Participant")
-            button.setGeometry(620, top, 470, 30)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.participants_layout.addWidget(button)
             progress = QProgressBar(self)
-            progress.setGeometry(620, top + 30, 470, 20)
+            self.participants_layout.addWidget(progress)
             progress.setTextVisible(False)
             self.participant_rows.append(
                 ParticipantRowWidgets(button=button, progress=progress)
@@ -364,15 +395,17 @@ class MainWindow(QWidget):
     def _apply_participant_style(self, button: QPushButton, role: GameRole) -> None:
         """Apply lightweight styling for one participant role."""
         if role == Color.WHITE:
-            self._check_and_set_icon(button, os.path.join(GUI_DIR, "white_king.png"))
-            button.setStyleSheet("QPushButton {background-color: white; color: black;}")
+            button.setStyleSheet(
+                "QPushButton {background-color: #FFFEFA; color: #13352F;}"
+            )
         elif role == Color.BLACK:
-            self._check_and_set_icon(button, os.path.join(GUI_DIR, "black_king.png"))
-            button.setStyleSheet("QPushButton {background-color: black; color: white;}")
+            button.setStyleSheet(
+                "QPushButton {background-color: #13352F; color: #FFFEFA;}"
+            )
         else:
             button.setIcon(QIcon())
             button.setStyleSheet(
-                "QPushButton {background-color: #eef3f8; color: black;}"
+                "QPushButton {background-color: #E5F0E9; color: #13352F;}"
             )
 
     def _refresh_participant_progress_widgets(self) -> None:
@@ -389,7 +422,7 @@ class MainWindow(QWidget):
                 row.progress.setTextVisible(True)
                 if row.role == pending_role:
                     row.progress.setValue(100)
-                    row.progress.setFormat("Think Human!")
+                    row.progress.setFormat("Your move")
                 else:
                     row.progress.setValue(0)
                     row.progress.setFormat("Human")
@@ -475,8 +508,8 @@ class MainWindow(QWidget):
         if self.adapter is None or self.current_pos is None:
             return
 
-        local_x = event.x() - self.widget_svg.x()
-        local_y = event.y() - self.widget_svg.y()
+        point = self.widget_svg.mapFrom(self, event.position().toPoint())
+        local_x, local_y = point.x(), point.y()
 
         if not (
             0 <= local_x <= self.board_size
@@ -564,6 +597,9 @@ class MainWindow(QWidget):
 
     def reset_for_new_game(self) -> None:
         """Reset for new game."""
+        self._position_status = "Waiting for the game…"
+        self.turn_label.setText(self._position_status)
+        self.last_action_label.setText("Starting position")
         self.tablewidget.clearContents()
         self.tablewidget.setRowCount(0)
         self.participant_rows_by_role.clear()
@@ -576,10 +612,10 @@ class MainWindow(QWidget):
             row.progress.reset()
             row.progress.setValue(0)
             row.progress.setTextVisible(False)
-        self.eval_button.setText("🐟 Eval")
-        self.eval_button_chi.setText("🐙 Eval")
-        self.eval_button_white.setText("♕ White Eval")
-        self.eval_button_black.setText("♛ Black Eval")
+        self.eval_button.setText("Oracle · —")
+        self.eval_button_chi.setText("Chipiron · —")
+        self.eval_button_white.setText("White evaluator · —")
+        self.eval_button_black.setText("Black evaluator · —")
         if self.adapter is not None:
             self.adapter.reset_interaction()
         self.adapter = None
@@ -709,8 +745,19 @@ class MainWindow(QWidget):
 
     def _apply_render_info(self, info: dict[str, str]) -> None:
         """Update generic side panel labels using adapter render metadata."""
-        self.round_button.setText("🎲 Round: " + info.get("round", "-"))
-        self.fen_button.setText("🔧 <b>fen:</b> " + info.get("fen", "-"))
+        self.round_button.setText("Round · " + info.get("round", "—"))
+        self.fen_button.setText("Position · " + info.get("fen", "—"))
+        self._position_status = info.get("status", "Game in progress")
+        self.turn_label.setText(
+            "Paused · " + self._position_status
+            if self.playing_status == PlayingStatus.PAUSE
+            else self._position_status
+        )
+        self.last_action_label.setText(
+            f'<span style="color:{FOCUS}">●</span> Last move · {escape(self.action_name_history[-1])}'
+            if self.action_name_history
+            else "Starting position"
+        )
         legal_moves_text = info.get("legal_moves", "")
         legal_move_count = _parse_optional_nonnegative_int(info, "legal_move_count")
         unique_legal_move_count = _parse_optional_nonnegative_int(
@@ -733,7 +780,7 @@ class MainWindow(QWidget):
         self.legal_moves_button.setWordWrap(True)
         self.legal_moves_button.setMinimumHeight(100)
         self.legal_moves_button.setText(
-            f"📋 <b>legal moves ({count_label}):</b><pre>{legal_moves_text}</pre>"
+            f"Legal moves ({count_label})\n{legal_moves_text}"
         )
 
     def update_participants_info(
@@ -803,15 +850,15 @@ class MainWindow(QWidget):
             None
 
         """
-        self.eval_button.setText("📊 Eval 🐟: " + format_state_eval(evaluation_oracle))
+        self.eval_button.setText("Oracle · " + format_state_eval(evaluation_oracle))
         self.eval_button_chi.setText(
-            "🧮 Eval 🐙: " + format_state_eval(evaluation_chipiron)
+            "Chipiron · " + format_state_eval(evaluation_chipiron)
         )
         self.eval_button_white.setText(
-            "🧠 Eval White: " + format_state_eval(evaluation_white)
+            "White evaluator · " + format_state_eval(evaluation_white)
         )
         self.eval_button_black.setText(
-            "🧠 Eval Black: " + format_state_eval(evaluation_black)
+            "Black evaluator · " + format_state_eval(evaluation_black)
         )
 
     def update_game_play_status(self, play_status: PlayingStatus) -> None:
@@ -823,24 +870,11 @@ class MainWindow(QWidget):
         """
         chipiron_logger.info("update_game_play_status %s", play_status)
 
-        if self.playing_status != play_status:
-            self.playing_status = play_status
-            if play_status == PlayingStatus.PAUSE:
-                self.pause_button.setText("Play")  # text
-                self._check_and_set_icon(
-                    self.pause_button, os.path.join(GUI_DIR, "play.png")
-                )  # icon
-                self.pause_button.clicked.connect(self.play_button_clicked)  # pylint: disable=no-member
-                self.pause_button.setToolTip("play the game")  # Tool tip
-                self.pause_button.move(700, 100)
-            elif play_status == PlayingStatus.PLAY:
-                self.pause_button.setText("Pause")  # text
-                self._check_and_set_icon(
-                    self.pause_button, os.path.join(GUI_DIR, "pause.png")
-                )  # icon
-                self.pause_button.clicked.connect(self.pause_button_clicked)  # pylint: disable=no-member
-                self.pause_button.setToolTip("pause the game")  # Tool tip
-                self.pause_button.move(700, 100)
+        self.playing_status = play_status
+        paused = play_status == PlayingStatus.PAUSE
+        self.pause_button.setText("Resume" if paused else "Pause")
+        status = getattr(self, "_position_status", "Waiting for the game…")
+        self.turn_label.setText("Paused · " + status if paused else status)
 
     def update_match_stats(self, upd: UpdMatchResults) -> None:
         """Update match stats."""
@@ -851,7 +885,7 @@ class MainWindow(QWidget):
         score_text = participant_summary or "No participants"
         if upd.draws:
             score_text = f"{score_text} | draws {upd.draws}"
-        self.score_button.setText(f"⚖ Score: {score_text}")
+        self.score_button.setText(f"Match score · {score_text}")
 
         chipiron_logger.info("update match_finished=%s", upd.match_finished)
         if upd.match_finished:

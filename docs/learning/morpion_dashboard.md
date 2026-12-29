@@ -1,6 +1,6 @@
 # Morpion dashboard and Record replay
 
-The existing five pages remain Overview, Record, Tree, Evaluator and Operations.
+The five pages are Overview, Tree, Record, Evaluator and Operations.
 Overview and artifact-pipeline Operations are read-only. Legacy single-process
 controls remain available for old runs. No monitoring action launches scientific
 work, loads weights, probes GPU hardware or initializes Torch.
@@ -89,7 +89,8 @@ elapsed time includes startup/cleanup and is distinct from canonical monitor tim
 Resource session evidence is the session selected by `resource_monitor/usage.json`;
 it is historical, not a new hardware sample or a safety guarantee.
 
-The default axis is **Experiment budget**: cumulative charged experiment time,
+The default axis is **Observation order**: recorded-date ranks, not elapsed work.
+**Experiment budget** remains available: cumulative charged experiment time,
 excluding interruptions, with the original authorization as its fixed range (B3:
 0–10 hours). Incremental native durations, continuation rounding charges and
 shutdown overhead stay distinct in Operations. The few seconds of terminal
@@ -247,3 +248,30 @@ Overview remains the source of lifecycle and worker status. The history chart is
 loaded only after selecting **Show record history**, so initial replay opening
 does not import or render Plotly on that route. Explicit source verification
 rechecks the same lightweight authority before retaining session verification.
+
+## Family interface and linked observations
+
+The five views share Chipiron's local ivory/green visual identity and packaged
+fonts; no font, illustration or scientific artifact is fetched from a public
+service. The horizontal navigation keeps Overview, Tree, Record, Evaluator and
+Operations separate. Chipiron accompanies the overview, Anemone the saved graph,
+Coral the model evidence, Atomheart record replay and Parsley operations.
+Illustrations stay outside plots and the replay board.
+
+Overview and Tree expose the same lightweight graph-observation selector. Its
+orange dot and **Selected observation** label connect the chart to a card showing
+the retained count, change from the prior observation on the same ancestry and
+available interval. Keyboard selection uses a native Streamlit control. A zero
+change is shown as zero; the first observation or missing evidence stays unknown.
+Negative changes are retained because recovery can reduce a graph. Wall intervals
+retain gaps; budget-display intervals are explicitly estimated. None of these
+quantities is a search-operation count or proof of continuous activity.
+
+The card's source expander uses already loaded small observations. Selection does
+not inspect a checkpoint, load weights or execute a search. Undated counts remain
+in the existing table, and full checkpoint/branch navigation and statistics retain
+their separate explicit load controls. No principal variation or branch geometry
+is inferred from aggregate node counts. Source precedence, accounting, published
+versus live evidence, Record verification/cache semantics and the read-only run
+boundary are unchanged. The five-observation B3 example exists only in a focused
+presentation regression; production views continue to read the selected run.

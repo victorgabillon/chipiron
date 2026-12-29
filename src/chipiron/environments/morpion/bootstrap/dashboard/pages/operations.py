@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any
 
 from chipiron.environments.morpion.bootstrap.dashboard.theme import (
+    metric_row,
     page_header,
     worker_strip,
 )
@@ -31,6 +32,7 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
         display,
         mapping,
+        recovery_summary,
     )
 
     paths = MorpionBootstrapPaths.from_work_dir(snapshot.work_dir)
@@ -39,6 +41,18 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         snapshot,
         "Operations",
         "Persistence, scheduling and saved resource evidence.",
+    )
+    recovery = recovery_summary(snapshot)
+    metric_row(
+        st,
+        [
+            ("Durable recovery generation", snapshot.generation),
+            ("Recovery root · nodes", snapshot.tree_nodes),
+            ("Remaining credit cap · seconds", recovery["remaining_cap_seconds"]),
+        ],
+    )
+    st.caption(
+        "Remaining credit is an authenticated upper bound, not permission to restart. Exact accounting and recovery evidence follow."
     )
     st.subheader("Clock evidence and unavailable measurements")
     clock = snapshot.scientific_history.get("clock", {})

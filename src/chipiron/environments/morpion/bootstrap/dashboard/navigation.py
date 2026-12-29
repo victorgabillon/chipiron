@@ -1,6 +1,6 @@
 """Stable page identities and conservative refresh defaults."""
 
-PAGES = ("Overview", "Record", "Tree", "Evaluator", "Operations")
+PAGES = ("Overview", "Tree", "Record", "Evaluator", "Operations")
 REFRESH_OPTIONS = ("Off", "5s", "15s", "30s")
 
 
