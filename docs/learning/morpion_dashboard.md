@@ -5,16 +5,26 @@ Overview and artifact-pipeline Operations are read-only. Legacy single-process
 controls remain available for old runs. No monitoring action launches scientific
 work, loads weights, probes GPU hardware or initializes Torch.
 
-To associate a B3 runtime explicitly, pass both paths to the Streamlit entrypoint:
+The canonical implementation is `dashboard/app.py`; installed and source
+entrypoints delegate to it. For development or recovery observation, launch the
+checkout explicitly with an existing compatible Python. This prevents a source
+wrapper from silently displaying an older installed dashboard:
 
 ```bash
-python -m streamlit run \
-  src/chipiron/environments/morpion/bootstrap/dashboard_streamlit_entry.py \
-  --server.address=127.0.0.1 --browser.gatherUsageStats=false \
-  -- --work-dir /path/to/runtime/work --runtime-root /path/to/runtime
+python scripts/morpion_dashboard.py --python /path/to/existing/env/bin/python \
+  --work-dir /path/to/experiment --port 8505 --no-browser
 ```
 
-The installed entrypoint has the same script arguments. Without `--runtime-root`,
+The sidebar's **Dashboard implementation** shows the actual source module,
+interpreter, installed distribution and its location. The selected experiment's
+absolute path is always available beside it. This launcher sets `PYTHONPATH` to
+this checkout's absolute `src`; it installs nothing and does not change the
+selected experiment or its environment. Installed users can keep using
+`chipiron-bootstrap dashboard --work-dir PATH`; the installed package then owns
+the displayed implementation. Do not mix these launch methods for the same view.
+
+For legacy supervisor evidence, the underlying Streamlit entrypoint additionally
+accepts `--runtime-root`. Without `--runtime-root`,
 only workspace evidence is used; a parent's `status.json` is never discovered.
 The B3 legacy adapter verifies `LAUNCH_READY.json`'s runtime, scientific work-dir
 (`scientific_work_dir` or older `work_dir`) and exact run command. Its receipt's
@@ -79,13 +89,41 @@ elapsed time includes startup/cleanup and is distinct from canonical monitor tim
 Resource session evidence is the session selected by `resource_monitor/usage.json`;
 it is historical, not a new hardware sample or a safety guarantee.
 
-The prominent score plot contains best observed exact/terminal **total points**
-versus elapsed seconds. Greek cross starts with 36 points; moves since start are
-separate. Elapsed starts at the declared owner start or, before a receipt exists,
-the saved owner's process creation time. Dataset publication and Growth observation
-times are observations, not proven discovery times. Coverage is recent inspected
-saved data, not an exhaustive final-tree record. Loss curves span changing training
-and validation datasets and do not establish playing strength.
+The default axis is **Experiment budget**: cumulative charged experiment time,
+excluding interruptions, with the original authorization as its fixed range (B3:
+0–10 hours). Incremental native durations, continuation rounding charges and
+shutdown overhead stay distinct in Operations. The few seconds of terminal
+overhead are retained in accounting; display positions are capped at the original
+authorization. Native session IDs were created with `time.time_ns()` just before
+the monotonic session start. They supply **estimated display positions**, never
+new scientific timestamps. Exact monotonic operational offsets retain their
+separate **Active elapsed** view. Missing or ambiguous evidence is not placed;
+losses fall back to learning rounds. Paris calendar references accompany restart
+markers R1, R2, … and each dated observation's hover.
+
+Records use staircase curves, losses connected curves per candidate, and tree
+growth connected retained graph measurements. Lines between samples are visual
+guides, not reconstructed measurements. Undated checkpoint manifests stay in a
+table. Ancestor live endpoints have explicitly estimated display positions at
+their supervisor session end (an upper bound); no observation date is asserted.
+The Greek cross starts with 36 points; moves are separate from total points.
+
+The reader authenticates every copied ancestor root and session receipt. It may
+also inspect retained sibling ancestor workspaces when their root equals the
+sealed copied root, their path stays in the same experiment directory and their
+live incarnation/configuration agrees. Changed, missing or relocated ancestors
+are withheld visibly. Later accepted training that was rolled back is retained
+as separate historical curves and candidate histories; it never becomes the
+descendant's active model or latest selected training. A completed B3 has four
+native sessions, 37 selected training observations plus six rolled-back ancestor
+acceptances, nine candidate histories, 88 record witnesses and 171,074 final nodes.
+Losses span changing datasets and do not establish playing strength.
+
+Future instrumentation should preserve paired wall/monotonic anchors, native
+session/enrollment and boot identity, initial cumulative charge, and explicit
+clock-adjustment segments in supervisor receipts. D's existing worker heartbeat
+and stage-performance clocks remain observations; they must not be silently
+promoted to exact scientific timestamps. This display reader changes no producer.
 
 ## Known heavy-view limitation
 

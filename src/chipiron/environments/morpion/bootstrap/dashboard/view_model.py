@@ -239,6 +239,10 @@ class BootstrapDashboardSnapshot:
     runtime: JsonObject = field(default_factory=dict)
     activation_requests: tuple[JsonObject, ...] = ()
     managed_session: JsonObject = field(default_factory=dict)
+    live_progress: JsonObject = field(default_factory=dict)
+    scientific_history: JsonObject = field(default_factory=dict)
+    time_mode: str = "Experiment budget"
+    recovery_credit: JsonObject = field(default_factory=dict)
 
     @property
     def pipeline_mode(self) -> str:
@@ -260,6 +264,8 @@ class BootstrapDashboardSnapshot:
     @property
     def evaluator_name(self) -> object:
         """Live cuts own model identity; legacy publications retain their pointer."""
+        if self.live_progress.get("evaluator"):
+            return self.live_progress["evaluator"]
         if (
             mapping(
                 mapping(self.run_state.get("metadata")).get("live_checkpoint_v1")
@@ -343,16 +349,51 @@ def load_dashboard_snapshot(
     manifest = read_artifact(work_dir / "manifest.json", errors)
     reader = EvidenceReader(work_dir, errors)
     state = reader.authority
+    live_state: JsonObject = {}
+    live_progress = _live_progress(reader, live_state)
+    from .scientific_history import load_scientific_history
+
+    scientific = load_scientific_history(reader, live_state)
     latest = read_artifact(work_dir / "latest_status.json", errors)
     history = read_history(work_dir / "history.jsonl", errors)
+    scientific["graph"] = (
+        tuple(
+            {
+                "kind": "Historical Growth observation",
+                "generation": row.get("generation"),
+                "nodes": nodes,
+                "time": row.get("timestamp_utc"),
+                "source": "history.jsonl",
+            }
+            for row in history
+            if (nodes := number(mapping(row.get("tree")).get("num_nodes"))) is not None
+        )
+        + scientific["graph"]
+    )
     event = mapping(latest.get("latest_event")) or (history[-1] if history else {})
     active = (
         {}
         if record_only
         else read_artifact(work_dir / "pipeline/active_model.json", errors)
     )
+    if (
+        mapping(mapping(state.get("metadata")).get("live_checkpoint_v1")).get("mode")
+        == "live"
+    ):
+        active = {}
+        if scientific["activations"]:
+            bound = max(scientific["activations"], key=lambda row: row["epoch"])
+            active = {
+                "evaluator_name": bound["evaluator"],
+                "generation": bound["model_generation"],
+                "source": bound["source"],
+                "source_generation": bound["source_generation"],
+                "model_bundle_path": bound["model_path"],
+                "model_sha256": bound["model_sha256"],
+                "binding_generation": bound["first_retained_generation"],
+            }
     stage_history = {}
-    for stage in ("dataset",) if record_only else ("dataset", "training"):
+    for stage in ("dataset", "training"):
         if reader.publications:
             generations = sorted(reader.publications)[-64:]
             files = [
@@ -383,8 +424,20 @@ def load_dashboard_snapshot(
         stage_history[stage] = tuple(
             value for path in files if (value := reader.read(path))
         )
+    scientific["clock_observations"] = tuple(
+        {"updated_at_utc": row.get("updated_at_utc")}
+        for rows in stage_history.values()
+        for row in rows
+    )
     dataset_history = stage_history["dataset"]
     training_history = stage_history.get("training", ())
+    if (
+        live_state
+        or reader.publications
+        or mapping(mapping(state.get("metadata")).get("live_checkpoint_v1")).get("mode")
+        == "live"
+    ):
+        training_history = scientific["training"]
     dataset = dataset_history[-1] if dataset_history else {}
     training = training_history[-1] if training_history else {}
     record = (
@@ -397,6 +450,15 @@ def load_dashboard_snapshot(
         or mapping(event.get("frontier"))
         or mapping(state.get("latest_frontier_status"))
     )
+    if scientific["records"]:
+        best = max(scientific["records"], key=lambda row: row["moves"])
+        record = {
+            "current_best_total_points": best["total_points"],
+            "current_best_moves_since_start": best["moves"],
+            "current_best_is_exact": True,
+            "current_best_is_terminal": best["is_terminal"],
+            "evidence": "Independent certified archive; graph membership unverified",
+        }
     if record_only:
         return BootstrapDashboardSnapshot(
             work_dir=work_dir,
@@ -418,6 +480,7 @@ def load_dashboard_snapshot(
             errors=tuple(errors),
             updated_at=_latest_observation_timestamp(state, event, dataset),
             dataset_history=dataset_history,
+            scientific_history=scientific,
         )
 
     from .runtime_view import load_runtime, runtime_lifecycle, worker_summary
@@ -530,7 +593,94 @@ def load_dashboard_snapshot(
         runtime,
         activation_requests,
         managed,
+        live_progress,
+        scientific,
     )
+
+
+def _live_progress(reader: Any, state_out: JsonObject | None = None) -> JsonObject:
+    """Project bounded live observations separately from durable recovery evidence."""
+    saved = mapping(reader.authority.get("metadata"))
+    if mapping(saved.get("live_checkpoint_v1")).get("mode") != "live":
+        return {}
+    live = reader.read(
+        reader.root / "pipeline/live_checkpoint_v1/live.json",
+        limit=MAX_HISTORY_BYTES,
+    )
+    if not live:
+        return {}
+    state = mapping(live.get("state"))
+    metadata = mapping(state.get("metadata"))
+    identity = mapping(metadata.get("live_checkpoint_v1"))
+    if not (
+        live.get("schema_version") == 1
+        and live.get("work_dir") == str(reader.root)
+        and isinstance(live.get("incarnation"), str)
+        and live["incarnation"]
+        and identity.get("incarnation") == live["incarnation"]
+        and identity.get("mode") == "live"
+        and metadata.get("bootstrap_config_hash") == saved.get("bootstrap_config_hash")
+        and saved.get("bootstrap_config_hash")
+    ):
+        reader.warnings.append("Live observation identity mismatch; progress withheld.")
+        return {}
+    if state_out is not None:
+        state_out.update(state)
+    tree = mapping(metadata.get("tree"))
+    pipeline = mapping(metadata.get("continuous_pipeline_v1"))
+    return {
+        "incarnation": live.get("incarnation"),
+        "phase": live.get("phase"),
+        "revision": number(live.get("revision")),
+        "generation": number(state.get("generation")),
+        "nodes": number(tree.get("node_count")),
+        "edges": number(tree.get("branch_count")),
+        "cycle": number(state.get("cycle_index")),
+        "evaluator": state.get("active_evaluator_name"),
+        "accepted_round": number(pipeline.get("last_accepted_round")),
+    }
+
+
+def recovery_summary(snapshot: BootstrapDashboardSnapshot) -> JsonObject:
+    """Keep publication, a bound live observation and accounting proof separate."""
+    metadata = mapping(snapshot.run_state.get("metadata"))
+    published_identity = mapping(metadata.get("live_checkpoint_v1")).get("incarnation")
+    live = snapshot.live_progress
+    published_nodes = number(snapshot.tree_nodes)
+    observed_nodes = number(live.get("nodes"))
+    published_generation = number(snapshot.generation)
+    observed_generation = number(live.get("generation"))
+    comparable = (
+        isinstance(published_identity, str)
+        and bool(published_identity)
+        and live.get("incarnation") == published_identity
+        and published_generation is not None
+        and observed_generation is not None
+        and observed_generation >= published_generation
+        and published_nodes is not None
+        and observed_nodes is not None
+        and observed_nodes >= published_nodes
+    )
+    accepted = number(
+        mapping(metadata.get("continuous_pipeline_v1")).get("last_accepted_round")
+    )
+    return {
+        "published_nodes": published_nodes,
+        "last_observed_nodes": observed_nodes,
+        "unpublished_observed_difference": observed_nodes - published_nodes
+        if comparable and observed_nodes is not None and published_nodes is not None
+        else None,
+        "accepted_round": accepted
+        if accepted is not None
+        else live.get("accepted_round"),
+        "accepted_round_source": "Published checkpoint"
+        if accepted is not None
+        else "Last live observation",
+        "remaining_cap_seconds": 0
+        if snapshot.status == "clean-time-ended"
+        else snapshot.recovery_credit.get("remaining_cap_seconds"),
+        "cold_restoration": "Not established by dashboard metadata; independent cold-restoration evidence is required.",
+    }
 
 
 def active_model_summary(snapshot: BootstrapDashboardSnapshot) -> JsonObject:
