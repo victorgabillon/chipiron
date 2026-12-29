@@ -232,7 +232,7 @@ def project_rows(
             value = point.active.total_seconds() / 3600
             stamp = point.observed
         elif mode == ORDER:
-            if stamp not in ordered:
+            if stamp is None or stamp not in ordered:
                 continue
             value = ordered[stamp]
         elif stamp is not None and start is not None:

@@ -39,6 +39,12 @@ def trend(
     """Render bounded interactive time data without changing reusable plot APIs."""
     import plotly.graph_objects as go
 
+    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
+        budget_limit,
+        restart_marks,
+        timeline_axis,
+    )
+
     with st.container(border=True):
         st.markdown(f"**{title}**")
         if not rows:
@@ -156,16 +162,8 @@ def trend(
             },
         )
         if snapshot is not None and x_title != "Learning round":
-            from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
-                timeline_axis,
-            )
-
             figure.update_xaxes(**timeline_axis(snapshot, mode=snapshot.time_mode))
             if snapshot.time_mode == "Experiment budget":
-                from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
-                    restart_marks,
-                )
-
                 for index, mark in enumerate(restart_marks(snapshot), 1):
                     figure.add_vline(
                         x=mark["hours"],
@@ -176,10 +174,6 @@ def trend(
                         annotation_position="top",
                     )
                 if staircase:
-                    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
-                        budget_limit,
-                    )
-
                     last = max(rows, key=lambda row: row["time"])
                     figure.add_shape(
                         type="line",
