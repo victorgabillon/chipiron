@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING
 
+from chipiron.bootstrap.observation import count
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
@@ -20,6 +22,7 @@ class PhaseDurations:
         if seconds < 0.0:
             raise ValueError("seconds must be non-negative.")  # noqa: TRY003
         self._durations[phase] = self.get(phase) + seconds
+        count("learning.existing." + phase, seconds)
 
     @contextmanager
     def time_phase(self, phase: str) -> Iterator[None]:

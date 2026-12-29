@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from anemone.checkpoints import checkpoint_payload_to_jsonable
 from anemone.training_export import TrainingTreeSnapshot
 
+from chipiron.bootstrap.observation import observed
 from chipiron.environments.morpion.learning.state_identity import canonical_key
 from chipiron.environments.morpion.learning.target_confidence import (
     finalize_confidence_metadata,
@@ -70,6 +71,7 @@ class NativePopulation(Protocol):
         ...
 
 
+@observed("dataset.population_sampling")
 def compact_dataset_stream(
     source: TrainingTreeSource,
     args: MorpionBootstrapArgs,

@@ -9,6 +9,8 @@ import os
 import time
 from typing import TYPE_CHECKING, Any
 
+from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
+
 from . import live_prediction_origins, live_state
 from .derived.provenance import atomic_json
 from .generation_publication_io import (
@@ -185,6 +187,8 @@ class LiveWorker:
                         require(not path.exists(), "Another live authority appeared.")
                     args = self.launcher.bootstrap_args
                     assert args.live_checkpoint_seconds is not None
+                    from .live_continuation_origin import checkpoint_reserve
+
                     value = live_state.create_owned(
                         self.paths,
                         state,
@@ -192,7 +196,9 @@ class LiveWorker:
                         deadline=self.deadline,
                         last_cut_started=self.started,
                         max_loss_seconds=args.live_checkpoint_seconds,
-                        reserve_seconds=args.live_checkpoint_reserve_seconds,
+                        reserve_seconds=checkpoint_reserve(
+                            self.paths, state, args.live_checkpoint_reserve_seconds
+                        ),
                     )
                     self.incarnation = value["incarnation"]
                     assert isinstance(self.incarnation, str)
@@ -269,6 +275,7 @@ class LiveWorker:
             self._cut()
         return False
 
+    @observed_job("checkpoint")
     def _cut(self) -> None:
         """Materialize the parked complete cut through the existing Growth owner."""
         from .live_recovery import ORIGINS, prepare_runtime_cut, validate_runtime_cut
@@ -424,6 +431,7 @@ def _retire_live_inputs(
         live_state.finish_job_owned(paths, incarnation, "dataset_worker", identity, job)
 
 
+@observed_job("dataset")
 def run_live_dataset(
     args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,
@@ -623,6 +631,7 @@ def run_live_dataset(
                 )
 
 
+@observed_job("training")
 def run_live_training(
     args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,

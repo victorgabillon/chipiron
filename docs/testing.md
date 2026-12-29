@@ -32,7 +32,9 @@ make test-pedantic             # complete FULL selection, with coverage
 Set `PYTHON=/path/to/venv/bin/python` when needed. These commands use the existing
 test-identity reporter and `--dist=loadfile`. `CHIPIRON_TEST_WORKERS` configures the
 explicit local process count in both Make and Tox. Its portable compatibility
-default remains two; select the measured local recommendation explicitly. Hosted NORMAL uses six shards with three workers each; hosted pedantic keeps two.
+default remains two; select the measured local recommendation explicitly. Hosted NORMAL
+uses one serial isolation shard and five shards with three workers each; hosted
+pedantic keeps two workers per shard.
 Local worker counts are independent.
 Bare `make` now selects FAST. Use `make requirements` or `make init` explicitly
 for environment setup; those existing targets are unchanged.

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
+from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
 from chipiron.environments.morpion.learning.target_confidence import (
     validate_confidence_policy,
 )
@@ -533,6 +534,7 @@ def activation_completion(
     return completion
 
 
+@observed_job("activation")
 def activate_model(
     paths: MorpionBootstrapPaths, request: dict[str, Any]
 ) -> MorpionBootstrapRunState:

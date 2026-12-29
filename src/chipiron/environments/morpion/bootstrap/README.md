@@ -1124,6 +1124,11 @@ These are sampled limits and admission checks, not filesystem quotas. Concurrent
 allocation and short peaks can exceed the last observation. File-descriptor sampling
 runs only at the existing monitor cadence, not at graph or rollout decisions.
 Monitoring permission failures refuse rather than silently omit held files.
+If FD access remains denied after the existing shared 50 ms/10-retry allowance,
+the original exception includes the PID, observed state/start ticks, sampler
+identity and workspace. Denied process-state access explicitly leaves death
+unconfirmed. Check procfs/ptrace access for that managed owner; do not treat an
+unreadable live process as zero usage or extend resource credit to retry it.
 Shutdown removes only the current native session after proving its processes dead;
 earlier sessions and caller-owned caches remain accounted and retained. An operator
 must review retained usage and remaining reservations before a new launch or resume;

@@ -40,7 +40,10 @@ if TYPE_CHECKING:
 
 @pytest.mark.parametrize("boundary", ["prepare", "verify", "sync", "interrupted"])
 def test_cut_failure_never_retries_or_claims_late_durability(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    boundary: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Retain the old root before replacement and the uncertain new root after it."""
     paths, workers, value, clock = _context(tmp_path, monkeypatch)
@@ -71,6 +74,14 @@ def test_cut_failure_never_retries_or_claims_late_durability(
         if boundary == "sync":
             clock[0] = barrier["barrier"]["deadline"]
 
+    fail = live.fail_owned
+
+    def fail_after_logging(*args: Any) -> None:
+        assert caplog.records[-1].exc_info is not None
+        assert "before cleanup" in caplog.records[-1].message
+        fail(*args)
+
+    monkeypatch.setattr(live, "fail_owned", fail_after_logging)
     monkeypatch.setattr(live, "save_bootstrap_run_state", save)
     with pytest.raises((ValueError, OSError)):
         live.commit_cut_owned(paths, incarnation, workers["growth"], prepare, verify)
@@ -354,3 +365,57 @@ def test_uncertain_root_replacement_is_never_retried(
             )
         assert len(replacements) == 1
         assert read_object(live.root_path(paths))["phase"] == "FAILED"
+
+
+@pytest.mark.parametrize("completed", [3054.0, 3055.0])
+def test_short_continuation_reserves_final_cut_inside_original_credit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    completed: float,
+) -> None:
+    """Initialization and the final drain/save consume the same 3055-second grant."""
+    paths, workers, _, clock = _context(tmp_path, monkeypatch)
+    live.root_path(paths).unlink()
+    clock[0] = 900.0  # Cold initialization is already charged, not reimbursed.
+    state = load_bootstrap_run_state(paths.run_state_path)
+    value = live.create_owned(
+        paths,
+        state,
+        workers,
+        deadline=3055.0,
+        last_cut_started=0.0,
+        max_loss_seconds=3600.0,
+        reserve_seconds=1200.0,
+    )
+    incarnation = value["incarnation"]
+    assert not live.checkpoint_due(value, now=1854.0)
+    assert live.checkpoint_due(value, now=1855.0)
+    clock[0] = 1855.0
+    barrier = live.request_barrier_owned(paths, incarnation, reason="termination")
+    assert barrier["barrier"]["deadline"] == 3055.0
+    clock[0] += 400.0  # Already admitted work drains inside the reserve.
+    for role in live.ROLES:
+        live.park_owned(
+            paths, incarnation, role, workers[role], barrier["barrier"]["id"]
+        )
+    original = paths.run_state_path.read_bytes()
+
+    def prepare(current: Any) -> Any:
+        clock[0] = completed
+        return replace(current, latest_runtime_checkpoint_path="complete-final-cut")
+
+    if completed >= 3055.0:
+        with pytest.raises(ValueError, match="deadline"):
+            live.commit_cut_owned(
+                paths, incarnation, workers["growth"], prepare, lambda _: None
+            )
+        assert paths.run_state_path.read_bytes() == original
+        assert read_object(live.root_path(paths))["phase"] == "FAILED"
+    else:
+        live.commit_cut_owned(
+            paths, incarnation, workers["growth"], prepare, lambda _: None
+        )
+        final = live.read_owned(paths, incarnation)
+        assert final["phase"] == "PAUSED"
+        assert final["deadline"] == 3055.0
+        assert final["max_loss_seconds"] == 3600.0

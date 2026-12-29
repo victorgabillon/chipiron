@@ -468,13 +468,78 @@ def test_fd_permission_race_requires_positive_process_death(
     monkeypatch.setattr(Path, "iterdir", entries)
     monkeypatch.setattr(Path, "read_text", read)
     if state in {"R", "S"}:
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError) as failure:
             storage.unlinked_disk_usage(tmp_path, [123456789])
+        note = "\n".join(failure.value.__notes__)
+        assert "pid=123456789" in note
+        assert f"observed_state={state}" in note
+        assert "Process death is unconfirmed" in note
+        assert "refusing incomplete accounting" in note
     else:
         assert storage.unlinked_disk_usage(tmp_path, [123456789]) == {
             "workspace_bytes": 0,
             "scratch_bytes": 0,
         }
+
+
+@pytest.mark.parametrize("denied_state", [False, True])
+def test_unreadable_owner_never_returns_partial_accounting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, denied_state: bool
+) -> None:
+    """A complete first inventory cannot conceal a denied second live owner."""
+    from pathlib import Path
+
+    original_iter = Path.iterdir
+    original_read = Path.read_text
+    scans: list[int] = []
+    sleeps: list[float] = []
+    elapsed = 0.0
+    denial = PermissionError(13, "Permission denied", "/proc/123456789/fd")
+    state_denial = PermissionError(13, "Permission denied", "/proc/123456789/stat")
+
+    def entries(path: Path) -> Any:
+        if str(path) == "/proc/123456789/fd":
+            scans.append(123456789)
+            raise denial
+        return original_iter(path)
+
+    def read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if str(path) == "/proc/123456789/stat":
+            if denied_state:
+                raise state_denial
+            return "123456789 (managed worker) S " + "0 " * 18 + "987654"
+        return original_read(path, *args, **kwargs)
+
+    def sleep(seconds: float) -> None:
+        nonlocal elapsed
+        sleeps.append(seconds)
+        elapsed += seconds
+
+    monkeypatch.setattr(Path, "iterdir", entries)
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(storage.time, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(storage.time, "sleep", sleep)
+    with tempfile.TemporaryFile(dir=tmp_path) as held:
+        held.write(b"x" * 8192)
+        held.flush()
+        assert (
+            storage.unlinked_disk_usage(tmp_path, [os.getpid()])["workspace_bytes"] > 0
+        )
+        with pytest.raises(PermissionError) as failure:
+            storage.unlinked_disk_usage(tmp_path, [os.getpid(), 123456789])
+    assert failure.value is (state_denial if denied_state else denial)
+    note = "\n".join(failure.value.__notes__)
+    assert "pid=123456789" in note and f"workspace={tmp_path}" in note
+    assert "refusing incomplete accounting" in note
+    assert "Verify procfs/ptrace access" in note
+    if denied_state:
+        assert len(scans) == 1 and not sleeps
+        assert "FD and process-state access denied" in note
+    else:
+        assert len(scans) == 11 and len(sleeps) == 10
+        assert sum(sleeps) <= 0.05
+        assert "observed_start_ticks=987654" in note
+        assert "shared 0.05s/10-retry budget exhausted (retries_used=10)" in note
 
 
 @pytest.mark.parametrize("transient", [False, True])

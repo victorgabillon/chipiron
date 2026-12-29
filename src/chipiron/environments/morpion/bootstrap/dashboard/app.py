@@ -56,7 +56,7 @@ def run_dashboard_app(work_dir: Path, runtime_root: Path | None = None) -> None:
             "Experiment time",
             ("Observation order", "Experiment budget", "Active elapsed", "Wall time"),
             key="experiment_time_mode",
-            help="Experiment budget excludes interruptions using retained supervisor receipts. Estimated display positions are labelled; Active elapsed keeps only exact offsets. Wall time retains calendar gaps.",
+            help="Experiment budget uses retained supervisor receipts or explicitly labelled live charge observations. Active elapsed requires verified intervals; Wall time retains calendar gaps.",
         )
         st.caption(
             "One shared view and range across pages. Recorded Paris dates stay visible."

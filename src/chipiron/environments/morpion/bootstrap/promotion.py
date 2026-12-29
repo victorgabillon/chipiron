@@ -39,6 +39,7 @@ from .generation_publication_io import (
     growth_receipt_ownership,
     require,
 )
+from .performance_trace import observed_job
 from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
 
 LOGGER = logging.getLogger(__name__)
@@ -663,6 +664,7 @@ def validate_completion(
     )
 
 
+@observed_job("comparison")
 def run_live_service(
     args: MorpionBootstrapArgs,
     paths: MorpionBootstrapPaths,

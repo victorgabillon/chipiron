@@ -176,7 +176,7 @@ does not migrate historical workspaces, install a runtime or authorize an experi
 Scientific counters in ordinary `status` describe the last completed global
 checkpoint; uncheckpointed live progress is not presented as durable progress.
 
-### Explicit continuation after a corrected worker failure
+### Explicit continuation after a worker failure or forced shutdown
 
 `chipiron-bootstrap continue-live --from /data/experiments/parent
 --max-elapsed-seconds 25570` prepares a new workspace without launching science.
@@ -185,9 +185,27 @@ Use the reviewed corrected executable and unchanged scientific dependencies;
 and deterministic sibling destination. It is an explicit software transition,
 not an exception to ordinary resume.
 
-Only a complete live checkpoint and a confirmed, fully reaped
-`persistent_worker_failed` endpoint are supported. Uncertain accounting, active
-old processes, mutable control overrides and incompatible dependencies refuse
+An explicitly approved larger operational save allowance can be recorded by
+adding `--live-checkpoint-reserve-seconds 1200` to `continue-live`. The authenticated
+origin records the old and new reserve; the historical recipe remains byte-for-byte
+unchanged. The reserve cannot decrease, exceed the remaining credit or reach the
+unchanged maximum-loss interval. Subsequent descendants inherit it, and ordinary
+resume uses it without editing identities. Initialization consumes the original
+credit too: final draining starts at the remaining deadline minus this reserve,
+and draining, construction, validation and synchronization must finish before the
+deadline. A larger reserve reduces search time; it does not extend the budget or
+prove that saving will fit on every graph.
+
+Recovery requires a complete live checkpoint and either a confirmed, fully reaped
+`persistent_worker_failed` endpoint, or a confirmed forced `operator_SIGTERM`
+shutdown followed by a reboot on the same host/PID namespace. The latter requires
+the complete native decision, cleanup and cumulative-credit receipts; the old
+boot proves that its workers cannot survive. Reused PIDs in the new boot do not
+identify those workers. This does not turn the forced stop into a clean pause:
+only the last complete checkpoint is restored, and later computation stays charged.
+A power loss without a complete accounting receipt remains unsupported; the last
+usage sample alone cannot establish remaining credit. Ordinary resume remains strict.
+Uncertain accounting, active old processes, mutable control overrides and incompatible dependencies refuse
 preparation. The parent stays unchanged. A second request cannot allocate another
 destination or renew time; an incomplete preparation remains visible for explicit
 recovery rather than being silently retried.
@@ -205,6 +223,13 @@ ownership. Other scientific package fingerprints remain exact. Consumed native
 time, including shutdown, is charged; any fractional remainder beyond the requested
 whole-second allowance is forfeited, never rounded in the experiment's favor.
 The absolute node ceiling and resource limits are inherited.
+
+Copied prepared-input descriptors keep their original bytes and hashes. Shared
+tensor readers bind relocated rows by authenticated content instead of the former
+absolute path and modification time; native tensor/schema checks remain intact.
+Historical cuts with a Ready descriptor referenced directly by checkpoint metadata
+can include those exact verified bytes in the descendant closure without rewriting
+the parent checkpoint.
 
 Retained prepared Dataset inputs have a whole-code fingerprint. When it changes,
 preparation reuses the native input builder once and requires byte-identical flat
@@ -387,3 +412,24 @@ the same native recovery entrypoint, without replacing installed modules or
 changing scientific child-process imports. The native producer checks continue
 to verify the original installed scientific sources. The new controller's digest
 is recorded separately. No installation, environment or new trajectory is needed.
+
+### Final live-session pause and closure
+
+For an explicitly scheduled final pause, set the operational environment variable
+`MORPION_FINAL_PAUSE_CHARGED_SECONDS` (for example `34740`). The native monitor
+authenticates its resolved deadlines in the managed launch and schedules the pause
+from its original managed start and consumed credit. Without this option, existing
+session behavior is unchanged. It reserves checkpoint time and a separate
+closure margin **inside** the existing allowance. With a 36,000-second allowance,
+1,200-second checkpoint reserve and 30-second shutdown grace, the pause is due at
+34,740 cumulative seconds. Checkpoint work stops by 35,940; graceful termination,
+forced termination and exit verification use the remaining credit. A resumed
+session subtracts credit already consumed; it never receives another ten hours.
+
+The monitor does not wait for checkpoint ownership at the final cutoff. A stalled
+or uncertain publication remains a failure, never a successful pause or a reason
+to retry. Its last authenticated recovery root remains authoritative. Native waits
+are bounded by the original deadline, and live scratch stays accounted in the
+workspace for later authorized retirement rather than an unbounded recursive
+delete during closure. Kernel scheduling and uninterruptible I/O prevent an OS
+hard-real-time guarantee; failed exit verification must remain explicit.

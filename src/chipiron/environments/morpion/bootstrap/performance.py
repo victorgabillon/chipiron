@@ -16,6 +16,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import phase as observed_phase
+
 from .pipeline_memory import available_ram_mb, current_rss_mb
 
 if TYPE_CHECKING:
@@ -259,7 +261,8 @@ class ActivationPhaseTiming:
         except Exception:  # pylint: disable=broad-exception-caught
             self.errors += 1
         try:
-            yield
+            with observed_phase("activation." + name):
+                yield
         finally:
             # Catch only observer work, not the operation inside the context.
             if row:

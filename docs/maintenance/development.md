@@ -35,3 +35,6 @@ src layout: `sphinx-apidoc -o docs src/chipiron`. Review generated changes befor
 committing; old API pages are a documented backlog item. Build with
 `make -C docs html`. The former `Notes.md` mixed obsolete Python-3.12 paths and
 manual release commands; these maintained instructions replace it.
+
+For bounded Bootstrap phase capture and standalone export, see
+[performance observability](bootstrap_observability.md).

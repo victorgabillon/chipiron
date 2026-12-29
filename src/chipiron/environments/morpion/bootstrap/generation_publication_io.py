@@ -17,6 +17,7 @@ from contextvars import ContextVar
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import count, observed
 from chipiron.bootstrap.recovery import artifact_stat_identity as artifact_stat_identity  # pylint: disable=useless-import-alias,unused-import
 
 from . import publication_integrity
@@ -233,6 +234,7 @@ def growth_receipt_ownership(
             LOGGER.info("[ownership] released held_seconds=%.6f", finished - acquired)
 
 
+@observed("io.artifact_digest", detail=False)
 def artifact_digest(path: Path) -> str:
     """Use the same exact-byte / sorted-file identity as PR #79."""
     require(not path.is_symlink(), f"Symlinked transaction artifact: {path}")
@@ -240,6 +242,7 @@ def artifact_digest(path: Path) -> str:
         return file_digest(path)
     require(path.is_dir(), f"Missing transaction artifact: {path}")
     entries = sorted(path.rglob("*"))
+    count("inventory.entries", len(entries))
     require(
         not any(p.is_symlink() for p in entries), f"Symlinked artifact tree: {path}"
     )
@@ -254,6 +257,7 @@ def artifact_digest(path: Path) -> str:
     ).hexdigest()
 
 
+@observed("io.sync_artifact")
 def sync_artifact(path: Path, work_dir: Path) -> None:
     """Persist all payload files and namespace entries through the existing run root."""
     require(
@@ -1009,6 +1013,7 @@ def audit_generation_publications(work_dir: Path) -> None:
             pass
 
 
+@observed("io.copy_artifact")
 def copy_artifact(source: Path, destination: Path, *, link: bool = False) -> None:
     """Copy an external baseline, or link immutable committed capsule bytes."""
     require(not source.is_symlink(), f"Symlinked publication input: {source}")

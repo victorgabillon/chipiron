@@ -187,26 +187,45 @@ def unlinked_disk_usage(root: Path, process_ids: list[int]) -> dict[str, int]:
                 break
             except FileNotFoundError, ProcessLookupError:
                 break
-            except PermissionError:
+            except PermissionError as error:
                 # exec/exit can temporarily remove procfs access on restricted
                 # Linux. Retry the whole process inventory, never accept a partial
                 # sample. One shared 50 ms budget bounds all retries in this sample.
                 # An unreadable live owner still fails closed at that deadline.
                 try:
-                    state = (
+                    fields = (
                         Path(f"/proc/{pid}/stat")
                         .read_text(encoding="utf-8")
                         .rsplit(") ", 1)[1]
-                        .split()[0]
+                        .split()
                     )
                 except FileNotFoundError, ProcessLookupError:
                     break
+                except PermissionError as state_error:
+                    state_error.add_note(
+                        f"Managed unlinked-file accounting unavailable: pid={pid}, "
+                        f"workspace={root}; FD and process-state access denied. "
+                        "Process death is unconfirmed; refusing incomplete accounting. "
+                        "Verify procfs/ptrace access for the managed owner."
+                    )
+                    raise
+                state = fields[0]
                 if state in {"Z", "X"}:
                     break
                 now = time.monotonic()
                 if retry_deadline is None:
                     retry_deadline = now + 0.05
                 if now >= retry_deadline or retries == 0:
+                    error.add_note(
+                        f"Managed unlinked-file accounting unavailable: pid={pid}, "
+                        f"observed_state={state}, "
+                        f"observed_start_ticks={fields[19] if len(fields) > 19 else 'unknown'}, "
+                        f"sampler_pid={os.getpid()}, sampler_euid={os.geteuid()}, "
+                        f"workspace={root}; shared 0.05s/10-retry budget exhausted "
+                        f"(retries_used={10 - retries}). "
+                        "Process death is unconfirmed; refusing incomplete accounting. "
+                        "Verify procfs/ptrace access for the managed owner."
+                    )
                     raise
                 retries -= 1
                 time.sleep(min(0.005, retry_deadline - now))

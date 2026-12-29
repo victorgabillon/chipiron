@@ -12,6 +12,7 @@ import re
 import socket
 import time
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -171,6 +172,47 @@ def _read(
     value = reader.read(path)
     require(object_digest(value) == ref["sha256"], "Managed descriptor changed.")
     return value
+
+
+@lru_cache(maxsize=16)
+def observation_clock_anchor(
+    work_dir: Path,
+    incarnation: str,
+    enrollment: str,
+    reference: tuple[str, str],
+    monitor: tuple[str, str, str],
+) -> tuple[float, float, float, str]:
+    """Authenticate one immutable launch for diagnostics, never grant credit.
+
+    Cache only this small descriptor per incarnation/process. The scientific
+    supervisor already owns full history validation; observations do not repeat
+    closure hashing or claim a final accounting receipt.
+    """
+    from .bootstrap_paths import MorpionBootstrapPaths
+
+    require(bool(incarnation), "Missing observation incarnation.")
+    paths = MorpionBootstrapPaths.from_work_dir(work_dir)
+    identifier, digest = reference
+    launch = _read(paths, {"id": identifier, "sha256": digest}, _reader())
+    session, pid, ticks = monitor
+    require(
+        identifier == "launch-" + session
+        and launch["native_session"] == session
+        and launch["enrollment_id"] == enrollment,
+        "Observation differs from the active managed launch.",
+    )
+    owner = launch["owner"]
+    require(
+        _same_scope(owner)
+        and str(owner["pid"]) == pid
+        and owner["start_ticks"] == ticks,
+        "Observation monitor identity differs.",
+    )
+    started = _number(launch["started_monotonic_s"])
+    consumed = _number(launch["consumed_seconds"])
+    authorized = _number(launch["authorized_seconds"])
+    require(consumed <= authorized, "Observation offset exceeds launch allowance.")
+    return started, consumed, authorized, identifier + ":" + digest
 
 
 def _put(
@@ -605,7 +647,11 @@ def _quiescent(
 
 
 def _native(
-    paths: MorpionBootstrapPaths, close: dict[str, Any], reader: Metadata
+    paths: MorpionBootstrapPaths,
+    close: dict[str, Any],
+    reader: Metadata,
+    *,
+    reboot_recovery: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     identifier = close["native_session"]
     require(
@@ -633,9 +679,18 @@ def _native(
         "Managed decisive/cleanup clocks conflict.",
     )
     launch = _read(paths, close["launch"], reader)
+    if reboot_recovery:
+        from .live_continuation_origin import confirmed_forced_shutdown
+
+        confirmed_forced_shutdown(launch, receipt)
     same_boot = _same_scope(
         launch["owner"],
-        closed=close.get("validated") is True and _clean_shutdown(receipt),
+        closed=reboot_recovery
+        or (close.get("validated") is True and _clean_shutdown(receipt)),
+    )
+    require(
+        not reboot_recovery or not same_boot,
+        "Forced recovery requires a different boot.",
     )
     decisive = _number(decision["monotonic_s"])
     require(
@@ -680,7 +735,7 @@ def failed_live_endpoint(
     config: MorpionBootstrapConfig,
     state: MorpionBootstrapRunState,
 ) -> dict[str, Any]:
-    """Prove a known worker failure closed physically, without inventing success."""
+    """Prove a failed endpoint's termination/credit without inventing clean success."""
     data = validate(paths, config, state)
     require(data is not None and data["active"] is not None, "No failed active launch.")
     assert data is not None and isinstance(data["active"], dict)
@@ -701,18 +756,24 @@ def failed_live_endpoint(
         "reason": receipt["reason"],
         "usage": usage,
     }
-    receipt, decision = _native(paths, close, reader)
+    reboot = receipt["reason"] == "operator_SIGTERM"
+    receipt, decision = _native(paths, close, reader, reboot_recovery=reboot)
     require(
-        receipt["reason"] == "persistent_worker_failed"
-        and receipt.get("shutdown_confirmed") is True
-        and receipt.get("admission_closed") is True
-        and receipt.get("forced_group_cleanup") is False
-        and receipt.get("shutdown_grace_expired") is False
-        and isinstance(receipt.get("supervisor_exit_code"), int)
-        and not isinstance(receipt.get("supervisor_exit_code"), bool)
-        and receipt["supervisor_exit_code"] == 1
-        and bool(decision.get("worker_failures"))
-        and decision.get("control_failure") is None
+        (
+            reboot
+            or (
+                receipt["reason"] == "persistent_worker_failed"
+                and receipt.get("shutdown_confirmed") is True
+                and receipt.get("admission_closed") is True
+                and receipt.get("forced_group_cleanup") is False
+                and receipt.get("shutdown_grace_expired") is False
+                and isinstance(receipt.get("supervisor_exit_code"), int)
+                and not isinstance(receipt.get("supervisor_exit_code"), bool)
+                and receipt["supervisor_exit_code"] == 1
+                and bool(decision.get("worker_failures"))
+                and decision.get("control_failure") is None
+            )
+        )
         and usage["session"] == identifier
         and usage["reason"] == receipt["reason"]
         and usage["elapsed_seconds"] == close["consumed_seconds"]
@@ -722,7 +783,13 @@ def failed_live_endpoint(
         < data["authorized_seconds"],
         "Failed worker endpoint has uncertain shutdown or consumed credit.",
     )
-    _quiescent(launch, receipt)
+    if reboot:
+        close["reboot_recovery"] = {
+            "prior_boot": launch["owner"]["boot"],
+            "recovery_boot": _local_identity()["boot"],
+        }
+    else:
+        _quiescent(launch, receipt)
     from .generation_publication_io import read_object
 
     failed = paths.pipeline_dir / "live_checkpoint_v1/live.json"
@@ -730,9 +797,18 @@ def failed_live_endpoint(
         from .persistent_worker_state import read_process_identity
 
         live = read_object(failed)
-        require(live["phase"] == "FAILED", "Live authority is not failed.")
+        require(reboot or live["phase"] == "FAILED", "Live authority is not failed.")
         for worker in live["workers"].values():
             identity = worker["identity"]
+            if reboot:
+                require(
+                    all(
+                        identity[k] == launch["owner"][k]
+                        for k in ("boot", "host", "pid_namespace")
+                    ),
+                    "Live worker does not belong to the terminated boot.",
+                )
+                continue
             actual = read_process_identity(identity["pid"])
             require(
                 actual is None or actual[2] != identity["start_ticks"],
@@ -1008,6 +1084,8 @@ def begin_owned(
     identifier: str,
     started: float,
     supervisor_limit: int,
+    *,
+    operational_deadlines: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Durably reserve one launch before spawn, under monitor then Growth ownership."""
     with growth_receipt_ownership(paths, create=False):
@@ -1031,6 +1109,11 @@ def begin_owned(
             "consumed_seconds": data["consumed_seconds"],
             "previous_close": data["sessions"][-1] if data["sessions"] else None,
             "supervisor_limit_seconds": supervisor_limit,
+            **(
+                {"operational_deadlines": operational_deadlines}
+                if operational_deadlines is not None
+                else {}
+            ),
             **_anchor(state),
         }
         ref = _put(paths, "launch-" + identifier, value)
@@ -1225,7 +1308,7 @@ def validate_scientific_termination(
     require(isinstance(terminal, dict), "Missing scientific termination.")
     assert isinstance(terminal, dict)
     if state.metadata.get("live_checkpoint_v1", {}).get("mode") == "live":
-        from .live_state import KEY as LIVE
+        from .live_source import KEY as LIVE
         from .worker_result_io import (
             CUT,
             ORIGINS,
