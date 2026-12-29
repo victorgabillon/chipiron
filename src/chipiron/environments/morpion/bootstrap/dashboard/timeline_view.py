@@ -179,8 +179,13 @@ def _segment(
     key = point.segment if point is not None else row.get("segment")
     identity = [str(row.get(name, "")) for name in ("branch", "run", "session")]
     if not isinstance(key, str) or not key:
-        # Unverified observations must never join a distant point into a line.
-        key = "unplaced-session:" + str(row.get("source", "")) + ":" + str(stamp)
+        series = row.get("observation_series")
+        if isinstance(series, str) and series:
+            # A visual guide within verified history does not assert continuous
+            # execution. Known session/branch boundaries still split the curve.
+            key = "observed-series:" + series
+        else:
+            key = "unplaced-session:" + str(row.get("source", "")) + ":" + str(stamp)
     return repr((*identity, key))
 
 

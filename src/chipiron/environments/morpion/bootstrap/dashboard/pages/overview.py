@@ -36,6 +36,7 @@ def trend(
     x_title: str | None = None,
     snapshot: BootstrapDashboardSnapshot | None = None,
     selected_index: int | None = None,
+    count_axis: bool = False,
 ) -> None:
     """Render bounded interactive time data without changing reusable plot APIs."""
     import plotly.graph_objects as go
@@ -180,6 +181,8 @@ def trend(
                 "automargin": True,
             },
         )
+        if count_axis:
+            figure.update_yaxes(rangemode="tozero", tickformat=",d")
         if snapshot is not None and x_title != "Learning round":
             figure.update_xaxes(**timeline_axis(snapshot, mode=snapshot.time_mode))
             if snapshot.time_mode == "Experiment budget":
@@ -205,6 +208,10 @@ def trend(
         st.plotly_chart(
             figure, width="stretch", config={"displayModeBar": False}, key=key
         )
+        if any(row.get("observation_series") for row in rows):
+            st.caption(
+                "Lines connect saved observations. They do not measure the intervals between samples or imply uninterrupted execution."
+            )
         if any("rolled back" in name for name in seen_names):
             st.caption(
                 "Dashed curves: retained ancestor acceptances later rolled back. Solid curves: selected ancestry. Legend controls apply to both."
@@ -340,6 +347,17 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
 
     rows = sorted(tree_rows(snapshot), key=lambda row: row["time"])
+    undated = [
+        row
+        for row in snapshot.scientific_history.get("graph", ())
+        if timestamp(row.get("time")) is None
+    ]
+    if len(rows) == 1:
+        st.info(
+            "Only one dated tree-size observation is available. The retained data cannot form a time-based growth curve. "
+            + ("Counts without measurement dates are listed below. " if undated else "")
+            + "The live node count above is separate from the last durable checkpoint."
+        )
     selected = None
     if rows:
         identities = [
@@ -385,6 +403,7 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
             height=330,
             snapshot=snapshot,
             selected_index=selected,
+            count_axis=True,
         )
     with inspector, st.container(border=True):
         st.html(
@@ -416,13 +435,10 @@ def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     st.caption(
         "Nodes are retained graph measurements; connecting lines are visual guides between saved samples. Branches, principal variations and search-operation counts are not inferred from these totals."
     )
-    undated = [
-        row
-        for row in snapshot.scientific_history.get("graph", ())
-        if timestamp(row.get("time")) is None
-    ]
     if undated:
-        with st.expander(f"{len(undated)} counts without measurement dates"):
+        with st.expander(
+            f"{len(undated)} counts without measurement dates", expanded=len(rows) <= 1
+        ):
             st.dataframe(undated, hide_index=True, width="stretch")
             st.caption(
                 "No chronological ordering is claimed for undated manifests. A live file is an observation, not a certified recovery point."
@@ -474,11 +490,19 @@ def history_rows(
                 else row["total_points"]
             )
             best = max(best, value)
+            incarnation = mapping(row.get("origin")).get("incarnation")
+            run = row.get("run_id")
             rows.append({
                 **row,
                 "time": row["time"],
                 "value": best,
-                "incarnation": mapping(row.get("origin")).get("incarnation"),
+                "incarnation": incarnation,
+                "observation_series": repr(("certified-record", run, incarnation))
+                if isinstance(run, str)
+                and run
+                and isinstance(incarnation, str)
+                and incarnation
+                else None,
                 "origin": "Origin classification unavailable"
                 if row["inherited"] is None
                 else "Inherited certified record"
@@ -553,6 +577,16 @@ def loss_rows(
     rows = []
     for artifact in artifacts:
         provenance = mapping(artifact.get("_dashboard"))
+        run = provenance.get("run")
+        inherited = provenance.get("inherited")
+        observation_series = (
+            repr(("accepted-training", run, inherited))
+            if provenance.get("evidence_status") == "accepted"
+            and isinstance(run, str)
+            and run
+            and isinstance(inherited, bool)
+            else None
+        )
         time = artifact.get("updated_at_utc")
         if axis == "Learning round":
             time = provenance.get("learning_round")
@@ -574,6 +608,7 @@ def loss_rows(
                         "time": time,
                         "value": value,
                         "source": provenance.get("source", "history.jsonl"),
+                        "observation_series": observation_series,
                         "branch": "unknown"
                         if provenance.get("inherited", False) is None
                         else provenance.get("branch", "selected"),
