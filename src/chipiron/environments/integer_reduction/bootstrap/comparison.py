@@ -122,7 +122,7 @@ def comparison_observations(run: IntegerBootstrap) -> dict[str, Any]:
                 for key in (
                     "recommendation_before",
                     "recommendation_after_activation",
-                    "recommendation_after_reevaluation",
+                    "recommendation_after_growth",
                 )
             ]
             for entry in run.history

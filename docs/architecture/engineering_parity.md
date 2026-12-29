@@ -9,9 +9,12 @@ two optional search implementations; Python remains the default.
 
 Each decision records Python/native support, owner, reason, follow-up, accepted
 domain, numerical limits and evidence. Intentional one-sided capabilities remain
-visible. H's subsequent common Bootstrap/Integer/Nim work is a pending consumer
-contract until separately integrated; native Nim application construction is not
-supported by this inventory.
+visible. Integer Reduction and Nim share the compact Python application engine;
+Integer Reduction can select either existing search backend. Nim has a Python
+search adapter only and rejects native construction before creating a workspace.
+Shared learning code does not establish a native Nim binding, cross-backend
+checkpoint portability or large-scale application qualification. Morpion retains
+its existing runtime and scientific contracts.
 
 ## Change one capability coherently
 

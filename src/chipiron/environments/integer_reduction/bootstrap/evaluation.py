@@ -5,10 +5,10 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from chipiron.bootstrap.compact.learning import Evaluator
     from chipiron.bootstrap.search_backend import SearchBackend
 
     from .cycle import IntegerBootstrap
-    from .learning import Evaluator
 
 
 def optimal_steps(n: int) -> int:
@@ -103,7 +103,9 @@ def report(run: IntegerBootstrap) -> dict[str, Any]:
             for name, ref in run.parents.items()
             if ref is not None
         },
-        "oracle": measure(run.search, load_evaluator(run.root, run.incumbent)),
+        "oracle": measure(
+            run.search, load_evaluator(run.root, run.incumbent, run.settings)
+        ),
         "nodes": len(run.search.observe(limit=512)),
         "accepted_rounds": run.frame.state.last_accepted_round,
         "accepted_updates": len(run.applied),

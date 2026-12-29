@@ -16,10 +16,13 @@ chooses a move. The squid in our logo traces those possibilities with its arms.
 The orange dot marks its choice.
 
 Use the chess application to play or watch two agents compete. Explore how neural
-networks learn from search in Morpion Solitaire, or follow a small worked example
-in [Integer Reduction](docs/architecture/bootstrap_integer_reduction.md).
+networks learn from search in Morpion Solitaire, or follow the bounded
+[Integer Reduction](docs/architecture/bootstrap_integer_reduction.md) and
+[adversarial Nim](docs/bootstrap/nim.md) applications, which share a
+persistent Bootstrap learning engine.
 
 [Install locally](#installation) ·
+[Bootstrap examples](#persistent-bootstrap-examples) ·
 [Morpion research](#search-and-learning-with-morpion-solitaire) ·
 [Documentation](https://chipiron.readthedocs.io/en/stable/) ·
 [PyPI](https://pypi.org/project/chipiron/)
@@ -55,6 +58,29 @@ cp .env.example .env  # optional local path overrides; never commit this file
 make init
 python3 -m chipiron.scripts.main_chipiron
 ```
+
+## Persistent Bootstrap examples
+
+From the current source checkout and an existing compatible project environment:
+
+```bash
+PYTHONPATH=src python -m chipiron.environments.integer_reduction.bootstrap --work-dir /tmp/my-integer
+PYTHONPATH=src python -m chipiron.environments.nim.bootstrap --work-dir /tmp/my-nim
+```
+
+Use new destinations. These complete examples train independent Coral candidates,
+compare them, activate accepted models and verify continuation in fresh processes.
+Rounds, candidate counts and MLP settings are configurable. Integer supports
+Python and an explicitly selected existing Rust binding; Nim currently supports
+Python only. Python's default Integer recommendation remains sampled; deterministic
+backend comparisons use a separately named profile.
+
+The compact engine is bounded, sequential scalar regression with source-bound
+recovery. Morpion retains its production scheduling, EMA and resource ownership.
+These source capabilities do not imply a new package release or scientific result.
+Start with the [Bootstrap tutorials](docs/bootstrap/index.md),
+[architecture and measured costs](docs/bootstrap/architecture.md), and
+[development documentation](https://chipiron.readthedocs.io/en/latest/docs/bootstrap/index.html).
 
 ## Search and learning with Morpion Solitaire
 

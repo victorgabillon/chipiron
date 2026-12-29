@@ -260,6 +260,59 @@ def _initialize(
     return MorpionBootstrapPaths.from_work_dir(root)
 
 
+def _progress_observation(
+    root: dict[str, Any], elapsed: float, diagnostics: dict[str, Any]
+) -> bool:
+    """Retain bounded evidence from the same atomic read as the acceptance gate."""
+    state = root["state"]
+    metadata = state["metadata"]
+    sources = metadata.get(live_state.KEY, {}).get("sources", [])
+    continuous = metadata.get(CONTINUOUS_KEY, {})
+    counts = {
+        key: sum(key in record for record in sources)
+        for key in ("accepted_dataset", "accepted_training")
+    }
+    cursor = metadata[TRANSACTION_KEY]["accepted_cursor"]
+    predicates = {
+        "running": root["phase"] == "RUNNING",
+        "accepted_dataset": counts["accepted_dataset"] > 0,
+        "accepted_training": counts["accepted_training"] > 0,
+        "accepted_cursor": cursor is not None,
+        "incumbent_promoted": continuous.get("incumbent_epoch", 0) > 0,
+    }
+    first_seen = diagnostics.setdefault("first_observed_seconds", {})
+    for name, passed in predicates.items():
+        if passed:
+            first_seen.setdefault(name, elapsed)
+    diagnostics["last_observation"] = {
+        "elapsed_seconds": elapsed,
+        "generation": state["generation"],
+        "predicates": predicates,
+        "accepted_reference_counts": counts,
+        "accepted_cursor": cursor,
+        "continuous": continuous,
+        # References identify comparison/disposition evidence without opening it.
+        # Preserve only three source records and three disposition refs per record.
+        "recent_sources": [
+            {
+                key: value[-3:] if key == "continuous_dispositions" else value
+                for key, value in record.items()
+                if key
+                in {
+                    "source",
+                    "generation",
+                    "publication_id",
+                    "accepted_dataset",
+                    "accepted_training",
+                    "continuous_dispositions",
+                }
+            }
+            for record in sources[-3:]
+        ],
+    }
+    return all(predicates.values())
+
+
 def _read_live_root(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
     """Observe an atomic advisory snapshot; this reader grants no write authority."""
     path = live_state.root_path(paths)
@@ -269,23 +322,105 @@ def _read_live_root(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
     return root
 
 
-def _live_progress(root: dict[str, Any] | None) -> dict[str, Any] | None:
+def _live_progress(
+    root: dict[str, Any] | None, diagnostics: dict[str, Any], elapsed: float
+) -> dict[str, Any] | None:
     """Evaluate exactly the captured snapshot retained for failure diagnostics."""
     if root is None:
         return None
     assert root["phase"] != "FAILED", root.get("failure")
-    state = root["state"]
-    sources = state["metadata"].get(live_state.KEY, {}).get("sources", [])
-    continuous = state["metadata"].get(CONTINUOUS_KEY, {})
-    if (
-        root["phase"] == "RUNNING"
-        and any("accepted_dataset" in record for record in sources)
-        and any("accepted_training" in record for record in sources)
-        and state["metadata"][TRANSACTION_KEY]["accepted_cursor"] is not None
-        and continuous.get("incumbent_epoch", 0) > 0
-    ):
+    if _progress_observation(root, elapsed, diagnostics):
         return root
     return None
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        None,
+        "running",
+        "accepted_dataset",
+        "accepted_training",
+        "accepted_cursor",
+        "incumbent_promoted",
+    ],
+)
+def test_progress_diagnostics_preserve_every_acceptance_condition(
+    missing: str | None,
+) -> None:
+    """Diagnostics must identify a missing stage without turning it into progress."""
+    source: dict[str, Any] = {"accepted_dataset": {}, "accepted_training": {}}
+    if missing is not None:
+        source.pop(missing, None)
+    root = {
+        "phase": "PAUSED" if missing == "running" else "RUNNING",
+        "state": {
+            "generation": 7,
+            "metadata": {
+                live_state.KEY: {"sources": [source]},
+                TRANSACTION_KEY: {
+                    "accepted_cursor": None if missing == "accepted_cursor" else {}
+                },
+                CONTINUOUS_KEY: {
+                    "incumbent_epoch": 0 if missing == "incumbent_promoted" else 1
+                },
+            },
+        },
+    }
+    before = json.dumps(root)
+    diagnostics: dict[str, Any] = {}
+    assert _progress_observation(root, 2.0, diagnostics) == (missing is None)
+    predicates = diagnostics["last_observation"]["predicates"]
+    assert {name for name, passed in predicates.items() if not passed} == (
+        {missing} if missing is not None else set()
+    )
+    assert _progress_observation(root, 3.0, diagnostics) == (missing is None)
+    assert set(diagnostics["first_observed_seconds"].values()) == {2.0}
+    assert json.dumps(root) == before
+
+
+def test_progress_diagnostics_bound_history_and_preserve_slot_references() -> None:
+    """Keep first observed milestones and last references, never a polling history."""
+    root = {
+        "phase": "RUNNING",
+        "state": {
+            "generation": 7,
+            "metadata": {
+                live_state.KEY: {
+                    "sources": [
+                        {
+                            "generation": index,
+                            "accepted_dataset": {},
+                            "continuous_dispositions": list(range(20)),
+                        }
+                        for index in range(10)
+                    ]
+                },
+                TRANSACTION_KEY: {"accepted_cursor": None},
+                CONTINUOUS_KEY: {"incumbent_epoch": 0, "cohort": {"sha256": "a"}},
+            },
+        },
+    }
+    diagnostics: dict[str, Any] = {}
+    for elapsed in range(100):
+        assert not _progress_observation(root, elapsed, diagnostics)
+    assert set(diagnostics) == {"first_observed_seconds", "last_observation"}
+    assert diagnostics["first_observed_seconds"] == {
+        "running": 0,
+        "accepted_dataset": 0,
+    }
+    last = diagnostics["last_observation"]
+    assert last["elapsed_seconds"] == 99
+    assert last["accepted_reference_counts"] == {
+        "accepted_dataset": 10,
+        "accepted_training": 0,
+    }
+    assert [record["generation"] for record in last["recent_sources"]] == [7, 8, 9]
+    assert all(
+        record["continuous_dispositions"] == [17, 18, 19]
+        for record in last["recent_sources"]
+    )
+    assert last["continuous"]["cohort"] == {"sha256": "a"}
 
 
 def _summary(paths: MorpionBootstrapPaths) -> dict[str, Any]:
@@ -386,7 +521,7 @@ def test_progress_failure_context_identifies_unmet_requirement(
     root.parent.mkdir(parents=True, exist_ok=True)
     root.write_text(json.dumps(value))
     snapshot = _read_live_root(paths)
-    assert (_live_progress(snapshot) is not None) is (missing == "none")
+    assert (_live_progress(snapshot, {}, 0.0) is not None) is (missing == "none")
     # The producer may advance immediately after the final failed observation.
     # Diagnostics must not replace that observation with the now-successful root.
     current = json.loads(root.read_text())
@@ -401,7 +536,7 @@ def test_progress_failure_context_identifies_unmet_requirement(
     }
     current_metadata[CONTINUOUS_KEY]["incumbent_epoch"] = 2
     root.write_text(json.dumps(current))
-    assert _live_progress(_read_live_root(paths)) is not None
+    assert _live_progress(_read_live_root(paths), {}, 0.0) is not None
     summary = json.loads(
         _failure_context(paths, tmp_path / "absent.log", snapshot).splitlines()[0]
     )
@@ -418,7 +553,7 @@ def test_missing_observation_is_not_replaced_by_a_later_root(tmp_path: Path) -> 
     """An absent final observation stays absent even if a root appears afterward."""
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     snapshot = _read_live_root(paths)
-    assert snapshot is None and _live_progress(snapshot) is None
+    assert snapshot is None and _live_progress(snapshot, {}, 0.0) is None
     root = live_state.root_path(paths)
     root.parent.mkdir(parents=True, exist_ok=True)
     root.write_text('{"later": "must not be read"}')
@@ -499,17 +634,28 @@ def test_installed_live_four_worker_start_pause_resume_clean_termination(
             )
             # Four real independently polling workers must finish comparison and
             # activation, then leave credit for a second cold process incarnation.
-            end = time.monotonic() + progress_timeout_seconds
+            started = time.monotonic()
+            end = started + progress_timeout_seconds
+            diagnostics: dict[str, Any] = {}
             observed = None
             last_observed = None
             while time.monotonic() < end and first.poll() is None:
                 last_observed = _read_live_root(paths)
-                observed = _live_progress(last_observed)
+                observed = _live_progress(
+                    last_observed, diagnostics, time.monotonic() - started
+                )
                 if observed is not None:
                     break
                 time.sleep(0.1)
-            assert observed is not None, _failure_context(
-                paths, log_path, last_observed
+            assert observed is not None, (
+                json.dumps({
+                    **diagnostics,
+                    "deadline_seconds": progress_timeout_seconds,
+                    "elapsed_seconds": time.monotonic() - started,
+                    "parent_returncode": first.poll(),
+                })
+                + "\n"
+                + _failure_context(paths, log_path, last_observed)
             )
             identities = {
                 role: worker["identity"] for role, worker in observed["workers"].items()
