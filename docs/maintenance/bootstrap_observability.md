@@ -181,6 +181,17 @@ large-payload qualification is part of it. Source, dependency and execution-mode
 identities must accompany any result. See `test_morpion_phase_trace.py` and the
 nearest existing performance/recovery regressions for fault and semantic parity.
 
+For a broader bounded synthetic control, add `--representative` and use a new
+output directory. Seven alternating pairs per profile, three invocations per arm,
+cover a five-million-integer CPU macro, sixteen repeated64KiB dependency reads
+across hardlinked/copied paths, and256 short serial phases. The last intentionally
+exposes unfavorable instrumentation granularity. Results retain every sample,
+paired delta range/standard deviation, medians, fixed answers and CPU/RSS scopes.
+The baseline uses the same decorated functions with collection disabled, not
+historical unwrapped code. Outputs include report-slot writes. Tiny repeated
+payloads use uncontrolled page cache; these controls cannot establish production
+or cold-IO overhead. The same30CPU-second limit applies.
+
 Before adoption M reconciles this diagnostic candidate with C's exact recovery
 corrections and current integrated source, then owns applicable hosted acceptance.
 Scientific execution and any change to checkpoint/resource policy remain separate.

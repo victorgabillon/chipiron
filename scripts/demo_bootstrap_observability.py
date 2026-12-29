@@ -45,14 +45,126 @@ def failed_publication() -> None:
     raise ValueError(message)
 
 
+@observed_job("growth")
+def representative_work(payloads: tuple[Path, ...], profile: str) -> int:
+    """Fixed synthetic macro/closure/fanout controls, with no scientific state."""
+    result = 0
+    if profile == "cpu_macro":
+        with phase("fixture.preparation"):
+            count("fixture.items", 5_000_000)
+        with phase("fixture.execution"):
+            result = sum(range(5_000_000))
+    elif profile == "dependency_reads":
+        with phase("fixture.dependencies"):
+            for i in range(16):
+                file_digest(payloads[i % len(payloads)])
+                count("fixture.references")
+        with phase("fixture.materialization"):
+            result = sum(range(500_000))
+    elif profile == "short_phases":
+        for _ in range(256):
+            with phase("fixture.short", detail=False):
+                result += sum(range(1000))
+                count("fixture.items", 1000)
+    else:
+        raise ValueError(profile)
+    return result
+
+
+def representative(root: Path) -> int:
+    """Compare seven alternating pairs per fixed profile; cap CPU and storage."""
+    first, linked, copied = (root / name for name in ("payload", "hardlink", "copy"))
+    first.write_bytes(b"0123456789abcdef" * 4096)
+    os.link(first, linked)
+    copied.write_bytes(first.read_bytes())
+    expected = {
+        "cpu_macro": 12_499_997_500_000,
+        "dependency_reads": 124_999_750_000,
+        "short_phases": 127_872_000,
+    }
+    previous = os.environ.get(ENV)
+    results = {}
+    before = resource.getrusage(resource.RUSAGE_SELF)
+    try:
+        for profile, answer in expected.items():
+            trials: dict[str, list[float]] = {"disabled": [], "enabled": []}
+            for repeat in range(7):
+                for mode in (
+                    ("disabled", "enabled")
+                    if repeat % 2 == 0
+                    else ("enabled", "disabled")
+                ):
+                    if mode == "enabled":
+                        os.environ[ENV] = str(root)
+                    else:
+                        os.environ.pop(ENV, None)
+                    start = time.perf_counter()
+                    values = [
+                        representative_work((first, linked, copied), profile)
+                        for _ in range(3)
+                    ]
+                    trials[mode].append((time.perf_counter() - start) / 3)
+                    assert values == [answer] * 3
+            paired = [
+                on - off
+                for on, off in zip(trials["enabled"], trials["disabled"], strict=True)
+            ]
+            results[profile] = {
+                "trials_per_invocation_s": trials,
+                "paired_deltas_s": paired,
+                "median_paired_delta_s": statistics.median(paired),
+                "paired_delta_range_s": [min(paired), max(paired)],
+                "paired_delta_stdev_s": statistics.stdev(paired),
+                "median_ratio": statistics.median(trials["enabled"])
+                / statistics.median(trials["disabled"]),
+                "result": answer,
+            }
+        after = resource.getrusage(resource.RUSAGE_SELF)
+        summary = load_traces(root)
+        (root / "actual-summary.json").write_text(json.dumps(summary, indent=2))
+        (root / "actual-report.html").write_text(render_html(summary))
+        result = {
+            "scope": "paired synthetic representative controls; NOT production qualification",
+            "source": os.environ.get("CHIPIRON_BOOTSTRAP_TRACE_SOURCE", "unspecified"),
+            "python": platform.python_version(),
+            "pairs_per_profile": 7,
+            "invocations_per_arm": 3,
+            "profiles": results,
+            "workloads": {
+                "cpu_macro": "5M integer sum; two macro spans and one scalar counter",
+                "dependency_reads": "16 existing SHA256 reads of 64KiB across three paths/two inodes/one content, then 500k integer sum; 1MiB logical per invocation",
+                "short_phases": "256 short serial spans (details disabled), counters and 1000-integer reductions; deliberately unfavorable granularity",
+            },
+            "resource": {
+                "user_cpu_s": after.ru_utime - before.ru_utime,
+                "system_cpu_s": after.ru_stime - before.ru_stime,
+                "process_lifetime_maxrss_kib": after.ru_maxrss,
+            },
+            "cache": "uncontrolled page cache; tiny repeated payload; alternating order, no eviction",
+            "limits": "21 invocations/mode/profile, one process, includes observer initialization/report-slot writes; no multiprocessing/GPU/scientific graph/history or production contention; no statistical production bound",
+            "baseline": "same instrumented functions with collection disabled, not historical unwrapped code",
+        }
+        (root / "overhead.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result))
+    finally:
+        if previous is None:
+            os.environ.pop(ENV, None)
+        else:
+            os.environ[ENV] = previous
+    return 0
+
+
 def main() -> int:
     """Generate bounded actual traces plus an explicitly illustrative four-worker view."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--representative", action="store_true")
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CPU, (30, 30))
     root = args.output
     root.mkdir(exist_ok=False)
+    if args.representative:
+        return representative(root)
     payload = root / "fixture.dat"
     payload.write_bytes(b"bounded non-scientific fixture\n" * 32)
     previous = os.environ.get(ENV)

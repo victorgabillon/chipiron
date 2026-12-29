@@ -66,13 +66,24 @@ def summarize(
     timeline, checkpoints, resources, throughput = [], [], [], []
     costs: dict[str, dict[str, float]] = {}
     aligned: dict[str, list[tuple[float, float]]] = {}
-    barriers = []
+    barriers, failures = [], []
     for record in records:
         worker = str(record.get("worker", "unknown"))
         process = str(record.get("process_identity", "unknown"))
         session = str(record.get("session_id", "unknown"))
         invocation = str(record.get("invocation_id", "unknown"))
         anchor = _number(record.get("unix_anchor_s"))
+        failure = record.get("failure")
+        if isinstance(failure, dict):
+            failures.append({
+                "invocation": invocation,
+                "worker": worker,
+                "outcome": record.get("outcome"),
+                "origin": failure.get("origin"),
+                "type": failure.get("type"),
+                "traceback": failure.get("traceback"),
+                "commit_certainty": "unmeasured; consult existing scientific authority",
+            })
         total = record.get("total", {})
         duration = _number(total.get("elapsed_s")) if isinstance(total, dict) else None
         end_anchor = record.get("clock_end")
@@ -226,6 +237,7 @@ def summarize(
         "costs": costs,
         "checkpoints": checkpoints,
         "barriers": barriers,
+        "failures": failures,
         "resources": resources,
         "throughput": throughput,
         "aligned_observed_union_s_by_session_boot": unions,
@@ -306,6 +318,7 @@ def render_html(summary: dict[str, Any]) -> str:
 <h2>Dominant costs</h2><p class="note">Seconds summed over retained invocations; inclusive and CPU columns overlap with children. Self excludes observed synchronous children only.</p>{_table(costs, ["phase", "calls", "inclusive_s", "self_s", "cpu_s", "failures"])}
 <h2>Barrier and worker drain observations</h2>{_table(summary["barriers"], ["session", "event", "role", "phase", "reason", "barrier_id", "drain_observed_s"])}
 <h2>Checkpoint waterfall</h2><p class="note">Nested intervals, ordered per invocation. Draining requires barrier/park events; absent phases remain unmeasured.</p>{_table(summary["checkpoints"], ["invocation", "phase", "parent", "start_s", "elapsed_s", "self_s", "outcome"])}
+<h2>Original failure diagnostics</h2>{_table(summary.get("failures", []), ["invocation", "worker", "origin", "type", "traceback", "commit_certainty"])}
 <h2>Throughput and cost versus size</h2>{_table(summary["throughput"], ["worker", "nodes", "added", "search_s", "nodes_per_s"])}
 <h2>Existing worker lifecycle, waits and ownership</h2><p class="note">Optional existing Operations reader via --trace-dir. Empty means unavailable/unrequested; wait decisions and IPC handoff intervals do not establish idle CPU or network latency. Original reader warnings and diagnostics remain in JSON.</p>{runtime_section}
 <h2>Resources and repeated work</h2>{_table(summary["resources"], ["worker", "invocation", "cpu_s", "rss_peak_mb", "io_delta", "hash_inventory", "counters"])}

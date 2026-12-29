@@ -105,6 +105,11 @@ def test_original_error_traceback_and_failed_publication(
     assert "original publication failure" in record["failure"]["traceback"]
     assert record["aggregates"]["checkpoint.authority_publication"]["failures"] == 1
     assert observation.CURRENT.get() is None
+    summary = load_traces(tmp_path)
+    assert summary["failures"][0]["type"] == error_type.__name__
+    assert "original publication failure" in summary["failures"][0]["traceback"]
+    assert "original publication failure" in render_html(summary)
+    assert "unmeasured" in summary["failures"][0]["commit_certainty"]
 
 
 @pytest.mark.parametrize("where", ["begin", "end", "persist", "io"])
