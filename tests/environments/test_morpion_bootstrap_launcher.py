@@ -13,6 +13,7 @@ from atomheart.games.morpion import MorpionDynamics as AtomMorpionDynamics
 from atomheart.games.morpion import initial_state as morpion_initial_state
 from atomheart.games.morpion.checkpoints import MorpionStateCheckpointCodec
 
+import chipiron.environments.morpion.bootstrap.backend_selection as backend_selection_module
 import chipiron.environments.morpion.bootstrap.launcher as launcher_module
 from chipiron.environments.morpion.bootstrap import (
     CANONICAL_MORPION_EVALUATOR_FAMILY_PRESET,
@@ -762,9 +763,9 @@ def test_launcher_creates_artifacts_and_returns_final_run_state(
         return FakeMorpionSearchRunner(tree_sizes=(3,), target_values=(1.0,))
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        _fake_runner_constructor,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, runner_args: _fake_runner_constructor(runner_args),
     )
 
     run_state = run_morpion_bootstrap_experiment(launcher_args)
@@ -1262,9 +1263,9 @@ def test_growth_adopted_rollout_config_reaches_runner_args(
         return object()
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        _fake_runner_constructor,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, runner_args: _fake_runner_constructor(runner_args),
     )
 
     runner = launcher_module._build_launcher_runner(
@@ -1377,9 +1378,9 @@ def test_launcher_constructs_real_runner_in_normal_path(
         return initialize_bootstrap_run_state()
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        _fake_runner_constructor,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, runner_args: _fake_runner_constructor(runner_args),
     )
     monkeypatch.setattr(launcher_module, "run_morpion_bootstrap_loop", _fake_loop)
 
@@ -1414,9 +1415,9 @@ def test_launcher_growth_save_and_exit_clamps_loop_to_one_cycle(
     captured_max_cycles: list[int] = []
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        lambda _runner_args: sentinel_runner,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, _runner_args: sentinel_runner,
     )
 
     def _fake_growth_stage(
@@ -1463,9 +1464,9 @@ def test_launcher_growth_stage_respects_cli_max_cycles(
     captured_max_cycles: list[int] = []
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        lambda _runner_args: sentinel_runner,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, _runner_args: sentinel_runner,
     )
 
     def _fake_growth_stage(
@@ -1518,9 +1519,9 @@ def test_launcher_constructs_runner_with_persisted_rollout_config(
         return object()
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        _fake_runner_constructor,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, runner_args: _fake_runner_constructor(runner_args),
     )
 
     runner = launcher_module._build_launcher_runner(
@@ -1715,9 +1716,9 @@ def test_launcher_loop_receives_resolved_canonical_family_by_default(
         return initialize_bootstrap_run_state()
 
     monkeypatch.setattr(
-        launcher_module,
-        "AnemoneMorpionSearchRunner",
-        _fake_runner_constructor,
+        backend_selection_module,
+        "construct_search_runner",
+        lambda _config, runner_args: _fake_runner_constructor(runner_args),
     )
     monkeypatch.setattr(launcher_module, "run_morpion_bootstrap_loop", _fake_loop)
 

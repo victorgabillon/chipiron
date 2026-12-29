@@ -634,6 +634,7 @@ def native_interactions(
     *,
     round_number: int = 1,
     response_timeout_seconds: float = 15.0,
+    initial_growth: bool = True,
 ) -> list[str]:
     """Execute the same native learning/EMA/activation trace in tests and probes."""
     _, paths, growth, children, _, advance = runtime
@@ -644,7 +645,8 @@ def native_interactions(
         counts.append(name)
         completed(name)
 
-    done("growth", advance())
+    if initial_growth:
+        done("growth", advance())
     done(
         "dataset",
         _run(children["dataset_worker"], timeout_seconds=response_timeout_seconds),

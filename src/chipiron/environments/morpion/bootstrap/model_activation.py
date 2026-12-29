@@ -793,7 +793,7 @@ def activate_model(
                         supports_runtime_capability(
                             refresh_runtime, EvaluatorRefreshRuntime
                         ),
-                        "This backend does not support full-refresh activation.",
+                        "Runtime capability does not support full-refresh activation.",
                     )
                     assert supports_runtime_capability(
                         refresh_runtime, EvaluatorRefreshRuntime
