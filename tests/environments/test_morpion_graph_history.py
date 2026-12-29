@@ -7,8 +7,9 @@ import subprocess
 import sys
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -24,6 +25,20 @@ from chipiron.environments.morpion.bootstrap.run_state import (
     MorpionBootstrapRunState,
     initialize_bootstrap_run_state,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@pytest.fixture(autouse=True)
+def _history_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use a declared fixture allowance, never a production run allocation."""
+    monkeypatch.setenv(history.LIMIT_ENV, str(1024 * 1024))
+
+
+def journal(root: Path) -> Path:
+    """Locate the existing diagnostic namespace without scanning payloads."""
+    return root / "pipeline/performance/runtime" / history.JOURNAL
 
 
 def state(generation: int = 2) -> MorpionBootstrapRunState:
@@ -106,27 +121,269 @@ def test_strict_counts_and_unestablished_clocks(tmp_path: Path, nodes: object) -
     assert read(tmp_path)[0]["active_elapsed_s"] is None
 
 
-def test_bounded_rotation_and_corrupt_logging(
+def test_full_history_survives_256_samples_restart_and_dashboard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Retention is capped; interrupted/corrupt observation cannot repair science."""
-    monkeypatch.setattr(history, "RUNTIME_SLOTS", 2)
+    """Real dashboard rows retain every point, first dates and restart gaps."""
+    from chipiron.environments.morpion.bootstrap.dashboard.pages.overview import (
+        observation_change,
+        tree_rows,
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        load_dashboard_snapshot,
+    )
+
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
-    for generation in range(7):
-        history.record_graph(
-            paths,
-            state(generation),
-            kind="live",
-            incarnation="run",
-            revision=generation,
+    start = datetime(2026, 12, 29, tzinfo=UTC).timestamp()
+    clock = [start]
+    monkeypatch.setattr(history.time, "time", lambda: clock[0])
+    monkeypatch.setenv("MORPION_RESOURCE_MONITOR_SESSION", "first-session")
+    for generation in range(300):
+        clock[0] = start + generation
+        candidate = replace(
+            state(generation), metadata={"tree": {"node_count": generation + 10}}
         )
-    assert sorted(row["generation"] for row in read(tmp_path)) == [5, 6]
-    files = list(tmp_path.rglob("graph-*.json"))
-    assert len(files) == 2 and all(p.stat().st_size <= history.MAX_BYTES for p in files)
-    files[0].write_text('{"interrupted":')
-    assert len(read(tmp_path)) == 1
-    history.record_graph(paths, state(8), kind="live", incarnation="run", revision=8)
-    assert read(tmp_path)
+        history.record_graph(
+            paths, candidate, kind="live", incarnation="first", revision=generation
+        )
+    first_bytes = journal(tmp_path).read_bytes()
+    monkeypatch.setenv("MORPION_RESOURCE_MONITOR_SESSION", "second-session")
+    clock[0] = start + 3600
+    history.record_graph(
+        paths, state(4), kind="restored", incarnation="second", revision=0
+    )
+    clock[0] += 10
+    history.record_graph(paths, state(5), kind="live", incarnation="second", revision=1)
+    clock[0] += 10
+    history.record_graph(
+        paths, state(5), kind="checkpoint", incarnation="second", revision=2
+    )
+    assert journal(tmp_path).read_bytes().startswith(first_bytes)
+    retained = read(tmp_path)
+    assert len(retained) == 303
+    assert retained[0]["observed_unix_s"] == start
+    assert retained[299]["nodes"] == 309
+    assert len({row["sequence"] for row in retained}) == 303
+    snapshot = replace(load_dashboard_snapshot(tmp_path), time_mode="Wall time")
+    plotted = tree_rows(snapshot)
+    assert len(plotted) == 303
+    assert {row["nodes"] for row in plotted[-3:]} == {10, 12}
+    assert len({row["segment"] for row in plotted[:300]}) == 1
+    assert plotted[299]["segment"] != plotted[301]["segment"]
+    assert plotted[301]["segment"] != plotted[302]["segment"]
+    assert observation_change(plotted, 301)["previous"] is None
+    assert plotted[300]["time"] - plotted[299]["time"] == pytest.approx(
+        (3600 - 299) / 3600
+    )
+    assert all(row["active_elapsed_s"] is None for row in plotted)
+    again = tree_rows(replace(load_dashboard_snapshot(tmp_path), time_mode="Wall time"))
+    assert [row["observed_at"] for row in again] == [
+        row["observed_at"] for row in plotted
+    ]
+
+
+def test_capacity_retains_early_samples_and_persistent_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A full journal never rotates or silently becomes complete after restart."""
+    monkeypatch.setenv(history.LIMIT_ENV, "4096")
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    history.record_graph(paths, state(), kind="live", incarnation="first", revision=0)
+    first = journal(tmp_path).read_bytes()
+    for revision in range(1, 8):
+        history.record_graph(
+            paths, state(), kind="live", incarnation="first", revision=revision
+        )
+    assert journal(tmp_path).read_bytes().startswith(first)
+    assert journal(tmp_path).stat().st_size <= 4096
+    reader = EvidenceReader(tmp_path, [])
+    assert history.load_graph_history(reader)[0]["sequence"] == 0
+    assert any("capacity exhausted" in warning for warning in reader.warnings)
+    assert "Graph history incomplete" in caplog.text
+    history.record_graph(
+        paths, state(), kind="restored", incarnation="second", revision=0
+    )
+    assert journal(tmp_path).read_bytes().startswith(first)
+
+
+@pytest.mark.parametrize("boundary", ["partial", "disk"])
+def test_failed_append_never_erases_samples_or_masks_acceptance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    boundary: str,
+) -> None:
+    """Actual live hooks keep scientific results when the diagnostic sink fails."""
+    from chipiron.environments.morpion.bootstrap import live_state as live
+    from tests.environments.test_morpion_live_state import _context
+
+    paths, workers, value, _clock = _context(tmp_path, monkeypatch)
+    incarnation = value["incarnation"]
+    initial = journal(tmp_path).read_bytes()
+    durable = paths.run_state_path.read_bytes()
+    rng = random.getstate()
+    admitted = live.admit_owned(paths, incarnation, "growth", workers["growth"], "job")
+    before = live.scientific_state(admitted)
+    proposed = replace(
+        before,
+        generation=2,
+        cycle_index=1,
+        metadata={**before.metadata, "tree": {"node_count": 14}},
+    )
+    if boundary == "partial":
+        with journal(tmp_path).open("ab") as stream:
+            stream.write(b'{"interrupted":')
+    else:
+        original_open = history.os.open
+
+        def fail_journal(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if Path(path).name == history.JOURNAL:
+                message = "disk full"
+                raise OSError(message)
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(history.os, "open", fail_journal)
+    accepted = live.accept_owned(
+        paths,
+        incarnation,
+        "growth",
+        workers["growth"],
+        "job",
+        admitted["revision"],
+        proposed,
+    )
+    assert live.scientific_state(accepted) == proposed
+    assert paths.run_state_path.read_bytes() == durable
+    assert random.getstate() == rng
+    assert journal(tmp_path).read_bytes().startswith(initial)
+    assert "Graph history incomplete" in caplog.text
+    reader = EvidenceReader(tmp_path, [])
+    assert history.load_graph_history(reader)
+    assert reader.warnings
+
+
+def test_real_acceptance_checkpoint_and_restore_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The actual root hooks emit accepted and durable samples in their order."""
+    from chipiron.environments.morpion.bootstrap import live_state as live
+    from tests.environments.test_morpion_live_state import _context
+
+    paths, workers, root, _clock = _context(tmp_path, monkeypatch)
+    incarnation = root["incarnation"]
+    admitted = live.admit_owned(paths, incarnation, "growth", workers["growth"], "job")
+    initial = live.scientific_state(admitted)
+    proposed = replace(
+        initial,
+        generation=2,
+        cycle_index=1,
+        metadata={**initial.metadata, "tree": {"node_count": 14}},
+    )
+    live.accept_owned(
+        paths,
+        incarnation,
+        "growth",
+        workers["growth"],
+        "job",
+        admitted["revision"],
+        proposed,
+    )
+    barrier = live.request_barrier_owned(paths, incarnation, reason="periodic")
+    for role in live.ROLES:
+        live.park_owned(
+            paths, incarnation, role, workers[role], barrier["barrier"]["id"]
+        )
+    prepared = live.commit_cut_owned(
+        paths,
+        incarnation,
+        workers["growth"],
+        lambda current: replace(
+            current,
+            tree_size_at_last_save=14,
+            latest_runtime_checkpoint_path="cuts/complete/checkpoint",
+        ),
+        lambda _: None,
+    )
+    rows = read(tmp_path)
+    assert [row["kind"] for row in rows] == ["restored", "live", "checkpoint"]
+    assert [row["nodes"] for row in rows] == [1, 14, 14]
+    assert rows[1]["checkpoint_relationship"] == "last_durable_ancestor"
+    assert rows[2]["checkpoint_path"] == prepared.latest_runtime_checkpoint_path
+    assert rows[2]["barrier_id"] == barrier["barrier"]["id"]
+    assert all(
+        row["active_elapsed_s"] is None and row["charged_elapsed_s"] is None
+        for row in rows
+    )
+
+
+def test_short_write_is_visible_and_never_repaired_by_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An actual short append preserves the prior prefix and exposes the lost tail."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    history.record_graph(paths, state(), kind="live", incarnation="run", revision=0)
+    before = journal(tmp_path).read_bytes()
+    original = history.os.fdopen
+
+    @contextmanager
+    def short_writer(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        with original(*args, **kwargs) as stream:
+            yield SimpleNamespace(
+                seek=stream.seek,
+                read=stream.read,
+                write=lambda raw: stream.write(raw[:12]),
+            )
+
+    monkeypatch.setattr(history.os, "fdopen", short_writer)
+    history.record_graph(paths, state(), kind="live", incarnation="run", revision=1)
+    damaged = journal(tmp_path).read_bytes()
+    assert damaged.startswith(before) and len(damaged) == len(before) + 12
+    history.record_graph(
+        paths, state(), kind="restored", incarnation="next", revision=0
+    )
+    assert journal(tmp_path).read_bytes() == damaged
+    reader = EvidenceReader(tmp_path, [])
+    assert len(history.load_graph_history(reader)) == 1
+    assert any("partial" in warning for warning in reader.warnings)
+
+
+def test_missing_declared_allowance_is_explicit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No production storage allocation is silently chosen by the recorder."""
+    monkeypatch.delenv(history.LIMIT_ENV)
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    history.record_graph(paths, state(), kind="live", incarnation="run", revision=0)
+    assert not journal(tmp_path).exists()
+    reader = EvidenceReader(tmp_path, [])
+    assert not history.load_graph_history(reader)
+    assert any(history.LIMIT_ENV in warning for warning in reader.warnings)
+
+
+@pytest.mark.parametrize("target", ["journal", "directory"])
+def test_linked_history_refused(tmp_path: Path, target: str) -> None:
+    """Neither writer nor dashboard follows linked diagnostic evidence."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    outside = tmp_path / "other"
+    outside.mkdir()
+    path = journal(tmp_path)
+    path.parent.mkdir(parents=True)
+    if target == "journal":
+        (outside / "data").write_text("protected")
+        path.symlink_to(outside / "data")
+    else:
+        path.parent.rmdir()
+        path.parent.symlink_to(outside, target_is_directory=True)
+    history.record_graph(paths, state(), kind="live", incarnation="run", revision=0)
+    reader = EvidenceReader(tmp_path, [])
+    assert not history.load_graph_history(reader)
+    assert any("linked" in warning for warning in reader.warnings)
+    assert sorted(p.name for p in outside.iterdir()) == (
+        ["data"] if target == "journal" else []
+    )
 
 
 @pytest.mark.parametrize(
@@ -195,17 +452,17 @@ def test_malformed_snapshot_is_omitted_with_warning(
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     history.record_graph(paths, state(), kind="live", incarnation="run", revision=1)
     assert len(read(tmp_path)) == 1
-    [path] = list(tmp_path.rglob("graph-*.json"))
+    path = journal(tmp_path)
     row = json.loads(path.read_text())
     row[field] = invalid
     if field in ("incarnation", "revision", "generation"):
         row["sample_id"][
             ("kind", "incarnation", "revision", "generation").index(field)
         ] = invalid
-    path.write_text(json.dumps(row))
+    path.write_text(json.dumps(row) + "\n")
     reader = EvidenceReader(tmp_path, [])
     assert not history.load_graph_history(reader)
-    assert reader.warnings == [f"{path.name}: malformed graph history"]
+    assert any("malformed graph history" in warning for warning in reader.warnings)
 
 
 def test_permission_failure_disabled_mode_and_no_payload_reads(
@@ -214,15 +471,15 @@ def test_permission_failure_disabled_mode_and_no_payload_reads(
     """Only diagnostic slots can be read; failure has no effect on state or result."""
     paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
     candidate = state()
+    original = history.os.open
     opened = []
-    original = Path.open
 
     def opening(path: Path, *args: Any, **kwargs: Any) -> Any:
-        assert path.name.startswith("graph-")
+        assert path.name == history.JOURNAL
         opened.append(path)
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", opening)
+    monkeypatch.setattr(history.os, "open", opening)
     monkeypatch.setenv("CHIPIRON_BOOTSTRAP_GRAPH_HISTORY", "0")
     history.record_graph(paths, candidate, kind="live", incarnation="run", revision=1)
     assert not opened
@@ -231,7 +488,7 @@ def test_permission_failure_disabled_mode_and_no_payload_reads(
     assert opened and candidate == state()
     monkeypatch.setattr(
         history,
-        "_write",
+        "_append",
         lambda *a, **k: (_ for _ in ()).throw(PermissionError("denied")),
     )
     history.record_graph(paths, state(3), kind="live", incarnation="run", revision=2)

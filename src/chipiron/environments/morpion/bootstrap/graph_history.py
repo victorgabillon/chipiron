@@ -5,6 +5,7 @@ payload hash or fsync. This is observational retention, never recovery authority
 """
 
 import json
+import logging
 import math
 import os
 import time
@@ -12,14 +13,23 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from .performance import process_identity
-from .runtime_performance import RUNTIME_SLOTS, _write
+from .runtime_performance import _write
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
     from .bootstrap_paths import MorpionBootstrapPaths
     from .dashboard.performance_evidence import EvidenceReader
     from .run_state import MorpionBootstrapRunState
 
-FORMAT = "accepted_graph_history_v1"
+LOGGER = logging.getLogger(__name__)
+FORMAT = "accepted_graph_history_v2"
+JOURNAL = "graph-history.jsonl"
+GAP = "graph-history-gap"
+LIMIT_ENV = "CHIPIRON_BOOTSTRAP_GRAPH_HISTORY_MAX_BYTES"
+# Reader safety ceiling, not a scientific run storage allocation.
+MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 MAX_BYTES = 4096
 KINDS = ("live", "checkpoint", "restored")
 type Kind = Literal["live", "checkpoint", "restored"]
@@ -95,17 +105,6 @@ def record_graph(
             state.generation,
             state.latest_runtime_checkpoint_path,
         ]
-        name = f"graph-{kind}-{state.generation % RUNTIME_SLOTS}"
-        target = paths.work_dir / "pipeline/performance/runtime" / (name + ".json")
-        if target.is_symlink():
-            return
-        try:
-            with target.open("rb") as stream:
-                previous = json.loads(stream.read(MAX_BYTES + 1))
-            if isinstance(previous, dict) and previous.get("sample_id") == sample_id:
-                return
-        except OSError, ValueError:
-            pass
         before = time.monotonic()
         wall = time.time()
         mono = time.monotonic()
@@ -147,6 +146,9 @@ def record_graph(
             "clock_uncertainty_s": mono - before,
             "clock_domain": "host_monotonic qualified by process boot identity",
             "process_identity": process_identity(),
+            "boot_id": process_identity().split(":", 1)[0]
+            if ":import-" not in process_identity()
+            else None,
             "session_id": os.environ.get("MORPION_RESOURCE_MONITOR_SESSION"),
             "source_identity": os.environ.get("CHIPIRON_BOOTSTRAP_TRACE_SOURCE"),
             "active_elapsed_s": active,
@@ -158,77 +160,181 @@ def record_graph(
             if charged is not None
             else None,
             "time_scope": "UTC/monotonic are observations after acceptance, not exact discovery time; active and charged unknown unless owner established",
-            "retention": "latest generation residue per kind,256 slots; restart/rollback may replace older samples; incomplete history",
+            "retention": "append-only; no rotation; incomplete if gap marker or missing observations",
         }
-        if len(json.dumps(row, allow_nan=False).encode()) <= MAX_BYTES - 128:
-            _write(paths.work_dir, name, row, bounded_temporary=True)
-    except Exception:  # pylint: disable=broad-exception-caught
+        _append(paths.work_dir, row)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
         # Failed telemetry must not change accepted progress or mask its failure.
-        return
+        _gap(paths.work_dir, str(exc))
+
+
+def _paths(work_dir: Path) -> tuple[Path, Path]:
+    directory = work_dir / "pipeline/performance/runtime"
+    journal, gap = directory / JOURNAL, directory / (GAP + ".json")
+    if any(p.is_symlink() for p in (journal, gap, directory, *directory.parents)):
+        message = "linked graph history refused"
+        raise ValueError(message)
+    return journal, gap
+
+
+def _gap(work_dir: Path, reason: str) -> None:
+    """Retain the first loss marker; disk failure still reaches the ordinary log."""
+    try:
+        LOGGER.warning("Graph history incomplete: %s", reason)
+        _, path = _paths(work_dir)
+        if not path.exists():
+            _write(
+                work_dir,
+                GAP,
+                {"format": FORMAT, "incomplete": True, "reason": reason[:256]},
+                bounded_temporary=True,
+            )
+    except Exception:  # pylint: disable=broad-exception-caught
+        # Even a failing log handler must not alter scientific acceptance.
+        pass
+
+
+def _valid(row: dict[str, Any]) -> bool:
+    sample = row.get("sample_id")
+    expected = [
+        row.get(k)
+        for k in ("kind", "incarnation", "revision", "generation", "checkpoint_path")
+    ]
+    counts = all(
+        _integer(row.get(k)) is not None
+        for k in ("nodes", "generation", "revision", "sequence")
+    )
+    identities = (
+        row.get("kind") in KINDS
+        and isinstance(row.get("incarnation"), str)
+        and bool(row.get("incarnation"))
+        and isinstance(sample, list)
+        and sample == expected
+    )
+    try:
+        stamp = datetime.fromisoformat(row["observed_utc"])
+        clocks = (
+            stamp.utcoffset() is not None
+            and _elapsed(row.get("observed_unix_s"), "observation") is not None
+            and abs(stamp.timestamp() - row["observed_unix_s"]) < 0.000002
+            and _elapsed(row.get("monotonic_s"), "observation") is not None
+            and _elapsed(row.get("clock_uncertainty_s"), "observation") is not None
+        )
+    except KeyError, TypeError, ValueError, OverflowError, OSError:
+        clocks = False
+    limit = _integer(row.get("limit_bytes"))
+    if limit is None or not 0 < limit <= MAX_JOURNAL_BYTES:
+        return False
+    return row.get("format") == FORMAT and counts and identities and clocks
+
+
+def _append(work_dir: Path, row: dict[str, Any]) -> None:
+    """Append under existing Growth ownership; byte offset is the stable sequence."""
+    limit = int(os.environ.get(LIMIT_ENV, "0"))
+    if not 0 < limit <= MAX_JOURNAL_BYTES:
+        message = f"Set {LIMIT_ENV} to an approved bound in 1..{MAX_JOURNAL_BYTES}"
+        raise ValueError(message)
+    path, _ = _paths(work_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(
+        path, os.O_APPEND | os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(descriptor, "a+b", buffering=0) as stream:
+        size = stream.seek(0, os.SEEK_END)
+        if size:
+            stream.seek(max(0, size - MAX_BYTES - 1))
+            tail = stream.read(MAX_BYTES + 1)
+            if not tail.endswith(b"\n"):
+                message = (
+                    "partial trailing graph record; append refused, bytes preserved"
+                )
+                raise ValueError(message)
+            previous_raw = tail.splitlines()[-1]
+            previous = json.loads(previous_raw)
+            if not isinstance(previous, dict) or not _valid(previous):
+                message = "malformed trailing graph record; append refused"
+                raise ValueError(message)
+            if previous["limit_bytes"] != limit:
+                message = "graph history limit changed across sessions; append refused"
+                raise ValueError(message)
+            if previous["sample_id"] == row["sample_id"]:
+                return
+        row.update(sequence=size, limit_bytes=limit)
+        raw = (json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n").encode()
+        if len(raw) > MAX_BYTES or size + len(raw) > limit:
+            message = "graph history capacity exhausted; earlier samples retained"
+            raise ValueError(message)
+        if stream.write(raw) != len(raw):
+            message = "partial graph history append; bytes preserved"
+            raise OSError(message)
+
+
+def _records(path: Path) -> Iterator[dict[str, Any]]:
+    """Validate complete bounded records without consuming the scientific graph."""
+    if path.stat().st_size > MAX_JOURNAL_BYTES:
+        message = "graph history exceeds reader byte bound"
+        raise ValueError(message)
+    limit = None
+    with path.open("rb") as stream:
+        for _ in range(65536):
+            offset = stream.tell()
+            raw = stream.readline(MAX_BYTES + 1)
+            if not raw:
+                return
+            if len(raw) > MAX_BYTES or not raw.endswith(b"\n"):
+                message = "partial or oversized graph record; later history withheld"
+                raise ValueError(message)
+            row = json.loads(raw)
+            if not isinstance(row, dict) or not _valid(row):
+                message = "malformed graph history"
+                raise ValueError(message)
+            if limit is None:
+                limit = row["limit_bytes"]
+            if (
+                row["sequence"] != offset
+                or row["limit_bytes"] != limit
+                or offset + len(raw) > limit
+            ):
+                message = "graph history sequence or capacity mismatch"
+                raise ValueError(message)
+            yield row
+        message = "graph history exceeds reader record bound"
+        raise ValueError(message)
 
 
 def load_graph_history(reader: EvidenceReader) -> list[dict[str, Any]]:
-    """Read fixed slots with the existing bounded reader; points are not intervals."""
-    rows = []
+    """Read retained points in append order; all losses remain explicit warnings."""
+    rows: list[dict[str, Any]] = []
     seen: set[str] = set()
-    root = reader.root / "pipeline/performance/runtime"
-    for kind in KINDS:
-        for slot in range(RUNTIME_SLOTS):
-            path = root / f"graph-{kind}-{slot}.json"
-            if path.is_symlink():
-                reader.warnings.append(f"{path.name}: linked graph history refused")
-                continue
-            row = reader.read(path, limit=MAX_BYTES)
-            if not row:
-                continue
-            sample_id = row.get("sample_id")
-            valid_sample_id = (
-                isinstance(sample_id, list)
-                and len(sample_id) == 5
-                and sample_id[:4]
-                == [
-                    kind,
-                    row.get("incarnation"),
-                    row.get("revision"),
-                    row.get("generation"),
-                ]
+    try:
+        path, gap = _paths(reader.root)
+        if gap.exists():
+            status = reader.read(gap, limit=MAX_BYTES)
+            reader.warnings.append(
+                f"Graph history incomplete: {status.get('reason', 'unreadable loss marker')}"
             )
-            valid_counts = all(
-                _integer(row.get(field)) is not None
-                for field in ("nodes", "generation", "revision")
-            )
-            if (
-                row.get("format") != FORMAT
-                or row.get("kind") != kind
-                or not valid_sample_id
-                or not valid_counts
-                or not isinstance(row.get("incarnation"), str)
-            ):
-                reader.warnings.append(f"{path.name}: malformed graph history")
-                continue
-            key = json.dumps(sample_id, sort_keys=True)
+        if not path.exists():
+            return rows
+        for row in _records(path):
+            key = json.dumps(row["sample_id"])
             if key in seen:
                 reader.warnings.append(
-                    f"{path.name}: duplicate graph history sample omitted"
+                    "Duplicate graph observation omitted; first timestamp retained"
                 )
                 continue
             seen.add(key)
+            for name in ("active", "charged"):
+                value = _elapsed(
+                    row.get(name + "_elapsed_s"), row.get(name + "_clock_evidence")
+                )
+                row[name + "_elapsed_s"] = value
+                if value is None:
+                    row[name + "_clock_evidence"] = None
             row["evidence_path"] = str(path.relative_to(reader.root))
             row["evidence_status"] = (
                 "diagnostic observation; recovery disposition unverified"
             )
             rows.append(row)
-    # UTC provides display ordering only. Revisions compare within incarnation;
-    # no elapsed interval is inferred between these point observations.
-    rows.sort(
-        key=lambda row: (
-            row.get("incarnation", ""),
-            row.get("revision", 0),
-            str(row.get("kind", "")),
-        )
-    )
-    if rows:
-        reader.warnings.append(
-            "Graph history is bounded diagnostic point evidence; active time, completeness and recovery acceptance are not inferred."
-        )
+    except (OSError, ValueError, TypeError, RecursionError, OverflowError) as exc:
+        reader.warnings.append(f"Graph history incomplete: {exc}")
     return rows

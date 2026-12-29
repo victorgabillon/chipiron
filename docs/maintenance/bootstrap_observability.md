@@ -63,16 +63,36 @@ validation, warnings and scientific-acceptance distinctions; the phase report
 retains at most512 Operations timeline rows and declares truncation. No dashboard
 source or frontend is added by this feature.
 
-Accepted graph snapshots are retained separately in the existing runtime sink
-after live Growth acceptance, checkpoint publication and restoration. Set
-`CHIPIRON_BOOTSTRAP_GRAPH_HISTORY=0` to disable these observations. Each kind has
-256 slots of at most 4 KiB; newer generations and restarts can replace old points.
-The Operations JSON and joined phase report include this incomplete history.
-Counts reuse accepted state scalars without loading the graph. Observation UTC
-and monotonic anchors do not establish discovery time or recovery acceptance;
-active and charged elapsed time remain unknown unless supplied with established
-owner clock evidence. Incarnations retain separate revision sequences. Optional
-clock or telemetry failures do not change accepted progress.
+Accepted graph snapshots append to `pipeline/performance/runtime/graph-history.jsonl`
+after live Growth acceptance, completed checkpoint publication and restoration.
+They retain every emitted point across sessions, including generation rollback;
+earlier samples are never rotated or overwritten. A repeated last event keeps its
+original timestamp. The journal's byte offset is its stable sequence identity.
+Each line is at most 4 KiB. Before an authorized launch, explicitly set
+`CHIPIRON_BOOTSTRAP_GRAPH_HISTORY_MAX_BYTES` to its approved journal allowance
+(reader ceiling: 64 MiB), unchanged across sessions. Also reserve 8 KiB for the
+loss marker and its temporary file. This is separate from other diagnostics.
+No scientific run allocation or sampling interval is selected by this feature.
+`CHIPIRON_BOOTSTRAP_GRAPH_HISTORY=0` disables recording.
+
+A missing allowance, capacity exhaustion, partial tail or write failure emits a
+warning and attempts to retain the first loss marker. A partial tail is preserved
+and further appends are refused; no repair deletes historical bytes. The bounded
+reader exposes the valid prefix and its incomplete status. Disk failure can also
+prevent the marker from being written; the ordinary log remains the fallback.
+No fsync is added: power-loss durability and complete coverage are not inferred
+from an existing journal. A launch's full-run coverage needs a sufficient declared
+allowance and explicit review of all gaps; saturation is not successful retention.
+
+Overview and Operations consume the same journal as the phase report. Counts reuse
+accepted state scalars without loading the graph. UTC/monotonic anchors date the
+observation after acceptance, not individual discoveries or root replacement.
+Boot/process/session identities and incarnation boundaries are retained; chart
+lines and count comparisons do not cross these boundaries or mix live and durable
+points. Active and charged elapsed time remain explicitly unavailable unless
+supplied with established owner evidence. Recording failures never change accepted
+progress, credit, RNG or recovery authority. Older diagnostic ring files are left
+untouched; they are not silently promoted into this append-only history.
 
 ## What the measurements mean
 

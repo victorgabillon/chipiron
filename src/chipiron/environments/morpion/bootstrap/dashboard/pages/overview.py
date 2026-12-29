@@ -278,19 +278,26 @@ def tree_rows(
 ) -> list[dict[str, Any]]:
     """Refresh is not a measurement: undated live counters remain in a table."""
     del observed_at  # Retained caller compatibility; never date science by refresh.
-    return relative_rows(
+    rows = relative_rows(
         snapshot,
         [
             {
                 **row,
                 "axis_mode": snapshot.time_mode,
                 "value": row["nodes"],
-                "series": "Retained graph measurements",
+                "series": row["kind"]
+                if row.get("history_segment")
+                else "Retained graph measurements",
                 "origin": row["source"],
             }
             for row in snapshot.scientific_history.get("graph", ())
         ],
     )
+    for row in rows:
+        if row.get("history_segment"):
+            # Display grouping never supplies a scientific clock/credit mapping.
+            row["segment"] = row["history_segment"]
+    return rows
 
 
 def observation_change(rows: list[dict[str, Any]], selected: int) -> dict[str, object]:
@@ -301,6 +308,7 @@ def observation_change(rows: list[dict[str, Any]], selected: int) -> dict[str, o
             row
             for row in reversed(rows[:selected])
             if row.get("branch", "") == current.get("branch", "")
+            and row.get("history_segment") == current.get("history_segment")
             and row["time"] < current["time"]
         ),
         None,
