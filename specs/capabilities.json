@@ -1,0 +1,673 @@
+{
+  "schema": 1,
+  "owner": "chipiron",
+  "features": [
+    {
+      "id": "search-backend",
+      "python": "supported-default",
+      "rust": "optional-supported",
+      "owner": "chipiron",
+      "reason": "One graph owner through the existing SearchBackend/runner factory; no fallback or parallel Bootstrap implementation.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "Explicit rust recipe and installed extension; public native libraries remain independent.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "src/chipiron/bootstrap/search_backend.py",
+        "tests/environments/test_native_search_owner.py"
+      ]
+    },
+    {
+      "id": "morpion-growth",
+      "python": "supported",
+      "rust": "limited-supported",
+      "owner": "chipiron",
+      "reason": "Both variants use existing Linoo all-child admission plus one uniformly allocated natural continuation when configured.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "Standard rooted5T/5D cross; value_only natural rollout/random_legal_prefer_openable; distinct selection/allocation/continuation streams. Capacity unchanged100k.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "tests/environments/test_native_rollout_reports.py",
+        "tests/environments/test_morpion_native_backend.py"
+      ]
+    },
+    {
+      "id": "population-dataset",
+      "python": "supported",
+      "rust": "supported",
+      "owner": "chipiron",
+      "reason": "Whole-population scientific analysis and canonical quotas precede bounded selected reads. No second graph.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "Direct/tree/effective values, certainty, descendant labels, source fencing, first-discovery physical state refs.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "tests/environments/test_search_observations.py",
+        "tests/environments/test_native_population_sampling.py"
+      ]
+    },
+    {
+      "id": "edge-frame-metadata",
+      "python": "physical-parent",
+      "rust": "canonical-parent",
+      "owner": "chipiron",
+      "reason": "Transport metadata actions are canonical-parent tuples while native state refs are physical first-discovery frames. Current scientific consumers use identities/topology, not replay of metadata actions.",
+      "follow_up": "Before a generic action consumer is adopted, owner Chipiron must require an explicit frame contract; H pending common/Nim work is not integrated.",
+      "domain": "Not cross-backend replayable raw edge tuples; do not treat native metadata as actions in exported physical state.",
+      "numerical": "Exact geometry; no symmetry averaging or orientation change.",
+      "evidence": [
+        "src/chipiron/environments/morpion/bootstrap/runtime/observations.py",
+        "tests/environments/test_native_morpion_observations.py"
+      ]
+    },
+    {
+      "id": "representations",
+      "python": "supported",
+      "rust": "limited-supported",
+      "owner": "chipiron",
+      "reason": "Handcrafted buffers and default entity25/relations avoid Python objects; other supported schemas retain Python conversion.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "Preserve feature names/order, masks, entities, relation ordering and physical discovery frame; limits remain unchanged.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "src/chipiron/environments/morpion/players/evaluators/neural_networks/feature_schema.py",
+        "tests/environments/test_native_morpion_shadow.py"
+      ]
+    },
+    {
+      "id": "learning-models",
+      "python": "supported",
+      "rust": "shared-application",
+      "owner": "chipiron",
+      "reason": "Actual linear/MLP/Transformer inference and training remain in Coral/PyTorch; Rust supplies search observations.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "Nine existing evaluator configurations, separate candidate weights/Adam histories, held-out comparison, same CPU profile.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "tests/environments/test_morpion_native_backend.py",
+        "examples/native_shadow/learning_compare.py"
+      ]
+    },
+    {
+      "id": "acceptance-ema",
+      "python": "supported",
+      "rust": "supported",
+      "owner": "chipiron",
+      "reason": "Application owns provenance/EMA/acceptance; native engine applies accepted updates and all-parent backup.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "Model-only activation, alpha0.1 and existing policies, stale/repeated refusal, exact protection, decreases.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "tests/environments/test_native_morpion_shadow.py",
+        "tests/environments/test_native_search_owner.py"
+      ]
+    },
+    {
+      "id": "live-workers",
+      "python": "supported",
+      "rust": "optional-supported",
+      "owner": "chipiron",
+      "reason": "Growth/Dataset/Training/Reevaluation use existing leases and source fences.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "Cancellation, clean pause, remaining credit and worker death; no scientific activation implied by engineering evidence.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "tests/environments/test_morpion_native_backend.py"
+      ]
+    },
+    {
+      "id": "same-backend-recovery",
+      "python": "supported",
+      "rust": "supported",
+      "owner": "chipiron",
+      "reason": "Native snapshots are contained in the existing application recovery closure; independent epochs and producer identities.",
+      "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
+      "domain": "No backend switching or historical/cross-backend checkpoint migration. Preserve weights, Adam, RNG, queues/cursors, certificates. The shared Python dashboard observes authenticated recovery credit only; observation never grants recovery or launch permission.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "tests/environments/test_native_morpion_learning_recovery.py",
+        "tests/environments/test_morpion_native_backend.py",
+        "tests/environments/test_morpion_dashboard_recovery_evidence.py"
+      ]
+    },
+    {
+      "id": "integer-bootstrap",
+      "python": "supported",
+      "rust": "optional-supported",
+      "owner": "chipiron",
+      "reason": "H6 integrated consumer uses existing graph/learning contract with game-specific objective.",
+      "follow_up": "Reconcile H pending common Bootstrap changes against these guards during its separately coordinated integration.",
+      "domain": "Accumulated steps, parallel actions and nonzero initial offsets; H7-H12 at3c1ef6cd pending, not integrated.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "src/chipiron/environments/integer_reduction/bootstrap/search.py",
+        "src/chipiron/environments/integer_reduction/bootstrap/native_search.py"
+      ]
+    },
+    {
+      "id": "other-games",
+      "python": "outside-this-consumer",
+      "rust": "unsupported",
+      "owner": "chipiron",
+      "reason": "Atomheart/Anemone game support does not imply a native Chipiron Bootstrap binding.",
+      "follow_up": "Require an explicit game consumer support decision and paired learning/recovery fixtures before adoption.",
+      "domain": "Native Nim consumer is absent and H pending implementation rejects rust. Chess/checkers application adapters remain Python-owned.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "src/chipiron/bootstrap/search_backend.py"
+      ]
+    },
+    {
+      "id": "python-only-runtime",
+      "python": "supported",
+      "rust": "unsupported",
+      "owner": "chipiron",
+      "reason": "Native backend explicitly refuses unsupported eviction, recursive Python graph inspection and incompatible historical formats.",
+      "follow_up": "Only extend for an approved concrete consumer; preserve refusal tests.",
+      "domain": "No silent fallback; unsupported configurations refuse before experiment creation/mutation.",
+      "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
+      "evidence": [
+        "src/chipiron/environments/morpion/bootstrap/backend_selection.py"
+      ]
+    }
+  ],
+  "discovery": {
+    "src/chipiron/bootstrap/__init__.py": {
+      "surface_sha256": "159da6df3f00e761591693636fa9c3389295a816d3dd54630a46fa80a97097c2",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/artifact_io.py": {
+      "surface_sha256": "6cc5e741601f52002b3112b27530bba79f038e2868195ef35c428d408afff5c3",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/attempts.py": {
+      "surface_sha256": "5b3471c321a5409d7bfc4432ec97d04cd9c2bdf2fefacdec6f03e2abdabff180",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/bounded_contract.py": {
+      "surface_sha256": "06a66892c00b2b6fac62ace153e96937e9dd40156222bdec151ea2ca11a56ad8",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/bounded_transitions.py": {
+      "surface_sha256": "9b8cfebfbb552ce0024ef3f72fbbc736f58fa8b7aebdbf1e56ad57c813f178fa",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/coordination.py": {
+      "surface_sha256": "07960ffbcc078664e963d5430e996c6a8a924ffc3d743db93c62a8da192075ad",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/identity.py": {
+      "surface_sha256": "0eda94ab661f34d55a0be3ade6e79b64c570e719dfe4268583ec483cff410196",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/integrity.py": {
+      "surface_sha256": "ed7d2170ac2bc8cba5a9a328d981911771ba775dbabfb8ad440c35973080295c",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/lifecycle.py": {
+      "surface_sha256": "b0f7508b382e0279a76dc207a229fe211c280869ee0bb621afac3d07d1c57135",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/recovery.py": {
+      "surface_sha256": "7154fe376b0e46aabf633033eff0b895bd0393453fa3de8ca7017ba51b446bfc",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/result_reference.py": {
+      "surface_sha256": "2bcf256c0f3502aea88064e5fa75175c202aebb03554ef7643796985a719bf59",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/bootstrap/search_backend.py": {
+      "surface_sha256": "b17733c1f54d998ff81e0745d8047e9dbd2d9edb449f23c6d03d231a85439810",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/__init__.py": {
+      "surface_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/__main__.py": {
+      "surface_sha256": "530e54ed0c1d7ac5d7d89de459563ebbf8c3fe841b0c797cee6c7adee2847ef3",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/artifacts.py": {
+      "surface_sha256": "3dd306e808f2add7e527d9e4f651f8465959af9362e9a755294e90f885ef37ea",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/backends.py": {
+      "surface_sha256": "fb8cac86bf3837a201a082bf6655ed3c5fc335a0f74a8012d37bbca1efe9dd8a",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/comparison.py": {
+      "surface_sha256": "b13f8c009d4fbc7d5aef820cfb763b12b44989424af53040779a9d6606e1a681",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/cycle.py": {
+      "surface_sha256": "943e762bf02fa9325d24bbb8bab6b5b65da29fc3be9f835169035f7caaddf70e",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/evaluation.py": {
+      "surface_sha256": "c598d8475a04d80c0097e0040db12758b0da90898ac467c2cad7ffe9a5803869",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/learning.py": {
+      "surface_sha256": "5d855ab28c2fedfb2cc23d4f7b10a019ba39179fefd00a3253458be097e8a4eb",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/native_search.py": {
+      "surface_sha256": "b9fec980e26674b07b928f7ff1cc80591e277bf65da4b2f8bd313c63d569f60d",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/recovery.py": {
+      "surface_sha256": "da836bf586c58d76ac26e821d1babc49f411d9d1d2ed8d9345ce4827d77c8dcd",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/integer_reduction/bootstrap/search.py": {
+      "surface_sha256": "cd9a90e74afd41cb74337aaffc0c4b2fa7edb08ae444277fe6af4fe0440aac57",
+      "features": [
+        "integer-bootstrap"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/__init__.py": {
+      "surface_sha256": "a282967adf652810aa8cae2c0f3dc970b7dc18eee01ff408b643ada26bad6914",
+      "features": [
+        "search-backend",
+        "live-workers",
+        "same-backend-recovery",
+        "other-games"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/backend_selection.py": {
+      "surface_sha256": "c05cc455105a485755446215b26bde6037ec5427185032533a1e1c8543b8c304",
+      "features": [
+        "search-backend",
+        "python-only-runtime"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/compact_dataset.py": {
+      "surface_sha256": "4ca2af6af2b08f107f85ca29a90dbf14e64e1836b216853635964e9c7256070a",
+      "features": [
+        "population-dataset"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/config.py": {
+      "surface_sha256": "73f886282f13a278898edb425926f36b01cdfca64f8839e7855a6fd78fa2b7f0",
+      "features": [
+        "morpion-growth",
+        "live-workers",
+        "python-only-runtime"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/dashboard/recovery_evidence.py": {
+      "surface_sha256": "9b1ce36330759852536ed7dda7eb091564360046ce4c8570a2e8f87f42301a58",
+      "features": [
+        "same-backend-recovery"
+      ],
+      "review": "G215 read-only credit viewer consumes shared application authority metadata; it neither restores a graph nor grants launch permission. Preserve its seal/refusal witnesses; this is not larger-scale native recovery qualification."
+    },
+    "src/chipiron/environments/morpion/bootstrap/evaluator_config.py": {
+      "surface_sha256": "794e07b0350be4d1bb1ef1b522d6ec9a358aaa168fe7677f2c2829bb4bc60c2a",
+      "features": [
+        "learning-models",
+        "representations"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/fork_worker.py": {
+      "surface_sha256": "e69cbec838f11299fd71b10b912dee6f9aa347b8d6ce9ae2de70df3c14da390f",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/learning_worker.py": {
+      "surface_sha256": "a7469f88ab43366261fd8c2d293bd44a6df2f1323a742f8ec5eda52b1d61d832",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/live_growth.py": {
+      "surface_sha256": "ef3513707532c54d4be385216cdb89ac15debb5a19e45f1c1c281e79bcb3b49d",
+      "features": [
+        "live-workers",
+        "acceptance-ema"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/live_inputs.py": {
+      "surface_sha256": "219c3460d36db846af174989f34d957f7e0473d5f1cb8d3ae17b2ffff04f8d20",
+      "features": [
+        "population-dataset"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/live_recovery.py": {
+      "surface_sha256": "3a0ed5a450758da411c0525d3bbbaa5be120ffeb7f219a12d2e071e2bcfcd2cb",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/live_worker.py": {
+      "surface_sha256": "422a8392bc07a91383d97aa5284bb2d498eed25bea9a04dad09e3ead00435073",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/model_activation.py": {
+      "surface_sha256": "686b5e3295364c948ae92ef266066606aec39e20c13749c161de084d827dbf3c",
+      "features": [
+        "acceptance-ema"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/persistent_worker.py": {
+      "surface_sha256": "6f631a28e8252a2cd0b3a1150d5415795a4ba5cac324f4240b0bf88eed175186",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/persistent_worker_state.py": {
+      "surface_sha256": "0195aefbc8b658e6ec6c9eef323d3ac626c14eaacfab10d6a93112c0f3506f8f",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/pipeline/training_recovery.py": {
+      "surface_sha256": "cc8b02d099125545720b0d742eb307a46104e052d3f816d0f5646527d745e294",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/prediction_ema.py": {
+      "surface_sha256": "76c3ddb3ee61370d5121e8ba2ab87fbf25ab953231ba059355cfac39748a511d",
+      "features": [
+        "acceptance-ema"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/prediction_origin_tracking.py": {
+      "surface_sha256": "c853bcbd983e866744db1ebc23c65be1a26b1ef27d421c804a5f27b3f50c4dfc",
+      "features": [
+        "acceptance-ema"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/reevaluation_activation.py": {
+      "surface_sha256": "8d3b1eb96e9156b57baa1593ced287830b22d6769c42533879d9e2d90ce0dfb8",
+      "features": [
+        "acceptance-ema"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/reevaluation_worker.py": {
+      "surface_sha256": "c48745af429e2a253da058a1e7f88fcd875f0bed3209377460b3e28f923faf89",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/__init__.py": {
+      "surface_sha256": "cada38fa73b3a7eb2db12d6eb00e6c5b200ceffec14b403c41bda74fdfef5b4e",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/checkpoint_codec.py": {
+      "surface_sha256": "6e0f6f8ff870949d498f1a13b6f3012752da7a42c3efe67a86e2162c5357ae4b",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/checkpoint_io.py": {
+      "surface_sha256": "0b923952a5548cfd47c7b50986c4f7367f566735b127ac06cd363fa16ec9b9d6",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/native_runner.py": {
+      "surface_sha256": "4fd0cbd432bf737b477ba7910bec1284759421f3fcd203b5f98f6cd1fa8c3b1c",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/native_search.py": {
+      "surface_sha256": "8ea10e3d94805f6394652d0d0bea4bda58205342df9bb88069adb6098fb8b18c",
+      "features": [
+        "search-backend",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/observations.py": {
+      "surface_sha256": "7bb030f68e1bb36dfc91f90e5d041dcac3a7f77be9a35adabff4c5b3ef8c0f40",
+      "features": [
+        "population-dataset",
+        "edge-frame-metadata"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/reevaluation_patching.py": {
+      "surface_sha256": "644eba3e91a9f62f2e874b0a95cc4a88576e8ecd5d9fb7ef7c89b7e6555f8c51",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/restore_memory_logging.py": {
+      "surface_sha256": "676bc3ece719c5394b818ec4ec99f3b0f7b905410667637ef16eb3dd01ee795c",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/rollout_logging.py": {
+      "surface_sha256": "337a6bea1ba880622e7b3e06946ddb9f4c68c6a7921d6cc64cdea89cf6e400a1",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/rollout_resources.py": {
+      "surface_sha256": "26e5d70dac5ae166c37bd00e6e51a8e6682e7184f450e28c39d93b0b67c66ab8",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/runner.py": {
+      "surface_sha256": "43a4afb3059996b134b139f86f98ac92b3dc7e1a63803fffbc87da5894b5ab67",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/runtime_control.py": {
+      "surface_sha256": "f577f4a2f40cb9249afe5559b07ed9308f1243ea23d75de0068808503947eb43",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/selection_logging.py": {
+      "surface_sha256": "a775f0995f8da3ad966e3befa8d3b9408f3a94ea8e26da9ad6df47783824e149",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/selective_rollouts.py": {
+      "surface_sha256": "64c6ee307941e11a26ad9f9ad21264c6a4c4a16f84e68b748b2af40a602545ed",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/state_eviction.py": {
+      "surface_sha256": "13230b924728a842800daae8f1ad260a1a4b6d61a00f09004d33c88de46e3c83",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/runtime/training_export_profile.py": {
+      "surface_sha256": "d484215c899420f83243c93e186360a7708fa4fe4aac9cd887df4fcf4bb6efce",
+      "features": [
+        "search-backend",
+        "morpion-growth",
+        "live-workers",
+        "same-backend-recovery"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/sharded_training_v2.py": {
+      "surface_sha256": "35ead6756e6083a2058d7e8335eb7c06ec19f4a430caabd4738d79862e4f386d",
+      "features": [
+        "population-dataset"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/training_recovery.py": {
+      "surface_sha256": "05e5d4b0be55bd78b6cad28fb09726aecc6caf20bef1ff13703b5a6557d016fb",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/worker_result_io.py": {
+      "surface_sha256": "4f7ceb3354ae3b74a1295a03bc1bb0015c469a77531b3ee034f066685318918b",
+      "features": [
+        "same-backend-recovery",
+        "live-workers"
+      ]
+    },
+    "src/chipiron/environments/morpion/players/evaluators/neural_networks/entity_relations.py": {
+      "surface_sha256": "873d968ca7c0b0e588708c593778943041ac3bad86ec7b4c0e4f86f91426f8f1",
+      "features": [
+        "representations",
+        "learning-models"
+      ]
+    },
+    "src/chipiron/environments/morpion/players/evaluators/neural_networks/entity_tokens.py": {
+      "surface_sha256": "49cc004274c1f4d50d0318fb1715398ddf426ec9e3dc660a880a3c9d02d0d6bb",
+      "features": [
+        "representations",
+        "learning-models"
+      ]
+    },
+    "src/chipiron/environments/morpion/players/evaluators/neural_networks/feature_schema.py": {
+      "surface_sha256": "0b5a0da028a69b7c3c42a52202eb37107d2f7cb54c2b4cde801b499bb4c1bce3",
+      "features": [
+        "representations",
+        "learning-models"
+      ]
+    },
+    "src/chipiron/environments/morpion/players/evaluators/neural_networks/model.py": {
+      "surface_sha256": "0f2fe0dcc1c7bb387787516558e0e5a55a88df93ea63df9bda1db7106c854948",
+      "features": [
+        "representations",
+        "learning-models"
+      ]
+    }
+  }
+}

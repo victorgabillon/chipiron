@@ -432,7 +432,11 @@ def test_populated_pages_read_only(run: tuple[Path, Path]) -> None:
     for i in range(9):
         name = f"candidate_{i}"
         bundle = f"models/{name}"
-        candidates[name] = {"model_bundle_path": bundle, "validation_loss": i + 0.5}
+        candidates[name] = {
+            "model_bundle_path": bundle,
+            "validation_loss": i + 0.5,
+            "train_loss": i + 0.25,
+        }
         put(
             work / bundle / "morpion_manifest.json",
             {
@@ -452,6 +456,7 @@ def test_populated_pages_read_only(run: tuple[Path, Path]) -> None:
             "generation": 10,
             "evaluator_results": candidates,
             "selected_evaluator_name": "candidate_8",
+            "updated_at_utc": "2026-01-01T00:00:10Z",
         },
     )
     put(
@@ -480,15 +485,37 @@ def test_populated_pages_read_only(run: tuple[Path, Path]) -> None:
         default_timeout=30,
     ).run()
     assert not app.exception
-    assert any("versus elapsed seconds" in str(m.value) for m in app.markdown)
-    for page in ("Operations", "Evaluator", "Overview"):
+    assert any("Observation order" in str(m.value) for m in app.caption)
+    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
+        timeline_axis,
+    )
+
+    expected_axis = timeline_axis(vm.load_dashboard_snapshot(work, root))
+    assert expected_axis == timeline_axis(
+        vm.load_dashboard_snapshot(work, root, record_only=True)
+    )
+    for page in ("Record", "Tree", "Operations", "Evaluator", "Overview"):
         app.radio(key="bootstrap_operator_page").set_value(page).run()
         assert not app.exception
         assert not {"Start", "Stop", "Restart", "Apply changes"}.intersection(
             b.label for b in app.button
         )
+        figures = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
+        for figure in figures:
+            assert figure["layout"]["xaxis"]["range"] == expected_axis["range"]
         if page == "Evaluator":
             assert any(len(frame.value) == 9 for frame in app.dataframe)
+            assert not app.checkbox(key="evaluator_show_train").value
+            assert all("Train" not in trace["name"] for trace in figures[0]["data"])
+            app.multiselect(key="evaluator_models").set_value(["candidate_0"]).run()
+            app.checkbox(key="evaluator_show_train").check().run()
+            selected = json.loads(app.get("plotly_chart")[0].proto.spec)
+            assert {trace["name"] for trace in selected["data"]} == {
+                "candidate_0 · Train",
+                "candidate_0 · Validation",
+            }
+            assert selected["layout"]["xaxis"] == figures[0]["layout"]["xaxis"]
+            assert not app.exception
     assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
@@ -615,7 +642,7 @@ def test_ready_window_summary_is_read_only(run: tuple[Path, Path]) -> None:
 def test_record_snapshot_skips_unrelated_metadata(
     run: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Record keeps authority/score semantics without workers, models or time audit."""
+    """Record shares bounded clock metadata without workers, models or a time audit."""
     from chipiron.environments.morpion.bootstrap import managed_sessions
     from chipiron.environments.morpion.bootstrap.dashboard import runtime_view
     from chipiron.environments.morpion.bootstrap.dashboard.performance_evidence import (
@@ -629,7 +656,6 @@ def test_record_snapshot_skips_unrelated_metadata(
 
     def read(self: EvidenceReader, path: Path, **kwargs: Any) -> dict[str, Any]:
         observed.append(path)
-        assert path.name != "training_status.json"
         assert "models" not in path.parts
         assert "worker_processes" not in path.parts
         return original(self, path, **kwargs)
@@ -653,3 +679,34 @@ def test_record_snapshot_skips_unrelated_metadata(
     assert record.model_manifest == record.active_model == record.training == {}
     assert record.training_history == ()
     assert work / "run_state.json" in observed
+
+
+def test_undated_training_and_zero_are_retained_without_a_plot(
+    run: tuple[Path, Path],
+) -> None:
+    """Absent dates do not erase saved metrics or fabricate elapsed positions."""
+    from streamlit.testing.v1 import AppTest
+
+    work, root = run
+    put(
+        work / "pipeline/generation_000010/training_status.json",
+        {
+            "generation": 10,
+            "evaluator_results": {"linear": {"validation_loss": 0, "train_loss": 0}},
+        },
+    )
+    app = AppTest.from_string(
+        "from pathlib import Path\nfrom chipiron.environments.morpion.bootstrap.dashboard.app import run_dashboard_app\n"
+        f"run_dashboard_app(Path({str(work)!r}), Path({str(root)!r}))",
+    ).run()
+    app.radio(key="bootstrap_operator_page").set_value("Evaluator").run()
+    assert not app.exception
+    assert not app.get("plotly_chart")
+    assert any("training observations without dates" in e.label for e in app.expander)
+    frames = [
+        frame.value
+        for frame in app.dataframe
+        if "Source" in frame.value.columns and "Validation loss" in frame.value.columns
+    ]
+    assert len(frames) == 1 and frames[0]["Validation loss"].tolist() == [0]
+    assert any(m.label == "Validation loss" and m.value == "0" for m in app.metric)

@@ -22,6 +22,13 @@ For Morpion changes, start with the [operator guide](src/chipiron/environments/m
 and [runtime map](docs/architecture/morpion_bootstrap_runtime_map.md).
 Check the active code path before relying on a dated example.
 
+For Python/native search changes, review the owned
+[capability inventory](specs/capabilities.json) and
+[engineering parity contract](docs/architecture/engineering_parity.md). Add paired
+success/refusal evidence or document an intentional support difference. A discovered
+extension needs a support decision; updating a fingerprint alone is not that decision.
+Keep upstream candidate, pinned native build and installed consumer results distinct.
+
 Use one accountable maintainer for a task. A small bug fix needs a reproducing
 behavioral check, its implementation and a concise result; it does not need a
 separate design document, audit directory or multi-agent handoff. Split larger

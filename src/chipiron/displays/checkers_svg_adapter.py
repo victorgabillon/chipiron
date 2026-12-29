@@ -4,6 +4,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from valanga import Color
+
+from chipiron.displays.native_theme import BOARD_DARK, BOARD_LIGHT
 from chipiron.displays.svg_adapter_errors import InvalidSvgAdapterPayloadTypeError
 from chipiron.displays.svg_adapter_protocol import (
     ClickResult,
@@ -11,6 +14,7 @@ from chipiron.displays.svg_adapter_protocol import (
     SvgGameAdapter,
     SvgPosition,
 )
+from chipiron.environments.checkers.types import CheckersState
 
 MOVE_SQUARE_RE = re.compile(r"\d+")
 
@@ -154,7 +158,7 @@ class CheckersSvgAdapter(SvgGameAdapter):
         # draw the board INSET by margin
         for row in range(8):
             for col in range(8):
-                fill = "#6b4f33" if (row + col) % 2 else "#f2dfc2"
+                fill = BOARD_DARK if (row + col) % 2 else BOARD_LIGHT
                 parts.append(
                     f'<rect x="{x0 + col * square_size}" y="{y0 + row * square_size}" '
                     f'width="{square_size}" height="{square_size}" fill="{fill}"/>'
@@ -197,7 +201,14 @@ class CheckersSvgAdapter(SvgGameAdapter):
         return RenderResult(
             svg_bytes="".join(parts).encode("utf-8"),
             info={
-                "round": "-",
+                "round": "—",
+                "status": (
+                    "No legal moves · Game over"
+                    if not self._legal_moves
+                    else "White to move"
+                    if CheckersState.from_text(self._position_text).turn == Color.WHITE
+                    else "Black to move"
+                ),
                 "fen": self._position_text,
                 "legal_move_count": str(len(self._legal_moves)),
                 "legal_moves": "\n".join(f"    {chunk}" for chunk in chunks),

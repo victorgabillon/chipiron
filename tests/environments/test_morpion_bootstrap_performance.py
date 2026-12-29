@@ -323,29 +323,29 @@ def test_performance_operations_is_lazy_and_partial_safe(
     assert any("growth (s)" in frame.value.columns for frame in app.dataframe)
 
 
-def test_all_evaluator_curves_are_distinguishable() -> None:
-    """All models and splits remain visible, with one color per evaluator."""
-    from chipiron.environments.morpion.bootstrap.dashboard.pages.evaluator import (
-        render_all_evaluator_losses,
-    )
+def test_all_evaluator_curves_are_distinguishable(tmp_path: Path) -> None:
+    """All requested models and splits retain distinct colors and line styles."""
+    from streamlit.testing.v1 import AppTest
 
-    figures: list[Any] = []
-    st = SimpleNamespace(plotly_chart=lambda figure, **kwargs: figures.append(figure))
-    snapshot = SimpleNamespace(
-        training_history=[
-            {
-                "updated_at_utc": "2026-10-05T12:00:00Z",
-                "evaluator_results": {
-                    "mlp_41": {"train_loss": 1, "validation_loss": 2},
-                    "linear_41": {"train_loss": 3, "validation_loss": 4},
-                },
-            }
-        ],
-        history=[],
-    )
-    render_all_evaluator_losses(st, snapshot)
-    [figure] = figures
-    assert len(figure.data) == 4
-    assert len({trace.line.color for trace in figure.data}) == 2
-    assert len({trace.line.dash for trace in figure.data}) == 2
-    assert sorted(float(trace.y[0]) for trace in figure.data) == [1, 2, 3, 4]
+    app = AppTest.from_string(
+        "import streamlit as st\n"
+        "from dataclasses import replace\n"
+        "from pathlib import Path\n"
+        "from chipiron.environments.morpion.bootstrap.dashboard.view_model import load_dashboard_snapshot\n"
+        "from chipiron.environments.morpion.bootstrap.dashboard.pages.evaluator import render_all_evaluator_losses\n"
+        f"snapshot = replace(load_dashboard_snapshot(Path({str(tmp_path)!r})), "
+        "time_mode='Wall time', training_history=({"
+        "'updated_at_utc': '2026-10-05T12:00:00Z', "
+        "'evaluator_results': {"
+        "'mlp_41': {'train_loss': 1, 'validation_loss': 2}, "
+        "'linear_41': {'train_loss': 3, 'validation_loss': 4}}},))\n"
+        "render_all_evaluator_losses(st, snapshot, show_training=True)",
+        default_timeout=15,
+    ).run()
+    assert not app.exception
+    [chart] = app.get("plotly_chart")
+    traces = json.loads(chart.proto.spec)["data"]
+    assert len(traces) == 4
+    assert len({trace["line"]["color"] for trace in traces}) == 2
+    assert len({trace["line"]["dash"] for trace in traces}) == 2
+    assert sorted(float(trace["y"][0]) for trace in traces) == [1, 2, 3, 4]

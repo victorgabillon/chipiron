@@ -22,6 +22,9 @@ def main() -> None:
         ).strip()
         for path in (
             "tests",
+            "specs",
+            "examples",
+            ".github/anemone-contracts.json",
             "src/chipiron",
             "scripts",
             ".github/scripts",

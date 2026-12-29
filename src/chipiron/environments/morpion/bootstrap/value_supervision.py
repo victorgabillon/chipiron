@@ -30,7 +30,7 @@ def build_supervision_evidence(
     contract: Callable[[str], Mapping[str, Any]],
     *,
     authenticated_references: bool = False,
-    _captured_references: Mapping[str, tuple[int, str]] | None = None,
+    _captured_references: Mapping[str, tuple[int, str | None]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Keep compact graph scalars, never all decoded states or reference payloads.
 
@@ -38,7 +38,9 @@ def build_supervision_evidence(
     callers use the ordinary codec one state at a time. Search depth is never
     substituted for the absolute played-move count. The internal captured-reference
     seam accepts those same facts from one authenticated population pass and
-    requires scalar-only nodes with an identical inventory.
+    requires scalar-only nodes with an identical inventory. A native population
+    may defer anchor digests (None); its consumer must bind actual selected
+    references before emitting rows. Population summaries never use these digests.
     """
     nodes: list[TrainingNodeSnapshot] = []
     contracts = {}

@@ -1,14 +1,15 @@
 """Compose a lazy five-page Streamlit operator interface."""
 
+import sys
+from dataclasses import replace
 from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from importlib.metadata import distribution
+from pathlib import Path
+from typing import Any
 
 from .navigation import PAGES, REFRESH_OPTIONS, refresh_seconds, selected_page
-from .theme import apply_theme
+from .theme import apply_theme, family_brand
 from .view_model import load_dashboard_snapshot
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 class MissingStreamlitDashboardDependencyError(RuntimeError):
@@ -33,25 +34,49 @@ def run_dashboard_app(work_dir: Path, runtime_root: Path | None = None) -> None:
     """Route only the active page; auto-refresh never evaluates hidden pages."""
     st = _get_streamlit()
     st.set_page_config(
-        page_title="Morpion · Bootstrap",
+        page_title="Chipiron · Morpion research",
         page_icon="◈",
         layout="wide",
         initial_sidebar_state="expanded",
     )
     apply_theme(st)
+    state_key = "bootstrap_operator_page"
+    st.session_state[state_key] = selected_page(st.session_state.get(state_key))
+    page = st.radio(
+        "Research views",
+        PAGES,
+        key=state_key,
+        horizontal=True,
+        label_visibility="collapsed",
+    )
     with st.sidebar:
-        st.markdown("### Morpion")
-        st.caption("BOOTSTRAP OPERATOR")
-        state_key = "bootstrap_operator_page"
-        st.session_state[state_key] = selected_page(st.session_state.get(state_key))
-        page = st.radio(
-            "Workspace views", PAGES, key=state_key, label_visibility="collapsed"
+        family_brand(st)
+        st.divider()
+        time_mode = st.radio(
+            "Experiment time",
+            ("Observation order", "Experiment budget", "Active elapsed", "Wall time"),
+            key="experiment_time_mode",
+            help="Experiment budget excludes interruptions using retained supervisor receipts. Estimated display positions are labelled; Active elapsed keeps only exact offsets. Wall time retains calendar gaps.",
+        )
+        st.caption(
+            "One shared view and range across pages. Recorded Paris dates stay visible."
         )
         st.divider()
         st.caption("WORKSPACE")
         st.write(work_dir.name)
         with st.expander("Full path"):
             st.code(str(work_dir))
+        with st.expander("Dashboard implementation"):
+            package = distribution("chipiron")
+            st.write("Source module")
+            st.code(str(Path(__file__).resolve()))
+            st.write("Interpreter")
+            st.code(sys.executable)
+            st.write(f"Installed distribution: chipiron {package.version}")
+            st.code(str(package.locate_file("chipiron")))
+            st.caption(
+                "The source module above identifies the displayed implementation. The installed distribution may supply an older dependency donor; it is not the displayed source when launched from the checkout."
+            )
         if runtime_root is not None:
             st.caption("Associated runtime")
             st.code(str(runtime_root))
@@ -77,7 +102,24 @@ def run_dashboard_app(work_dir: Path, runtime_root: Path | None = None) -> None:
         snapshot = load_dashboard_snapshot(
             work_dir, runtime_root, record_only=page == "Record"
         )
-        renderer(st, snapshot)
+        credit = {}
+        if page in {"Overview", "Operations"} and snapshot.status != "clean-time-ended":
+            from .performance_evidence import EvidenceReader
+            from .recovery_evidence import load_recovery_credit
+
+            reader = EvidenceReader(work_dir, [])
+            key = f"dashboard_recovery_credit:{work_dir.resolve()}"
+            if reader.authority == snapshot.run_state:
+                credit = load_recovery_credit(
+                    reader, snapshot.config, previous=st.session_state.get(key)
+                )
+            else:
+                credit = {
+                    "status": "unknown",
+                    "reason": "Selected checkpoint changed; refresh to reread.",
+                }
+            st.session_state[key] = credit
+        renderer(st, replace(snapshot, time_mode=time_mode, recovery_credit=credit))
 
     st.fragment(render_page, run_every=refresh_seconds(page, choice))()
 

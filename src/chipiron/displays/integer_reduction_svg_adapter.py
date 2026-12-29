@@ -366,7 +366,10 @@ class IntegerReductionSvgAdapter(SvgGameAdapter):
         return RenderResult(
             svg_bytes="".join(parts).encode("utf-8"),
             info={
-                "round": "-",
+                "round": "—",
+                "status": "No legal actions · Finished"
+                if not payload.legal_actions
+                else "Solo · Choose the next action",
                 "fen": f"value={payload.value} steps={payload.steps}",
                 "legal_move_count": str(len(payload.legal_actions)),
                 "legal_moves": ", ".join(payload.legal_actions) or "(terminal)",

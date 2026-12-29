@@ -74,6 +74,16 @@ bounded and fenced by graph epoch/revision. Dataset and reevaluation share that
 capture. Reevaluation requests physical states without adjacency. Dataset retains
 ordered identities, parallel-child multiplicity, unique parents, value slots,
 certainty, opening completeness, canonical quotas and descendant-derived targets.
+
+Native Dataset population analysis reads scalar nodes and fenced reached-state
+facts instead of replaying every historical Python checkpoint anchor. All nodes
+still undergo geometry-shape, directional-usage, value/certainty and reciprocal
+topology checks before filtering; descendant labels use absolute played-move
+counts. Native game dynamics owns reached-state validity. The same rooted D4
+identity determines sampling, and a physical-frame digest binds each selected
+state back to that population. Only the selected cohort encodes the existing
+deterministic replay anchors; their exact digests and evidence remain unchanged.
+No population-sized state-payload cache or alternate scientific graph is retained.
 There is no reconstructed Python search graph or per-operation full graph archive.
 
 Native direct-write revisions feed the existing `GrowthPredictionOrigins`, EMA,
@@ -125,6 +135,10 @@ backend activation, scientific launch, package release or publication is implied
 
 ## Qualification and capacity
 
+The [engineering parity contract](engineering_parity.md) defines owned capability
+decisions, actual extension discovery and authenticated optional consumer tests.
+It also explains the canonical edge-metadata versus physical-state frame boundary.
+
 The installed optional witness is
 `tests/environments/test_morpion_native_backend.py::test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation`.
 It requires the bridge and an installed Chipiron wheel, exercises the exact nine
@@ -165,3 +179,18 @@ a fresh workspace. Initially qualify Linux/CPython 3.14/CPU. Until optional whee
 are owner-approved, the offline bridge build above is the explicit development
 path; no implicit compile, fallback or historical conversion is allowed.
 Package publication and a first scientific experiment require separate approval.
+
+The optimized consumer also requires the bridge's bounded `direct_page` capability;
+preflight rejects older binaries before workspace creation. Direct audits use
+creation-ordered binary receipts instead of full JSON value records. Patch
+preflight and certificate validation reuse inventories only within one operation;
+complete audits and physical terminal checks remain. No long-lived observation
+cache or second graph is created.
+
+Native snapshot version 3 removes duplicate exact state/identity encodings and
+interns repeated action encodings. The bounded core writes directly into its
+consumer envelope; Python releases that transport buffer before origin auditing.
+Old native core versions 1/2 remain readable with their ordinary validation, but
+older binaries cannot read the new writer format. Application producer fencing
+and recovery admission are unchanged: this does not authorize migration of any
+existing run or change the configured node, edge, token or byte limits.
