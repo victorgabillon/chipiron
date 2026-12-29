@@ -56,7 +56,12 @@ myst_heading_anchors = 4
 html_theme = "sphinx_rtd_theme"
 html_title = f"{project} {release}"
 html_show_copyright = False
-html_theme_options = {"navigation_depth": 3}
+html_theme_options = {"navigation_depth": 3, "logo_only": True}
+html_logo = "brand/Chipiron-horizontal.svg"
+html_favicon = "brand/Chipiron.svg"
+html_static_path = ["_static"]
+html_css_files = ["chipiron.css"]
+templates_path = ["_templates"]
 
 source_revision = (
     os.environ.get("READTHEDOCS_GIT_COMMIT_HASH")
