@@ -6,11 +6,12 @@ capsule and run-state commit authenticate its sealed form. No per-node history.
 
 # Receipt/count primitives reject bool-as-int and coercing subclasses.
 # pylint: disable=unidiomatic-typecheck
-
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from valanga.evaluations import Certainty, Value
+
+from chipiron.bootstrap.observation import observed as observe_phase
 
 from .generation_publication_io import artifact_digest, object_digest, require
 from .pipeline_artifacts import MorpionReevaluationPatch
@@ -808,6 +809,7 @@ class GrowthPredictionOrigins:
         self.audit(runtime)
         self.saved = (artifact_digest(path), self.revision)
 
+    @observe_phase("origins.audit")
     def audit(self, runtime: Any) -> None:
         """Refuse unobserved mutations rather than authenticating a proposed map."""
         require(self.valid, "Prediction-origin transaction was invalidated.")

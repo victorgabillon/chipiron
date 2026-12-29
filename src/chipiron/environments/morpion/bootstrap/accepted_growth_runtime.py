@@ -14,6 +14,8 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import observed
+
 from . import live_source, live_state
 from .continuous_contract import Source
 from .generation_publication_io import (
@@ -423,6 +425,7 @@ class AcceptedGrowthRuntime:
             )
             raise failure from exc
 
+    @observed("checkpoint.owner_accept")
     def accept_live_cut_owned(
         self,
         paths: MorpionBootstrapPaths,
@@ -460,6 +463,7 @@ class AcceptedGrowthRuntime:
             )
             raise failure from exc
 
+    @observed("checkpoint.owner_release")
     def release_live_owned(
         self,
         paths: MorpionBootstrapPaths,
@@ -518,6 +522,7 @@ class AcceptedGrowthRuntime:
             finally:
                 self._dispose()
 
+    @observed("runtime.disposal")
     def _dispose(self) -> None:
         runner, self.runner = self.runner, None
         self._live = None

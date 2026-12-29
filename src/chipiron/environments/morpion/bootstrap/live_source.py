@@ -12,6 +12,8 @@ import uuid
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import observed
+
 from .continuous_contract import Ref, Source
 from .continuous_contract import require as contract_require
 from .derived.provenance import inside
@@ -34,6 +36,7 @@ CONTRACT = "live_scientific_v1"
 MAX_RECORD_BYTES = 2**20
 
 
+@observed("io.reference", detail=False)
 def file_reference(paths: MorpionBootstrapPaths, path: Path) -> Ref:
     """Bind an existing contained regular file, without creating new authority."""
     relative = paths.relative_to_work_dir(path)

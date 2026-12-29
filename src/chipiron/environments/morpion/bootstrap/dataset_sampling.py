@@ -5,12 +5,13 @@ quota. One scalar inventory and the selected rows are retained. The sharded
 producer has authenticated references already; no game state is reconstructed
 here and no second durable cache is introduced.
 """
-# ruff: noqa: TRY003
 
+# ruff: noqa: TRY003
 from collections import Counter
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import observed
 from chipiron.environments.morpion.learning.state_identity import (
     canonical_key,
     is_validation_identity,
@@ -34,6 +35,7 @@ from chipiron.environments.morpion.learning.value_supervision import (
 )
 
 
+@observed("dataset.sampling")
 def sample_dataset(
     rows: Callable[[], Iterable[MorpionSupervisedRow]],
     metadata: dict[str, Any],

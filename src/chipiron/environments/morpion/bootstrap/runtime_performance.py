@@ -20,21 +20,35 @@ RUNTIME_SLOTS = 256
 MAX_RUNTIME_BYTES = 16 * 1024
 
 
-def _write(work_dir: Path, name: str, record: dict[str, Any]) -> None:
+def _write(
+    work_dir: Path,
+    name: str,
+    record: dict[str, Any],
+    *,
+    bounded_temporary: bool = False,
+) -> None:
     """Bound per-record bytes and replace one slot; observational failures stay local."""
     temporary = None
     try:
         directory = work_dir / "pipeline" / "performance" / "runtime"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{name}.json"
-        temporary = path.with_suffix(f".{os.getpid()}.tmp")
+        candidate = path.with_suffix(
+            ".tmp" if bounded_temporary else f".{os.getpid()}.tmp"
+        )
         raw = json.dumps(
             {"schema_version": 1, "retention_slots": RUNTIME_SLOTS, **record},
             allow_nan=False,
         )
         if len(raw.encode()) > MAX_RUNTIME_BYTES:
             return
-        temporary.write_text(raw, encoding="utf-8")
+        # Fixed-slot exclusive temps bound even interrupted phase writes. A busy
+        # or stale slot drops diagnostics; it never blocks or removes its owner.
+        with candidate.open(
+            "x" if bounded_temporary else "w", encoding="utf-8"
+        ) as stream:
+            temporary = candidate
+            stream.write(raw)
         temporary.replace(path)
     # This observational boundary must contain every ordinary metrics failure.
     except Exception:  # pylint: disable=broad-exception-caught

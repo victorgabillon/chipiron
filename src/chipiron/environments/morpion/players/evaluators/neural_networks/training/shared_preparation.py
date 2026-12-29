@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import observed
 from chipiron.environments.morpion.bootstrap.candidate_resources import (
     available_memory_mb,
 )
@@ -191,6 +192,7 @@ class _PreparedInputs:
             self.directory / "relational.manifest.json",
         )
 
+    @observed("training.candidate_split")
     def prepare_split(
         self, args: MorpionTrainingArgs, max_rows: int | None
     ) -> tuple[MorpionTrainingArgs, dict[str, object]]:
@@ -444,6 +446,7 @@ def _record(root: Path, value: dict[str, Any]) -> None:
     LOGGER.info("shared_preparation %s", encoded(value).decode())
 
 
+@observed("training.shared_preparation")
 @contextmanager
 def prepare_shared_inputs(
     rows_path: Path,

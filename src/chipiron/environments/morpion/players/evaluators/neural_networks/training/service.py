@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 from torch.utils.data import DataLoader, Subset
 
+from chipiron.bootstrap.observation import event, observed
 from chipiron.environments.morpion.learning import load_morpion_supervised_rows_metadata
 from chipiron.environments.morpion.learning.supervision_tensors import (
     load_cached_value_supervision,
@@ -138,12 +139,18 @@ LOGGER = logging.getLogger(__name__)
 REGRESSION_QUALITY_SAMPLE_MAX_ROWS = 4096
 
 
+@observed("training.candidate")
 def train_morpion_regressor(
     args: MorpionTrainingArgs,
     *,
     timing_mode: TrainingTimingMode = "synchronized",
 ) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
     """Train with explicit operational timing and device-complete service bounds."""
+    event(
+        "training.candidate",
+        model_kind=str(args.model_kind),
+        candidate_output=str(args.output_dir),
+    )
     validate_training_timing_mode(timing_mode)
     device = resolve_torch_device(args.device)
     synchronize_cuda = synchronize_training_phases(timing_mode, device)
@@ -483,12 +490,18 @@ def _train_morpion_regressor(
     return model, metrics
 
 
+@observed("training.candidate")
 def train_morpion_regressor_streaming(
     args: MorpionStreamingTrainingArgs,
     *,
     _prepared: _PreparedInputs | None = None,
 ) -> tuple[MorpionRegressor, dict[str, float | str | None]]:
     """Train row chunks with captured operational timing and complete service bounds."""
+    event(
+        "training.candidate",
+        model_kind=str(args.training_args.model_kind),
+        candidate_output=str(args.training_args.output_dir),
+    )
     device = resolve_torch_device(args.training_args.device)
     synchronize_cuda = synchronize_training_phases(args.timing_mode, device)
     with device_complete_scope(device):
