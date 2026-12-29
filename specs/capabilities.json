@@ -602,7 +602,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/runner.py": {
-      "surface_sha256": "1603de46935892f34003efb2b375857026608405eb50297c01f2ba5df8906702",
+      "surface_sha256": "8b59c45173d2938eda4619c2f4c660feaa270bf30cd08c8a6ffea4156a78c41d",
       "features": [
         "search-backend",
         "morpion-growth",

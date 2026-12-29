@@ -299,6 +299,10 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
     summary = "No live root"
     if root.exists():
         value = json.loads(root.read_text())
+        metadata = value["state"]["metadata"]
+        sources = metadata.get(live_state.KEY, {}).get("sources", [])
+        continuous = metadata.get(CONTINUOUS_KEY, {})
+        transaction = metadata.get(TRANSACTION_KEY, {})
         summary = json.dumps({
             "phase": value.get("phase"),
             "failure": value.get("failure"),
@@ -307,6 +311,17 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
             "last_cut_completed": value.get("last_cut_completed"),
             "workers": value.get("workers"),
             "generation": value["state"]["generation"],
+            "progress_requirements": {
+                "running": value.get("phase") == "RUNNING",
+                "accepted_dataset": any("accepted_dataset" in r for r in sources),
+                "accepted_training": any("accepted_training" in r for r in sources),
+                "accepted_reevaluation": transaction.get("accepted_cursor") is not None,
+                "promoted_incumbent": continuous.get("incumbent_epoch", 0) > 0,
+            },
+            "accepted_cursor": transaction.get("accepted_cursor"),
+            "source_count": len(sources),
+            "recent_sources": sources[-8:],
+            "continuous": continuous,
         })
     return (
         summary
@@ -315,6 +330,62 @@ def _failure_context(paths: MorpionBootstrapPaths, log_path: Path) -> str:
             f"{path}:\n{path.read_text()[-5000:]}" for path in files if path.is_file()
         )
     )
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "none",
+        "running",
+        "accepted_dataset",
+        "accepted_training",
+        "accepted_reevaluation",
+        "promoted_incumbent",
+    ],
+)
+def test_progress_failure_context_identifies_unmet_requirement(
+    tmp_path: Path, missing: str
+) -> None:
+    """Retain the missing admission milestone without loosening the progress gate."""
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    sources = [
+        {"source": {"generation": 7}, "accepted_dataset": {}, "accepted_training": {}}
+    ]
+    continuous = {"incumbent_epoch": 1}
+    transaction = {"accepted_cursor": {"last_patch_id": "accepted-patch"}}
+    value = {
+        "phase": "RUNNING",
+        "state": {
+            "generation": 7,
+            "metadata": {
+                live_state.KEY: {"sources": sources},
+                CONTINUOUS_KEY: continuous,
+                TRANSACTION_KEY: transaction,
+            },
+        },
+    }
+    match missing:
+        case "running":
+            value["phase"] = "SAVING"
+        case "accepted_dataset" | "accepted_training":
+            sources[0].pop(missing)
+        case "accepted_reevaluation":
+            transaction["accepted_cursor"] = None
+        case "promoted_incumbent":
+            continuous["incumbent_epoch"] = 0
+    root = live_state.root_path(paths)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    root.write_text(json.dumps(value))
+    assert (_live_progress(paths) is not None) is (missing == "none")
+    summary = json.loads(
+        _failure_context(paths, tmp_path / "absent.log").splitlines()[0]
+    )
+    assert {
+        key for key, passed in summary["progress_requirements"].items() if not passed
+    } == (set() if missing == "none" else {missing})
+    assert summary["recent_sources"] == sources
+    assert summary["continuous"] == continuous
+    assert summary["accepted_cursor"] == transaction["accepted_cursor"]
 
 
 def _retained_growth_history(paths: MorpionBootstrapPaths) -> list[dict[str, Any]]:
