@@ -31,6 +31,10 @@ unchanged. This is a conservative source guard, not a proof of semantics: privat
 implementation changes still need behavioral fixtures. Runtime-generated plugins,
 arbitrary internal branches and Coral-owned APIs are not fully discoverable here.
 The patterns are intentionally scoped to the shared Bootstrap consumer boundary.
+The dashboard's recovery-credit reader is shared Python application code: it
+authenticates application metadata without restoring either graph. Its inventory
+entry preserves seal/refusal checks and does not imply launch permission or native
+scale qualification.
 
 ## Three distinct evidence identities
 

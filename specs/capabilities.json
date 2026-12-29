@@ -120,11 +120,12 @@
       "owner": "chipiron",
       "reason": "Native snapshots are contained in the existing application recovery closure; independent epochs and producer identities.",
       "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
-      "domain": "No backend switching or historical/cross-backend checkpoint migration. Preserve weights, Adam, RNG, queues/cursors, certificates.",
+      "domain": "No backend switching or historical/cross-backend checkpoint migration. Preserve weights, Adam, RNG, queues/cursors, certificates. The shared Python dashboard observes authenticated recovery credit only; observation never grants recovery or launch permission.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
         "tests/environments/test_native_morpion_learning_recovery.py",
-        "tests/environments/test_morpion_native_backend.py"
+        "tests/environments/test_morpion_native_backend.py",
+        "tests/environments/test_morpion_dashboard_recovery_evidence.py"
       ]
     },
     {
@@ -372,6 +373,13 @@
         "live-workers",
         "python-only-runtime"
       ]
+    },
+    "src/chipiron/environments/morpion/bootstrap/dashboard/recovery_evidence.py": {
+      "surface_sha256": "9b1ce36330759852536ed7dda7eb091564360046ce4c8570a2e8f87f42301a58",
+      "features": [
+        "same-backend-recovery"
+      ],
+      "review": "G215 read-only credit viewer consumes shared application authority metadata; it neither restores a graph nor grants launch permission. Preserve its seal/refusal witnesses; this is not larger-scale native recovery qualification."
     },
     "src/chipiron/environments/morpion/bootstrap/evaluator_config.py": {
       "surface_sha256": "794e07b0350be4d1bb1ef1b522d6ec9a358aaa168fe7677f2c2829bb4bc60c2a",
