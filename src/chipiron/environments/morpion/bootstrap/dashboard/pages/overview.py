@@ -35,6 +35,7 @@ def trend(
     height: int = 260,
     x_title: str | None = None,
     snapshot: BootstrapDashboardSnapshot | None = None,
+    selected_index: int | None = None,
 ) -> None:
     """Render bounded interactive time data without changing reusable plot APIs."""
     import plotly.graph_objects as go
@@ -129,18 +130,36 @@ def trend(
                 )
             )
             seen_names.add(name)
+        if selected_index is not None:
+            selected = rows[selected_index]
+            figure.add_trace(
+                go.Scatter(
+                    x=[selected["time"]],
+                    y=[selected["value"]],
+                    mode="markers",
+                    name="Selected observation",
+                    showlegend=False,
+                    cliponaxis=False,
+                    marker={
+                        "size": 13,
+                        "color": PALETTE["focus"],
+                        "line": {"color": "#13352f", "width": 2},
+                    },
+                    hovertemplate="Selected observation<br>%{y:,} retained nodes<extra></extra>",
+                )
+            )
         figure.update_layout(
             height=height,
             margin={"l": 8, "r": 8, "t": 24, "b": 8},
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            font={"family": "Arial, sans-serif", "size": 11, "color": "#697873"},
+            font={"family": "DM Sans, sans-serif", "size": 13, "color": "#516961"},
             showlegend=len(seen_names) > 1,
             legend={
                 "orientation": "h",
                 "y": 1.05,
                 "yanchor": "bottom",
-                "font": {"size": 10},
+                "font": {"size": 12},
             },
             xaxis={
                 "showgrid": False,
@@ -264,6 +283,7 @@ def tree_rows(
         [
             {
                 **row,
+                "axis_mode": snapshot.time_mode,
                 "value": row["nodes"],
                 "series": "Retained graph measurements",
                 "origin": row["source"],
@@ -273,20 +293,128 @@ def tree_rows(
     )
 
 
-def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
-    """Sparse dated samples share the experiment clock; no inferred plateau."""
-    trend(
-        st,
-        title="Tree growth · observed counts",
-        rows=tree_rows(snapshot),
-        color=PALETTE["green"],
-        key="overview-tree",
-        markers_only=False,
-        height=330,
-        snapshot=snapshot,
+def observation_change(rows: list[dict[str, Any]], selected: int) -> dict[str, object]:
+    """Compare saved counts on one ancestry; never infer work between samples."""
+    current = rows[selected]
+    previous = next(
+        (
+            row
+            for row in reversed(rows[:selected])
+            if row.get("branch", "") == current.get("branch", "")
+            and row["time"] < current["time"]
+        ),
+        None,
     )
+    result: dict[str, object] = {
+        "difference": None,
+        "interval_seconds": None,
+        "interval_kind": "Unavailable",
+        "previous": previous,
+    }
+    if previous is None:
+        return result
+    before, after = number(previous.get("value")), number(current.get("value"))
+    if before is not None and after is not None:
+        result["difference"] = after - before
+    start, end = (
+        timestamp(previous.get("observed_at")),
+        timestamp(current.get("observed_at")),
+    )
+    if start is not None and end is not None and end >= start:
+        result["interval_seconds"] = (end - start).total_seconds()
+        result["interval_kind"] = "Recorded wall interval · includes any gaps"
+    elif (
+        current.get("axis_mode") == previous.get("axis_mode") == "Experiment budget"
+        and current.get("position_kind") != "Observation order"
+        and previous.get("position_kind") != "Observation order"
+    ):
+        result["interval_seconds"] = (current["time"] - previous["time"]) * 3600
+        result["interval_kind"] = (
+            "Estimated budget display interval · not measured work"
+        )
+    return result
+
+
+def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
+    """Link an accessible selector, chart and evidence card without new reads."""
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
+
+    rows = sorted(tree_rows(snapshot), key=lambda row: row["time"])
+    selected = None
+    if rows:
+        identities = [
+            repr(
+                tuple(
+                    row.get(field)
+                    for field in (
+                        "source",
+                        "kind",
+                        "generation",
+                        "value",
+                        "observed_at",
+                        "branch",
+                        "incarnation",
+                    )
+                )
+            )
+            for row in rows
+        ]
+        selection_key = f"graph-observation:{snapshot.work_dir}"
+        if st.session_state.get(selection_key) not in identities:
+            st.session_state.pop(selection_key, None)
+        selected_identity = st.selectbox(
+            "Selected graph observation",
+            identities,
+            index=len(rows) - 1,
+            format_func=lambda value: (
+                f"{identities.index(value) + 1} · {rows[identities.index(value)].get('kind', 'Saved observation')} · {display(rows[identities.index(value)]['value'])} nodes"
+            ),
+            key=selection_key,
+            help="The orange dot marks this same observation. Selection only changes the display; it never loads a checkpoint or starts a search.",
+        )
+        selected = identities.index(selected_identity)
+    chart, inspector = st.columns([2, 1])
+    with chart:
+        trend(
+            st,
+            title="Retained graph · observed counts",
+            rows=rows,
+            color=PALETTE["green"],
+            key="overview-tree",
+            markers_only=False,
+            height=330,
+            snapshot=snapshot,
+            selected_index=selected,
+        )
+    with inspector, st.container(border=True):
+        st.html(
+            '<div class="operator-selected"><strong>Selected observation</strong></div>'
+        )
+        if selected is None:
+            st.info(
+                "No count can be placed on this axis. Undated evidence stays below; no growth is inferred."
+            )
+        else:
+            row = rows[selected]
+            change = observation_change(rows, selected)
+            st.metric("Retained nodes", display(row["value"]))
+            st.metric("Change from prior observation", display(change["difference"]))
+            st.metric("Interval · seconds", display(change["interval_seconds"]))
+            st.caption(str(change["interval_kind"]))
+            st.caption(str(row.get("paris_time", "Measurement date unavailable")))
+            st.caption(
+                "A count difference is not a count of search operations. Recovery can reduce the graph."
+            )
+            with st.expander("Selected evidence and source"):
+                st.write({
+                    key: value
+                    for key, value in row.items()
+                    if key != "state_ref_payload"
+                })
+                if change["previous"] is not None:
+                    st.write({"Compared with": change["previous"]})
     st.caption(
-        "Nodes are retained graph measurements; connecting lines are visual guides between saved samples. Recovery can reduce the graph. Undated counts remain in the table."
+        "Nodes are retained graph measurements; connecting lines are visual guides between saved samples. Branches, principal variations and search-operation counts are not inferred from these totals."
     )
     undated = [
         row
@@ -530,6 +658,10 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
                 snapshot.record.get("current_best_moves_since_start"),
             ),
             ("Accepted learning round", recovery["accepted_round"]),
+            (
+                "Accounted budget · seconds",
+                snapshot.scientific_history.get("clock", {}).get("accounted_seconds"),
+            ),
         ],
     )
     st.caption("Accepted round source: " + recovery["accepted_round_source"])

@@ -241,7 +241,7 @@ class BootstrapDashboardSnapshot:
     managed_session: JsonObject = field(default_factory=dict)
     live_progress: JsonObject = field(default_factory=dict)
     scientific_history: JsonObject = field(default_factory=dict)
-    time_mode: str = "Experiment budget"
+    time_mode: str = "Observation order"
     recovery_credit: JsonObject = field(default_factory=dict)
 
     @property

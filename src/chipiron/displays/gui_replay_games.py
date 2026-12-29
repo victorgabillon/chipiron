@@ -1,124 +1,185 @@
-#! /usr/bin/env python
-
-"""Document the module is the execution point of the chess GUI application."""
+"""Read-only native chess replay, using the recorded board and move stack."""
 
 import typing
-from typing import Any
+from html import escape
 
 import chess
 import chess.svg
-from PySide6.QtCore import Slot
-from PySide6.QtGui import QIcon, QKeyEvent
-from PySide6.QtSvgWidgets import QSvgWidget
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from chipiron.displays.native_theme import (
+    CHESS_COLORS,
+    FOCUS,
+    BoardSurface,
+    apply_native_theme,
+    mascot_widget,
+)
 
 if typing.TYPE_CHECKING:
     from atomheart.games.chess.board.board_chi import BoardChi
+    from PySide6.QtGui import QKeyEvent
 
 
 class MainWindow(QWidget):
-    """Create a surface for the chessboard."""
+    """Explore recorded positions without starting or changing a game."""
 
     def __init__(self, chess_board: BoardChi) -> None:
-        """Initialize the chessboard."""
+        """Start at the actual recording's root, including nonstandard positions."""
         super().__init__()
-
         self.chess_board_recorded = chess_board
-        self.chess_board = chess.Board()
-
-        self.setWindowTitle("Chess GUI")
-        self.setGeometry(300, 300, 800, 800)
-
-        self.widget_svg = QSvgWidget(parent=self)
-        self.widget_svg.setGeometry(10, 10, 600, 600)
-
-        self.close_button = QPushButton(self)
-        self.close_button.setText("Close")  # text
-        self.close_button.setIcon(QIcon("close.png"))  # icon
-        self.close_button.setShortcut("Ctrl+D")  # shortcut key
-        self.close_button.setToolTip("Close the widget")  # Tool tip
-        self.close_button.move(700, 100)
-
-        self.close_button2 = QPushButton(self)
-        self.close_button2.setText("Player")  # text
-        self.close_button2.setStyleSheet(
-            "QPushButton {background-color: white; color: blue;}"
-        )
-        self.close_button2.setGeometry(650, 200, 150, 20)
-
-        self.close_button3 = QPushButton(self)
-        self.close_button3.setText("Player")  # text
-        self.close_button3.setStyleSheet(
-            "QPushButton {background-color: black; color: blue;}"
-        )
-        self.close_button3.setGeometry(650, 300, 150, 20)
-
-        self.close_button4 = QPushButton(self)
-        self.close_button4.setText("Score 0-0")  # text
-        self.close_button4.setStyleSheet(
-            "QPushButton {background-color: black; color: blue;}"
-        )
-        self.close_button4.setGeometry(650, 400, 150, 20)
-
-        self.board_size = min(self.widget_svg.width(), self.widget_svg.height())
-        self.coordinates = True
-        self.margin = 0.05 * self.board_size if self.coordinates else 0
-        self.square_size = (self.board_size - 2 * self.margin) / 8.0
-
+        self.recorded_moves = tuple(chess_board.chess_board.move_stack)
+        self.chess_board = chess_board.chess_board.root()
         self.count = 0
-        self.next_move = self.chess_board_recorded.chess_board.move_stack[self.count]
+        self.setWindowTitle("Chipiron · Replay a game")
+        self.resize(820, 850)
+        self.setMinimumSize(520, 600)
+        apply_native_theme(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 16, 24, 20)
+        heading = QHBoxLayout()
+        heading.addWidget(mascot_widget("Anemone", self))
+        title = QLabel("Explore a recorded game")
+        title.setProperty("heading", True)
+        heading.addWidget(title)
+        heading.addStretch()
+        layout.addLayout(heading)
+        self.status_label = QLabel()
+        self.last_action_label = QLabel()
+        self.last_action_label.setWordWrap(True)
+        self.last_action_label.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(self.status_label)
+        layout.addWidget(self.last_action_label)
+        self.board_surface = BoardSurface(self)
+        self.widget_svg = self.board_surface.svg
+        layout.addWidget(self.board_surface, 1)
+        self.board_surface.resized.connect(self.draw_board)
+        controls = QHBoxLayout()
+        self.back_button = QPushButton("Previous")
+        self.back_button.clicked.connect(self.step_back)
+        self.play_button = QPushButton("Play replay")
+        self.play_button.setProperty("primary", True)
+        self.play_button.clicked.connect(self.toggle_replay)
+        self.next_button = QPushButton("Next")
+        self.next_button.clicked.connect(self.step_forward)
+        self.close_button = QPushButton("Close")
+        self.close_button.setShortcut("Ctrl+D")
+        self.close_button.clicked.connect(self.close)
+        for control in (
+            self.back_button,
+            self.play_button,
+            self.next_button,
+            self.close_button,
+        ):
+            controls.addWidget(control)
+        layout.addLayout(controls)
+        self.inspector_toggle = QToolButton()
+        self.inspector_toggle.setText("Position details")
+        self.inspector_toggle.setCheckable(True)
+        self.inspector_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.inspector_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        layout.addWidget(self.inspector_toggle)
+        self.position_label = QLabel()
+        self.position_label.setWordWrap(True)
+        self.position_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.position_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        layout.addWidget(self.position_label)
+        self.position_label.hide()
+        self.inspector_toggle.toggled.connect(self._toggle_inspector)
+        self.replay_timer = QTimer(self)
+        self.replay_timer.setInterval(1100)
+        self.replay_timer.timeout.connect(self.step_forward)
+        self.draw_board()
 
+    def _toggle_inspector(self, expanded: bool) -> None:
+        """Keep the exact FEN available on demand."""
+        self.position_label.setVisible(expanded)
+        self.inspector_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+
+    def step_back(self) -> None:
+        """Pause playback and return to the preceding recorded position."""
+        self.replay_timer.stop()
+        if self.count > 0:
+            self.chess_board.pop()
+            self.count -= 1
+        self.draw_board()
+
+    def step_forward(self) -> None:
+        """Play exactly the next recorded action, stopping at the end."""
+        if self.count < len(self.recorded_moves):
+            self.chess_board.push(self.recorded_moves[self.count])
+            self.count += 1
+        if self.count == len(self.recorded_moves):
+            self.replay_timer.stop()
+        self.draw_board()
+
+    def toggle_replay(self) -> None:
+        """Use a native timer; replay never blocks the event loop."""
+        if self.replay_timer.isActive():
+            self.replay_timer.stop()
+        elif self.count < len(self.recorded_moves):
+            self.replay_timer.start()
         self.draw_board()
 
     @typing.override
-    @Slot(QWidget)
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Handle key press events.
+        """Retain 1/2 shortcuts and add arrows and Space for discoverable replay."""
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_1):
+            self.step_back()
+        elif event.key() in (Qt.Key.Key_Right, Qt.Key.Key_2):
+            self.step_forward()
+        elif event.key() == Qt.Key.Key_Space:
+            self.toggle_replay()
+        else:
+            super().keyPressEvent(event)
 
-        Args:
-            event (QKeyEvent): The key event object.
-
-        """
-        print(event.text())
-        key = event.text()
-        if key == "1" and self.count > 0:
-            self.chess_board.pop()
-            print(self.chess_board)
-            print(self.chess_board.fen)
-            self.count -= 1
-            self.next_move = self.chess_board_recorded.chess_board.move_stack[
-                self.count
-            ]
-            self.draw_board()
-        if key == "2" and self.count < len(
-            self.chess_board_recorded.chess_board.move_stack
-        ):
-            self.chess_board.push(self.next_move)
-            print(self.chess_board)
-            print(self.chess_board.fen)
-            self.count += 1
-            if self.count < len(self.chess_board_recorded.chess_board.move_stack):
-                self.next_move = self.chess_board_recorded.chess_board.move_stack[
-                    self.count
-                ]
-            self.draw_board()
-
-    def draw_board(self) -> Any:
-        """Draw a chessboard with the starting position and then redraw.
-
-        it for every new move.
-        """
-        repr_svg: str = chess.svg.board(
-            board=self.chess_board,
-            size=390,
-            lastmove=self.chess_board.peek() if self.chess_board.move_stack else None,
-            check=self.chess_board.king(self.chess_board.turn)
-            if self.chess_board.is_check()
-            else None,
+    def draw_board(self) -> None:
+        """Render the real current position and its last recorded move."""
+        side = "White" if self.chess_board.turn else "Black"
+        outcome = self.chess_board.outcome()
+        position_status = (
+            f"Game over · {outcome.result()}" if outcome else f"{side} to move"
         )
-
-        self.board_svg = repr_svg.encode("UTF-8")
-
-        self.draw_board_svg = self.widget_svg.load(self.board_svg)
-
-        return self.draw_board_svg
+        self.status_label.setText(
+            f"Move {self.count} of {len(self.recorded_moves)} · {position_status}"
+        )
+        last_move = self.chess_board.peek() if self.chess_board.move_stack else None
+        last_label = self.chess_board.copy()
+        if last_move is not None:
+            last_label.pop()
+        self.last_action_label.setText(
+            f'<span style="color:{FOCUS}">●</span> Last move · {escape(last_label.san(last_move))}'
+            if last_move is not None
+            else "Starting position"
+        )
+        self.back_button.setEnabled(self.count > 0)
+        self.next_button.setEnabled(self.count < len(self.recorded_moves))
+        self.play_button.setEnabled(self.count < len(self.recorded_moves))
+        self.play_button.setText(
+            "Pause replay" if self.replay_timer.isActive() else "Play replay"
+        )
+        self.position_label.setText("FEN · " + self.chess_board.fen())
+        self.widget_svg.load(
+            chess.svg.board(
+                board=self.chess_board,
+                size=600,
+                colors=CHESS_COLORS,
+                lastmove=last_move,
+                check=self.chess_board.king(self.chess_board.turn)
+                if self.chess_board.is_check()
+                else None,
+            ).encode("utf-8")
+        )

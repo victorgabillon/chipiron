@@ -461,6 +461,7 @@ class MorpionSvgAdapter(SvgGameAdapter):
 
         elements.append("</svg>")
         info = {
+            "status": f"Solo · {payload.moves} moves · {payload.point_count} dots",
             "fen": (
                 f"variant={payload.variant} moves={payload.moves} points={payload.point_count}"
             ),
