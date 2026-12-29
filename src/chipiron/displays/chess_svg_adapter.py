@@ -10,6 +10,7 @@ from atomheart.games.chess.board.utils import FenPlusHistory
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QPushButton
 
+from chipiron.displays.native_theme import CHESS_COLORS
 from chipiron.displays.svg_adapter_errors import InvalidSvgAdapterPayloadTypeError
 from chipiron.displays.svg_adapter_protocol import (
     ClickResult,
@@ -64,6 +65,7 @@ class ChessSvgAdapter(SvgGameAdapter):
         repr_svg = chess.svg.board(
             board=board_chi.chess_board,
             size=size,
+            colors=CHESS_COLORS,
             lastmove=board_chi.chess_board.peek()
             if board_chi.chess_board.move_stack
             else None,
@@ -86,6 +88,16 @@ class ChessSvgAdapter(SvgGameAdapter):
             svg_bytes=repr_svg.encode("UTF-8"),
             info={
                 "round": str(board_chi.fullmove_number),
+                "status": (
+                    f"Game over · {board_chi.chess_board.result()}"
+                    if board_chi.chess_board.is_game_over()
+                    else (
+                        "White to move"
+                        if board_chi.chess_board.turn
+                        else "Black to move"
+                    )
+                    + (" · Check" if board_chi.chess_board.is_check() else "")
+                ),
                 "fen": str(board_chi.fen),
                 "legal_move_count": str(len(all_moves_uci_chi)),
                 "legal_moves": "\n".join(f"    {chunk}" for chunk in chunks),

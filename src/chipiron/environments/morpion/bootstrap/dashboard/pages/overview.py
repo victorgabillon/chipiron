@@ -8,9 +8,15 @@ from chipiron.environments.morpion.bootstrap.dashboard.theme import (
     page_header,
     worker_strip,
 )
-from chipiron.environments.morpion.bootstrap.dashboard.view_model import mapping, number
+from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+    mapping,
+    number,
+    timestamp,
+)
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
         BootstrapDashboardSnapshot,
     )
@@ -24,61 +30,403 @@ def trend(
     color: str,
     key: str,
     log_scale: bool = False,
+    staircase: bool = False,
+    markers_only: bool = False,
+    height: int = 260,
+    x_title: str | None = None,
+    snapshot: BootstrapDashboardSnapshot | None = None,
+    selected_index: int | None = None,
 ) -> None:
     """Render bounded interactive time data without changing reusable plot APIs."""
     import plotly.graph_objects as go
 
+    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
+        budget_limit,
+        restart_marks,
+        timeline_axis,
+    )
+
     with st.container(border=True):
         st.markdown(f"**{title}**")
         if not rows:
-            st.caption("Waiting for the first saved observation.")
+            st.caption(
+                "No observations placeable on this axis. Retained evidence remains in the tables; try Observation order or Wall time for dated samples."
+            )
             return
         rows = loss_plot_rows(st, rows, log_scale=log_scale)
+        if all(row.get("position_kind") == "Learning round" for row in rows):
+            x_title = "Learning round"
+            st.caption(
+                "Timing unavailable for part of this history · learning-round fallback."
+            )
         figure = go.Figure()
-        groups = sorted({str(row.get("series", title)) for row in rows})
-        for index, group in enumerate(groups):
-            points = [row for row in rows if str(row.get("series", title)) == group]
+        groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for row in rows:
+            group = (
+                str(row.get("series", title)),
+                str(row.get("segment", "retained-history")),
+                str(row.get("branch", "")),
+            )
+            groups.setdefault(group, []).append(row)
+        names = sorted({group[0] for group in groups})
+        seen_names: set[str] = set()
+        for group, points in sorted(groups.items()):
+            points = sorted(points, key=lambda point: point["time"])
+            name = group[0]
             figure.add_trace(
                 go.Scatter(
                     x=[p["time"] for p in points],
                     y=[p["value"] for p in points],
-                    name=group,
-                    mode="lines+markers",
+                    name=name,
+                    legendgroup=name.removesuffix(" · rolled back"),
+                    showlegend=name not in seen_names
+                    and not name.endswith(" · rolled back"),
+                    mode="markers+text" if markers_only else "lines+markers",
+                    text=[f"{p['value']:,.0f}" for p in points]
+                    if markers_only
+                    else None,
+                    textposition="bottom left",
+                    cliponaxis=False,
+                    connectgaps=False,
                     line={
-                        "color": color if index == 0 else PALETTE["blue"],
+                        "color": points[0].get("color")
+                        or (
+                            color
+                            if len(names) == 1
+                            else [
+                                "#006757",
+                                "#24617a",
+                                "#ae632b",
+                                "#755c99",
+                                "#af4768",
+                                "#526c29",
+                                "#476481",
+                                "#795648",
+                                "#666666",
+                            ][names.index(name) % 9]
+                        ),
                         "width": 2,
+                        "dash": "dash"
+                        if "rolled back" in name
+                        else "dot"
+                        if "Train" in name
+                        else "solid",
+                        "shape": "hv" if staircase else "linear",
                     },
-                    marker={"size": 4},
+                    marker={"size": 11 if markers_only else 4},
                     customdata=[
                         [
                             p.get("origin", "Saved observation"),
-                            p.get("observed_at", p["time"]),
+                            p.get(
+                                "paris_time", p.get("observed_at", "Date unavailable")
+                            ),
                             p.get("elapsed_origin", "Artifact timestamp"),
+                            p.get("segment", "Session unverified"),
+                            p.get("source", p.get("origin", "Source unavailable")),
                         ]
                         for p in points
                     ],
-                    hovertemplate="%{x}<br>%{y:,.4g}<br>%{customdata[0]}<br>%{customdata[1]}<br>%{customdata[2]}<extra>%{fullData.name}</extra>",
+                    hovertemplate="%{x}<br>%{y:,.4g}<br>%{customdata[0]}<br>%{customdata[1]}<br>%{customdata[2]}<br>%{customdata[3]}<br>%{customdata[4]}<extra>%{fullData.name}</extra>",
+                )
+            )
+            seen_names.add(name)
+        if selected_index is not None:
+            selected = rows[selected_index]
+            figure.add_trace(
+                go.Scatter(
+                    x=[selected["time"]],
+                    y=[selected["value"]],
+                    mode="markers",
+                    name="Selected observation",
+                    showlegend=False,
+                    cliponaxis=False,
+                    marker={
+                        "size": 13,
+                        "color": PALETTE["focus"],
+                        "line": {"color": "#13352f", "width": 2},
+                    },
+                    hovertemplate="Selected observation<br>%{y:,} retained nodes<extra></extra>",
                 )
             )
         figure.update_layout(
-            height=210,
-            margin={"l": 8, "r": 8, "t": 12, "b": 8},
+            height=height,
+            margin={"l": 8, "r": 8, "t": 24, "b": 8},
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            font={"family": "Arial, sans-serif", "size": 11, "color": "#697873"},
-            showlegend=len(groups) > 1,
-            legend={"orientation": "h", "y": 1.25},
-            xaxis={"showgrid": False, "title": None, "nticks": 3, "tickangle": 0},
+            font={"family": "DM Sans, sans-serif", "size": 13, "color": "#516961"},
+            showlegend=len(seen_names) > 1,
+            legend={
+                "orientation": "h",
+                "y": 1.05,
+                "yanchor": "bottom",
+                "font": {"size": 12},
+            },
+            xaxis={
+                "showgrid": False,
+                "title": x_title,
+                "nticks": 5,
+                "tickangle": 0,
+                "automargin": True,
+                "ticklabeloverflow": "allow",
+            },
             yaxis={
                 "gridcolor": "#edf0eb",
                 "zeroline": False,
                 "title": None,
                 "type": "log" if log_scale else "linear",
+                "dtick": 1 if log_scale else None,
+                "exponentformat": "power",
+                "tickformat": None if log_scale else ",.0f",
+                "automargin": True,
             },
         )
+        if snapshot is not None and x_title != "Learning round":
+            figure.update_xaxes(**timeline_axis(snapshot, mode=snapshot.time_mode))
+            if snapshot.time_mode == "Experiment budget":
+                for index, mark in enumerate(restart_marks(snapshot), 1):
+                    figure.add_vline(
+                        x=mark["hours"],
+                        line_width=1,
+                        line_dash="dot",
+                        line_color="#9ba9a4",
+                        annotation_text=f"R{index}",
+                        annotation_position="top",
+                    )
+                if staircase:
+                    last = max(rows, key=lambda row: row["time"])
+                    figure.add_shape(
+                        type="line",
+                        x0=last["time"],
+                        y0=last["value"],
+                        x1=budget_limit(snapshot) / 3600,
+                        y1=last["value"],
+                        line={"color": color, "width": 2},
+                    )
         st.plotly_chart(
             figure, width="stretch", config={"displayModeBar": False}, key=key
         )
+        if any("rolled back" in name for name in seen_names):
+            st.caption(
+                "Dashed curves: retained ancestor acceptances later rolled back. Solid curves: selected ancestry. Legend controls apply to both."
+            )
+        if (
+            staircase
+            and snapshot is not None
+            and snapshot.time_mode == "Experiment budget"
+        ):
+            st.caption(
+                "The staircase carries the retained best record to the budget endpoint; the hold adds no measurement."
+            )
+        if (
+            snapshot is not None
+            and snapshot.time_mode == "Experiment budget"
+            and x_title != "Learning round"
+        ):
+            st.caption(
+                "Paris restart references · "
+                + " · ".join(
+                    f"R{i}: {mark['hours']:.2f} h / {mark['paris']}"
+                    for i, mark in enumerate(restart_marks(snapshot), 1)
+                )
+            )
+        with st.expander("Inspect observations · keyboard accessible"):
+            labels = [
+                f"{i + 1} · {p.get('series', title)} · {p.get('paris_time', p.get('observed_at', 'Date unavailable'))} · {p['value']}"
+                for i, p in enumerate(rows)
+            ]
+            chosen = st.selectbox(
+                "Observation",
+                range(len(rows)),
+                format_func=lambda i: labels[i],
+                key=key + "-observation",
+            )
+            st.write({
+                k: v for k, v in rows[chosen].items() if k != "state_ref_payload"
+            })
+            st.dataframe(
+                [
+                    {k: v for k, v in p.items() if k != "state_ref_payload"}
+                    for p in rows
+                ],
+                hide_index=True,
+                width="stretch",
+            )
+
+
+def time_origin(snapshot: BootstrapDashboardSnapshot) -> datetime | None:
+    """Use the shared evidence clock on every page, independent of filters."""
+    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
+        time_origin as shared_origin,
+    )
+
+    return shared_origin(snapshot)
+
+
+def relative_rows(
+    snapshot: BootstrapDashboardSnapshot, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Position only evidenced observations; incomplete clocks use wall time."""
+    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
+        project_rows,
+    )
+
+    return project_rows(snapshot, rows, mode=snapshot.time_mode)
+
+
+def tree_rows(
+    snapshot: BootstrapDashboardSnapshot, *, observed_at: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Refresh is not a measurement: undated live counters remain in a table."""
+    del observed_at  # Retained caller compatibility; never date science by refresh.
+    return relative_rows(
+        snapshot,
+        [
+            {
+                **row,
+                "axis_mode": snapshot.time_mode,
+                "value": row["nodes"],
+                "series": "Retained graph measurements",
+                "origin": row["source"],
+            }
+            for row in snapshot.scientific_history.get("graph", ())
+        ],
+    )
+
+
+def observation_change(rows: list[dict[str, Any]], selected: int) -> dict[str, object]:
+    """Compare saved counts on one ancestry; never infer work between samples."""
+    current = rows[selected]
+    previous = next(
+        (
+            row
+            for row in reversed(rows[:selected])
+            if row.get("branch", "") == current.get("branch", "")
+            and row["time"] < current["time"]
+        ),
+        None,
+    )
+    result: dict[str, object] = {
+        "difference": None,
+        "interval_seconds": None,
+        "interval_kind": "Unavailable",
+        "previous": previous,
+    }
+    if previous is None:
+        return result
+    before, after = number(previous.get("value")), number(current.get("value"))
+    if before is not None and after is not None:
+        result["difference"] = after - before
+    start, end = (
+        timestamp(previous.get("observed_at")),
+        timestamp(current.get("observed_at")),
+    )
+    if start is not None and end is not None and end >= start:
+        result["interval_seconds"] = (end - start).total_seconds()
+        result["interval_kind"] = "Recorded wall interval · includes any gaps"
+    elif (
+        current.get("axis_mode") == previous.get("axis_mode") == "Experiment budget"
+        and current.get("position_kind") != "Observation order"
+        and previous.get("position_kind") != "Observation order"
+    ):
+        result["interval_seconds"] = (current["time"] - previous["time"]) * 3600
+        result["interval_kind"] = (
+            "Estimated budget display interval · not measured work"
+        )
+    return result
+
+
+def render_tree_growth(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
+    """Link an accessible selector, chart and evidence card without new reads."""
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
+
+    rows = sorted(tree_rows(snapshot), key=lambda row: row["time"])
+    selected = None
+    if rows:
+        identities = [
+            repr(
+                tuple(
+                    row.get(field)
+                    for field in (
+                        "source",
+                        "kind",
+                        "generation",
+                        "value",
+                        "observed_at",
+                        "branch",
+                        "incarnation",
+                    )
+                )
+            )
+            for row in rows
+        ]
+        selection_key = f"graph-observation:{snapshot.work_dir}"
+        if st.session_state.get(selection_key) not in identities:
+            st.session_state.pop(selection_key, None)
+        selected_identity = st.selectbox(
+            "Selected graph observation",
+            identities,
+            index=len(rows) - 1,
+            format_func=lambda value: (
+                f"{identities.index(value) + 1} · {rows[identities.index(value)].get('kind', 'Saved observation')} · {display(rows[identities.index(value)]['value'])} nodes"
+            ),
+            key=selection_key,
+            help="The orange dot marks this same observation. Selection only changes the display; it never loads a checkpoint or starts a search.",
+        )
+        selected = identities.index(selected_identity)
+    chart, inspector = st.columns([2, 1])
+    with chart:
+        trend(
+            st,
+            title="Retained graph · observed counts",
+            rows=rows,
+            color=PALETTE["green"],
+            key="overview-tree",
+            markers_only=False,
+            height=330,
+            snapshot=snapshot,
+            selected_index=selected,
+        )
+    with inspector, st.container(border=True):
+        st.html(
+            '<div class="operator-selected"><strong>Selected observation</strong></div>'
+        )
+        if selected is None:
+            st.info(
+                "No count can be placed on this axis. Undated evidence stays below; no growth is inferred."
+            )
+        else:
+            row = rows[selected]
+            change = observation_change(rows, selected)
+            st.metric("Retained nodes", display(row["value"]))
+            st.metric("Change from prior observation", display(change["difference"]))
+            st.metric("Interval · seconds", display(change["interval_seconds"]))
+            st.caption(str(change["interval_kind"]))
+            st.caption(str(row.get("paris_time", "Measurement date unavailable")))
+            st.caption(
+                "A count difference is not a count of search operations. Recovery can reduce the graph."
+            )
+            with st.expander("Selected evidence and source"):
+                st.write({
+                    key: value
+                    for key, value in row.items()
+                    if key != "state_ref_payload"
+                })
+                if change["previous"] is not None:
+                    st.write({"Compared with": change["previous"]})
+    st.caption(
+        "Nodes are retained graph measurements; connecting lines are visual guides between saved samples. Branches, principal variations and search-operation counts are not inferred from these totals."
+    )
+    undated = [
+        row
+        for row in snapshot.scientific_history.get("graph", ())
+        if timestamp(row.get("time")) is None
+    ]
+    if undated:
+        with st.expander(f"{len(undated)} counts without measurement dates"):
+            st.dataframe(undated, hide_index=True, width="stretch")
+            st.caption(
+                "No chronological ordering is claimed for undated manifests. A live file is an observation, not a certified recovery point."
+            )
 
 
 def loss_scale(st: Any, *, key: str) -> bool:
@@ -114,9 +462,45 @@ def history_rows(
     snapshot: BootstrapDashboardSnapshot, section: str, field: str
 ) -> list[dict[str, Any]]:
     """Extract only present numeric observations; never interpolate missing values."""
+    if section == "record" and snapshot.scientific_history.get("records"):
+        best = 0
+        rows = []
+        for row in sorted(
+            snapshot.scientific_history["records"], key=lambda r: r["time"]
+        ):
+            value = (
+                row["moves"]
+                if field == "current_best_moves_since_start"
+                else row["total_points"]
+            )
+            best = max(best, value)
+            rows.append({
+                **row,
+                "time": row["time"],
+                "value": best,
+                "incarnation": mapping(row.get("origin")).get("incarnation"),
+                "origin": "Origin classification unavailable"
+                if row["inherited"] is None
+                else "Inherited certified record"
+                if row["inherited"]
+                else "New certified record",
+            })
+        return rows
+    if section == "tree" and snapshot.scientific_history.get("graph"):
+        return [
+            {
+                "time": row["generation"],
+                "value": row["nodes"],
+                "series": row["kind"],
+                "origin": row["source"],
+                "observed_at": row["time"] or "Timestamp not retained",
+            }
+            for row in snapshot.scientific_history["graph"]
+            if row["generation"] is not None
+        ]
     if section == "record" and snapshot.dataset_history:
         rows = []
-        best = None
+        dataset_best = None
         for artifact in snapshot.dataset_history:
             record = mapping(artifact.get("record_status"))
             value = number(record.get(field))
@@ -125,8 +509,13 @@ def history_rows(
                 or record.get("current_best_is_terminal") is True
             )
             if value is not None and certified:
-                best = value if best is None else max(best, value)
-                rows.append({"time": artifact.get("updated_at_utc"), "value": best})
+                dataset_best = (
+                    value if dataset_best is None else max(dataset_best, value)
+                )
+                rows.append({
+                    "time": artifact.get("updated_at_utc"),
+                    "value": dataset_best,
+                })
         return rows
     return [
         {"time": row.get("timestamp_utc"), "value": value}
@@ -141,21 +530,38 @@ def history_rows(
 
 
 def loss_rows(
-    snapshot: BootstrapDashboardSnapshot, evaluator: str | None = None
+    snapshot: BootstrapDashboardSnapshot,
+    evaluator: str | None = None,
+    *,
+    axis: str = "Shared experiment axis",
 ) -> list[dict[str, Any]]:
     """Prefer completed pipeline training metrics, with generation-time provenance."""
-    source = [
-        (row.get("updated_at_utc"), mapping(row.get("evaluator_results")))
-        for row in snapshot.training_history
+    artifacts = snapshot.training_history + tuple(
+        snapshot.scientific_history.get("historical_training", ())
+    ) or tuple(
+        {
+            "updated_at_utc": row.get("timestamp_utc"),
+            "evaluator_results": row.get("evaluators", {}),
+        }
+        for row in snapshot.history
+    )
+    starts = [
+        number(mapping(row.get("_dashboard")).get("started_unix_s"))
+        for row in artifacts
     ]
-    if not source:
-        source = [
-            (row.get("timestamp_utc"), mapping(row.get("evaluators")))
-            for row in snapshot.history
-        ]
+    first = min((value for value in starts if value is not None), default=None)
     rows = []
-    for time, metrics in source:
-        for name, result in metrics.items():
+    for artifact in artifacts:
+        provenance = mapping(artifact.get("_dashboard"))
+        time = artifact.get("updated_at_utc")
+        if axis == "Learning round":
+            time = provenance.get("learning_round")
+        elif axis == "Elapsed since first retained training (s)":
+            finish = number(provenance.get("finished_unix_s"))
+            time = finish - first if finish is not None and first is not None else None
+        if time is None and axis not in {"Elapsed time (h)", "Shared experiment axis"}:
+            continue
+        for name, result in mapping(artifact.get("evaluator_results")).items():
             if evaluator is not None and name != evaluator:
                 continue
             for field, label in [
@@ -167,116 +573,189 @@ def loss_rows(
                     rows.append({
                         "time": time,
                         "value": value,
-                        "series": label if evaluator else name + " · " + label,
+                        "source": provenance.get("source", "history.jsonl"),
+                        "branch": "unknown"
+                        if provenance.get("inherited", False) is None
+                        else provenance.get("branch", "selected"),
+                        "evaluator": name,
+                        "split": label,
+                        "series": (label if evaluator else name + " · " + label)
+                        + (
+                            " · rolled back"
+                            if provenance.get("branch") == "rolled-back"
+                            else ""
+                        ),
+                        "origin": (
+                            "Accepted training · ancestry unresolved"
+                            if provenance.get("inherited") is None
+                            else "Inherited accepted training"
+                            if provenance.get("inherited")
+                            else "Accepted training"
+                        )
+                        if provenance
+                        else "Historical saved training",
+                        "round": provenance.get("learning_round"),
+                        "attempt": provenance.get("attempt_id"),
+                        "observed_at": artifact.get("updated_at_utc"),
                     })
-    return rows
+    if axis not in {"Elapsed time (h)", "Shared experiment axis"}:
+        return rows
+    projected = relative_rows(snapshot, rows)
+    if snapshot.time_mode == "Experiment budget" and len(projected) < len(rows):
+        return [
+            {**row, "position_kind": "Learning round", "segment": "retained-history"}
+            for row in loss_rows(snapshot, evaluator, axis="Learning round")
+        ]
+    return projected
 
 
 def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
-    """Render the lightweight default page without checkpoint or weight loading."""
-    page_header(
-        st, snapshot, "Bootstrap", "A clear view of search, records and learning."
-    )
-    metric_row(
-        st,
-        [
-            ("Generation", snapshot.generation),
-            ("Tree nodes", snapshot.tree_nodes),
-            ("Active evaluator", snapshot.evaluator_name),
-            ("Dataset rows", snapshot.dataset_rows),
-            ("Certified · points", snapshot.record.get("current_best_total_points")),
-            ("Frontier · points", snapshot.frontier.get("current_best_total_points")),
-        ],
-    )
-    if snapshot.event.get("generation") != snapshot.generation and snapshot.event:
-        st.caption(
-            "Current saved generation: "
-            f"{snapshot.generation}. Latest completed cycle summary: generation "
-            f"{snapshot.event.get('generation', 'unknown')}. "
-            "History charts retain their recorded cycle boundaries."
-        )
-    st.caption(snapshot.status_detail)
-    worker_strip(st, snapshot)
-    from chipiron.environments.morpion.bootstrap.dashboard.pipeline_view import (
-        resource_summary,
-        schedule_summary,
-        score_rows,
-    )
+    """Lead with observed, recoverable and independent evidence, never refresh time."""
     from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
 
-    schedule = schedule_summary(snapshot)
-    resources = resource_summary(snapshot)
+    page_header(
+        st,
+        snapshot,
+        "Experiment overview",
+        "Search, learning and records across pauses and restarts.",
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        recovery_summary,
+    )
+
+    recovery = recovery_summary(snapshot)
+    live = snapshot.live_progress
+    terminal = (
+        snapshot.status != "running"
+        and live.get("phase") in {"FAILED", "PAUSED", "STOPPED"}
+    ) or snapshot.status in {
+        "failed",
+        "stopped",
+        "paused",
+        "completed",
+        "interrupted",
+        "exhausted",
+    }
+    if snapshot.status == "clean-time-ended":
+        st.success(
+            "Completed within the original cumulative experiment budget. Native cleanup is confirmed; no experiment is running."
+        )
+    elif terminal:
+        st.warning(
+            "Stopped · last observed. Refresh only checks saved evidence; it does not advance the experiment."
+        )
+    elif snapshot.status != "running":
+        st.info(
+            "Liveness is not established. Saved observations are not proof that workers are running."
+        )
     metric_row(
         st,
         [
-            ("Lookahead · cycles", schedule["Lookahead L · ordinary cycles"]),
+            ("Last observed nodes", live.get("nodes", snapshot.tree_nodes)),
+            ("Recovery root · nodes", snapshot.tree_nodes),
             (
-                "Window cycles completed",
-                schedule["Completed ordinary cycles in window"],
+                "Certified record · moves",
+                snapshot.record.get("current_best_moves_since_start"),
             ),
+            ("Accepted learning round", recovery["accepted_round"]),
             (
-                "Window cycles remaining",
-                schedule["Remaining ordinary cycles in window"],
-            ),
-            (
-                "Owner elapsed · seconds",
-                resources["Owner elapsed seconds · startup/cleanup included"],
+                "Accounted budget · seconds",
+                snapshot.scientific_history.get("clock", {}).get("accounted_seconds"),
             ),
         ],
     )
-    quality = score_rows(snapshot)
-    if quality:
-        trend(
-            st,
-            title="Best certified game score · total points versus elapsed seconds",
-            rows=quality,
-            color=PALETTE["amber"],
-            key="overview-quality-elapsed",
-        )
-    else:
+    st.caption("Accepted round source: " + recovery["accepted_round_source"])
+    if live:
         st.caption(
-            "Score versus elapsed time unavailable: associate a runtime with a recorded start and certified observations."
+            "Live observation date: unavailable unless explicitly recorded. "
+            f"Growth generation {display(live.get('generation'))} · completed cycle {display(live.get('cycle'))}. "
+            "These are distinct from recovery and training generations."
         )
-    st.caption(
-        "Greek cross starts with 36 points; total points = initial points + moves since start. These exact/terminal scores cover inspected saved observations, not an exhaustive final-tree record. Times are Dataset publication or Growth observation times, not proven discovery times. Elapsed seconds use the declared owner start (or saved owner process creation for a live run), including startup."
-    )
-    st.caption(
-        f"Coverage: {len(snapshot.dataset_history)} recent Dataset artifacts and {len(snapshot.history)} Growth history observations; missing observations are not interpolated."
-    )
-    st.caption(
-        "Certified moves since start: "
-        + display(snapshot.record.get("current_best_moves_since_start"))
-    )
-    left, middle, right = st.columns(3)
-    with left:
-        trend(
+    with st.expander("Recovery and independent evidence"):
+        parents = [
+            row
+            for row in snapshot.scientific_history.get("graph", ())
+            if row.get("kind") == "Restored parent checkpoint"
+        ]
+        rows = [
+            {
+                "Evidence": "Restored parent checkpoint",
+                "Nodes": row["nodes"],
+                "Generation": row.get("generation"),
+            }
+            for row in parents
+        ]
+        rows.append({
+            "Evidence": "Selected durable recovery root",
+            "Nodes": snapshot.tree_nodes,
+            "Generation": snapshot.generation,
+        })
+        if live:
+            rows.append({
+                "Evidence": "Last live observation · not a recovery promise",
+                "Nodes": live.get("nodes"),
+                "Generation": live.get("generation"),
+            })
+        st.dataframe(rows, hide_index=True, width="stretch")
+        metric_row(
             st,
-            title="Certified record progression",
-            rows=history_rows(snapshot, "record", "current_best_total_points"),
-            color=PALETTE["amber"],
-            key="overview-record",
+            [
+                (
+                    "Unpublished observed difference · nodes",
+                    recovery["unpublished_observed_difference"],
+                ),
+                (
+                    "Authenticated credit cap · seconds",
+                    recovery["remaining_cap_seconds"],
+                ),
+            ],
         )
-    with middle:
-        trend(
-            st,
-            title="Tree growth",
-            rows=history_rows(snapshot, "tree", "num_nodes"),
-            color=PALETTE["green"],
-            key="overview-tree",
+        st.caption(
+            "The unpublished difference compares the same incarnation's last observed count with its published checkpoint; it is not a verified loss or a recovery promise."
         )
-    losses = loss_rows(
-        snapshot, str(snapshot.evaluator_name) if snapshot.evaluator_name else None
+        st.caption("Complete cold restoration: " + recovery["cold_restoration"])
+        st.caption(
+            "Credit is a conservative whole-second upper bound from authenticated accounting, not active display time or permission to restart."
+        )
+        if snapshot.recovery_credit.get("reason"):
+            st.caption(str(snapshot.recovery_credit["reason"]))
+        moves = snapshot.record.get("current_best_moves_since_start")
+        st.write(
+            f"Independent record: {display(moves)} moves + 36 starting points = {display(snapshot.record.get('current_best_total_points'))} points."
+        )
+        st.caption(
+            "A certified record survives rollback. Membership in the restored graph is not implied."
+        )
+    render_tree_growth(st, snapshot)
+    trend(
+        st,
+        title="Independent certified records · moves",
+        rows=relative_rows(
+            snapshot, history_rows(snapshot, "record", "current_best_moves_since_start")
+        ),
+        color=PALETTE["amber"],
+        key="overview-record",
+        staircase=True,
+        snapshot=snapshot,
     )
-    with right:
-        logarithmic = loss_scale(st, key="overview-loss-scale")
-        trend(
-            st,
-            title="Evaluator learning · saved loss",
-            rows=losses,
-            color=PALETTE["green"],
-            key="overview-loss",
-            log_scale=logarithmic,
+    logarithmic = loss_scale(st, key="overview-loss-scale")
+    losses = [
+        row
+        for row in loss_rows(
+            snapshot, str(snapshot.evaluator_name) if snapshot.evaluator_name else None
         )
+        if row.get("split") == "Validation"
+    ]
+    trend(
+        st,
+        title="Selected evaluator · validation loss",
+        rows=losses,
+        color=PALETTE["green"],
+        key="overview-loss",
+        log_scale=logarithmic,
+        snapshot=snapshot,
+    )
     st.caption(
-        "Certified results and frontier estimates are distinct. Saved training loss does not establish gameplay strength."
+        "Loss describes the recorded cohort and objective; it is not gameplay strength. Missing metrics and raw worker diagnostics are available under Operations."
     )
+    worker_strip(st, snapshot)

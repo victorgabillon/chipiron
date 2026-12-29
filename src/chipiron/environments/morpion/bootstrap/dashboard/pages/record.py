@@ -9,7 +9,7 @@ from chipiron.environments.morpion.bootstrap.dashboard.theme import (
 )
 from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
 
-from .overview import history_rows, trend
+from .overview import history_rows, relative_rows, trend
 
 if TYPE_CHECKING:
     from chipiron.environments.morpion.bootstrap.dashboard.history_view import (
@@ -65,6 +65,76 @@ def render_record_replay(
     st.image(build_certified_record_replay_svg(board, move_index), width="stretch")
 
 
+def render_archive(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
+    """Replay independently certified records without reading any saved graph."""
+    import json
+
+    from chipiron.environments.morpion.bootstrap.dashboard.record_replay import (
+        prepare_replay,
+        render_prepared_replay,
+    )
+
+    records = sorted(
+        snapshot.scientific_history["records"], key=lambda row: row["moves"]
+    )
+    selected = st.selectbox(
+        "Certified record · moves since start",
+        [row["moves"] for row in records],
+        index=len(records) - 1,
+    )
+    row = next(row for row in records if row["moves"] == selected)
+    metric_row(
+        st,
+        [
+            ("Moves since start", row["moves"]),
+            ("Total points · 36 + moves", row["total_points"]),
+        ],
+    )
+    st.success("Independently certified legal record")
+    projected = relative_rows(snapshot, [row])
+    st.caption(
+        (
+            "Origin classification unavailable"
+            if row["inherited"] is None
+            else "Inherited discovery"
+            if row["inherited"]
+            else "New discovery"
+        )
+        + " · "
+        + (projected[0]["paris_time"] if projected else "Date unavailable")
+    )
+    st.caption(
+        "Discovery generation: "
+        + str(row["origin"].get("logical_generation"))
+        + ". This record survives rollback; membership of the restored or current graph is not implied."
+    )
+    render_prepared_replay(
+        prepare_replay(
+            json.dumps(row["state_ref_payload"], sort_keys=True, separators=(",", ":"))
+        ),
+        str(snapshot.work_dir) + ":archive:" + row["sha256"],
+    )
+    trend(
+        st,
+        title="Independent record · moves",
+        rows=relative_rows(
+            snapshot, history_rows(snapshot, "record", "current_best_moves_since_start")
+        ),
+        color="#b78638",
+        key="archive-record-history",
+        snapshot=snapshot,
+        staircase=True,
+    )
+    with st.expander("Certified discovery evidence"):
+        st.dataframe(
+            [
+                {k: v for k, v in item.items() if k != "state_ref_payload"}
+                for item in records
+            ],
+            hide_index=True,
+        )
+
+
 def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     """Load the certified board only on its own page, retaining all source details."""
     from datetime import UTC, datetime
@@ -84,6 +154,9 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     page_header(
         st, snapshot, "Record replay", "Explore a saved solution, one move at a time."
     )
+    if snapshot.scientific_history.get("records"):
+        render_archive(st, snapshot)
+        return
     identity = source_identity(snapshot.work_dir, snapshot.run_state, snapshot.event)
     saved = None
     verified = False
@@ -245,9 +318,13 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         trend(
             st,
             title="Certified record history",
-            rows=history_rows(snapshot, "record", "current_best_total_points"),
+            rows=relative_rows(
+                snapshot,
+                history_rows(snapshot, "record", "current_best_moves_since_start"),
+            ),
             color=PALETTE["amber"],
             key="record-history",
+            snapshot=snapshot,
         )
     with st.expander("Advanced record details"):
         st.write("Certified record metadata")

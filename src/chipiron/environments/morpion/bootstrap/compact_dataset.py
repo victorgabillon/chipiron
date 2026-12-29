@@ -8,7 +8,7 @@ No native graph or complete collection of state payloads is retained here.
 import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from anemone.checkpoints import checkpoint_payload_to_jsonable
 from anemone.training_export import TrainingTreeSnapshot
@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     )
 
     from .bootstrap_args import MorpionBootstrapArgs
+    from .runtime.observations import NativePopulationFacts
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,19 @@ class _CaptureSource:
     root_node_id: str | None
     nodes: TrainingNodes
     metadata: Mapping[str, Any]
+
+
+@runtime_checkable
+class NativePopulation(Protocol):
+    """Native reached-state facts let complete analysis defer replay anchors."""
+
+    def population_nodes(self) -> Iterator[TrainingNodeSnapshot]:
+        """Yield every scalar node in the existing depth/creation export order."""
+        ...
+
+    def reference_facts(self, key: str) -> NativePopulationFacts:
+        """Return the current source-fenced physical/canonical association."""
+        ...
 
 
 def compact_dataset_stream(
@@ -82,6 +96,7 @@ def compact_dataset_stream(
         "Compact input requires authenticated scientific values",
     )
     validate_source()
+    native_population = source if isinstance(source, NativePopulation) else None
     contracts: dict[str, Mapping[str, Any]] = {}
     confidence = full_dataset_confidence(args, contracts, provenance, mixed_source)
     assert confidence is not None
@@ -91,7 +106,8 @@ def compact_dataset_stream(
     rows: dict[str, MorpionSupervisedRow] = {}
     row_metadata: dict[str, str] = {}
     identities: dict[str, str] = {}
-    references: dict[str, tuple[int, str]] = {}
+    references: dict[str, tuple[int, str | None]] = {}
+    physical_associations: dict[str, str] = {}
 
     def raw_row(node: TrainingNodeSnapshot) -> MorpionSupervisedRow | None:
         return training_node_to_morpion_supervised_row(
@@ -103,6 +119,7 @@ def compact_dataset_stream(
             dataset_target_source=args.dataset_target_source,
             confidence=confidence,
             _validated_state_ref_normalizer=checkpoint_payload_to_jsonable,
+            _allow_missing_state_ref=native_population is not None,
         )
 
     def compact_row(row: MorpionSupervisedRow) -> MorpionSupervisedRow:
@@ -127,7 +144,12 @@ def compact_dataset_stream(
 
         def __iter__(self) -> Iterator[TrainingNodeSnapshot]:
             require(not nodes, "Population capture cannot be repeated")
-            for order, node in enumerate(source.nodes):
+            population = (
+                source.nodes
+                if native_population is None
+                else native_population.population_nodes()
+            )
+            for order, node in enumerate(population):
                 require(node.node_id not in contracts, "Duplicate population node")
                 contracts[node.node_id] = copy.deepcopy(
                     dict(load_contract(node.node_id))
@@ -141,19 +163,37 @@ def compact_dataset_stream(
                         value_contract=contracts[node.node_id],
                     )
                 )
-                payload = node.state_ref_payload
-                require(
-                    isinstance(payload, (tuple, list))
-                    and len(payload) == 2
-                    and isinstance(payload[1], (tuple, list)),
-                    "Expected authenticated compact state reference",
-                )
-                assert isinstance(payload, (tuple, list))
-                identities[node.node_id] = canonical_key(payload)
-                references[node.node_id] = (
-                    len(payload[1]),
-                    state_reference_digest(payload),
-                )
+                if native_population is None:
+                    payload = node.state_ref_payload
+                    require(
+                        isinstance(payload, (tuple, list))
+                        and len(payload) == 2
+                        and isinstance(payload[1], (tuple, list)),
+                        "Expected authenticated compact state reference",
+                    )
+                    assert isinstance(payload, (tuple, list))
+                    identities[node.node_id] = canonical_key(payload)
+                    references[node.node_id] = (
+                        len(payload[1]),
+                        state_reference_digest(payload),
+                    )
+                else:
+                    require(
+                        node.state_ref_payload is None,
+                        "Native population must not manufacture replay anchors",
+                    )
+                    facts = native_population.reference_facts(node.node_id)
+                    require(
+                        isinstance(facts.played_moves, int)
+                        and not isinstance(facts.played_moves, bool)
+                        and facts.played_moves >= 0
+                        and len(facts.canonical_identity) == 64
+                        and len(facts.physical_sha256) == 64,
+                        "Malformed native population reference facts",
+                    )
+                    identities[node.node_id] = facts.canonical_identity
+                    references[node.node_id] = facts.played_moves, None
+                    physical_associations[node.node_id] = facts.physical_sha256
                 scalar = replace(node, state_ref_payload=None, metadata={})
                 nodes.append(scalar)
                 captured_nodes[node.node_id] = scalar
@@ -173,6 +213,7 @@ def compact_dataset_stream(
         dataset_target_source=args.dataset_target_source,
         metadata={"bootstrap_generation": generation},
         confidence=confidence,
+        _allow_missing_state_ref=native_population is not None,
     )
     require(len(nodes) == len(source.nodes), "Incomplete population capture")
     require(source.root_node_id in contracts, "Population root is absent")
@@ -202,12 +243,20 @@ def compact_dataset_stream(
     def adjusted(row: MorpionSupervisedRow) -> MorpionSupervisedRow:
         result = family.adjust_row(row)
         if evidence is not None:
+            item = dict(evidence[row.node_id])
+            if (
+                item["state_reference_sha256"] is None
+                and row.state_ref_payload is not None
+            ):
+                item["state_reference_sha256"] = state_reference_digest(
+                    row.state_ref_payload
+                )
             result = replace(
                 result,
                 metadata={
                     **result.metadata,
                     **supervision_metadata(args.value_supervision_policy),
-                    f"{SUPERVISION_KEY}_evidence": dict(evidence[row.node_id]),
+                    f"{SUPERVISION_KEY}_evidence": item,
                 },
             )
         return result
@@ -227,16 +276,36 @@ def compact_dataset_stream(
             )
             loaded.add(node.node_id)
             require(
+                node.state_ref_payload is not None, "Missing selected state reference"
+            )
+            require(
                 replace(node, state_ref_payload=None, metadata={})
                 == captured_nodes[node.node_id],
                 "Selected scalar or topology changed",
             )
             require(
-                dict(load_contract(node.node_id)) == contracts[node.node_id]
-                and state_reference_digest(node.state_ref_payload)
-                == references[node.node_id][1],
-                "Selected source values or state association changed",
+                dict(load_contract(node.node_id)) == contracts[node.node_id],
+                "Selected source values changed",
             )
+            if native_population is None:
+                require(
+                    state_reference_digest(node.state_ref_payload)
+                    == references[node.node_id][1],
+                    "Selected state association changed",
+                )
+            else:
+                facts = native_population.reference_facts(node.node_id)
+                require(
+                    facts.physical_sha256 == physical_associations[node.node_id]
+                    and facts.played_moves == references[node.node_id][0]
+                    and facts.canonical_identity == identities[node.node_id]
+                    and canonical_key(node.state_ref_payload)
+                    == facts.canonical_identity
+                    and facts.anchor_sha256 is not None
+                    and state_reference_digest(node.state_ref_payload)
+                    == facts.anchor_sha256,
+                    "Selected native physical state association changed",
+                )
             row = raw_row(node)
             require(
                 row is not None

@@ -1,0 +1,64 @@
+/* The orange tip highlights a move. Text uses dark ink on cream. */
+:root {
+    --chipiron-ink: #173730;
+    --chipiron-green: #006757;
+    --chipiron-cream: #f8f6ef;
+    --chipiron-orange: #ff602e;
+}
+
+.wy-side-nav-search, .wy-nav-top { background: var(--chipiron-cream); }
+.wy-side-nav-search > a:hover { background: transparent; }
+.wy-side-nav-search > a img.logo { width: 202px; max-width: 100%; }
+.wy-side-nav-search input[type="text"] { border-color: var(--chipiron-green); }
+.wy-nav-side { background: var(--chipiron-ink); }
+.wy-menu-vertical p.caption { color: #97e3c9; }
+.wy-menu-vertical a:hover { background: var(--chipiron-green); color: white; }
+.wy-nav-top, .wy-nav-top a, .rst-content h1 { color: var(--chipiron-ink); }
+.chipiron-menu-toggle {
+    float: left;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 30px;
+    line-height: 50px;
+    cursor: pointer;
+}
+@media screen and (max-width: 768px) {
+    .wy-nav-side:not(.shift) { visibility: hidden; }
+}
+.wy-nav-top a::before {
+    content: "";
+    display: inline-block;
+    width: 2rem;
+    height: 2rem;
+    margin-right: .4rem;
+    vertical-align: middle;
+    background: url("Chipiron.svg") center / contain no-repeat;
+}
+.wy-nav-content a:not(.btn) { color: var(--chipiron-green); }
+.wy-nav-content a:not(.btn):hover { text-decoration: underline; }
+.wy-nav-content a:focus-visible, .wy-nav-top a:focus-visible,
+.chipiron-menu-toggle:focus-visible {
+    outline: 2px solid var(--chipiron-green);
+    outline-offset: 3px;
+}
+.chipiron-intro {
+    margin-bottom: 1.5rem;
+    padding: 1.25rem 1.5rem;
+    background: var(--chipiron-cream);
+    color: var(--chipiron-ink);
+    border-left: 4px solid var(--chipiron-orange);
+}
+.chipiron-intro p:first-child { font-size: 1.25rem; }
+.chipiron-intro p { margin-bottom: .75rem; }
+.chipiron-intro p:last-child { margin-bottom: 0; font-weight: bold; }
+
+/* Long identifiers in the guides must fit narrow screens. */
+.rst-content { overflow-wrap: anywhere; }
+/* Keep small inline identifiers readable on the theme's white code background. */
+.rst-content code.literal { color: var(--chipiron-ink); }
+.rst-content p a.reference {
+    text-decoration: underline;
+    text-underline-offset: .15em;
+}

@@ -123,6 +123,7 @@ def validate_search_backend(
     extension = Extension(native_extension())
     require(
         getattr(extension.module, "BOOTSTRAP_CONTRACT", None) == 2
+        and hasattr(getattr(extension.module, "MorpionSearch", None), "direct_page")
         and getattr(extension.module, "PYTHON_ABI", None)
         == f"{sys.version_info.major}.{sys.version_info.minor}",
         "Optional native bridge does not support this Bootstrap contract; rebuild the selected bridge.",

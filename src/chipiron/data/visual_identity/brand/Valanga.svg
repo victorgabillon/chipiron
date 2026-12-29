@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="26 50 1200 1200" role="img" aria-label="Valanga">
+<title>Valanga</title>
+<g id="grasshopper" fill="#0C73A2">
+  <g id="states">
+    <rect x="64" y="919" width="546" height="102" rx="51" fill="#103B34"/>
+    <rect x="642" y="919" width="546" height="102" rx="51" fill="#FF602E"/>
+  </g>
+  <g id="antennae">
+    <path d="M827 512C821 404 878 321 963 306L968 325C899 343 852 409 851 513ZM910 513C941 426 1021 360 1122 379L1116 401C1043 388 968 447 931 526Z"/>
+    <g fill="#103B34">
+      <circle cx="973" cy="312" r="30"/>
+      <circle cx="1123" cy="391" r="32.5"/>
+    </g>
+  </g>
+  <path id="wing" d="M175 717C143 724 69 742 69 764C69 782 116 799 153 807ZM236 817L290 690Q610 603 726 603L743 682C700 775 514 858 236 817Z"/>
+  <path id="leap" d="M151 920Q143 920 145 908L238 446C262 324 301 289 348 289C390 289 417 316 452 364Q546 492 636 653L489 688Q408 577 351 463Q268 671 200 879C292 867 300 920 282 920Z"/>
+  <path id="legs" d="M538 806C481 838 417 852 411 900Q409 920 423 920H519C534 920 526 882 470 883Q570 827 599 774ZM655 741L635 783Q619 813 656 826L703 843Q717 847 726 864L752 914Q759 928 775 928H815C844 928 846 888 784 891L758 841C745 816 729 811 672 791Q707 738 720 703Z"/>
+  <circle cx="855" cy="654.5" r="160.5"/>
+  <g id="eyes" fill="#F8F6EF">
+    <ellipse cx="824" cy="662.5" rx="60" ry="78" transform="rotate(12 824 662.5)"/>
+    <ellipse cx="945.5" cy="703.5" rx="46" ry="72" transform="rotate(25 945.5 703.5)"/>
+  </g>
+  <g fill="#103B34">
+    <ellipse cx="843.5" cy="706" rx="24.5" ry="29" transform="rotate(38 843.5 706)"/>
+    <ellipse cx="951.5" cy="742" rx="22.5" ry="27.5" transform="rotate(37 951.5 742)"/>
+  </g>
+</g>
+</svg>

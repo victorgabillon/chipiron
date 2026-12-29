@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any
 
 from chipiron.environments.morpion.bootstrap.dashboard.theme import (
+    metric_row,
     page_header,
     worker_strip,
 )
@@ -28,7 +29,11 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     from chipiron.environments.morpion.bootstrap.dashboard.sections.run_control import (
         render_run_control_section,
     )
-    from chipiron.environments.morpion.bootstrap.dashboard.view_model import mapping
+    from chipiron.environments.morpion.bootstrap.dashboard.view_model import (
+        display,
+        mapping,
+        recovery_summary,
+    )
 
     paths = MorpionBootstrapPaths.from_work_dir(snapshot.work_dir)
     page_header(
@@ -37,8 +42,117 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         "Operations",
         "Persistence, scheduling and saved resource evidence.",
     )
+    recovery = recovery_summary(snapshot)
+    metric_row(
+        st,
+        [
+            ("Durable recovery generation", snapshot.generation),
+            ("Recovery root · nodes", snapshot.tree_nodes),
+            ("Remaining credit cap · seconds", recovery["remaining_cap_seconds"]),
+        ],
+    )
+    st.caption(
+        "Remaining credit is an authenticated upper bound, not permission to restart. Exact accounting and recovery evidence follow."
+    )
+    st.subheader("Clock evidence and unavailable measurements")
+    clock = snapshot.scientific_history.get("clock", {})
+    st.write(
+        "Measured session duration and scientific credit are separate. Credit rounding is never converted into running time."
+    )
+    st.dataframe(
+        [
+            {"Evidence": label, "Seconds": clock.get(field)}
+            for label, field in (
+                ("Measured native sessions", "active_seconds"),
+                ("Accounted budget endpoint", "accounted_seconds"),
+                ("Credit adjustments · not running time", "credit_adjustment_seconds"),
+            )
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+    from chipiron.environments.morpion.bootstrap.dashboard.timeline_view import (
+        ACTIVE,
+        active_available,
+        project_rows,
+    )
+
+    exact_events = (
+        project_rows(snapshot, list(clock.get("events", ())), mode=ACTIVE)
+        if active_available(snapshot)
+        else []
+    )
+    if exact_events:
+        st.subheader("Exact active-time operational events")
+        st.caption(
+            "Same-session monotonic evidence plus verified preceding durations. These clocks date operations only; they do not date nearby scientific measurements."
+        )
+        st.dataframe(
+            [
+                {
+                    "Event": row["event"],
+                    "Active elapsed (seconds)": row["time"] * 3600,
+                    "Session offset (seconds)": row.get("offset_seconds"),
+                    "Recorded wall time": row.get("observed_at"),
+                    "Session": row.get("session"),
+                    "Source": row.get("source"),
+                }
+                for row in exact_events
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+    with st.expander("Authenticated remaining credit"):
+        st.caption(
+            "Credit is an accounting bound, not active time, cold-restoration proof or restart permission."
+        )
+        st.json(snapshot.recovery_credit)
+    with st.expander("Session identities and clock evidence"):
+        st.dataframe(clock.get("segments", ()), hide_index=True, width="stretch")
+        st.dataframe(clock.get("events", ()), hide_index=True, width="stretch")
+    for reason in clock.get("reasons", ()):
+        st.caption(reason)
+    st.dataframe(
+        [
+            {
+                "Metric": "Dataset rows",
+                "Value": display(snapshot.dataset_rows),
+                "Availability": "Recorded"
+                if snapshot.dataset_rows is not None
+                else "Not retained in the available Dataset status",
+            },
+            {
+                "Metric": "Frontier points",
+                "Value": display(snapshot.frontier.get("current_best_total_points")),
+                "Availability": "Recorded"
+                if snapshot.frontier.get("current_best_total_points") is not None
+                else "No supported frontier observation; not zero",
+            },
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+    st.subheader("Scientific timeline and recovery")
+    st.dataframe(
+        snapshot.scientific_history.get("timeline", ()),
+        hide_index=True,
+        width="stretch",
+    )
+    st.caption(
+        "Unknown event timestamps are left empty. Generations and learning rounds are logical progress; wall-clock gaps are not computational credit. Post-checkpoint ordinary progress of the failed parent is not imported."
+    )
+    st.write(snapshot.active_runtime_label)
+    with st.expander("All retained graph-size observations", expanded=True):
+        st.dataframe(
+            snapshot.scientific_history.get("graph", ()),
+            hide_index=True,
+            width="stretch",
+        )
+        st.caption(
+            "Checkpoint manifests authenticate counts but may lack timestamps and generations. They are listed without inventing their positions on the time axis."
+        )
     st.subheader("Pipeline")
-    worker_strip(st, snapshot)
+    worker_strip(st, snapshot, details=True)
     st.caption(
         "Worker liveness remains unknown unless process evidence establishes it. A saved stage status is historical evidence."
     )
@@ -46,7 +160,6 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
         resource_summary,
         schedule_summary,
     )
-    from chipiron.environments.morpion.bootstrap.dashboard.view_model import display
 
     st.caption(snapshot.status_detail)
     for title, values in [
