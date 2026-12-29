@@ -37,7 +37,7 @@ class SearchBackend(Protocol):
         raise NotImplementedError
 
     def grow(self, steps: int = 1) -> None:
-        """Complete bounded native search operations, including their evaluations."""
+        """Complete bounded search/evaluation; a certified root makes growth a no-op."""
         raise NotImplementedError
 
     def observe(self, *, limit: int) -> tuple[TrainingNodeSnapshot, ...]:
@@ -45,7 +45,7 @@ class SearchBackend(Protocol):
         raise NotImplementedError
 
     def prediction_inputs(self, *, limit: int) -> tuple[PredictionInput, ...]:
-        """Detach at most limit eligible inputs in the backend's declared order."""
+        """Detach up to limit eligible inputs in declared order; an empty frontier is valid."""
         raise NotImplementedError
 
     def switch(self, predict: Predictor) -> None:
@@ -53,7 +53,7 @@ class SearchBackend(Protocol):
         raise NotImplementedError
 
     def apply(self, updates: tuple[NodeValueUpdate, ...]) -> dict[str, int | None]:
-        """Validate the whole accepted batch before mutation, then propagate ancestors."""
+        """Validate then propagate all ancestors; an empty batch is an inert no-op."""
         raise NotImplementedError
 
     def recommendation(self, rng: Random) -> str:

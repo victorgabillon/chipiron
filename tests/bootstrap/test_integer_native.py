@@ -94,3 +94,20 @@ def test_shared_decrease_refusal_and_restored_continuation(native_module: Any) -
     before_rng = rng.getstate()
     assert restored.recommendation(rng) == python.recommendation(rng)
     assert rng.getstate() == before_rng
+
+
+def test_terminal_empty_reevaluation_is_noop(native_module: Any) -> None:
+    """A solved frontier has an empty input/update batch on both real backends."""
+    from chipiron.environments.integer_reduction.bootstrap.search import (
+        IntegerSearch,
+        create_search,
+    )
+
+    python = IntegerSearch(create_search(root=1))
+    native = NativeIntegerSearch.fresh(native_module, lambda _: 20.0, root=1)
+    for backend in (python, native):
+        before = backend.fingerprint()
+        assert backend.prediction_inputs(limit=16) == ()
+        assert backend.apply(()) == {"applied": 0, "ancestors": 0}
+        backend.grow()
+        assert backend.fingerprint() == before

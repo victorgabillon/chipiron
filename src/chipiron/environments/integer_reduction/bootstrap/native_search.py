@@ -106,6 +106,9 @@ class NativeIntegerSearch:
         """Reuse native Uniform selection, complete expansion and all-parent backup."""
         require(type(steps) is int and steps >= 0, "Invalid Growth step count.")
         for _ in range(steps):
+            # This contributor adapter already bounds its complete observation to 512.
+            if self.observe()[0].is_exact:
+                break
             self.native.advance()
             self._evaluate()
 
@@ -167,13 +170,11 @@ class NativeIntegerSearch:
     def prediction_inputs(self, *, limit: int) -> tuple[PredictionInput, ...]:
         """Retain H's ordered unresolved-frontier selection and overflow refusal."""
         require(type(limit) is int and 0 < limit <= 512, "Invalid prediction bound.")
-        inputs = tuple(
+        return tuple(
             PredictionInput(row.node_id, row.state_ref_payload, row.depth)
             for row in self.observe()
             if not row.is_exact and not row.child_ids
         )[:limit]
-        require(bool(inputs), "No unresolved positions for reevaluation.")
-        return inputs
 
     def switch(self, predict: Predictor) -> None:
         """Replace future predictions while preserving every historical value."""
@@ -182,6 +183,8 @@ class NativeIntegerSearch:
 
     def apply(self, updates: tuple[NodeValueUpdate, ...]) -> dict[str, int | None]:
         """Validate the entire accepted direct batch before native propagation."""
+        if not updates:
+            return {"applied": 0, "ancestors": 0}
         eligible = {row.node_id for row in self.observe() if not row.is_exact}
         require(
             bool(updates)
