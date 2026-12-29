@@ -47,7 +47,7 @@ def failed_publication() -> None:
 
 @observed_job("growth")
 def representative_work(payloads: tuple[Path, ...], profile: str) -> int:
-    """Fixed synthetic macro/closure/fanout controls, with no scientific state."""
+    """Run fixed synthetic macro/closure/fanout controls without scientific state."""
     result = 0
     if profile == "cpu_macro":
         with phase("fixture.preparation"):
