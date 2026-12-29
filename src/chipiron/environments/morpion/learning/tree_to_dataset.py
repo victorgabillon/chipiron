@@ -236,6 +236,7 @@ def training_node_to_morpion_supervised_row(
     dataset_target_source: TargetSource | None = None,
     _validated_state_ref_normalizer: Callable[[object], object] | None = None,
     confidence: DatasetConfidenceContext | None = None,
+    _allow_missing_state_ref: bool = False,
 ) -> MorpionSupervisedRow | None:
     """Convert one exported training node into one raw Morpion supervised row.
 
@@ -243,11 +244,16 @@ def training_node_to_morpion_supervised_row(
     uses ``backed_up_value_scalar`` because later training will bootstrap from
     tree backups. Terminal or exact nodes are higher-confidence targets, but
     this raw-row format does not attach a separate confidence weight yet.
+
+    The private missing-reference option is only for a native reached-state
+    population already bound to physical/canonical facts. Such scalar rows are
+    used for analysis, never emitted as training examples; selected examples
+    still require the historical deterministic state reference.
     """
     validate_target_policy(dataset_target_source, use_backed_up_value)
     if dataset_target_source is not None and confidence is None:
         raise DatasetConfidenceError.missing_source()
-    if node.state_ref_payload is None:
+    if node.state_ref_payload is None and not _allow_missing_state_ref:
         return None
 
     target = _choose_target_value_and_source(
@@ -289,7 +295,9 @@ def training_node_to_morpion_supervised_row(
     normalize = (
         _validated_state_ref_normalizer or _validate_and_normalize_state_ref_payload
     )
-    normalized_payload = normalize(node.state_ref_payload)
+    normalized_payload = (
+        None if node.state_ref_payload is None else normalize(node.state_ref_payload)
+    )
 
     return MorpionSupervisedRow(
         node_id=node.node_id,
@@ -412,6 +420,7 @@ def morpion_supervised_rows_metadata_from_training_snapshot(
     dataset_target_source: TargetSource | None = None,
     metadata: dict[str, object] | None = None,
     confidence: DatasetConfidenceContext | None = None,
+    _allow_missing_state_ref: bool = False,
 ) -> dict[str, Any]:
     """Build extraction metadata without materializing supervised rows."""
     validate_target_policy(dataset_target_source, use_backed_up_value)
@@ -426,6 +435,7 @@ def morpion_supervised_rows_metadata_from_training_snapshot(
         use_backed_up_value=use_backed_up_value,
         dataset_target_source=dataset_target_source,
         confidence=confidence,
+        _allow_missing_state_ref=_allow_missing_state_ref,
     )
     built_metadata = _build_rows_metadata(
         snapshot,
@@ -846,6 +856,7 @@ def _collect_extraction_stats(
     use_backed_up_value: bool | None,
     dataset_target_source: TargetSource | None = None,
     confidence: DatasetConfidenceContext | None = None,
+    _allow_missing_state_ref: bool = False,
 ) -> _ExtractionStats:
     """Return compact extraction stats without building row objects."""
     skipped_no_target_count = 0
@@ -860,7 +871,7 @@ def _collect_extraction_stats(
         }
     )
     for node in snapshot.nodes:
-        if node.state_ref_payload is None:
+        if node.state_ref_payload is None and not _allow_missing_state_ref:
             continue
         selected_exact = None
         if confidence is not None:

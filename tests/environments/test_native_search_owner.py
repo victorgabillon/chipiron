@@ -1,6 +1,7 @@
 """Native ownership uses Python models and unchanged bridge numerical contracts."""
 
 import json
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -12,6 +13,57 @@ from chipiron.environments.morpion.bootstrap.runtime import native_search as own
 
 if TYPE_CHECKING:
     import torch
+
+
+@pytest.mark.parametrize(
+    "damage", [None, "truncated", "id", "certainty", "terminal", "fence"]
+)
+def test_direct_receipts_use_bounded_buffers_and_preserve_evidence(
+    damage: str | None,
+) -> None:
+    """No tree slots or JSON rows are needed for a complete direct audit."""
+    from valanga.evaluations import Certainty
+
+    rows = [(0, 0, 1.25, 1, 0, 2), (1, 1, 4.0, 3, 1, 0), (2, 1, 0.0, 0, 0, 0)]
+    if damage in {"id", "certainty", "terminal"}:
+        row = list(rows[0])
+        row[{"id": 0, "certainty": 3, "terminal": 4}[damage]] = 9
+        rows[0] = tuple(row)
+    data = b"".join(struct.pack("<IIdBBQ", *row) for row in rows)
+    if damage == "truncated":
+        data = data[:-1]
+    calls = []
+    fence = {"epoch": "fresh:1", "revision": 9, "nodes": 3}
+
+    def page(*args: Any) -> bytes:
+        calls.append(args)
+        if damage == "fence":
+            fence["revision"] = 10
+        return data
+
+    peer = owner.NativePeer.__new__(owner.NativePeer)
+    peer.transport = SimpleNamespace(
+        search=SimpleNamespace(
+            source=lambda: json.dumps(fence),
+            direct_page=page,
+        )
+    )
+    if damage is not None:
+        with pytest.raises(ValueError, match=r"native|Native"):
+            peer.direct_observations()
+        return
+    observed, epoch = peer.direct_observations()
+    assert epoch == "fresh:1" and tuple(observed) == ("0", "1", "2")
+    assert calls == [("fresh:1", 9, 0, 4096)]
+    assert observed["0"].revision == 2
+    assert observed["0"].direct_value is not None
+    assert observed["1"].direct_value is not None
+    assert observed["0"].direct_value.score == 1.25
+    assert observed["0"].direct_value.certainty == Certainty.ESTIMATE
+    assert observed["1"].terminal and observed["1"].revision == 0
+    assert observed["1"].direct_value.certainty == Certainty.TERMINAL
+    assert observed["1"].direct_value.over_event is not None
+    assert observed["2"].direct_value is None
 
 
 class Transport:
@@ -357,11 +409,23 @@ def test_terminal_certificate_checks_actual_geometry(
         "effective_source": "direct",
         "physical_state": {"variant": "5T", "points": [], "lines": []},
     }
-    population = SimpleNamespace(
-        ids=("0",), records=lambda *_args, **_kwargs: iter([row])
-    )
     runner = NativeMorpionSearchRunner.__new__(NativeMorpionSearchRunner)
-    monkeypatch.setattr(runner, "observations", lambda: population)
+    from chipiron.environments.morpion.bootstrap.runtime.observations import values
+
+    receipt = owner.DirectObservation("0", 0, values(row).direct_value, True, 0)
+    search = SimpleNamespace(
+        source=lambda: json.dumps({"epoch": "certificate:1", "revision": 1}),
+        observation_nodes=lambda *_a, **_k: json.dumps({"nodes": [row]}),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_runtime",
+        SimpleNamespace(
+            direct_observations=lambda: ({"0": receipt}, "certificate:1"),
+            transport=SimpleNamespace(search=search),
+        ),
+        raising=False,
+    )
     runner.validate_model_refresh_certificates()
     row["physical_state"]["points"] = [list(point) for point in initial_state().points]
     with pytest.raises(ValueError, match="Terminal certificate"):

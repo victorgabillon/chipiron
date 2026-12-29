@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from atomheart.games.morpion.canonical import canonical_move_set_tag
 from atomheart.games.morpion.checkpoints import (
@@ -12,14 +12,25 @@ from atomheart.games.morpion.checkpoints import (
 
 POLICY = "canonical_state_sha256_v1"
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from atomheart.games.morpion.canonical import Move
+
 
 def canonical_key(payload: Any) -> str:
     """Match native rooted D4 identity from an authenticated compact reference."""
     variant, codes = payload
-    tag = canonical_move_set_tag(frozenset(_decode_move_code(c) for c in codes))
-    encoded = json.dumps(
-        [_COMPACT_CODE_TO_VARIANT[variant].value, tag], separators=(",", ":")
+    return canonical_moves_key(
+        _COMPACT_CODE_TO_VARIANT[variant].value,
+        frozenset(_decode_move_code(c) for c in codes),
     )
+
+
+def canonical_moves_key(variant: str, moves: Iterable[Move]) -> str:
+    """Use the same rooted identity for reached-state geometry and compact anchors."""
+    tag = canonical_move_set_tag(frozenset(moves))
+    encoded = json.dumps([variant, tag], separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 

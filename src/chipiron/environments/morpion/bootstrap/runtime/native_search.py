@@ -7,6 +7,7 @@ EMA, acceptance and durability remain in their existing application owners.
 
 import importlib.util
 import json
+import struct
 import sys
 import time
 import uuid
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
+from valanga.evaluations import Certainty, Value
 
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     artifact_digest,
@@ -24,6 +26,9 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
 )
 from chipiron.environments.morpion.bootstrap.prediction_origin_tracking import (
     DirectObservation,
+)
+from chipiron.environments.morpion.players.evaluators.morpion_state_evaluator import (
+    _terminal_over_event,
 )
 from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
     load_morpion_evaluator_from_model_bundle,
@@ -34,7 +39,6 @@ from chipiron.environments.morpion.players.evaluators.neural_networks.feature_sc
 from chipiron.environments.morpion.types import MorpionState
 
 from .observations import state_from_geometry
-from .observations import values as observation_values
 
 if TYPE_CHECKING:
     from chipiron.environments.morpion.players.evaluators.neural_evaluator import (
@@ -232,21 +236,39 @@ class NativePeer:
         engine = self.transport.search
         fence = json.loads(engine.source())
         observed = {}
-        for start in range(0, fence["nodes"], 128):
-            page = json.loads(
-                engine.observation_page(
-                    fence["epoch"], fence["revision"], start, 128, include_edges=False
-                )
+        layout = struct.Struct("<IIdBBQ")
+        certainties = (None, Certainty.ESTIMATE, Certainty.FORCED, Certainty.TERMINAL)
+        for start in range(0, fence["nodes"], 4096):
+            data = engine.direct_page(fence["epoch"], fence["revision"], start, 4096)
+            require(
+                len(data) == min(4096, fence["nodes"] - start) * layout.size,
+                "Incomplete native direct page.",
             )
-            for row in page["nodes"]:
-                key = str(row["id"])
-                require(key not in observed, "Duplicate native receipt identity.")
+            for index, row in enumerate(layout.iter_unpack(data), start):
+                node_id, depth, score, certainty, terminal, revision = row
+                require(
+                    node_id == index and certainty < len(certainties) and terminal <= 1,
+                    "Malformed native direct receipt.",
+                )
+                quality = certainties[certainty]
+                value = (
+                    None
+                    if quality is None
+                    else Value(
+                        score,
+                        quality,
+                        over_event=None
+                        if quality == Certainty.ESTIMATE
+                        else _terminal_over_event(),
+                    )
+                )
+                key = str(node_id)
                 observed[key] = DirectObservation(
                     key,
-                    row["depth"],
-                    observation_values(row).direct_value,
-                    row["terminal"],
-                    row["prediction_revision"],
+                    depth,
+                    value,
+                    bool(terminal),
+                    revision,
                 )
         require(
             len(observed) == fence["nodes"] and json.loads(engine.source()) == fence,

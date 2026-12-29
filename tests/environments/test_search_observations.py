@@ -1,6 +1,7 @@
 """Both graph owners supply fenced Dataset and topology-free inference rows."""
 
 import json
+import struct
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -189,7 +190,7 @@ class _Native:
             "epoch": 7,
             "revision": self.revision,
             "root": 0,
-            "nodes": 3,
+            "nodes": 11,
         })
 
     def observation_page(
@@ -200,6 +201,14 @@ class _Native:
         assert not include_edges and limit <= 2
         rows = [{"id": key, "depth": int(key != 0)} for key in (0, 2, 10)]
         return json.dumps({"nodes": rows[start : start + limit]})
+
+    def direct_page(self, epoch: int, revision: int, start: int, limit: int) -> bytes:
+        """Creation IDs are contiguous; only depth is needed for export ordering."""
+        assert (epoch, revision) == (7, self.revision) and limit <= 4096
+        return b"".join(
+            struct.pack("<IIdBBQ", key, int(key != 0), 0.0, 0, 0, 0)
+            for key in range(start, min(start + limit, 11))
+        )
 
     def observation_nodes(
         self,
@@ -240,8 +249,9 @@ def test_native_reevaluation_is_bounded_topology_free_and_source_fenced() -> Non
     search = _Native()
     source = NativeObservations(search, window=2)
     rows = tuple(source.reevaluation(tuple(sorted(source.ids))))
-    assert tuple(row.node_id for row in rows) == ("0", "10", "2")
-    assert search.requests == [[0, 10], [2]]
+    expected = sorted(range(11), key=str)
+    assert tuple(row.node_id for row in rows) == tuple(map(str, expected))
+    assert search.requests == [expected[start : start + 2] for start in range(0, 11, 2)]
     for row in rows:
         assert row.parent_ids == row.child_ids == ()
         assert row.state_ref_payload == _CODEC.dump_state_ref(initial_state())

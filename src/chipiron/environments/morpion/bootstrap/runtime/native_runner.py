@@ -584,25 +584,44 @@ class NativeMorpionSearchRunner:
 
     def validate_model_refresh_certificates(self) -> None:
         """Verify native terminal facts in their physical frames before switching."""
+        rows, _epoch = self._require_runtime().direct_observations()
+        self._validate_certificates(rows)
+
+    def _validate_certificates(self, rows: Mapping[str, DirectObservation]) -> None:
+        """Reuse actual direct receipts; only terminal facts require geometry."""
         from chipiron.environments.morpion.players.evaluators.morpion_state_evaluator import (
             MorpionStateEvaluator,
         )
         from chipiron.environments.morpion.types import MorpionState
 
-        population = self.observations()
+        engine = self._require_runtime().transport.search
+        fence = json.loads(engine.source())
         evaluator = MorpionStateEvaluator()
-        for row in population.records(population.ids, states=False):
-            direct = values(row).direct_value
+        terminal_ids = []
+        for key, row in rows.items():
+            direct = row.direct_value
             require(
                 direct is None or direct.certainty != Certainty.FORCED,
                 "Unadmitted external direct forced certificate.",
             )
-            if row["terminal"] or (
+            if row.terminal or (
                 direct is not None and direct.certainty == Certainty.TERMINAL
             ):
-                physical = next(
-                    population.records((str(row["id"]),), states=True, edges=False)
-                )["physical_state"]
+                terminal_ids.append(int(key))
+        for start in range(0, len(terminal_ids), 128):
+            page = json.loads(
+                engine.observation_nodes(
+                    fence["epoch"],
+                    fence["revision"],
+                    terminal_ids[start : start + 128],
+                    include_state=True,
+                    physical_frame=True,
+                    include_edges=False,
+                )
+            )
+            for record in page["nodes"]:
+                physical = record["physical_state"]
+                direct = rows[str(record["id"])].direct_value
                 from atomheart.games.morpion.dynamics import MorpionDynamics
 
                 board = state_from_geometry(
@@ -615,14 +634,20 @@ class NativeMorpionSearchRunner:
                     state.is_game_over() and direct == evaluator.evaluate(state),
                     "Terminal certificate disagrees with the physical state.",
                 )
+        require(
+            json.loads(engine.source()) == fence, "Native certificate source changed."
+        )
 
     def switch_model_evaluator(self, model_bundle_path: Path) -> None:
         """Bind future predictions without rewriting any existing value or origin."""
-        tracker = self.prediction_origins()
+        tracker = self._prediction_origins
         require(tracker is not None, "Model-only activation requires actual origins.")
         assert tracker is not None
         peer = self._require_runtime()
-        self.validate_model_refresh_certificates()
+        rows, epoch = peer.direct_observations()
+        tracker.audit_direct(rows, epoch=epoch)
+        self._validate_certificates(rows)
+        del rows
         with torch.random.fork_rng(devices=[]):
             peer.activate(model_bundle_path, change_inputs=True)
             tracker.bind_model(model_bundle_path, peer.evaluator)
@@ -631,13 +656,26 @@ class NativeMorpionSearchRunner:
     def apply_reevaluation_patch(self, patch: MorpionReevaluationPatch) -> int:
         """Reuse actual protection, EMA planning and post-write receipt validation."""
         peer = self._require_runtime()
-        tracker = self.prediction_origins()
+        # preflight_patch audits this same complete inventory before mutation.
+        tracker = self._prediction_origins
         require(tracker is not None, "Native patch requires tracked origins.")
         assert tracker is not None
         before, epoch = peer.direct_observations()
-        source = self.observations()
         proposed = tuple(row.node_id for row in patch.rows if row.node_id in before)
-        slots = {str(row["id"]): row for row in source.records(proposed, states=False)}
+        engine = peer.transport.search
+        fence = json.loads(engine.source())
+        slots = {}
+        for start in range(0, len(proposed), 4096):
+            page = json.loads(
+                engine.observation_nodes(
+                    fence["epoch"],
+                    fence["revision"],
+                    [int(key) for key in proposed[start : start + 4096]],
+                    include_edges=False,
+                )
+            )
+            slots.update((str(row["id"]), row) for row in page["nodes"])
+        require(json.loads(engine.source()) == fence, "Native patch source changed.")
         protected = tuple(
             row.node_id
             for row in patch.rows
@@ -666,6 +704,8 @@ class NativeMorpionSearchRunner:
             for row in admitted
             if row.metadata.get("source") == "active_model_reevaluation"
         ]
+        missing = tuple(row.node_id for row in patch.rows if row.node_id not in before)
+        del before, slots  # No predecessor inventory needs to survive the write.
         tracker.valid = False
         operands = [
             row.direct_value
@@ -680,7 +720,6 @@ class NativeMorpionSearchRunner:
             )
         after, after_epoch = peer.direct_observations()
         require(after_epoch == epoch, "Native graph epoch changed during patch.")
-        missing = tuple(row.node_id for row in patch.rows if row.node_id not in before)
         result = NodeValueUpdateResult(
             requested_count=len(patch.rows),
             applied_count=len(admitted),
@@ -769,8 +808,10 @@ class NativeMorpionSearchRunner:
         peer = self._require_runtime()
         started = time.perf_counter()
         graph = peer.transport.call("snapshot")
+        graph_bytes = len(graph)
         output.mkdir()
         (output / "graph.native").write_bytes(graph)
+        del graph  # Release the transport buffer before the complete origin audit.
         (output / "owner.json").write_text(
             json.dumps(
                 self._checkpoint_identity(peer.bundle), sort_keys=True, allow_nan=False
@@ -779,7 +820,7 @@ class NativeMorpionSearchRunner:
         tracker.checkpoint(peer, output)
         self._latest_checkpoint_metrics = {
             "path": str(output),
-            "bytes": len(graph),
+            "bytes": graph_bytes,
             "total_s": time.perf_counter() - started,
             "node_count": self.current_tree_size(),
             "runtime_checkpoint_format": "native-v1",
