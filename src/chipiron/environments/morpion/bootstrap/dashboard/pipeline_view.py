@@ -285,7 +285,9 @@ def candidate_lineages(snapshot: BootstrapDashboardSnapshot) -> list[dict[str, A
         if isinstance(generation, int) and not isinstance(generation, bool)
         else {}
     )
-    accepted_attempt = mapping(publication.get("accepted_training")).get("attempt_id")
+    accepted_attempt = mapping(snapshot.training.get("_dashboard")).get(
+        "attempt_id", mapping(publication.get("accepted_training")).get("attempt_id")
+    )
     for name, result in list(
         mapping(snapshot.training.get("evaluator_results")).items()
     )[:32]:
@@ -303,6 +305,11 @@ def candidate_lineages(snapshot: BootstrapDashboardSnapshot) -> list[dict[str, A
             "Candidate": name,
             "Training generation": snapshot.training.get("generation"),
             "Accepted attempt · authority reference": accepted_attempt,
+            "Candidate artifact SHA256": mapping(
+                mapping(mapping(snapshot.training.get("_dashboard")).get("models")).get(
+                    name
+                )
+            ).get("sha256"),
             "Selected": name == snapshot.training.get("selected_evaluator_name"),
             "Active same generation": name == snapshot.evaluator_name
             and snapshot.active_model.get("source_generation")

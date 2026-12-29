@@ -149,10 +149,13 @@ def render(st: Any, snapshot: BootstrapDashboardSnapshot) -> None:
     metric_row(
         st,
         [
-            ("Generation", display(snapshot.generation)),
-            ("Reported tree nodes", display(snapshot.tree_nodes)),
+            ("Recovery root · generation", display(snapshot.generation)),
+            ("Recovery root · nodes", display(snapshot.tree_nodes)),
         ],
     )
+    from .overview import render_tree_growth
+
+    render_tree_growth(st, snapshot)
     paths = MorpionBootstrapPaths.from_work_dir(snapshot.work_dir)
     renderer = (
         st.fragment(_render_checkpoint)

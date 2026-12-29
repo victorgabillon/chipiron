@@ -205,6 +205,61 @@ precedence. Fallbacks are `MORPION_WORK_DIR`, the saved current run and finally
 the current directory if it contains `bootstrap_config.json`. `use` atomically saves a versioned selection
 in the platformdirs user configuration directory; it does not change the run.
 
+For live execution, Overview separates the latest accepted live counters from
+the durable recovery checkpoint. Live generation, nodes, edges, evaluator and
+learning round come from bounded `live.json` metadata; they are observations,
+not an additional recovery checkpoint or proof that workers are alive. A derived
+continuation may have no legacy `history.jsonl`. The dashboard also reads accepted
+Training references, independent certified records and retained checkpoint
+manifests. It never writes history or reconstructs a graph/model for these views.
+
+Training curves include only authenticated accepted publications for indexed
+runs, deduplicated by attempt identity. Validation is shown first; model filters
+and optional training curves keep the nine-candidate view readable. Compare losses
+within the same objective and Dataset cohort; changing populations are not a
+shared test-set ranking. Learning round is an optional logical axis, not elapsed time.
+Activation epochs and candidate artifact identities remain separate from losses.
+
+Overview, Record, Tree and Evaluator share the original experiment budget range.
+The default **Experiment budget** excludes interruptions using retained supervisor
+receipts. Native session creation timestamps provide explicitly estimated display
+positions. Paris calendar references accompany restart markers. Records use
+staircases, evaluator losses connected curves and graph growth connected retained
+measurements. Lines are visual guides between actual samples; no scientific value
+is interpolated. Missing loss timing uses learning rounds. **Active elapsed**
+retains exact monotonic operational offsets; **Wall time** preserves calendar gaps.
+
+The reader follows authenticated copied ancestry and may inspect same-directory
+retained ancestors only when their root equals its sealed copy. Later accepted
+but rolled-back training remains separate from the selected descendant history.
+Credit rounding and shutdown overhead remain visible independently of running
+seconds. See the [dashboard contract](../../../../../docs/learning/morpion_dashboard.md)
+for timing estimates, refusal boundaries and the single source launch command.
+
+Overview and Operations authenticate failed-session remaining credit with the
+existing native reader. Unchanged evidence reuses the process proof in private
+session state, while revalidating sealed references. A refusal displays unknown;
+this accounting bound establishes neither cold restoration nor launch permission.
+
+Certified records retain archive discovery timestamps, including inherited
+discoveries newer than a restored checkpoint. Their legal replay does not imply
+membership in the restored graph. Historical Dataset-only records retain their
+observation-time labels instead of claiming discovery times. Moves and total points
+are distinct: for the standard 36-point start, 88 moves means 124 total points.
+
+Overview separates restored-parent, selected durable-root and last-observed live
+counts. Their difference is not verified node loss. The Growth panel shows retained
+measurements without interpolating recovery gaps. An undated `live.json` counter
+stays undated: refresh changes only Last checked, never a measurement or terminal
+chart endpoint. Last dated artifact is separately labelled. Unknown Dataset rows
+or frontier values remain unknown; a recorded zero is preserved.
+
+A small future improvement would be to retain one compact observation (incarnation,
+generation, cycle, node/edge counts and timestamp) at each existing accepted Growth
+boundary, using the existing observation writer. Recovery would mark its rollback
+boundary; this would remain monitoring evidence, not scientific authority. This
+proposal is not enabled by the dashboard and does not modify running experiments.
+
 The dashboard has five views:
 
 - **Overview**: status, generation, tree, dataset, certified record, frontier and
