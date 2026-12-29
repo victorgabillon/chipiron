@@ -108,7 +108,9 @@ def add_continual_arguments(parser: ArgumentParser) -> None:
             continue
         if name == "worker_max_seconds":
             # Deferred until launcher parsing, after both modules are initialized.
-            from .launcher import _parse_optional_positive_int  # pylint: disable=cyclic-import
+            from .launcher import (
+                _parse_optional_positive_int,  # pylint: disable=cyclic-import
+            )
 
             parser.add_argument(
                 "--worker-max-seconds",
@@ -790,8 +792,15 @@ def _run_monitored(
         - consumed,
     )
     if live_enabled:
+        from .live_continuation_origin import checkpoint_reserve
+
+        reserve = checkpoint_reserve(
+            paths,
+            load_bootstrap_run_state(paths.run_state_path),
+            live_runtime.live_checkpoint_reserve_seconds,
+        )
         require(
-            live_deadline - started > live_runtime.live_checkpoint_reserve_seconds,
+            live_deadline - started > reserve,
             "Remaining native credit cannot fit the explicit live checkpoint reserve.",
         )
     environment: dict[str, str] = {}

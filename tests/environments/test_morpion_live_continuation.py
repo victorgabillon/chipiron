@@ -254,7 +254,7 @@ def test_failed_live_cut_continues_without_renewal_or_scientific_reset(
     usage = json.loads(usage_bytes)
     atomic_json(usage_path, {**usage, "elapsed_seconds": 0})
     with pytest.raises(ValueError, match="credit"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     usage_path.write_bytes(usage_bytes)
     live_path = live_state.root_path(paths)
     live_bytes = live_path.read_bytes()
@@ -268,24 +268,24 @@ def test_failed_live_cut_continues_without_renewal_or_scientific_reset(
     })
     atomic_json(live_path, live)
     with pytest.raises(ValueError, match="remains active"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     live_path.write_bytes(live_bytes)
     checkpoint = parent / saved.latest_runtime_checkpoint_path
     item = next(path for path in checkpoint.rglob("*") if path.is_file())
     contents = item.read_bytes()
     item.write_bytes(contents + b" ")
     with pytest.raises(ValueError, match="changed"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     item.write_bytes(contents)
     config_bytes = paths.bootstrap_config_path.read_bytes()
     paths.bootstrap_config_path.write_bytes(config_bytes + b" ")
     with pytest.raises(ValueError, match="changed"):
-        continue_live(parent, 300, dry_run=True)
+        continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
     paths.bootstrap_config_path.write_bytes(config_bytes)
     with pytest.raises(ValueError, match="renew"):
         continue_live(parent, 600, dry_run=True)
-    plan = continue_live(parent, 300, dry_run=True)
-    result = continue_live(parent, 300)
+    plan = continue_live(parent, 300, dry_run=True, checkpoint_reserve_seconds=60)
+    result = continue_live(parent, 300, checkpoint_reserve_seconds=60)
     child = MorpionBootstrapPaths.from_work_dir(Path(result["target"]))
     inherited = load_bootstrap_run_state(child.run_state_path)
     assert scientific_identity(inherited) == scientific_identity(saved)
@@ -296,8 +296,16 @@ def test_failed_live_cut_continues_without_renewal_or_scientific_reset(
     assert paths.run_state_path.read_bytes() == original
     assert managed_sessions.inspect(child, config, inherited)["consumed_seconds"] == 300
     assert read_origin(child, inherited)["request_sha256"] == plan["request_sha256"]
+    assert live_continuation_origin.checkpoint_reserve(child, inherited, 30) == 60
+    assert read_origin(child, inherited)["request"]["checkpoint_reserve"] == {
+        "before": 30,
+        "after": 60,
+    }
     child_original = child.run_state_path.read_bytes()
-    assert continue_live(parent, 300)["action"] == "existing-continuation"
+    assert (
+        continue_live(parent, 300, checkpoint_reserve_seconds=60)["action"]
+        == "existing-continuation"
+    )
     assert child.run_state_path.read_bytes() == child_original
     with pytest.raises(ValueError, match="Conflicting"):
         continue_live(parent, 299)
@@ -357,7 +365,7 @@ def test_reboot_recovers_a_descendant_without_refunding_lost_work(
     """Reap real workers, simulate a new boot, restore the cut and learn again."""
     parent = tmp_path / "parent"
     _child(parent, "parent")
-    first = Path(continue_live(parent, 300)["target"])
+    first = Path(continue_live(parent, 300, checkpoint_reserve_seconds=60)["target"])
     _child(first, "forced")
     paths = MorpionBootstrapPaths.from_work_dir(first)
     # Reproduce historical cuts whose exact Ready Ref was saved in metadata
@@ -428,6 +436,8 @@ def test_reboot_recovers_a_descendant_without_refunding_lost_work(
     assert paths.run_state_path.read_bytes() == original
     origin = read_origin(child, restored)
     assert origin is not None
+    assert live_continuation_origin.checkpoint_reserve(child, restored, 30) == 60
+    assert origin["request"]["checkpoint_reserve"] == {"before": 60, "after": 60}
     assert origin["credit"]["charged_seconds"] == 400
     assert origin["credit"]["parent_consumed_seconds"] > 300
     assert (
@@ -438,3 +448,30 @@ def test_reboot_recovers_a_descendant_without_refunding_lost_work(
     final = load_bootstrap_run_state(child.run_state_path)
     assert managed_sessions.inspect(child, config, final)["status"] == "paused"
     assert managed_sessions.inspect(child, config, final)["consumed_seconds"] > 400
+
+
+@pytest.mark.parametrize(
+    "before,after,horizon,seconds",
+    [
+        (900, True, 3600, 3055),
+        (900, 899, 3600, 3055),
+        (900, 3600, 3600, 4000),
+        (900, 1200, 3601, 3055),
+        (900, 1200, None, 3055),
+        (900, 1200, 3600, 1200),
+    ],
+)
+def test_reserve_transition_refuses_weaker_or_unfunded_contract(
+    before: int,
+    after: int,
+    horizon: int | None,
+    seconds: int,
+) -> None:
+    """The operational transition cannot renew credit or relax maximum loss."""
+    with pytest.raises(ValueError, match="checkpoint reserve"):
+        live_continuation_origin.validate_reserve(before, after, horizon, seconds)
+
+
+def test_reserve_transition_accepts_approved_b3_limits() -> None:
+    """A 1200-second construction allowance fits inside 3055 seconds and one hour."""
+    live_continuation_origin.validate_reserve(900, 1200, 3600, 3055)

@@ -35,7 +35,14 @@ from .generation_publication_io import (
 from .learning_policy import policy_from_metadata
 from .lifecycle import _existing_lock
 from .lifecycle_metadata import Metadata, regular_files, source_identity
-from .live_continuation_origin import CONTRACT, KEY, MANAGED, read_origin
+from .live_continuation_origin import (
+    CONTRACT,
+    KEY,
+    MANAGED,
+    checkpoint_reserve,
+    read_origin,
+    validate_reserve,
+)
 from .live_source import read_source, record_at
 from .record_archive import NAMESPACE, read_record_witness
 from .run_state import load_bootstrap_run_state, save_bootstrap_run_state
@@ -114,7 +121,9 @@ def _prepared_equivalence(
 
 
 @contextmanager
-def _capture(parent: Path, seconds: int) -> Iterator[tuple[dict[str, Any], Any, Any]]:
+def _capture(
+    parent: Path, seconds: int, reserve_seconds: int | None = None
+) -> Iterator[tuple[dict[str, Any], Any, Any]]:
     root = parent.expanduser().resolve()
     paths = MorpionBootstrapPaths.from_work_dir(root)
     require(
@@ -201,6 +210,24 @@ def _capture(parent: Path, seconds: int) -> Iterator[tuple[dict[str, Any], Any, 
             "source_producer": producer,
             "target_producer": target_producer,
         }
+        prior_reserve = checkpoint_reserve(
+            paths, state, config.runtime.live_checkpoint_reserve_seconds
+        )
+        selected_reserve = prior_reserve if reserve_seconds is None else reserve_seconds
+        if (
+            reserve_seconds is not None
+            or prior_reserve != config.runtime.live_checkpoint_reserve_seconds
+        ):
+            validate_reserve(
+                prior_reserve,
+                selected_reserve,
+                config.runtime.live_checkpoint_seconds,
+                seconds,
+            )
+            request["checkpoint_reserve"] = {
+                "before": prior_reserve,
+                "after": selected_reserve,
+            }
         refs = {
             item["path"]: item
             for item in state.metadata["live_checkpoint_v1"]["closure"]
@@ -302,10 +329,14 @@ def _capture(parent: Path, seconds: int) -> Iterator[tuple[dict[str, Any], Any, 
 
 
 def continue_live(
-    parent: Path, seconds: int, *, dry_run: bool = False
+    parent: Path,
+    seconds: int,
+    *,
+    dry_run: bool = False,
+    checkpoint_reserve_seconds: int | None = None,
 ) -> dict[str, Any]:
     """Prepare, or acknowledge, the sole independently owned failed-cut descendant."""
-    with _capture(parent, seconds) as (plan, config, state):
+    with _capture(parent, seconds, checkpoint_reserve_seconds) as (plan, config, state):
         target = Path(plan["target"])
         require(not target.is_symlink(), "Symlinked continuation destination.")
         if target.exists():

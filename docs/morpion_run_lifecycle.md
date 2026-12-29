@@ -185,6 +185,17 @@ Use the reviewed corrected executable and unchanged scientific dependencies;
 and deterministic sibling destination. It is an explicit software transition,
 not an exception to ordinary resume.
 
+An explicitly approved larger operational save allowance can be recorded by
+adding `--live-checkpoint-reserve-seconds 1200` to `continue-live`. The authenticated
+origin records the old and new reserve; the historical recipe remains byte-for-byte
+unchanged. The reserve cannot decrease, exceed the remaining credit or reach the
+unchanged maximum-loss interval. Subsequent descendants inherit it, and ordinary
+resume uses it without editing identities. Initialization consumes the original
+credit too: final draining starts at the remaining deadline minus this reserve,
+and draining, construction, validation and synchronization must finish before the
+deadline. A larger reserve reduces search time; it does not extend the budget or
+prove that saving will fit on every graph.
+
 Recovery requires a complete live checkpoint and either a confirmed, fully reaped
 `persistent_worker_failed` endpoint, or a confirmed forced `operator_SIGTERM`
 shutdown followed by a reboot on the same host/PID namespace. The latter requires

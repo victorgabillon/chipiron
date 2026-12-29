@@ -39,7 +39,7 @@ def confirmed_forced_shutdown(launch: dict[str, Any], receipt: dict[str, Any]) -
         and decision.get("control_failure") is None,
         "Forced shutdown lacks confirmed termination and accounting.",
     )
-    values = [
+    values: list[Any] = [
         launch["started_monotonic_s"],
         launch["consumed_seconds"],
         decision["monotonic_s"],
@@ -159,7 +159,72 @@ def read_origin(
         == ("persistent_worker_failed" if recovery is None else "operator_SIGTERM"),
         "Continuation ancestry or credit differs from its failed parent.",
     )
+    transition = request.get("checkpoint_reserve")
+    prior_ref = parent["metadata"][MANAGED].get(KEY)
+    prior = config["runtime"]["live_checkpoint_reserve_seconds"]
+    if prior_ref is not None:
+        prior_path = inside(paths.work_dir, prior_ref["path"])
+        require(
+            file_digest(prior_path) == prior_ref["sha256"],
+            "Parent continuation origin changed.",
+        )
+        prior_origin = read_object(prior_path)
+        prior = (
+            prior_origin["request"].get("checkpoint_reserve", {}).get("after", prior)
+        )
+    if transition is not None:
+        require(
+            isinstance(transition, dict)
+            and set(transition) == {"before", "after"}
+            and transition["before"] == prior,
+            "Continuation checkpoint reserve ancestry differs.",
+        )
+        validate_reserve(
+            prior,
+            transition["after"],
+            config["runtime"]["live_checkpoint_seconds"],
+            credit["remaining_seconds"],
+        )
+    else:
+        require(
+            prior == config["runtime"]["live_checkpoint_reserve_seconds"],
+            "Continuation dropped its inherited checkpoint reserve.",
+        )
     return origin
+
+
+def checkpoint_reserve(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    configured: int,
+) -> int:
+    """Use only the authenticated operational override, never rewrite the recipe."""
+    origin = read_origin(paths, state)
+    if origin is None:
+        return configured
+    value = origin["request"].get("checkpoint_reserve", {}).get("after", configured)
+    require(
+        isinstance(value, int) and not isinstance(value, bool),
+        "Invalid checkpoint reserve type.",
+    )
+    assert isinstance(value, int)
+    return value
+
+
+def validate_reserve(
+    before: int, after: int, horizon: int | None, seconds: int
+) -> None:
+    """Allow a larger construction allowance inside the unchanged loss/credit limits."""
+    require(
+        all(
+            isinstance(value, int) and not isinstance(value, bool)
+            for value in (before, after, horizon, seconds)
+        )
+        and horizon is not None
+        and 0 < before <= after < horizon <= 3600
+        and after < seconds,
+        "Invalid continuation checkpoint reserve or insufficient remaining credit.",
+    )
 
 
 def effective_producer(

@@ -6,6 +6,7 @@ owners still validate their proposals before calling accept_owned. No graph, mod
 or journal is copied here, and no scientific algorithm is implemented here.
 """
 
+import logging
 import math
 import os
 import time
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from .bootstrap_paths import MorpionBootstrapPaths
+
+LOGGER = logging.getLogger(__name__)
 
 KEY = live_source.KEY
 ROLES = STAGES
@@ -625,6 +628,9 @@ def commit_cut_owned(
             value["barrier"] = None
         _write(paths, value)
     except BaseException:
+        LOGGER.exception(
+            "Live checkpoint failed before cleanup; publication may be uncertain"
+        )
         # Replacement may have succeeded. Fence all participants and let an
         # independent recovery read the root; never retry the uncertain commit.
         fail_owned(paths, incarnation, "checkpoint construction/publication failed")
