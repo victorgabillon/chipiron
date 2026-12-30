@@ -1097,6 +1097,7 @@ def test_boundary_wait_observations_preserve_c_native_outcomes(
 
 def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
     """Run fixed metadata work through real control flow, never a scientific stage."""
+    setup_wall, setup_cpu = time.perf_counter(), time.process_time()
     import gc
     import random
     import resource
@@ -1116,10 +1117,6 @@ def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
     args = _live_launcher(
         root, pipeline_stage="growth", worker_max_jobs=None, worker_poll_seconds=0.001
     )
-    save_bootstrap_config(
-        bootstrap_config_from_args(args.bootstrap_args), root / "bootstrap_config.json"
-    )
-    (root / "run_state.json").write_text("{}")
     counts = dict.fromkeys(
         ("dispatch", "cleanup", "validation", "refused", "terminal"), 0
     )
@@ -1182,11 +1179,20 @@ def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
         if seconds == 1.0:
             counts["terminal"] += 1
             raise SystemExit(143)
-        assert 0 < seconds <= 0.001
+        if seconds == 0.0:
+            # The idle heartbeat may consume the remaining poll interval.
+            assert counts["dispatch"] == counts["cleanup"] > 0
+        else:
+            assert 0 < seconds <= 0.001
         sleep(seconds)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
+        save_bootstrap_config(
+            bootstrap_config_from_args(args.bootstrap_args),
+            root / "bootstrap_config.json",
+        )
+        (root / "run_state.json").write_text("{}")
         patch.setenv("CHIPIRON_BOOTSTRAP_TRACE_EXPERIMENT", "synthetic-control-plane")
         patch.setenv("CHIPIRON_BOOTSTRAP_TRACE_SOURCE", "synthetic-control-plane")
         if enabled:
@@ -1209,6 +1215,8 @@ def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
         rng = random.getstate()
         io_before = performance_trace._io()
         rss_before = psutil.Process().memory_info().rss
+        setup_wall = time.perf_counter() - setup_wall
+        setup_cpu = time.process_time() - setup_cpu
         wall, cpu = time.perf_counter(), time.process_time()
         with pytest.raises(SystemExit) as caught:
             worker.run_persistent_worker(args)
@@ -1248,6 +1256,8 @@ def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
         "iterations": 64,
         "semantic_counts": counts,
         "source_import": worker.__file__,
+        "fixture_setup_wall_s": setup_wall,
+        "fixture_setup_cpu_s": setup_cpu,
         "wall_s": wall,
         "cpu_s": cpu,
         "rss_before_bytes": rss_before,
@@ -1265,6 +1275,8 @@ def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
 
 def test_boundary_observer_off_on_cost_witness(tmp_path: Path) -> None:
     """Counterbalanced control-plane witness; no performance threshold or science."""
+    import resource
+
     import psutil
 
     code = """
@@ -1272,9 +1284,10 @@ import json,runpy,sys,time
 from pathlib import Path
 wall,cpu=time.perf_counter(),time.process_time()
 namespace=runpy.run_path(sys.argv[1])
-startup={'startup_wall_s':time.perf_counter()-wall,'startup_cpu_s':time.process_time()-cpu}
+loading={'module_loading_wall_s':time.perf_counter()-wall,
+         'module_loading_cpu_s':time.process_time()-cpu}
 result=namespace['_boundary_observer_cost_arm'](Path(sys.argv[2]),sys.argv[3]=='1')
-print(json.dumps({**startup,**result}),flush=True)
+print(json.dumps({**loading,**result}),flush=True)
 """
     arms = []
     for index, enabled in enumerate((
@@ -1287,6 +1300,9 @@ print(json.dumps({**startup,**result}),flush=True)
         False,
         True,
     )):
+        usage_before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        process_start = time.monotonic()
+        deadline = process_start + 20.0
         child = subprocess.Popen(
             [
                 sys.executable,
@@ -1301,10 +1317,12 @@ print(json.dumps({**startup,**result}),flush=True)
             stderr=subprocess.PIPE,
             text=True,
         )
-        deadline = time.monotonic() + 4.5
         try:
             while child.poll() is None:
-                assert time.monotonic() < deadline, "Control-plane arm exceeded4.5s"
+                # Reserve half a second for termination within the synthetic cap.
+                assert time.monotonic() < deadline - 0.5, (
+                    "Control-plane arm exhausted its 20s startup/work/teardown budget"
+                )
                 with suppress(psutil.NoSuchProcess):
                     process = psutil.Process(child.pid)
                     rss = psutil.Process().memory_info().rss + sum(
@@ -1313,27 +1331,72 @@ print(json.dumps({**startup,**result}),flush=True)
                     )
                     assert rss <= 2 * 1024**3, "Sampled process-group RSS exceeded2GiB"
                 time.sleep(0.1)
-            output, error = child.communicate()
+            output, error = child.communicate(timeout=0.5)
+            process_wall = time.monotonic() - process_start
+            usage_after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            assert process_wall <= 20.0, "Control-plane process exceeded its 20s cap"
             assert child.returncode == 0, (output, error)
             assert (
                 len(output.encode()) <= 32 * 1024 and len(error.encode()) <= 32 * 1024
             )
             arm = json.loads(output.splitlines()[-1])
             assert arm["source_import"] == worker.__file__
+            arm["startup_inclusive_wall_s"] = process_wall
+            arm["startup_inclusive_cpu_s"] = (
+                usage_after.ru_utime
+                + usage_after.ru_stime
+                - usage_before.ru_utime
+                - usage_before.ru_stime
+            )
+            # Child entry excludes interpreter startup; process totals include it.
+            arm["pre_work_wall_s"] = (
+                arm["module_loading_wall_s"] + arm["fixture_setup_wall_s"]
+            )
+            arm["pre_work_cpu_s"] = (
+                arm["module_loading_cpu_s"] + arm["fixture_setup_cpu_s"]
+            )
+            assert 0 <= arm["wall_s"] <= process_wall
+            assert 0 <= arm["cpu_s"] <= arm["startup_inclusive_cpu_s"]
             arms.append(arm)
             print(json.dumps({"arm": index, **arm}), flush=True)
         finally:
             if child.poll() is None:
                 child.kill()
-                child.wait()
+                child.wait(timeout=0.5)
         assert (
             sum(path.stat().st_size for path in tmp_path.rglob("*") if path.is_file())
             <= 4 * 1024**2
         )
     assert all(arm["semantic_counts"] == arms[0]["semantic_counts"] for arm in arms)
+    pairs = []
+    for index in range(0, len(arms), 2):
+        pair = arms[index : index + 2]
+        off, on = sorted(pair, key=lambda arm: arm["enabled"])
+        pairs.append({
+            "order": [arm["enabled"] for arm in pair],
+            "on_minus_off": {
+                key: on[key] - off[key]
+                for key in (
+                    "wall_s",
+                    "cpu_s",
+                    "pre_work_wall_s",
+                    "pre_work_cpu_s",
+                    "startup_inclusive_wall_s",
+                    "startup_inclusive_cpu_s",
+                    "retained_bytes",
+                )
+            },
+        })
     print(
         json.dumps({
             "scope": "synthetic control-plane; not production overhead",
+            "timing_scopes": {
+                "wall_s/cpu_s": "run_persistent_worker, including real atomic status I/O",
+                "pre_work": "test-module loading plus fixture setup; excludes interpreter startup",
+                "startup_inclusive": "Popen through reap; includes interpreter, setup, assertions and teardown",
+                "parent_observation": "wall includes sampled completion latency; child CPU excludes parent sampling",
+            },
             "arms": arms,
+            "paired_differences": pairs,
         })
     )
