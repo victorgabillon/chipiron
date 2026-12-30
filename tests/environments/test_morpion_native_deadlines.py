@@ -206,7 +206,12 @@ def test_shell_phase_waits_share_original_endpoint(tmp_path: Path) -> None:
             "bash",
             "-c",
             script
-            + '\nprintf "%s %s\\n" "$(cluster_wait_deadline 30 25)" "$(cluster_wait_deadline 5 20)"',
+            + """
+SECONDS=17
+term_start="$SECONDS"; term=$(cluster_wait_deadline 30 25)
+kill_start="$SECONDS"; kill=$(cluster_wait_deadline 5 20)
+printf "%s %s %s %s\\n" "$term_start" "$term" "$kill_start" "$kill"
+""",
         ],
         env=dict(
             os.environ,
@@ -218,9 +223,25 @@ def test_shell_phase_waits_share_original_endpoint(tmp_path: Path) -> None:
         timeout=5,
         check=True,
     )
-    term, kill = map(int, result.stdout.split())
-    assert 0 <= term <= 1
-    assert 0 <= kill <= 4
+    term_start, term, kill_start, kill = map(int, result.stdout.split())
+    assert 0 <= term - term_start <= 1
+    assert 0 <= kill - kill_start <= 4
+
+
+def test_shell_term_trap_preserves_successful_deadline_calculation() -> None:
+    """A cancelled ACK's exit status cannot falsely exhaust TERM grace."""
+    script = _shell_function("cluster_wait_deadline", "\nstop_headless_workers()")
+    script += """
+SECONDS=17
+trap 'before=$SECONDS; deadline=$(cluster_wait_deadline 3 25); status=$?; echo "$before $deadline $status"' TERM
+bash -c 'kill -TERM "$PPID"; exit 7'
+"""
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=5, check=False
+    )
+    before, deadline, status = map(int, result.stdout.split())
+    assert status == 0, (result.stdout, result.stderr)
+    assert deadline == before + 3
 
 
 @pytest.mark.parametrize("ignore_term", [False, True])
@@ -291,7 +312,7 @@ def test_shell_ack_stall_consumes_one_original_bound(
     source = _shell_function(
         "supervisor_shutdown_intent", '\nif [[ "$MORPION_CLUSTER_HEADLESS"'
     )
-    code = source.split(" -c '\n", 1)[1].rsplit("\n')", 1)[0]
+    code = source.split(" -c '\n", 1)[1].rsplit("\n'", 1)[0]
     clock = [100.0]
     timeouts = []
 

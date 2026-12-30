@@ -233,7 +233,8 @@ cluster_wait_deadline() {
   local began="$SECONDS" remaining
   if [[ -z "${MORPION_CLUSTER_ABSOLUTE_DEADLINE:-}" ]]; then
     echo "$((began + $1))"
-    return
+    # Inside a signal trap, a bare return inherits the interrupted command status.
+    return 0
   fi
   remaining=$("$PYTHON_BIN" -I -B -c '
 import math, os, sys, time
@@ -241,10 +242,9 @@ absolute=float(os.environ["MORPION_CLUSTER_ABSOLUTE_DEADLINE"])
 assert math.isfinite(absolute)
 now=time.monotonic()
 deadline=min(now+float(sys.argv[1]),absolute-float(sys.argv[2]))
-if sys.argv[3]:deadline=min(deadline,float(sys.argv[3]))
 assert math.isfinite(deadline)
 print(max(0,math.floor(deadline-now)-1))
-' "$1" "$2" "${3:-}") || return 1
+' "$1" "$2") || return 1
   echo "$((began + remaining))"
 }
 
@@ -255,9 +255,12 @@ stop_headless_workers() {
   trap '' INT TERM
   echo "[CLUSTER] stopping worker groups; recovering later uses persisted checkpoints"
   for pid in "${CLUSTER_PIDS[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done
-  if ! deadline=$(cluster_wait_deadline "$MORPION_CLUSTER_STOP_GRACE_SECONDS" 25 "$CLUSTER_TERM_DEADLINE"); then
+  if ! deadline=$(cluster_wait_deadline "$MORPION_CLUSTER_STOP_GRACE_SECONDS" 25); then
     CLUSTER_STOP_FAILED=1
     deadline="$SECONDS"
+  fi
+  if [[ -n "${MORPION_CLUSTER_ABSOLUTE_DEADLINE:-}" && -n "$CLUSTER_TERM_DEADLINE" ]] && (( CLUSTER_TERM_DEADLINE < deadline )); then
+    deadline="$CLUSTER_TERM_DEADLINE"
   fi
   while (( SECONDS < deadline )); do
     alive=0
@@ -298,7 +301,10 @@ stop_headless_workers() {
 # The monitor checks the live shell identity and acknowledges BEFORE any TERM.
 supervisor_shutdown_intent() {
   if [[ -z "${MORPION_SUPERVISOR_SHUTDOWN_FD:-}" ]]; then return 0; fi
-  CLUSTER_TERM_DEADLINE=$("$PYTHON_BIN" -I -B -c '
+  # Preserve the foreground ACK helper and its original supervisor identity.
+  # The coarse pre-helper clock conservatively includes ACK/startup in TERM grace.
+  CLUSTER_TERM_DEADLINE=$((SECONDS + MORPION_CLUSTER_STOP_GRACE_SECONDS))
+  "$PYTHON_BIN" -I -B -c '
 import json, math, os, socket, time
 from pathlib import Path
 pid=os.getppid()
@@ -316,12 +322,10 @@ with socket.socket(fileno=int(os.environ["MORPION_SUPERVISOR_SHUTDOWN_FD"])) as 
  requested=record["requested_monotonic_s"]
  absolute=os.environ.get("MORPION_CLUSTER_ABSOLUTE_DEADLINE")
  ack_deadline=requested+grace+5
- term_deadline=requested+grace
  if absolute is not None:
   absolute=float(absolute)
   assert math.isfinite(absolute)
   ack_deadline=min(requested+5,absolute-grace-25)
-  term_deadline=min(term_deadline,absolute-25)
  def remaining():
   value=ack_deadline-time.monotonic()
   if value<=0:raise TimeoutError("Original shutdown acknowledgement deadline exhausted")
@@ -335,8 +339,7 @@ with socket.socket(fileno=int(os.environ["MORPION_SUPERVISOR_SHUTDOWN_FD"])) as 
   if not fragment:raise RuntimeError("Shutdown acknowledgement closed")
   acknowledgement.extend(fragment)
  if acknowledgement!=b"ok\n":raise RuntimeError("Shutdown intent was not acknowledged")
- print(term_deadline)
-')
+'
 }
 
 if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then
