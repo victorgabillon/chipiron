@@ -23,6 +23,7 @@ from chipiron.bootstrap.recovery import artifact_stat_identity as artifact_stat_
 from . import publication_integrity
 from .cycle_timing import timestamp_utc_from_unix_s
 from .derived.provenance import inside, sync_checkpoint
+from .native_deadlines import closure_deadline, work_deadline
 from .pipeline_artifacts import DISCOVERY_METADATA_KEY, MorpionPipelineActiveModel
 from .runtime_performance import observe_ownership
 from .sharded_training_v2_contract import (
@@ -144,6 +145,7 @@ def growth_receipt_ownership(
     wait: bool = False,
     wait_until: float | None = None,
     admission: bool = False,
+    closing: bool = False,
 ) -> Iterator[None]:
     """Keep the stable kernel lock; optionally wait a bounded time for publication.
 
@@ -169,6 +171,10 @@ def growth_receipt_ownership(
         "Invalid ownership wait deadline.",
     )
     require(not admission or not wait, "Initial admission must remain nonblocking.")
+    require(
+        not closing or (wait and wait_until is not None),
+        "Failure fencing requires its explicit closure allowance.",
+    )
     if create:
         paths.pipeline_dir.mkdir(parents=True, exist_ok=True)
     path = paths.pipeline_dir / ".growth_patch_consumer.lock"
@@ -177,13 +183,20 @@ def growth_receipt_ownership(
     with path.open("a+" if create else "rb") as lock:
         started_unix_s = time.time()
         started = time.monotonic()
-        deadline = started + timeout if wait_until is None else wait_until
+        inherited = (
+            closure_deadline(wait_until)
+            if closing and wait_until is not None
+            else work_deadline(wait_until)
+            if wait
+            else None
+        )
+        deadline = started + timeout if inherited is None else inherited
         acquired: float | None = None
         try:
             contended = False
             while True:
                 try:
-                    if wait_until is not None and time.monotonic() >= deadline:
+                    if inherited is not None and time.monotonic() >= deadline:
                         message = "Original publication ownership deadline exhausted."
                         raise GrowthOwnershipBlockingIOError(message)
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

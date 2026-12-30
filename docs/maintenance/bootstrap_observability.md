@@ -226,8 +226,31 @@ use the existing invocation IDs and named phases. Repeated refusals before job1
 therefore accumulate without changing scientific job numbering. A trace marked
 failed records an escaping exception, including orderly `SystemExit`; the existing
 worker stopped/failure evidence still determines the process/scientific outcome.
-No sleep, ownership deadline or charged clock is changed. Unsampled ownership
-waits and deferred physical process disposal remain outside these cumuls.
+No sleep, ownership deadline or charged clock is changed.
+
+Final synchronous resource release has its own invocation. `worker.reader_disposal`
+observes the existing successful-path private reader/cache close;
+`worker.resource_release` spans the actual retained `ExitStack` callbacks, after
+dispatch/cleanup traces end. It forwards the original exception triple unchanged.
+An incoming scientific failure alone does not mark release failed: a new exception
+escaping a callback does. `worker.final_status` separately covers the existing final
+performance/status writes and process-registration lock close, including failures.
+All three reuse the existing process/session/boot/job identity and bounded sink.
+
+The retained Growth finalizer exposes `runtime.close_live`, its nested
+`runtime.close_owner_wait`, and the existing `runtime.disposal`. The acquisition
+span includes entering the existing ownership context, not just blocked kernel
+time. It retains the one-second teardown expectation and observes failures before
+the existing primary-exception suppression. Thus a nested wait can fail while
+the outer release callback returns normally; this is not successful scientific
+fencing. Inclusive parents and nested disposal/acquisition costs must not be added.
+Normal cold disposal also retains its existing `runtime.disposal` observation.
+
+Forced process death can leave only an incomplete invocation start; duration after
+that start is unavailable, not zero. Interpreter/native-process exit, independent
+supervisor TERM/KILL/reaping, unobserved library teardown and unsampled waits remain
+outside this slice. These observations neither prove process exit nor extend a
+closure deadline. No source instrumentation reconstructs older missing intervals.
 Detail-ring intervals and cumulative intervals describe the same samples;
 they must not be added together. Summaries are separate from durable graph history.
 

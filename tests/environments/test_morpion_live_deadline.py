@@ -26,6 +26,59 @@ from chipiron.environments.morpion.bootstrap.learning_policy import (
 from tests.environments.test_morpion_persistent_workers import _unmanaged_configuration
 
 
+def test_insufficient_resumed_live_credit_refuses_before_native_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The remaining credit must contain checkpoint AND closure, with no reset."""
+    monkeypatch.setenv("MORPION_FINAL_PAUSE_CHARGED_SECONDS", "34740")
+    _unmanaged_configuration(tmp_path)
+    paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    monitor = tmp_path / "resource_monitor"
+    monitor.mkdir()
+    usage = monitor / "usage.json"
+    usage.write_text('{"elapsed_seconds":34800.25}')
+    original = usage.read_bytes()
+    config = operator.load_bootstrap_config(paths.bootstrap_config_path)
+    config = replace(
+        config,
+        runtime=replace(
+            config.runtime,
+            live_checkpoint_seconds=3600,
+            live_checkpoint_reserve_seconds=1200,
+        ),
+    )
+    monkeypatch.setattr(operator, "load_bootstrap_config", lambda _: config)
+    monkeypatch.setattr(
+        operator, "load_bootstrap_run_state", lambda _: SimpleNamespace(metadata={})
+    )
+    monkeypatch.setattr(
+        operator.subprocess,
+        "Popen",
+        lambda *_a, **_kw: pytest.fail("Exhausted original budget launched workers"),
+    )
+    handlers = {
+        number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)
+    }
+    with (
+        ExitStack() as resources,
+        pytest.raises(ValueError, match="Remaining native credit"),
+    ):
+        operator._run_monitored(
+            paths,
+            tmp_path / "never-started.sh",
+            MorpionContinualLearningPolicy(max_elapsed_seconds=36000),
+            monitor,
+            psutil,
+            resources,
+            managed_ceiling=36000,
+        )
+    assert usage.read_bytes() == original
+    assert not list(monitor.glob("session_*.json"))
+    assert all(
+        signal.getsignal(number) == handler for number, handler in handlers.items()
+    )
+
+
 @pytest.mark.fast
 @pytest.mark.parametrize(
     "mode,consumed",
@@ -38,7 +91,10 @@ from tests.environments.test_morpion_persistent_workers import _unmanaged_config
     ],
 )
 def test_live_final_pause_and_absolute_closure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, consumed: float
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    consumed: float,
 ) -> None:
     """Exercise the complete monitor, TERM/KILL and receipts, not an extracted condition."""
     monkeypatch.setenv("MORPION_FINAL_PAUSE_CHARGED_SECONDS", "34740")
@@ -131,6 +187,12 @@ while True:time.sleep(.05)
         )
         assert int(kwargs["env"]["MORPION_CLUSTER_MAX_SECONDS"]) == math.floor(
             35940 - consumed
+        )
+        assert float(kwargs["env"]["MORPION_CLUSTER_ABSOLUTE_DEADLINE"]) == (
+            origin + 36000 - consumed
+        )
+        assert float(kwargs["env"]["MORPION_CLUSTER_WORK_DEADLINE"]) == (
+            origin + 35940 - consumed
         )
         handle = original_popen(*args, **kwargs)
         handles.append(handle)

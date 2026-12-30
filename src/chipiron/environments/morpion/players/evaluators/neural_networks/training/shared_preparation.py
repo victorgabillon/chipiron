@@ -32,6 +32,7 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     require,
     sync_directory,
 )
+from chipiron.environments.morpion.bootstrap.native_deadlines import work_deadline
 from chipiron.environments.morpion.players.evaluators.neural_networks.entity_relations import (
     MORPION_ENTITY_RELATION_SCHEMA,
     MORPION_ENTITY_RELATION_TYPE_COUNT,
@@ -273,12 +274,15 @@ def _ownership(
     descriptor = os.open(root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         require(stat.S_ISREG(os.fstat(descriptor).st_mode), "Invalid preparation lock")
-        deadline = (
-            min(time.monotonic() + LOCK_TIMEOUT_S, deadline)
-            if deadline is not None
-            else time.monotonic() + LOCK_TIMEOUT_S
-        )
+        native = work_deadline()
+        inherited = work_deadline(deadline)
+        deadline = time.monotonic() + LOCK_TIMEOUT_S if inherited is None else inherited
         while True:
+            # Existing-only readers use deadline=now as a nonblocking probe.
+            # Preserve that one attempt; an expired native allowance admits none.
+            if native is not None and time.monotonic() >= native:
+                message = "Shared-preparation lock wait exhausted"
+                raise TimeoutError(message)
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -286,7 +290,7 @@ def _ownership(
                 if time.monotonic() >= deadline:
                     message = "Shared-preparation lock wait exhausted"
                     raise TimeoutError(message) from None
-                time.sleep(0.05)
+                time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         owner = root / "OWNER"
         if not owner.exists():
             require(

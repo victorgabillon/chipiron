@@ -374,7 +374,7 @@ class LiveWorker:
         # Bounded failure fencing only; the independent monitor still stops the
         # complete session if the publisher cannot release ownership in time.
         with growth_receipt_ownership(
-            self.paths, wait=True, wait_until=time.monotonic() + 1
+            self.paths, wait=True, wait_until=time.monotonic() + 1, closing=True
         ):
             path = live_state.root_path(self.paths)
             if path.exists():
