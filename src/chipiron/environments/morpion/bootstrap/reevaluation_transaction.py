@@ -171,18 +171,16 @@ def proposal_patch(
     return replace(patch, metadata={**patch.metadata, TRANSACTION_KEY: envelope})
 
 
-def validate_proposal(
+def proposal_identity(
     state: MorpionBootstrapRunState,
     patch: MorpionReevaluationPatch,
     *,
-    duplicate_cursor_digest: str | None = None,
-    work_dir: Path | None = None,
-    reader: ShardedTrainingGenerationView | None = None,
-) -> dict[str, Any]:
-    """Validate identity before dedup; only NEW proposals compare the current cursor.
+    require_payload: bool = True,
+) -> tuple[dict[str, Any], MorpionReevaluationCursor]:
+    """Bind existing authority/source/patch/cursor fields without traversing inventory.
 
-    Exact byte equality with a receipt is independently required by the consumer.
-    A duplicate's next cursor is evidence only, never a command to rewind.
+    This is identity evidence, not acceptance: the consumer still validates the
+    exact rolling prefix, model bytes, numeric applications and receipt once.
     """
     data = transaction_state(state)
     require(data is not None, "Atomic proposal requires an initialized authority.")
@@ -205,7 +203,7 @@ def validate_proposal(
         == source_identity(
             state,
             patch.tree_generation,
-            require_payload=duplicate_cursor_digest is None,
+            require_payload=require_payload,
         ),
         "Proposal scientific source identity mismatch.",
     )
@@ -253,6 +251,28 @@ def validate_proposal(
         and next_cursor.next_node_cursor == patch.metadata.get("next_node_cursor")
         and isinstance(patch.metadata.get("completed_full_pass"), bool),
         "Proposal cursor does not describe this patch.",
+    )
+    return envelope, next_cursor
+
+
+def validate_proposal(
+    state: MorpionBootstrapRunState,
+    patch: MorpionReevaluationPatch,
+    *,
+    duplicate_cursor_digest: str | None = None,
+    work_dir: Path | None = None,
+    reader: ShardedTrainingGenerationView | None = None,
+) -> dict[str, Any]:
+    """Validate identity before dedup; only NEW proposals compare the current cursor.
+
+    Exact byte equality with a receipt is independently required by the consumer.
+    A duplicate's next cursor is evidence only, never a command to rewind.
+    """
+    data = transaction_state(state)
+    require(data is not None, "Atomic proposal requires an initialized authority.")
+    assert data is not None
+    envelope, next_cursor = proposal_identity(
+        state, patch, require_payload=duplicate_cursor_digest is None
     )
     if duplicate_cursor_digest is not None:
         require(

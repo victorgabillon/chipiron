@@ -131,6 +131,13 @@ payload from their already restored native runner; observations that only compar
 origins and terminals omit unused payload serialization. The tiny observer contract
 compares the complete payload with an independent native restore.
 
+The four-role live fixture retains startup/service failures as the primary error.
+It stops and boundedly reaps every owned role even if an earlier cleanup fails,
+then closes the graph owner, worker status and logs. Failure notes include bounded
+stderr tails and requested child stacks, distinguishing import/enrollment failures
+from scientific assertions. A cleanup failure never qualifies the test; absent
+diagnostics or a final process snapshot cannot prove the original delay's cause.
+
 Nine-candidate transition fixtures retain both accepted descendant rounds, every
 independent Adam history and both fork-patch orders. Dataset/Training admission tests
 use one-second local ownership allowances and retain real dispatcher timeout/retry

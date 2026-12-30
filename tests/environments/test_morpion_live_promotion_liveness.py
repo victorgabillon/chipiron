@@ -1,11 +1,11 @@
 """Real-service witnesses for promotion versus an adversarial rolling producer.
 
-These finite schedules characterize current admission semantics, not an infinite
-historical stall. IPC orders genuine services; no loss, packet, clock or comparison
-is fabricated in the refill witness. A later admission-policy correction must
-replace its starvation expectation with a finite activation bound.
+These finite adversarial schedules exercise the production admission gate. IPC
+orders genuine services; no loss, packet, clock or comparison is fabricated.
+Progress bounds assume fair scheduling and terminating work, not a time promise.
 """
 
+import fcntl
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +33,9 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     growth_receipt_ownership,
 )
 from chipiron.environments.morpion.bootstrap.live_growth import initialize_live_growth
+from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
+    load_reevaluation_patch,
+)
 from chipiron.environments.morpion.bootstrap.promotion import reservation
 from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
     TRANSACTION_KEY,
@@ -45,6 +48,7 @@ from chipiron.environments.morpion.players.evaluators.neural_networks import (
 )
 from tests.environments.test_morpion_committed_evaluator_restore import fingerprint
 from tests.environments.test_morpion_live_runtime import (
+    _reply,
     _run,
     native_cut,
     native_runtime,
@@ -76,6 +80,13 @@ def _observe(runtime: tuple[Any, ...]) -> dict[str, Any]:
             "cycle": state.cycle_index,
             "nodes": owner.runner.current_tree_size(),
             "epoch": frame.state.incumbent_epoch,
+            "learning": {
+                "pending_source": None
+                if frame.state.pending_source is None
+                else frame.state.pending_source.to_metadata(),
+                "consumed_generation": frame.state.last_consumed_generation,
+                "accepted_round": frame.state.last_accepted_round,
+            },
             "deadline": root["deadline"],
             "reservation": None
             if reserved is None
@@ -105,12 +116,16 @@ def _applications(tracker: Any) -> dict[str, Any]:
     return json.loads(json.dumps(tracker.live_applications))
 
 
-def _compare(runtime: tuple[Any, ...], *, decision: str = "promote") -> dict[str, Any]:
+def _compare(
+    runtime: tuple[Any, ...], *, decision: str = "promote", queued_batches: int = 0
+) -> dict[str, Any]:
     """Earn a reservation using real dataset, candidate training and comparison."""
     _, _, _, children, _, advance = runtime
     assert advance()
     assert _run(children["dataset_worker"])
     assert _run(children["training_worker"])
+    for _ in range(queued_batches):
+        assert _run(children["reevaluation"])
     assert _run(children["training_worker"])
     result = _observe(runtime)
     assert result["comparison"]["decision"] == decision
@@ -120,73 +135,174 @@ def _compare(runtime: tuple[Any, ...], *, decision: str = "promote") -> dict[str
     return result
 
 
-def test_real_completed_pass_refill_can_defer_verified_promotion(
+def test_real_repeated_promotions_close_refill_and_resume_both_workers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Three finite passes delay a real winner; leaving one empty turn activates it."""
+    """Every producer attempt wins the gap; the actual gate still bounds drain."""
     observations = []
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(tmp_path / "diagnostics"))
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_GRAPH_HISTORY_MAX_BYTES", "65536")
     with native_runtime(
-        tmp_path / "refill", monkeypatch, reevaluation_rows=128
+        tmp_path / "refill", monkeypatch, reevaluation_rows=16
     ) as runtime:
-        _, _, _, children, owner, advance = runtime
-        original = _compare(runtime)
-        observations.append(original)
-        packet_ids: set[str] = set()
-        sources = []
-        # This is a fixed finite adversarial schedule, not a time-based retry.
-        for pass_number in range(1, 4):
-            before_pass = _observe(runtime)
-            source_generation = before_pass["generation"]
-            sources.append(source_generation)
-            # At most one packet per source node; the actual producer decides
-            # rows, cursor continuation and completion. No synthetic packet.
-            for _ in range(before_pass["nodes"]):
-                assert _run(children["reevaluation"])
-                queued = _observe(runtime)
-                assert len(queued["queued"]) == 1
-                packet = queued["queued"][0]
-                assert packet["source"] == source_generation
-                assert packet["id"] not in packet_ids
-                packet_ids.add(packet["id"])
-                assert advance()
-                drained = _observe(runtime)
-                observations.extend((queued, drained))
-                assert drained["generation"] == queued["generation"] + 1
-                assert drained["cycle"] == original["cycle"]
-                assert drained["nodes"] == original["nodes"]
-                assert drained["epoch"] == original["epoch"] == 0
-                assert drained["reservation"] == original["reservation"]
-                assert drained["comparison"] == original["comparison"]
-                assert drained["deadline"] == original["deadline"]
-                assert drained["queued"] == []
-                assert drained["cursor"] == packet["next"]
-                assert not Path(packet["path"]).exists()
-                accepted = [
-                    entry["application"]["patch_id"]
-                    for entry in drained["applications"].values()
-                ]
-                assert len(accepted) == len(set(accepted))
-                assert set(accepted) == packet_ids
-                if drained["cursor"]["next_node_cursor"] is None:
-                    assert drained["cursor"]["completed_full_pass_count"] == pass_number
-                    break
-            else:
-                pytest.fail("Real rolling pass exceeded its finite source-node bound")
-        assert sources == sorted(set(sources))
-        before_switch = _observe(runtime)
-        assert advance()  # No producer admission between this drain and Growth.
-        promoted = _observe(runtime)
-        observations.append(promoted)
-        assert promoted["epoch"] == 1 and promoted["reservation"] is None
-        assert promoted["generation"] == before_switch["generation"] + 1
-        assert promoted["cycle"] == original["cycle"]
-        assert promoted["nodes"] == original["nodes"]
-        assert promoted["applications"] == before_switch["applications"]
-        assert owner.runner is not None
-        assert advance()
-        assert _observe(runtime)["cycle"] == original["cycle"] + 1
+        _, _, _, children, _, advance = runtime
+        # Two actual successive improvements; later genuine comparisons may
+        # retain the incumbent, which the separate retain control protects.
+        for round_number in range(1, 3):
+            original = _compare(runtime, queued_batches=2)
+            assert original["learning"]["accepted_round"] == round_number
+            packets = original["queued"]
+            assert len(packets) == 2
+            # The producer runs at every eligible gap, never being held idle by
+            # the fixture. The production gate must refuse before job admission.
+            assert not _run(children["reevaluation"])
+            assert _observe(runtime) == original
+            assert advance()
+            drained = _observe(runtime)
+            for key in (
+                "cycle",
+                "nodes",
+                "epoch",
+                "reservation",
+                "deadline",
+                "learning",
+            ):
+                assert drained[key] == original[key], key
+            assert drained["generation"] == original["generation"] + 1
+            assert drained["cursor"] == packets[-1]["next"]
+            assert drained["queued"] == []
+            assert all(not Path(packet["path"]).exists() for packet in packets)
+            assert not _run(children["reevaluation"])
+            assert _observe(runtime) == drained
+            assert advance()
+            promoted = _observe(runtime)
+            assert promoted["epoch"] == round_number
+            assert promoted["reservation"] is None
+            assert promoted["cycle"] == original["cycle"]
+            assert promoted["learning"] == original["learning"]
+            assert promoted["cursor"] == drained["cursor"]
+            assert promoted["applications"] == drained["applications"]
+            assert _run(children["reevaluation"])
+            new_packet = _observe(runtime)["queued"][0]
+            assert new_packet["model"] != packets[-1]["model"]
+            assert advance()
+            resumed = _observe(runtime)
+            assert resumed["cycle"] == original["cycle"] + 1
+            assert resumed["cursor"] == new_packet["next"]
+            assert resumed["deadline"] == original["deadline"]
+            observations.extend((original, drained, promoted, resumed))
         native_cut(runtime, reason="pause")
     (tmp_path / "refill-witness.json").write_text(json.dumps(observations, indent=2))
+
+
+@pytest.mark.parametrize("reevaluation_rows", [2, 128])
+def test_next_comparison_cannot_starve_reevaluation_behind_growth_debt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reevaluation_rows: int
+) -> None:
+    """Favor Growth/learning; a current-model packet must precede new closure."""
+    from chipiron.environments.morpion.bootstrap.promotion import (
+        current_model_reevaluated,
+    )
+
+    with native_runtime(
+        tmp_path / "fair", monkeypatch, reevaluation_rows=reevaluation_rows
+    ) as runtime:
+        _, paths, growth, children, _, advance = runtime
+        _compare(runtime, queued_batches=1)
+        assert not _run(children["reevaluation"])
+        assert advance()  # Drain the first incumbent's packet.
+        assert not _run(children["reevaluation"])
+        assert advance()  # Activate, but deliberately give Reevaluation no turn.
+        assert advance()  # Favor Growth, Dataset and Training immediately.
+        assert _run(children["dataset_worker"])
+        assert _run(children["training_worker"])
+        before = _observe(runtime)
+        assert before["epoch"] == 1 and before["reservation"] is None
+        assert not _run(children["training_worker"])
+        assert _observe(runtime) == before
+        # The existing two-cycle promotion-debt gate is reached, not relaxed.
+        assert advance()
+        assert advance()
+        assert not advance()
+        # A newer Ready must not bypass the serial learner's pending comparison.
+        # Discovery yields rather than offering a cohort that admission rejects.
+        assert _run(children["dataset_worker"])
+        assert not _run(children["training_worker"])
+        waiting = _observe(runtime)
+        assert waiting["reservation"] is None
+        native_cut(runtime)
+        saved = load_bootstrap_run_state(paths.run_state_path)
+        assert not current_model_reevaluated(paths, saved)
+        cold, restored, sources, models = initialize_live_growth(
+            growth.launcher, paths, saved
+        )
+        try:
+            assert restored == saved
+            assert not current_model_reevaluated(paths, restored)
+        finally:
+            cold.discard_uncommitted_runtime()
+            models.close()
+            sources.close()
+        assert _run(children["reevaluation"])
+        packet = _observe(runtime)["queued"][0]
+        packet_path = Path(packet["path"])
+        original_packet = packet_path.read_bytes()
+        original_root = live_state.root_path(paths).read_bytes()
+        # The prerequisite uses the same identity validator as later acceptance;
+        # a forged model envelope, cursor or scientific source cannot open it.
+        for field in ("model", "cursor", "source"):
+            damaged = json.loads(original_packet)
+            envelope = damaged["metadata"][TRANSACTION_KEY]
+            if field == "model":
+                envelope["model"]["sha256"] = "0" * 64
+            elif field == "cursor":
+                envelope["next_cursor"]["evaluator_name"] = "another-model"
+            else:
+                envelope["source"]["source"]["generation"] += 1
+            packet_path.write_text(json.dumps(damaged))
+            with growth_receipt_ownership(paths):
+                current = live_state.scientific_state(
+                    live_state.read_owned(paths, growth.incarnation)
+                )
+                with pytest.raises(ValueError):
+                    current_model_reevaluated(paths, current)
+            assert live_state.root_path(paths).read_bytes() == original_root
+            packet_path.write_bytes(original_packet)
+        native_cut(runtime)
+        queued_cut = load_bootstrap_run_state(paths.run_state_path)
+        cold, restored, sources, models = initialize_live_growth(
+            growth.launcher, paths, queued_cut
+        )
+        try:
+            assert restored == queued_cut
+            with growth_receipt_ownership(paths):
+                assert current_model_reevaluated(paths, restored)
+        finally:
+            cold.discard_uncommitted_runtime()
+            models.close()
+            sources.close()
+        # No accepted current-model cursor yet, and ordinary Growth is blocked.
+        assert not advance()
+        assert _run(children["training_worker"])
+        compared = _observe(runtime)
+        assert compared["comparison"] is not None
+        decision = compared["comparison"]["decision"]
+        assert decision == (
+            "promote"
+            if compared["comparison"]["candidate_loss"]
+            < compared["comparison"]["incumbent_loss"]
+            else "retain"
+        )
+        assert advance()  # Accepted drain, or genuine retain resolution.
+        assert advance()  # Activation, or normal Growth applying the packet.
+        after = _observe(runtime)
+        assert after["cursor"] == packet["next"]
+        assert after["reservation"] is None
+        assert after["epoch"] == 1 + int(decision == "promote")
+        assert after["deadline"] == before["deadline"]
+        assert advance()
+        assert _observe(runtime)["cycle"] > waiting["cycle"]
+        native_cut(runtime, reason="pause")
 
 
 def test_real_retention_resolves_without_draining_or_synthetic_growth(
@@ -243,8 +359,8 @@ def test_pending_promotion_cut_restores_comparison_cursor_and_graph(
     """A real cut preserves an unresolved authentic promotion and accepted EMA."""
     with native_runtime(tmp_path / "pending-cut", monkeypatch) as runtime:
         _, paths, growth, children, owner, advance = runtime
-        original = _compare(runtime)
-        assert _run(children["reevaluation"])
+        original = _compare(runtime, queued_batches=1)
+        assert not _run(children["reevaluation"])
         assert advance()
         before = _observe(runtime)
         assert before["reservation"] == original["reservation"]
@@ -291,10 +407,10 @@ def test_unaccepted_promotion_drain_never_acknowledges_packet(
     """A mutation interrupted before acceptance fences RAM and retains recovery."""
     with native_runtime(tmp_path / failure, monkeypatch) as runtime:
         _, paths, growth, children, owner, advance = runtime
-        _compare(runtime)
+        _compare(runtime, queued_batches=1)
         native_cut(runtime)
         durable = paths.run_state_path.read_bytes()
-        assert _run(children["reevaluation"])
+        assert not _run(children["reevaluation"])
         before = _observe(runtime)
         packets = {
             Path(p["path"]): Path(p["path"]).read_bytes() for p in before["queued"]
@@ -339,3 +455,165 @@ def test_unaccepted_promotion_drain_never_acknowledges_packet(
             pytest.raises(ValueError, match="authority missing"),
         ):
             live_state.read_owned(paths, growth.incarnation)
+
+
+def test_real_inflight_batch_and_partial_pass_activation_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real admitted inference survives closure; later dispatches must refuse."""
+    observations: list[dict[str, Any]] = []
+    with native_runtime(
+        tmp_path / "admitted_packets", monkeypatch, reevaluation_rows=16
+    ) as runtime:
+        _, paths, growth, children, owner, advance = runtime
+        assert advance()
+        assert _run(children["reevaluation"])
+        first = _observe(runtime)
+        first_packet = first["queued"][0]
+        assert advance()
+        first_accepted = _observe(runtime)
+        assert first_accepted["cursor"] == first_packet["next"]
+        assert first_accepted["cursor"]["next_node_cursor"] is not None
+        child = children["reevaluation"]
+        assert child.stdin is not None
+        child.stdin.write("run_paused_inference\n")
+        child.stdin.flush()
+        paused = _reply(child)
+        assert paused["paused"] == "admitted_inference"
+        with growth_receipt_ownership(paths):
+            inflight = live_state.read_owned(paths, growth.incarnation)
+            assert inflight["workers"]["reevaluation"]["job"] is not None
+        with (
+            (paths.pipeline_dir / ".reevaluation_producer.lock").open("a+b") as lock,
+            pytest.raises(BlockingIOError),
+        ):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Training publishes the real winner while the earlier producer holds
+        # its existing producer lock, before the next admission decision.
+        assert _run(children["dataset_worker"])
+        assert _run(children["training_worker"])
+        assert _run(children["training_worker"])
+        ready = _observe(runtime)
+        assert ready["comparison"]["decision"] == "promote"
+        assert ready["cursor"] == first_accepted["cursor"]
+        assert _run(child, "continue")
+        pending = _observe(runtime)
+        packet = pending["queued"][0]
+        assert packet["source"] == first_packet["source"]
+        assert packet["model"] == first_packet["model"]
+        assert advance()
+        drained = _observe(runtime)
+        assert drained["cursor"] == packet["next"]
+        assert drained["cursor"]["next_node_cursor"] is not None
+        observations.extend((ready, pending, drained))
+        assert not _run(child)
+        assert _observe(runtime) == drained
+        assert drained["queued"] == []
+        assert drained["cursor"]["next_node_cursor"] is not None
+        before_switch = drained
+        assert advance()
+        promoted = _observe(runtime)
+        assert promoted["epoch"] == 1 and promoted["reservation"] is None
+        assert promoted["cursor"] == before_switch["cursor"]
+        assert promoted["applications"] == before_switch["applications"]
+        assert promoted["deadline"] == ready["deadline"]
+        assert promoted["cycle"] == ready["cycle"]
+        assert promoted["nodes"] == ready["nodes"]
+        assert _run(child)
+        resumed = _observe(runtime)
+        following = resumed["queued"][0]
+        assert following["model"] != packet["model"]
+        assert following["source"] == packet["source"]
+        patch = load_reevaluation_patch(Path(following["path"]))
+        assert patch.start_cursor == before_switch["cursor"]["next_node_cursor"]
+        assert not set(paused["nodes"]) & {row.node_id for row in patch.rows}
+        assert advance()
+        accepted = _observe(runtime)
+        assert accepted["cursor"] == following["next"]
+        assert accepted["cycle"] == ready["cycle"] + 1
+        observations.extend((promoted, resumed, accepted))
+        graph, native = fingerprint(owner.runner), payload(owner.runner)
+        native_cut(runtime, reason="pause")
+        saved = load_bootstrap_run_state(paths.run_state_path)
+        cold, restored, sources, models = initialize_live_growth(
+            growth.launcher, paths, saved
+        )
+        try:
+            assert restored == saved
+            assert fingerprint(cold) == graph and payload(cold) == native
+            assert (
+                restored.metadata[TRANSACTION_KEY]["accepted_cursor"]
+                == accepted["cursor"]
+            )
+            assert _applications(cold.prediction_origins()) == accepted["applications"]
+        finally:
+            cold.discard_uncommitted_runtime()
+            models.close()
+            sources.close()
+    (tmp_path / "admitted-packets-witness.json").write_text(
+        json.dumps(
+            {
+                "production_gate_implemented": True,
+                "policy": "admitted_packets",
+                "already_admitted_batch_nodes": paused["nodes"],
+                "new_batches_after_ready": 0,
+                "observations": observations,
+            },
+            indent=2,
+        )
+    )
+
+
+@pytest.mark.parametrize("boundary", ["activation_before_accept", "drain_before_ack"])
+def test_real_boundary_interruption_keeps_last_durable_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str
+) -> None:
+    """Live refusal is fenced; cold recovery replays the prior complete cut only."""
+    with native_runtime(tmp_path / boundary, monkeypatch) as runtime:
+        _, paths, growth, children, owner, advance = runtime
+        _compare(runtime, queued_batches=int(boundary == "drain_before_ack"))
+        native_cut(runtime)
+        saved = load_bootstrap_run_state(paths.run_state_path)
+        durable = paths.run_state_path.read_bytes()
+        graph, native = fingerprint(owner.runner), payload(owner.runner)
+        durable_applications = _applications(owner.runner.prediction_origins())
+        assert not _run(children["reevaluation"])
+        before = _observe(runtime)
+        packets = {
+            Path(p["path"]): Path(p["path"]).read_bytes() for p in before["queued"]
+        }
+
+        def interrupt(*_args: Any, **_kwargs: Any) -> Any:
+            raise KeyboardInterrupt(boundary)
+
+        with monkeypatch.context() as fault:
+            if boundary == "activation_before_accept":
+                fault.setattr(live_state, "accept_owned", interrupt)
+            else:
+                fault.setattr(reevaluation_queue, "acknowledge", interrupt)
+            with pytest.raises(KeyboardInterrupt, match=boundary):
+                advance()
+        failed = json.loads(live_state.root_path(paths).read_bytes())
+        assert failed["phase"] == "FAILED"
+        assert failed["deadline"] == before["deadline"]
+        assert failed["state"]["generation"] == before["generation"] + int(
+            boundary == "drain_before_ack"
+        )
+        assert paths.run_state_path.read_bytes() == durable
+        assert {p: p.read_bytes() for p in packets} == packets
+        with (
+            growth_receipt_ownership(paths),
+            pytest.raises(ValueError, match="authority missing"),
+        ):
+            live_state.read_owned(paths, growth.incarnation)
+        cold, restored, sources, models = initialize_live_growth(
+            growth.launcher, paths, saved
+        )
+        try:
+            assert restored == saved
+            assert fingerprint(cold) == graph and payload(cold) == native
+            assert _applications(cold.prediction_origins()) == durable_applications
+        finally:
+            cold.discard_uncommitted_runtime()
+            models.close()
+            sources.close()
