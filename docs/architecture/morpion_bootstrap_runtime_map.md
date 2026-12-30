@@ -193,6 +193,54 @@ isolated pilot results as default-on or production-certified behavior.
 
 The separate producer is real; it is **not** a proposed B4 component.
 
+### Live promotion and rolling-pass liveness
+
+In live mode, a verified promotion acquires the Reevaluation producer lock for
+one Growth interaction. If an old-model packet is pending, that interaction
+applies and acknowledges the packet, accepts a new generation and releases the
+lock. It does not search or activate the candidate. A later interaction with no
+pending packet can activate it. The producer currently does not gate a new
+rolling pass on the verified reservation: after a complete pass is accepted,
+it may select the newer accepted generation and request its actual input.
+
+Consequently, a finite rolling pass alone does not establish eventual activation.
+The permitted ordering is:
+
+```mermaid
+sequenceDiagram
+    participant G as Growth
+    participant R as Reevaluation
+    Note over G,R: Authentic verified promotion; old model still active
+    R->>G: Final packet of finite pass at generation g
+    G->>G: Apply EMA, accept g+1, acknowledge packet
+    Note over G: Release producer ownership; no search or activation
+    R->>G: Request actual input for source g+1
+    G->>G: Prepare requested input at worker boundary
+    R->>G: Publish next old-model pass packet before Growth reacquires
+    Note over G,R: The finite schedule can repeat; deadline is unchanged
+```
+
+The real-service witness is
+[`test_morpion_live_promotion_liveness.py`](../../tests/environments/test_morpion_live_promotion_liveness.py).
+It earns a strictly improving comparison with the existing four-role fixture,
+orders three complete passes without sleeping, authenticates packet/cursor and
+reservation identities, and checks unchanged graph count, cycle and incumbent
+epoch despite accepted generations. An empty producer turn then permits exactly
+one activation and resumed search. Separate cases cover a genuine retain
+decision, pending-promotion cold restore and interruption/deadline/revision
+refusal before drain acceptance. This characterizes a finite source behavior;
+it is not attribution of an entire historical plateau to this interleaving.
+
+The smallest proposed correction is an explicit admission boundary: once an
+authentic promotion is ready, finish the finite pass already admitted but do not
+start another old-model pass until activation. Its ranking measure would be the
+remaining nodes of that fixed source plus outstanding packets, followed by one
+activation. This changes scheduling and the number of old-model EMA applications
+on a scientific trajectory, so it remains a separate scientific-policy decision.
+No admission change, packet discard, deadline renewal or lock spanning worker
+dispatches is introduced by this regression. Any future correction must preserve
+exactly-once EMA/acknowledgement, comparisons, candidate lineage and recovery.
+
 1. The scientific launcher dispatches
    `run_morpion_reevaluation_worker_once(...,
    use_streaming_sharded_reader=True, allow_scientific_v2=True)`.
