@@ -24,6 +24,7 @@ MORPION_USE_INSTALLED_PACKAGES="${MORPION_USE_INSTALLED_PACKAGES:-0}"
 CLUSTER_STOPPED=0
 CLUSTER_STOP_FAILED=0
 CLUSTER_WORKER_FAILED=0
+CLUSTER_TERM_DEADLINE=""
 MORPION_PERSISTENT_WORKERS="${MORPION_PERSISTENT_WORKERS:-0}"
 MORPION_PERSISTENT_REEVALUATION="${MORPION_PERSISTENT_REEVALUATION:-auto}"
 if [[ "$MORPION_PERSISTENT_REEVALUATION" != "auto" && "$MORPION_PERSISTENT_REEVALUATION" != "0" && "$MORPION_PERSISTENT_REEVALUATION" != "1" ]]; then
@@ -225,6 +226,28 @@ resource_monitor_running() {
      "${fields[19]:-}" == "$MORPION_RESOURCE_MONITOR_START_TICKS" ]]
 }
 
+# Convert the inherited monotonic endpoint to a conservative shell-clock bound.
+# Capture SECONDS before the helper; floor and one second cover its coarse tick.
+# Only shutdown uses this helper: no new interpreter polling during useful work.
+cluster_wait_deadline() {
+  local began="$SECONDS" remaining
+  if [[ -z "${MORPION_CLUSTER_ABSOLUTE_DEADLINE:-}" ]]; then
+    echo "$((began + $1))"
+    return
+  fi
+  remaining=$("$PYTHON_BIN" -I -B -c '
+import math, os, sys, time
+absolute=float(os.environ["MORPION_CLUSTER_ABSOLUTE_DEADLINE"])
+assert math.isfinite(absolute)
+now=time.monotonic()
+deadline=min(now+float(sys.argv[1]),absolute-float(sys.argv[2]))
+if sys.argv[3]:deadline=min(deadline,float(sys.argv[3]))
+assert math.isfinite(deadline)
+print(max(0,math.floor(deadline-now)-1))
+' "$1" "$2" "${3:-}") || return 1
+  echo "$((began + remaining))"
+}
+
 stop_headless_workers() {
   local pid deadline alive status
   if [[ "$CLUSTER_STOPPED" == "1" ]]; then return; fi
@@ -232,7 +255,10 @@ stop_headless_workers() {
   trap '' INT TERM
   echo "[CLUSTER] stopping worker groups; recovering later uses persisted checkpoints"
   for pid in "${CLUSTER_PIDS[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done
-  deadline=$((SECONDS + MORPION_CLUSTER_STOP_GRACE_SECONDS))
+  if ! deadline=$(cluster_wait_deadline "$MORPION_CLUSTER_STOP_GRACE_SECONDS" 25 "$CLUSTER_TERM_DEADLINE"); then
+    CLUSTER_STOP_FAILED=1
+    deadline="$SECONDS"
+  fi
   while (( SECONDS < deadline )); do
     alive=0
     for pid in "${CLUSTER_PIDS[@]}"; do
@@ -245,7 +271,10 @@ stop_headless_workers() {
     CLUSTER_STOP_FAILED=1
   fi
   for pid in "${CLUSTER_PIDS[@]}"; do kill -KILL -- "-$pid" 2>/dev/null || true; done
-  deadline=$((SECONDS + CLUSTER_KILL_CONFIRM_SECONDS))
+  if ! deadline=$(cluster_wait_deadline "$CLUSTER_KILL_CONFIRM_SECONDS" 20); then
+    CLUSTER_STOP_FAILED=1
+    deadline="$SECONDS"
+  fi
   while worker_groups_running; do
     if (( SECONDS >= deadline )); then
       echo "[CLUSTER] ERROR: worker group still running after SIGKILL; shutdown unconfirmed" >&2
@@ -262,15 +291,15 @@ stop_headless_workers() {
   done
   echo "[CLUSTER] all worker groups stopped"
   # Created by this supervisor only; never touch default/shared reader caches.
-  if [[ -n "$CLUSTER_CACHE_ROOT" ]]; then rm -rf -- "$CLUSTER_CACHE_ROOT"; fi
+  if [[ -n "$CLUSTER_CACHE_ROOT" && -z "${MORPION_CLUSTER_ABSOLUTE_DEADLINE:-}" ]]; then rm -rf -- "$CLUSTER_CACHE_ROOT"; fi
 }
 
 # Only the monitor/supervisor share this endpoint. Workers close it before exec.
 # The monitor checks the live shell identity and acknowledges BEFORE any TERM.
 supervisor_shutdown_intent() {
   if [[ -z "${MORPION_SUPERVISOR_SHUTDOWN_FD:-}" ]]; then return 0; fi
-  "$PYTHON_BIN" -I -B -c '
-import json, os, socket, time
+  CLUSTER_TERM_DEADLINE=$("$PYTHON_BIN" -I -B -c '
+import json, math, os, socket, time
 from pathlib import Path
 pid=os.getppid()
 fields=Path(f"/proc/{pid}/stat").read_text().rsplit(") ",1)[1].split()
@@ -284,15 +313,30 @@ record={"schema_version":1,"reason":"supervisor_deadline",
  "pid_namespace":os.readlink("/proc/self/ns/pid"),"requested_monotonic_s":time.monotonic(),
  "limit_seconds":int(os.environ["MORPION_CLUSTER_MAX_SECONDS"]),"grace_seconds":grace}
 with socket.socket(fileno=int(os.environ["MORPION_SUPERVISOR_SHUTDOWN_FD"])) as control:
- control.settimeout(grace+5)
+ requested=record["requested_monotonic_s"]
+ absolute=os.environ.get("MORPION_CLUSTER_ABSOLUTE_DEADLINE")
+ ack_deadline=requested+grace+5
+ term_deadline=requested+grace
+ if absolute is not None:
+  absolute=float(absolute)
+  assert math.isfinite(absolute)
+  ack_deadline=min(requested+5,absolute-grace-25)
+  term_deadline=min(term_deadline,absolute-25)
+ def remaining():
+  value=ack_deadline-time.monotonic()
+  if value<=0:raise TimeoutError("Original shutdown acknowledgement deadline exhausted")
+  return value
+ control.settimeout(remaining())
  control.sendall(json.dumps(record).encode()+b"\n")
  acknowledgement=bytearray()
  while len(acknowledgement)<3:
+  control.settimeout(remaining())
   fragment=control.recv(3-len(acknowledgement))
   if not fragment:raise RuntimeError("Shutdown acknowledgement closed")
   acknowledgement.extend(fragment)
  if acknowledgement!=b"ok\n":raise RuntimeError("Shutdown intent was not acknowledged")
-'
+ print(term_deadline)
+')
 }
 
 if [[ "$MORPION_CLUSTER_HEADLESS" == "1" ]]; then

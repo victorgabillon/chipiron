@@ -28,6 +28,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from chipiron.environments.morpion.bootstrap.native_deadlines import work_deadline
+
 from .state_split_cache_identity import FORMAT, digest, encoded, semantic_fingerprint
 
 LOGGER = logging.getLogger(__name__)
@@ -61,8 +63,14 @@ def _lock(path: Path) -> Iterator[None]:
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         _require(stat.S_ISREG(os.fstat(descriptor).st_mode), "invalid lock file")
-        deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+        inherited = work_deadline()
+        deadline = (
+            time.monotonic() + LOCK_TIMEOUT_SECONDS if inherited is None else inherited
+        )
         while True:
+            if time.monotonic() >= deadline:
+                message = "State split cache lock wait exhausted"
+                raise TimeoutError(message)
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -70,7 +78,7 @@ def _lock(path: Path) -> Iterator[None]:
                 if time.monotonic() >= deadline:
                     message = "State split cache lock wait exhausted"
                     raise TimeoutError(message) from None
-                time.sleep(0.05)
+                time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         yield
     finally:
         os.close(descriptor)

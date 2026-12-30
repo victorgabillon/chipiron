@@ -442,16 +442,28 @@ is recorded separately. No installation, environment or new trajectory is needed
 
 ### Final live-session pause and closure
 
-For an explicitly scheduled final pause, set the operational environment variable
+An explicitly bounded managed live session uses the operational environment variable
 `MORPION_FINAL_PAUSE_CHARGED_SECONDS` (for example `34740`). The native monitor
 authenticates its resolved deadlines in the managed launch and schedules the pause
-from its original managed start and consumed credit. Without this option, existing
-session behavior is unchanged. It reserves checkpoint time and a separate
+from its original managed start and consumed credit. It reserves checkpoint time and a separate
 closure margin **inside** the existing allowance. With a 36,000-second allowance,
 1,200-second checkpoint reserve and 30-second shutdown grace, the pause is due at
 34,740 cumulative seconds. Checkpoint work stops by 35,940; graceful termination,
 forced termination and exit verification use the remaining credit. A resumed
 session subtracts credit already consumed; it never receives another ten hours.
+
+The monitor passes the original absolute monotonic endpoint to the shell. Its
+five-second acknowledgement bound includes sending and every partial response;
+receiving another byte does not renew it. TERM, KILL confirmation and reaping use
+what remains, retaining 20 seconds for final verification/accounting. These phases
+share the existing 30-second operational margin in addition to the configured TERM
+grace; none adds credit. The shell's integer clock rounds its phase waits down
+conservatively. A checkpoint that blocks cannot prevent the independent monitor
+from initiating termination. Sessions without this explicit setting retain their
+existing time-end and remaining-credit contract; they do not silently become early
+operator pauses. The absolute closure guarantee described here must not be inferred
+for those legacy/default or unmanaged entrypoints. A production launch requiring
+this bound must record and validate the explicit setting in preflight.
 
 The monitor does not wait for checkpoint ownership at the final cutoff. A stalled
 or uncertain publication remains a failure, never a successful pause or a reason
@@ -460,3 +472,26 @@ are bounded by the original deadline, and live scratch stays accounted in the
 workspace for later authorized retirement rather than an unbounded recursive
 delete during closure. Kernel scheduling and uninterruptible I/O prevent an OS
 hard-real-time guarantee; failed exit verification must remain explicit.
+
+### Waiting on operational ownership
+
+Admitted publication, shared preparation and split-cache locks inherit the earliest
+explicit caller, native work, live-session or Growth-job deadline. They do not start
+another 60- or 600-second limit while a healthy owner is busy. An expired inherited
+native deadline refuses even an uncontended acquisition. Existing-only cache readers
+retain their immediate nonblocking probe. Without any original bound,
+standalone callers retain the existing finite fallback. Initial Growth admission
+is still nonblocking, and an OS lock release grants no scientific authority: the
+normal lineage, identity, phase, immutable-input and publication checks still apply.
+Interrupts propagate; a dead owner releases only its kernel lock, and existing
+recovery protocols validate or reject its partial artifacts.
+
+The two existing one-second live failure-fencing paths use closure credit instead
+of admitting scientific work after expiry. They retain their one-second limit and
+are additionally clamped to the original absolute endpoint. This does not authorize
+new search, training, publication or retry during closure.
+
+This changes operational waiting, not the one-hour durability contract. Owned live
+acceptance still checks the earlier checkpoint deadline, and the independent monitor
+still enforces resources and native closure. Healthy slowness is not proof of deadlock;
+an owner that never releases eventually exhausts its original finite allowance.
