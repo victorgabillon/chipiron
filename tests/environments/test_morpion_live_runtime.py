@@ -9,6 +9,7 @@ comparison, native EMA application, activation and the complete cut are genuine.
 import json
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -101,8 +102,79 @@ if TYPE_CHECKING:
 # function, process identity, clock, resource reservation or authority check.
 _INPUT_PREPARERS: dict[int, Any] = {}
 
+
+def _close_native_roles(
+    children: dict[str, subprocess.Popen[str]],
+    resources: list[Any],
+    terminated_roles: set[str] | None,
+    primary: BaseException | None,
+    *,
+    timeout_seconds: float = 10.0,
+) -> None:
+    """Stop every owned role, retain the first failure, and close every owner."""
+    failures: list[Exception] = []
+    for role, child in children.items():
+        _INPUT_PREPARERS.pop(child.pid, None)
+        try:
+            if child.poll() is None:
+                assert child.stdin is not None
+                child.stdin.write("stop\n")
+                child.stdin.flush()
+        except Exception as error:  # Cleanup must still visit every remaining role.
+            error.add_note(f"Native fixture stop: {role}, pid={child.pid}")
+            failures.append(error)
+    for role, child in children.items():
+        try:
+            child.communicate(timeout=timeout_seconds)
+            if terminated_roles is not None and role in terminated_roles:
+                assert child.returncode < 0
+            else:
+                assert child.returncode == 0
+        except Exception as error:
+            error.add_note(f"Native fixture reap: {role}, pid={child.pid}")
+            failures.append(error)
+            # Each fixture role owns its new session. A stuck role must not keep
+            # running into later tests, including any descendants holding pipes.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError as cleanup_error:
+                failures.append(cleanup_error)
+            try:
+                child.communicate(timeout=timeout_seconds)
+            except Exception as cleanup_error:
+                failures.append(cleanup_error)
+        finally:
+            for stream in (child.stdin, child.stdout, child.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError as error:
+                        failures.append(error)
+    for resource in resources:
+        if resource is not None:
+            try:
+                resource.close()
+            except Exception as error:
+                failures.append(error)
+    if failures:
+        if primary is not None:
+            for error in failures:
+                primary.add_note(
+                    f"Additional native fixture cleanup failure: "
+                    f"{type(error).__name__}: {str(error)[:1000]} "
+                    f"{getattr(error, '__notes__', [])}"
+                )
+        else:
+            message = "Native fixture cleanup failed"
+            raise ExceptionGroup(message, failures)
+
+
 _CHILD = """
-import json,sys,time,os
+import json,sys,time,os,faulthandler,signal
+faulthandler.register(signal.SIGUSR1)
+print('LIVE_STAGE: imports',file=sys.stderr,flush=True)
 from contextlib import ExitStack
 from pathlib import Path
 import chipiron
@@ -115,6 +187,7 @@ from chipiron.environments.morpion.bootstrap.execution_profile import bootstrap_
 from chipiron.environments.morpion.bootstrap.launcher import MorpionBootstrapLauncherArgs,_run_launcher_cli,_scientific_args
 from chipiron.environments.morpion.bootstrap.live_worker import LiveWorker
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import WorkerJobState,monitored_identity
+print('LIVE_STAGE: configuration',file=sys.stderr,flush=True)
 paths=MorpionBootstrapPaths.from_work_dir(Path(sys.argv[1]))
 role=sys.argv[2]
 live=len(sys.argv)<4 or sys.argv[3]=='live'
@@ -133,6 +206,7 @@ with bootstrap_execution(args,process_start=True):
         patch=instrumentation.enter_context(pytest.MonkeyPatch.context())
         operations=instrumentation.enter_context(module.measured(patch,reuse=True))
     try:
+        print('LIVE_STAGE: enrollment',file=sys.stderr,flush=True)
         worker=LiveWorker(launcher,paths,None) if live else None
         identity=worker.identity if live else monitored_identity()
         print('LIVE_FIXTURE:'+json.dumps({'identity':identity,'module':chipiron.__file__}),flush=True)
@@ -189,7 +263,10 @@ def _reply(
             for line in lines:
                 if line.startswith(b"LIVE_FIXTURE:"):
                     return json.loads(line.removeprefix(b"LIVE_FIXTURE:"))
-    message = "Bounded native role did not complete its actual service"
+    message = (
+        "Bounded native role did not complete its actual service: "
+        f"pid={child.pid}, returncode={child.poll()}, timeout={timeout_seconds}s"
+    )
     raise AssertionError(message)
 
 
@@ -451,6 +528,7 @@ def native_runtime(
                     stdout=subprocess.PIPE,
                     stderr=log,
                     text=True,
+                    start_new_session=True,
                     env={
                         **os.environ,
                         "PYTHONPATH": str(Path(chipiron.__file__).resolve().parents[1]),
@@ -507,22 +585,30 @@ def native_runtime(
                 assert growth.incarnation is not None
             yield args, paths, growth, children, owner, advance
         finally:
-            for role, child in children.items():
-                _INPUT_PREPARERS.pop(child.pid, None)
-                if child.poll() is None:
-                    assert child.stdin is not None
-                    child.stdin.write("stop\n")
-                    child.stdin.flush()
-                child.communicate(timeout=10)
-                if terminated_roles is not None and role in terminated_roles:
-                    assert child.returncode < 0
-                else:
-                    assert child.returncode == 0
-            owner.close()
-            if status is not None:
-                status.close()
-            for log in logs:
-                log.close()
+            primary = sys.exception()
+            if primary is not None:
+                for child in children.values():
+                    if child.poll() is None:
+                        try:
+                            child.send_signal(signal.SIGUSR1)
+                        except OSError as error:
+                            primary.add_note(f"Native fixture stack request: {error}")
+            _close_native_roles(
+                children, [owner, status, *logs], terminated_roles, primary
+            )
+            if primary is not None:
+                for log in logs:
+                    try:
+                        with Path(log.name).open("rb") as diagnostic:
+                            diagnostic.seek(
+                                max(0, os.fstat(diagnostic.fileno()).st_size - 4096)
+                            )
+                            primary.add_note(
+                                f"Native fixture stderr {log.name}:\n"
+                                + diagnostic.read().decode(errors="replace")
+                            )
+                    except OSError as error:
+                        primary.add_note(f"Native fixture stderr unavailable: {error}")
 
 
 @contextmanager
