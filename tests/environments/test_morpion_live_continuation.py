@@ -144,6 +144,9 @@ def _parent(root: Path) -> None:
             atomic_json(root.parent / "oracle.json", _science(runtime))
             assert advance()
             assert _run(children["dataset_worker"])
+            # Current-incumbent Reevaluation precedes a later comparison; the
+            # same admitted work is replayed on both sides of the recovery oracle.
+            assert _run(children["reevaluation"])
             assert _run(children["training_worker"])
             atomic_json(root.parent / "continued-oracle.json", _science(runtime))
             child = children["dataset_worker"]
@@ -167,6 +170,9 @@ def _resume(root: Path, *, first: bool, forced: bool = False) -> None:
                 assert _science(runtime) == oracle
             assert advance()
             assert _run(children["dataset_worker"])
+            # Current-incumbent Reevaluation precedes a later comparison; the
+            # same admitted work is replayed on both sides of the recovery oracle.
+            assert _run(children["reevaluation"])
             assert _run(children["training_worker"])
             if first:
                 assert _science(runtime) == json.loads(
@@ -178,6 +184,7 @@ def _resume(root: Path, *, first: bool, forced: bool = False) -> None:
                 atomic_json(root.parent / "oracle.json", _science(runtime))
                 assert advance()
                 assert _run(children["dataset_worker"])
+                assert _run(children["reevaluation"])
                 assert _run(children["training_worker"])
                 atomic_json(root.parent / "continued-oracle.json", _science(runtime))
                 terminated.add("dataset_worker")

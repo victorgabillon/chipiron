@@ -283,6 +283,11 @@ producer/consumer acceptance paths; identity evidence alone never accepts scienc
 is deliberately sufficient: promotion debt may already block ordinary Growth
 from accepting it. Requiring accepted EMA first would create a circular wait.
 The next verified promotion still drains that prefix before changing the model.
+While that comparison waits, Training discovery respects the existing
+unreserved-promotion priority in `AdmitCohort`: a newer Ready remains retained,
+and the worker yields instead of treating its expected admission refusal as a
+fatal error. Recovered controlled schedules give Reevaluation the same turn on
+both sides of their scientific oracle.
 
 Thus an adversarial ordering that repeatedly runs Growth, Dataset and Training
 first cannot close Reevaluation admission again before one current-model batch.

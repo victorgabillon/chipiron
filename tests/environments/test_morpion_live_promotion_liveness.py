@@ -224,6 +224,9 @@ def test_next_comparison_cannot_starve_reevaluation_behind_growth_debt(
         assert advance()
         assert advance()
         assert not advance()
+        # A newer Ready must not bypass the serial learner's pending comparison.
+        # Discovery yields rather than offering a cohort that admission rejects.
+        assert _run(children["dataset_worker"])
         assert not _run(children["training_worker"])
         waiting = _observe(runtime)
         assert waiting["reservation"] is None
