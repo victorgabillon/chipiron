@@ -143,6 +143,15 @@ explicitly anchored from process start ticks and CLOCK_BOOTTIME at dispatch.
 Unavailable startup clocks remain missing. Repeated process identities make
 restart costs visible without claiming why a supervisor restarted a process.
 
+Optional persistent-worker traces also retain refusal/terminal waits and
+pre-dispatch ownership validation. Cleanup/poll measurements finish on failure
+or interruption and accumulate once in their existing boundary map. Missing
+measurements remain gaps. The invocation start exposes interruption before a
+finish without inventing its duration; orderly signal exits retain their original
+worker outcome. These cumulative summaries are separate from detail rings and
+durable graph history. Physical deferred disposal and a complete causal timeline
+remain unmeasured; see [the observer contract](../maintenance/bootstrap_observability.md).
+
 `cpu_s` measures only the current process. `children_cpu_s` is separate waited-for
 child CPU and excludes live children; it is not complete process-tree CPU.
 `process_peak_rss_mb` remains a process-lifetime peak. Device timing scope says

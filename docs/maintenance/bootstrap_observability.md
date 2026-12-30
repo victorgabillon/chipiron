@@ -208,19 +208,27 @@ time. Disabled collection, loss before the start write and unobserved work remai
 unknown. This is not a complete ten-hour interval/critical-path ledger.
 
 The existing persistent-worker cleanup/GC and post-dispatch poll measurements
-also accumulate in a separate `boundaries` map; no extra measurement or scientific
-operation is performed. Per-stage process/job cursors suppress repeated delivery;
+also accumulate in a separate `boundaries` map. Their intervals now finish during
+exception unwinding too: cleanup failure is `failed`, an interrupt is `incomplete`,
+and an unavailable measurement stays unavailable. Observer errors never replace
+the original exception. Per-stage process/job cursors suppress repeated delivery;
 earlier jobs, conflicting intervals and old-process deliveries are refused visibly.
 The latest measurement's original UTC endpoints remain in the cursor; no new
 monotonic anchor or active-time estimate is invented. Restart registration permits
 job numbering to start again while preserving prior sums. Process CPU and measured
 elapsed time remain separate; child CPU has its own observation count and stays
-unavailable when absent. Incomplete polls contribute only the measured prefix.
-These intervals are not added to inclusive invocation phase costs.
+unavailable when absent. Incomplete boundaries contribute only the measured prefix.
+Separate opt-in invocation starts expose interruption before a boundary finishes;
+these intervals are not also added to named inclusive phase costs.
 
-Failed cleanup before emission, pre-dispatch refusal sleeps, terminal waits,
-unsampled ownership waits and physical process shutdown remain outside these
-cumuls. Detail-ring intervals and cumulative intervals describe the same samples;
+Pre-dispatch refusal sleeps, terminal waits and pre-dispatch ownership validation
+use the existing invocation IDs and named phases. Repeated refusals before job1
+therefore accumulate without changing scientific job numbering. A trace marked
+failed records an escaping exception, including orderly `SystemExit`; the existing
+worker stopped/failure evidence still determines the process/scientific outcome.
+No sleep, ownership deadline or charged clock is changed. Unsampled ownership
+waits and deferred physical process disposal remain outside these cumuls.
+Detail-ring intervals and cumulative intervals describe the same samples;
 they must not be added together. Summaries are separate from durable graph history.
 
 Each aggregate/counter map has128 keys; saturation is explicit. Summary writes
