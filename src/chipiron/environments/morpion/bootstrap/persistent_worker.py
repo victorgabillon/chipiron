@@ -36,6 +36,7 @@ from .runtime_performance import WorkerObservation, measured_worker_boundary
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from types import FrameType
+    from typing import Any
 
     from .launcher import MorpionBootstrapLauncherArgs
 
@@ -156,6 +157,26 @@ class _ReaderScope:
             self.scope = None
 
 
+class _ObservedResources(ExitStack):
+    """Observe actual deferred exits, retaining ExitStack's exception protocol."""
+
+    def __init__(self, work_dir: Path, state: WorkerJobState) -> None:
+        super().__init__()
+        self.work_dir = work_dir
+        self.state = state
+
+    def __exit__(self, *exc_details: Any) -> bool | None:
+        with (
+            trace_scope(
+                self.state.record["worker"],
+                experiment_id=str(self.work_dir),
+                job_id=self.state.record["job_id"],
+            ),
+            phase("worker.resource_release"),
+        ):
+            return super().__exit__(*exc_details)
+
+
 def _await_terminal_shutdown(state: WorkerJobState, deadline: float) -> None:
     """Keep the authenticated idle heartbeat until the native supervisor stops us."""
     while time.monotonic() < deadline:
@@ -193,13 +214,23 @@ def _process_result(
         exit_code = 0
     finally:
         try:
-            try:
-                observation.finish(exit_code)
-                if load_morpion_bootstrap_process_state(paths).pid == os.getpid():
-                    mark_current_launcher_process_stopped(paths, exit_code=exit_code)
-                state.update("stopped", exit_code=exit_code)
-            finally:
-                state.close()
+            with (
+                trace_scope(
+                    state.record["worker"],
+                    experiment_id=str(paths.work_dir),
+                    job_id=state.record["job_id"],
+                ),
+                phase("worker.final_status"),
+            ):
+                try:
+                    observation.finish(exit_code)
+                    if load_morpion_bootstrap_process_state(paths).pid == os.getpid():
+                        mark_current_launcher_process_stopped(
+                            paths, exit_code=exit_code
+                        )
+                    state.update("stopped", exit_code=exit_code)
+                finally:
+                    state.close()
         except BaseException as exc:
             state.retain_failure(exc)
             if state.failure is not exc:
@@ -249,7 +280,10 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
     observation = WorkerObservation(paths.work_dir, launcher.pipeline_stage)
     reader = _ReaderScope(launcher)
     exit_code = 1
-    with _process_result(paths, state, observation), ExitStack() as resources:
+    with (
+        _process_result(paths, state, observation),
+        _ObservedResources(paths.work_dir, state) as resources,
+    ):
         from .accepted_growth_runtime import persistent_growth_runtime
         from .reevaluation_reader_source import persistent_reevaluation_reader
 
@@ -548,4 +582,12 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
             )
             state.update("cleanup", operation="process_disposal", **details)
             if exit_code == 0:
-                reader.close()
+                with (
+                    trace_scope(
+                        launcher.pipeline_stage,
+                        experiment_id=str(paths.work_dir),
+                        job_id=state.record["job_id"],
+                    ),
+                    phase("worker.reader_disposal"),
+                ):
+                    reader.close()
