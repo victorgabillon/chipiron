@@ -503,11 +503,19 @@ def test_cumulative_survives_rollover_restart_and_unclosed_invocation(
     monkeypatch.setattr(trace, "_slot", lambda _: 0)
     monkeypatch.setattr(trace, "process_identity", lambda: "boot-a:1:10")
     for _ in range(260):
-        with trace.trace_scope("growth"), observation.phase("growth.search"):
+        with (
+            trace.trace_scope("growth", job_id=0),
+            observation.phase("worker.boundary_refusal_wait"),
+            observation.phase("growth.search"),
+        ):
             observation.count("dispatch.no_work_reported")
     trace.PhaseTrace(tmp_path, "growth")  # Simulated interrupted invocation.
     monkeypatch.setattr(trace, "process_identity", lambda: "boot-b:2:20")
-    with trace.trace_scope("growth"), observation.phase("growth.search"):
+    with (
+        trace.trace_scope("growth", job_id=0),
+        observation.phase("worker.boundary_refusal_wait"),
+        observation.phase("growth.search"),
+    ):
         observation.count("dispatch.progress_reported")
         completed = observation.CURRENT.get()
     assert isinstance(completed, trace.PhaseTrace)
@@ -520,6 +528,7 @@ def test_cumulative_survives_rollover_restart_and_unclosed_invocation(
     assert total["counts"]["unclosed"] == 1
     assert total["counts"]["process_segments"] == 2
     assert total["aggregates"]["growth.search"]["calls"] == 261
+    assert total["aggregates"]["worker.boundary_refusal_wait"]["calls"] == 261
     assert total["counters"]["dispatch.no_work_reported"] == 260
     assert total["first_anchor"]["boot_id"] == "boot-a"
     assert total["last_anchor"]["boot_id"] == "boot-b"
@@ -603,6 +612,65 @@ def test_cumulative_loss_keeps_prior_bytes_and_scientific_exception(
     assert load_traces(tmp_path)["warnings"]
     if damage.startswith("linked"):
         assert target.read_text() == "foreign"
+
+
+@pytest.mark.parametrize("damage", ["none", "missing", "finish", "emit"])
+def test_boundary_observation_loss_preserves_primary_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    """A failed cleanup keeps measured timestamps, or an explicit gap, and its error."""
+    from chipiron.environments.morpion.bootstrap import runtime_performance as runtime
+
+    monkeypatch.setenv(trace.ENV, str(tmp_path))
+    measured = {
+        "process_identity": runtime.process_identity(),
+        "started_unix_s": 100,
+        "finished_unix_s": 102,
+        "elapsed_s": 2.0,
+        "cpu_s": 0.25,
+        "children_cpu_s": None,
+    }
+
+    def finish(_: Any) -> dict[str, object]:
+        if damage == "finish":
+            message = "secondary measurement failure"
+            raise OSError(message)
+        return {} if damage == "missing" else measured.copy()
+
+    def refuse(*_: Any) -> None:
+        message = "secondary emission failure"
+        raise OSError(message)
+
+    monkeypatch.setattr(runtime, "optional_finish", finish)
+    if damage == "emit":
+        monkeypatch.setattr(runtime, "observe_worker_boundary", refuse)
+    original = ValueError("original cleanup failure")
+    rng = random.getstate()
+    with (
+        pytest.raises(ValueError) as caught,
+        trace.trace_scope("growth", experiment_id=str(tmp_path)),
+        runtime.measured_worker_boundary(tmp_path, "growth", 1, "worker_cleanup"),
+    ):
+        raise original
+    assert caught.value is original and random.getstate() == rng
+    summary = load_traces(tmp_path)
+    [total] = summary["cumulative"]
+    assert total["counts"]["failed"] == 1
+    assert total["pending_invocation"] is None
+    assert summary["warnings"]
+    if damage == "none":
+        assert total["boundaries"]["worker_cleanup"] == {
+            "calls": 1,
+            "failed": 1,
+            "elapsed_s": 2.0,
+            "cpu_s": 0.25,
+        }
+        cursor = total["boundary_cursors"]["worker_cleanup"]
+        assert (cursor["started_unix_s"], cursor["finished_unix_s"]) == (100, 102)
+        assert "failed boundary" in render_html(summary)
+    else:
+        assert not total.get("boundaries")
+        assert any("totals partial" in warning for warning in summary["warnings"])
 
 
 def test_cumulative_killed_writer_releases_ownership_and_recovers(

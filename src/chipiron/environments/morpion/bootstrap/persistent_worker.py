@@ -22,7 +22,6 @@ from .generation_publication_io import (
     require,
 )
 from .learning_worker import monitored_identity
-from .performance import StageMeasurement
 from .performance_trace import trace_scope
 from .persistent_worker_state import STAGES, WorkerJobState
 from .pipeline_memory import reader_cache_directory
@@ -32,7 +31,7 @@ from .process_control import (
     register_current_launcher_process,
 )
 from .run_state import load_bootstrap_run_state
-from .runtime_performance import WorkerObservation, observe_worker_boundary
+from .runtime_performance import WorkerObservation, measured_worker_boundary
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -329,7 +328,15 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         count("boundary.allowed" if allowed else "boundary.refused")
                     if not allowed:
                         state.update("idle", completed_jobs=job_id)
-                        time.sleep(min(1.0, launcher.worker_poll_seconds))
+                        with (
+                            trace_scope(
+                                launcher.pipeline_stage,
+                                experiment_id=str(paths.work_dir),
+                                job_id=job_id,
+                            ),
+                            phase("worker.boundary_refusal_wait"),
+                        ):
+                            time.sleep(min(1.0, launcher.worker_poll_seconds))
                         continue
                 try:
                     require_managed_execution(paths)
@@ -340,10 +347,26 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         growth_session.close()
                     # A zero exit is also premature to the supervisor. Keep the
                     # existing idle heartbeat until its authenticated stop signal.
-                    _await_terminal_shutdown(state, wait_deadline)
+                    with (
+                        trace_scope(
+                            launcher.pipeline_stage,
+                            experiment_id=str(paths.work_dir),
+                            job_id=job_id,
+                        ),
+                        phase("worker.terminal_wait"),
+                    ):
+                        _await_terminal_shutdown(state, wait_deadline)
                 if growth_session is not None:
                     state.update("boundary", operation="pre_dispatch_owner_validation")
-                    growth_session.evict_if_needed(memory_floor)
+                    with (
+                        trace_scope(
+                            launcher.pipeline_stage,
+                            experiment_id=str(paths.work_dir),
+                            job_id=job_id,
+                        ),
+                        phase("worker.pre_dispatch_owner_validation"),
+                    ):
+                        growth_session.evict_if_needed(memory_floor)
                 job_id += 1
                 if reader_session is not None:
                     reader_session.produced = False
@@ -423,21 +446,25 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     elif growth_session is not None:
                         growth_session.close()
                 state.update("cleanup", operation="post_dispatch_owner_validation")
-                cleanup = StageMeasurement()
-                if growth_session is not None:
-                    growth_session.evict_if_needed(memory_floor)
-                state.update("cleanup", operation="cleanup")
-                _cleanup()
-                if launcher.pipeline_stage == "dataset_worker":
-                    reader.close()
-                cleanup_record = cleanup.finish(evidence_status="completed")
-                observe_worker_boundary(
-                    paths.work_dir,
-                    launcher.pipeline_stage,
-                    job_id,
-                    "worker_cleanup",
-                    cleanup_record,
-                )
+                with (
+                    trace_scope(
+                        launcher.pipeline_stage,
+                        experiment_id=str(paths.work_dir),
+                        job_id=job_id,
+                    ),
+                    measured_worker_boundary(
+                        paths.work_dir,
+                        launcher.pipeline_stage,
+                        job_id,
+                        "worker_cleanup",
+                    ) as cleanup_record,
+                ):
+                    if growth_session is not None:
+                        growth_session.evict_if_needed(memory_floor)
+                    state.update("cleanup", operation="cleanup")
+                    _cleanup()
+                    if launcher.pipeline_stage == "dataset_worker":
+                        reader.close()
                 state.update("idle", cleanup=cleanup_record, completed_jobs=job_id)
                 LOGGER.info(
                     "[persistent-worker] job=%s stage=%s idle; all job ownership released",
@@ -461,9 +488,16 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 # Queue-full, ownership and missing-input outcomes retain idle polls.
                 if reader_session is not None and reader_session.produced:
                     continue
-                waiting = StageMeasurement()
-                completed_wait = False
-                try:
+                with (
+                    trace_scope(
+                        launcher.pipeline_stage,
+                        experiment_id=str(paths.work_dir),
+                        job_id=job_id,
+                    ),
+                    measured_worker_boundary(
+                        paths.work_dir, launcher.pipeline_stage, job_id, "worker_poll"
+                    ),
+                ):
                     # A requested immutable input is an in-flight handoff, not
                     # ordinary idle work. Reuse this interruptible native wait.
                     poll_seconds = (
@@ -475,19 +509,6 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     while time.monotonic() < deadline:
                         state.update("idle")
                         time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
-                    completed_wait = True
-                finally:
-                    observe_worker_boundary(
-                        paths.work_dir,
-                        launcher.pipeline_stage,
-                        job_id,
-                        "worker_poll",
-                        waiting.finish(
-                            evidence_status="completed"
-                            if completed_wait
-                            else "incomplete"
-                        ),
-                    )
         except SystemExit as exc:
             # Preserve orderly signal exits in operational status as well as the
             # actual process code; consumers must not label normal cleanup failed.

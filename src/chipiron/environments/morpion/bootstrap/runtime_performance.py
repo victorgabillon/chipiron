@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Any
 
 from chipiron.bootstrap.integrity import require
 
-from .performance import StageMeasurement, process_identity
+from .performance import (
+    StageMeasurement,
+    optional_finish,
+    optional_measurement,
+    process_identity,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -347,6 +352,42 @@ def observe_worker_boundary(
         )
 
 
+@contextmanager
+def measured_worker_boundary(
+    work_dir: Path, worker: str, job_id: int, stage: str
+) -> Iterator[dict[str, object]]:
+    """Finish one existing interval even on failure, without replacing its exception."""
+    measurement = optional_measurement()
+    record: dict[str, object] = {}
+    outcome = "completed"
+    try:
+        yield record
+    except BaseException as exc:
+        outcome = (
+            "incomplete"
+            if isinstance(exc, (SystemExit, KeyboardInterrupt))
+            else "failed"
+        )
+        raise
+    finally:
+        try:
+            record.update(optional_finish(measurement))
+            record["evidence_status"] = outcome if record else "unavailable"
+            observe_worker_boundary(work_dir, worker, job_id, stage, record)
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Even a secondary observer failure must leave the primary unwind intact.
+            with suppress(Exception):
+                LOGGER.warning("Worker boundary observation unavailable", exc_info=True)
+                if directory := os.environ.get("CHIPIRON_BOOTSTRAP_TRACE_DIR"):
+                    role = worker if worker in SUMMARY_WORKERS else "other"
+                    _summary_gap(
+                        Path(directory)
+                        / "pipeline/performance/runtime"
+                        / f"cumulative-{role}.json",
+                        "Boundary measurement or emission unavailable",
+                    )
+
+
 # Fixed role names keep this addition bounded independently of invocation count.
 SUMMARY_WORKERS = (
     "growth",
@@ -511,7 +552,9 @@ def _summary_boundary(total: dict[str, Any], record: dict[str, Any]) -> None:
             return
         require(job_id > previous["job_id"], "Reordered or conflicting boundary")
     outcome = measurement["evidence_status"]
-    require(outcome in ("completed", "incomplete"), "Unknown boundary outcome")
+    require(
+        outcome in ("completed", "incomplete", "failed"), "Unknown boundary outcome"
+    )
     delta = {
         "calls": 1,
         outcome: 1,
@@ -670,7 +713,13 @@ def load_cumulative(work_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
                 for row in record.get("boundaries", {}).values()
             ):
                 warnings.append(
-                    f"{name}: interrupted poll measured only until interruption"
+                    f"{name}: interrupted boundary measured only until interruption"
+                )
+            if any(
+                row.get("failed", 0) for row in record.get("boundaries", {}).values()
+            ):
+                warnings.append(
+                    f"{name}: failed boundary measured until failure; worker failure evidence remains authoritative"
                 )
         except FileNotFoundError:
             continue

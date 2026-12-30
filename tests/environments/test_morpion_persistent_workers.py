@@ -845,6 +845,9 @@ def test_live_boundary_and_dispatch_observations_preserve_cleanup(
     assert total["boundaries"]["worker_poll"]["completed"] == 3
     assert total["boundaries"]["worker_cleanup"]["elapsed_s"] > 0
     assert total["boundaries"]["worker_poll"]["elapsed_s"] > 0
+    assert total["aggregates"]["worker.boundary_refusal_wait"]["calls"] == 1
+    assert "worker_cleanup" not in total["aggregates"]
+    assert "worker_poll" not in total["aggregates"]
 
 
 @pytest.mark.parametrize("registration", [False, True])
@@ -1058,3 +1061,279 @@ def test_idle_shutdown_charges_only_disposal_not_prior_idle(
     value = json.loads((tmp_path / "pipeline/worker_processes/growth.json").read_text())
     assert value["phase"] == "stopped" and value["exit_code"] == 143
     assert not list((tmp_path / "pipeline/worker_processes").glob("failure-*.json"))
+
+
+@pytest.mark.parametrize("boundary", ["refused", "poll", "terminal", "cleanup"])
+def test_boundary_wait_observations_preserve_c_native_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str
+) -> None:
+    """Exercise the original C assertions with observation enabled at each seam."""
+    from chipiron.environments.morpion.bootstrap.phase_report import load_traces
+
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(tmp_path))
+    if boundary == "refused":
+        test_live_boundary_and_dispatch_observations_preserve_cleanup(
+            tmp_path, monkeypatch
+        )
+    elif boundary == "cleanup":
+        test_success_waits_only_after_cleanup_and_failure_never_retries(
+            tmp_path, monkeypatch, "cleanup"
+        )
+    else:
+        test_idle_shutdown_charges_only_disposal_not_prior_idle(
+            tmp_path, monkeypatch, boundary == "terminal"
+        )
+    summary = load_traces(tmp_path)
+    [total] = summary["cumulative"]
+    assert total["pending_invocation"] is None
+    if boundary == "terminal":
+        assert total["aggregates"]["worker.terminal_wait"]["calls"] == 1
+    elif boundary == "poll":
+        assert total["boundaries"]["worker_poll"]["incomplete"] == 1
+    elif boundary == "cleanup":
+        assert total["boundaries"]["worker_cleanup"]["failed"] == 1
+        assert any("failed boundary" in warning for warning in summary["warnings"])
+
+
+def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
+    """Run fixed metadata work through real control flow, never a scientific stage."""
+    import gc
+    import random
+    import resource
+
+    import psutil
+
+    from chipiron.environments.morpion.bootstrap import (
+        accepted_growth_runtime,
+        launcher,
+        live_worker,
+        managed_sessions,
+        performance_trace,
+    )
+    from chipiron.environments.morpion.bootstrap.phase_report import load_traces
+
+    root.mkdir()
+    args = _live_launcher(
+        root, pipeline_stage="growth", worker_max_jobs=None, worker_poll_seconds=0.001
+    )
+    save_bootstrap_config(
+        bootstrap_config_from_args(args.bootstrap_args), root / "bootstrap_config.json"
+    )
+    (root / "run_state.json").write_text("{}")
+    counts = dict.fromkeys(
+        ("dispatch", "cleanup", "validation", "refused", "terminal"), 0
+    )
+    payload = json.dumps({str(index): list(range(8)) for index in range(16)})
+
+    class Owner:
+        def evict_if_needed(self, _floor: int) -> None:
+            counts["validation"] += 1
+
+        def close(self) -> None:
+            pass
+
+    @contextmanager
+    def lifetime() -> Iterator[Owner]:
+        yield Owner()
+
+    @contextmanager
+    def execution(
+        configured: MorpionBootstrapLauncherArgs,
+    ) -> Iterator[MorpionBootstrapLauncherArgs]:
+        yield configured
+
+    class Live:
+        incarnation: str | None = None
+        waiting_for_input = False
+
+        def __init__(self, *_: Any) -> None:
+            pass
+
+        def boundary(self, **_: Any) -> bool:
+            if counts["refused"] < 2:
+                counts["refused"] += 1
+                return False
+            self.incarnation = "synthetic-control-plane"
+            return True
+
+        def dispatch(self, _: Any) -> bool:
+            counts["dispatch"] += 1
+            for _index in range(16):
+                assert json.dumps(json.loads(payload)) == payload
+            if counts["dispatch"] % 4 == 0:
+                message = "synthetic admission refusal"
+                raise worker.GrowthAdmissionContendedError(message)
+            return counts["dispatch"] % 2 == 0
+
+        def fail(self, _: str) -> None:
+            pass
+
+    def admission(_: Any) -> None:
+        if counts["dispatch"] == 64:
+            raise managed_sessions.ManagedScientificTerminationError
+
+    def cleanup() -> None:
+        counts["cleanup"] += 1
+        gc.collect(0)
+
+    sleep = time.sleep
+
+    def paced(seconds: float) -> None:
+        if seconds == 1.0:
+            counts["terminal"] += 1
+            raise SystemExit(143)
+        assert 0 < seconds <= 0.001
+        sleep(seconds)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
+        patch.setenv("CHIPIRON_BOOTSTRAP_TRACE_EXPERIMENT", "synthetic-control-plane")
+        patch.setenv("CHIPIRON_BOOTSTRAP_TRACE_SOURCE", "synthetic-control-plane")
+        if enabled:
+            patch.setenv(performance_trace.ENV, str(root / "diag"))
+        else:
+            patch.delenv(performance_trace.ENV, raising=False)
+        patch.setattr(
+            worker,
+            "monitored_identity",
+            lambda: {**_identity(), "session": os.getpid()},
+        )
+        patch.setattr(status, "monitored_identity", _identity)
+        patch.setattr(launcher, "_scientific_args", lambda supplied, _config: supplied)
+        patch.setattr(accepted_growth_runtime, "persistent_growth_runtime", lifetime)
+        patch.setattr(worker, "launcher_execution", execution)
+        patch.setattr(live_worker, "LiveWorker", Live)
+        patch.setattr(managed_sessions, "require_managed_execution", admission)
+        patch.setattr(worker, "_cleanup", cleanup)
+        patch.setattr(worker.time, "sleep", paced)
+        rng = random.getstate()
+        io_before = performance_trace._io()
+        rss_before = psutil.Process().memory_info().rss
+        wall, cpu = time.perf_counter(), time.process_time()
+        with pytest.raises(SystemExit) as caught:
+            worker.run_persistent_worker(args)
+        wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
+        io_after = performance_trace._io()
+        assert caught.value.code == 143 and random.getstate() == rng
+        assert counts == {
+            "dispatch": 64,
+            "cleanup": 64,
+            "validation": 128,
+            "refused": 2,
+            "terminal": 1,
+        }
+        if enabled:
+            [total] = load_traces(root / "diag")["cumulative"]
+            assert total["counters"]["dispatch.calls"] == 64
+            assert total["counters"]["dispatch.no_work_reported"] == 32
+            assert total["counters"]["dispatch.progress_reported"] == 16
+            assert total["counters"]["dispatch.refused.ownership_contended"] == 16
+            assert total["aggregates"]["worker.boundary_refusal_wait"]["calls"] == 2
+            assert total["aggregates"]["worker.terminal_wait"]["calls"] == 1
+            assert (
+                total["aggregates"]["worker.pre_dispatch_owner_validation"]["calls"]
+                == 64
+            )
+            for name in ("worker_cleanup", "worker_poll"):
+                assert total["boundaries"][name]["completed"] == 64
+                assert name not in total["aggregates"]
+        else:
+            assert not (root / "diag").exists()
+    stopped = json.loads((root / "pipeline/worker_processes/growth.json").read_text())
+    assert stopped["phase"] == "stopped" and stopped["exit_code"] == 143
+    assert not list((root / "pipeline/worker_processes").glob("failure-*.json"))
+    files = [path for path in root.rglob("*") if path.is_file()]
+    return {
+        "enabled": enabled,
+        "iterations": 64,
+        "semantic_counts": counts,
+        "source_import": worker.__file__,
+        "wall_s": wall,
+        "cpu_s": cpu,
+        "rss_before_bytes": rss_before,
+        "process_lifetime_peak_rss_bytes": resource.getrusage(
+            resource.RUSAGE_SELF
+        ).ru_maxrss
+        * 1024,
+        "io_delta": None
+        if io_before is None or io_after is None
+        else {key: io_after[key] - io_before[key] for key in io_before},
+        "retained_bytes": sum(path.stat().st_size for path in files),
+        "file_count": len(files),
+    }
+
+
+def test_boundary_observer_off_on_cost_witness(tmp_path: Path) -> None:
+    """Counterbalanced control-plane witness; no performance threshold or science."""
+    import psutil
+
+    code = """
+import json,runpy,sys,time
+from pathlib import Path
+wall,cpu=time.perf_counter(),time.process_time()
+namespace=runpy.run_path(sys.argv[1])
+startup={'startup_wall_s':time.perf_counter()-wall,'startup_cpu_s':time.process_time()-cpu}
+result=namespace['_boundary_observer_cost_arm'](Path(sys.argv[2]),sys.argv[3]=='1')
+print(json.dumps({**startup,**result}),flush=True)
+"""
+    arms = []
+    for index, enabled in enumerate((
+        False,
+        True,
+        True,
+        False,
+        True,
+        False,
+        False,
+        True,
+    )):
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                code,
+                str(Path(__file__).resolve()),
+                str(tmp_path / f"arm-{index}"),
+                str(int(enabled)),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.monotonic() + 4.5
+        try:
+            while child.poll() is None:
+                assert time.monotonic() < deadline, "Control-plane arm exceeded4.5s"
+                with suppress(psutil.NoSuchProcess):
+                    process = psutil.Process(child.pid)
+                    rss = psutil.Process().memory_info().rss + sum(
+                        member.memory_info().rss
+                        for member in [process, *process.children(recursive=True)]
+                    )
+                    assert rss <= 2 * 1024**3, "Sampled process-group RSS exceeded2GiB"
+                time.sleep(0.1)
+            output, error = child.communicate()
+            assert child.returncode == 0, (output, error)
+            assert (
+                len(output.encode()) <= 32 * 1024 and len(error.encode()) <= 32 * 1024
+            )
+            arm = json.loads(output.splitlines()[-1])
+            assert arm["source_import"] == worker.__file__
+            arms.append(arm)
+            print(json.dumps({"arm": index, **arm}), flush=True)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        assert (
+            sum(path.stat().st_size for path in tmp_path.rglob("*") if path.is_file())
+            <= 4 * 1024**2
+        )
+    assert all(arm["semantic_counts"] == arms[0]["semantic_counts"] for arm in arms)
+    print(
+        json.dumps({
+            "scope": "synthetic control-plane; not production overhead",
+            "arms": arms,
+        })
+    )
