@@ -522,6 +522,10 @@ def dispatch_generation(
         if (
             frame.state.cohort is not None
             or transitions.comparison_owed(frame, records)
+            or (
+                frame.state.reserved_promotion is None
+                and frame.state.pending_promotion is not None
+            )
             or frame.state.ready is None
         ):
             return None

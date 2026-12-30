@@ -262,6 +262,7 @@ def child(args: argparse.Namespace) -> None:
                 for name, role in (
                     ("dataset", "dataset_worker"),
                     ("training", "training_worker"),
+                    ("reevaluation", "reevaluation"),
                     ("comparison", "training_worker"),
                 ):
                     assert _run(children[role], timeout_seconds=600)
@@ -283,8 +284,6 @@ def child(args: argparse.Namespace) -> None:
                             ("opportunity", reserved.payload.opportunity),
                         )
                     }
-                assert _run(children["reevaluation"], timeout_seconds=600)
-                completed("reevaluation")
                 assert advance()
                 completed("ema_drain")
                 assert advance()

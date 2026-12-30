@@ -9,6 +9,7 @@ from contextlib import ExitStack
 from dataclasses import fields, replace
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import event, observed
 from chipiron.environments.morpion.learning import load_morpion_supervised_rows_metadata
 from chipiron.environments.morpion.learning.target_policy import (
     training_target_metadata,
@@ -69,6 +70,39 @@ def reservation(
     )
     assert isinstance(record, ControlRecord)
     return record
+
+
+@observed("promotion.verified_binding")
+def verified(
+    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
+) -> tuple[ControlRecord, ControlRecord, dict[str, Any]] | None:
+    """Resolve only the existing verified common-population comparison."""
+    reserved = reservation(paths, state)
+    if reserved is None:
+        return None
+    value = reserved.payload
+    assert isinstance(value, Reservation)
+    if value.phase != "VERIFIED":
+        return None
+    assert value.comparison is not None
+    comparison = publication.read_record(paths, value.comparison, reserved.context)
+    opportunity = publication.read_record(paths, value.opportunity, reserved.context)
+    assert isinstance(comparison, ControlRecord) and isinstance(
+        comparison.payload, Comparison
+    )
+    assert isinstance(opportunity, ControlRecord) and isinstance(
+        opportunity.payload, Opportunity
+    )
+    model, _ = committed_evaluator(paths.work_dir, state)
+    require(
+        publication.read_ref(paths, value.incumbent) == model,
+        "Comparison incumbent changed before live activation.",
+    )
+    return (
+        reserved,
+        comparison,
+        publication.read_ref(paths, opportunity.payload.candidate),
+    )
 
 
 def _apply(
@@ -423,6 +457,14 @@ def service(
                 paths, state, transitions.VerifyComparison(current, comparison)
             )
             publish_owned(state)
+            assert isinstance(comparison.payload, Comparison)
+            event(
+                "promotion.verified",
+                reservation=comparison.payload.reservation_id,
+                decision=comparison.payload.decision,
+                generation=state.generation,
+                cycle=state.cycle_index,
+            )
         return generation
     finally:
         primary = sys.exc_info()[1]
@@ -664,6 +706,64 @@ def validate_completion(
     )
 
 
+def current_model_reevaluated(
+    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
+) -> bool:
+    """Use accepted or queued cursor evidence, never require Growth past a debt gate.
+
+    Call under publication ownership. A queued batch is sufficient: the next
+    verified promotion must drain it before changing the incumbent. No new flag,
+    pass completion, numeric EMA change or current-source freshness is required.
+    """
+    from . import reevaluation_queue
+    from .reevaluation_transaction import (
+        complete_cursor,
+        proposal_identity,
+        transaction_state,
+    )
+
+    model, _ = committed_evaluator(paths.work_dir, state)
+    require(model is not None, "Missing incumbent for Reevaluation progress.")
+    assert model is not None
+    transaction = transaction_state(state)
+    require(transaction is not None, "Missing live Reevaluation transaction.")
+    assert transaction is not None
+
+    def matches(value: object) -> bool:
+        if value is None:
+            return False
+        cursor = complete_cursor(value)
+        return (
+            cursor.evaluator_generation,
+            cursor.evaluator_name,
+            cursor.model_bundle_path,
+        ) == (model["generation"], model["name"], model["path"])
+
+    if matches(transaction["accepted_cursor"]):
+        return True
+    # The existing bounded queue planner validates the exact cursor chain. This
+    # does not accept a speculative cursor or bypass native apply/ACK validation.
+    queued = reevaluation_queue.plan(paths, state)
+    patches = [chunk.patch for chunk in queued.chunks]
+    if paths.pipeline_reevaluation_patch_path.exists():
+        from .pipeline_artifacts import load_reevaluation_patch
+
+        patches.append(load_reevaluation_patch(paths.pipeline_reevaluation_patch_path))
+    for patch in patches:
+        envelope, cursor = proposal_identity(state, patch)
+        require(
+            envelope["model"] == model
+            and (
+                cursor.evaluator_generation,
+                cursor.evaluator_name,
+                cursor.model_bundle_path,
+            )
+            == (model["generation"], model["name"], model["path"]),
+            "Reevaluation progress packet is not bound to the current incumbent.",
+        )
+    return matches(queued.transaction["accepted_cursor"])
+
+
 @observed_job("comparison")
 def run_live_service(
     args: MorpionBootstrapArgs,
@@ -702,6 +802,19 @@ def run_live_service(
                 job_id = prior.payload.id
             else:
                 job_id = uuid.uuid4().hex
+        # A fresh incumbent must get an actual Reevaluation turn before another
+        # comparison can close admission. A packet suffices even when promotion
+        # debt currently prevents ordinary Growth from accepting that packet.
+        if frame.state.incumbent_epoch > 0 and not current_model_reevaluated(
+            paths, state
+        ):
+            event(
+                "promotion.wait_current_model_packet",
+                generation=state.generation,
+                cycle=state.cycle_index,
+                epoch=frame.state.incumbent_epoch,
+            )
+            return False
         require(args.continual_learning is not None, "Missing continuous budgets.")
         assert args.continual_learning is not None
         root = live_state.admit_owned(

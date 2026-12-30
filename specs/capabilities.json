@@ -107,13 +107,14 @@
       "owner": "chipiron",
       "reason": "Growth/Dataset/Training/Reevaluation use existing leases and source fences. Shared Python supervision accounts for pre-dispatch ownership waits through cleanup under original native bounds for both backends; no scientific algorithm or native scale claim changes.",
       "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
-      "domain": "Cancellation, clean pause, remaining credit and worker death; no scientific activation implied by engineering evidence. Active boundary clocks, authenticated authority/deadline validation, interrupted waits and late-disposal failure reporting use the common application worker loop. Fatal receipts are bounded diagnostics and never grant retry or recovery authority.",
+      "domain": "Cancellation, clean pause, remaining credit and worker death; no scientific activation implied by engineering evidence. Active boundary clocks, authenticated authority/deadline validation, interrupted waits and late-disposal failure reporting use the common application worker loop. Fatal receipts are bounded diagnostics and never grant retry or recovery authority. Admitted-work-only live promotion drains a finite old-model prefix; a current-incumbent accepted/queued cursor gates later comparison admission so repeated promotions cannot consume every Reevaluation opportunity. Shared application policy applies to both backends; real adversarial local evidence is Python, with optional installed native qualification remaining in its existing lane.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
         "tests/environments/test_morpion_native_backend.py",
         "tests/environments/test_morpion_live_runtime_owner.py",
         "tests/environments/test_morpion_persistent_workers.py",
-        "tests/environments/test_morpion_persistent_shutdown.py"
+        "tests/environments/test_morpion_persistent_shutdown.py",
+        "tests/environments/test_morpion_live_promotion_liveness.py"
       ]
     },
     {
@@ -475,12 +476,13 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/live_growth.py": {
-      "surface_sha256": "e5a4fbb2326f465ce33bbd350a3093ee93166e4e54c8e5a8563a8f88d93a497c",
+      "surface_sha256": "6fafcfe35585030b47736fb66cdddb8448b57116a44f6f385af8a1ddb30f5107",
       "features": [
         "live-workers",
         "acceptance-ema",
         "performance-observations"
-      ]
+      ],
+      "review": "Approved admitted-work-only promotion scheduling and current-incumbent Reevaluation prerequisite use the common Python application authority for either backend. No backend algorithm, numerical policy, recovery format or native capacity changes; real-service Python adversarial/cold witnesses and existing optional native consumer qualification remain distinct."
     },
     "src/chipiron/environments/morpion/bootstrap/live_inputs.py": {
       "surface_sha256": "d1b8806b00e9515339b8f820948c3c205a449af845ecb43eb3580a89a4bbc5f2",
@@ -840,6 +842,24 @@
         "compact-bootstrap"
       ],
       "surface_sha256": "c93f397475acc9ff36544ece96b54a95d8709a4d00a70f2e1c2fa031ea2793ad"
+    },
+    "src/chipiron/environments/morpion/bootstrap/promotion.py": {
+      "surface_sha256": "c35567f461c916cd7f0876b797aa33922926fddecebb21734ba96aaf132437e0",
+      "features": [
+        "live-workers",
+        "acceptance-ema",
+        "performance-observations"
+      ],
+      "review": "Approved admitted-work-only promotion scheduling and current-incumbent Reevaluation prerequisite use the common Python application authority for either backend. No backend algorithm, numerical policy, recovery format or native capacity changes; real-service Python adversarial/cold witnesses and existing optional native consumer qualification remain distinct."
+    },
+    "src/chipiron/environments/morpion/bootstrap/reevaluation_transaction.py": {
+      "surface_sha256": "3ffc53f619264a76c06f78d47cedf2f0e7a720fa48cc2845b75b4a9f94813d00",
+      "features": [
+        "live-workers",
+        "acceptance-ema",
+        "same-backend-recovery"
+      ],
+      "review": "Approved admitted-work-only promotion scheduling and current-incumbent Reevaluation prerequisite use the common Python application authority for either backend. No backend algorithm, numerical policy, recovery format or native capacity changes; real-service Python adversarial/cold witnesses and existing optional native consumer qualification remain distinct."
     }
   }
 }

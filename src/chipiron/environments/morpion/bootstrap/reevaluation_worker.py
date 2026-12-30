@@ -1887,6 +1887,27 @@ def run_live_reevaluation(
                 return False
             state = live_state.scientific_state(root)
             require_args_profile(args, stage="reevaluation", state=state)
+            from chipiron.bootstrap.observation import count, event
+
+            from .continuous_contract import Comparison
+            from .promotion import verified
+
+            # Comparison publication and this check share publication ownership.
+            # Producer ownership spans the entire admitted batch: earlier work
+            # finishes; a later job cannot refill the old-model drain indefinitely.
+            promotion = verified(paths, state)
+            if promotion is not None:
+                comparison = promotion[1].payload
+                assert isinstance(comparison, Comparison)
+                if comparison.decision == "promote":
+                    count("promotion.reevaluation_admission_closed")
+                    event(
+                        "promotion.reevaluation_wait",
+                        reservation=comparison.reservation_id,
+                        generation=state.generation,
+                        cycle=state.cycle_index,
+                    )
+                    return False
             settings = queue.policy(state)
             require(
                 settings is not None,
