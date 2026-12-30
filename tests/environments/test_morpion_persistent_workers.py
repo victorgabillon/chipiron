@@ -843,6 +843,13 @@ def test_live_boundary_and_dispatch_observations_preserve_cleanup(
     assert total["aggregates"]["growth.initialize_restore"]["calls"] == 1
     assert total["boundaries"]["worker_cleanup"]["completed"] == 3
     assert total["boundaries"]["worker_poll"]["completed"] == 3
+    for name in (
+        "worker.reader_disposal",
+        "worker.resource_release",
+        "worker.final_status",
+    ):
+        assert total["aggregates"][name]["calls"] == 1
+        assert total["aggregates"][name]["failures"] == 0
     assert total["boundaries"]["worker_cleanup"]["elapsed_s"] > 0
     assert total["boundaries"]["worker_poll"]["elapsed_s"] > 0
     assert total["aggregates"]["worker.boundary_refusal_wait"]["calls"] == 1
@@ -931,7 +938,9 @@ def test_deferred_disposal_failure_precedes_stopped_status_and_preserves_primary
         launcher,
         reevaluation_reader_source,
     )
+    from chipiron.environments.morpion.bootstrap.phase_report import load_traces
 
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(tmp_path / "diag"))
     _unmanaged_configuration(tmp_path)
     (tmp_path / "run_state.json").write_text("{}")
     monkeypatch.setattr(
@@ -991,6 +1000,11 @@ def test_deferred_disposal_failure_precedes_stopped_status_and_preserves_primary
     assert retained["operation"] == (
         "dispatch" if primary_failure else "process_disposal"
     )
+    [total] = load_traces(tmp_path / "diag")["cumulative"]
+    release = total["aggregates"]["worker.resource_release"]
+    assert release["calls"] == release["failures"] == 1
+    assert total["aggregates"]["worker.final_status"]["failures"] == 0
+    assert total["pending_invocation"] is None
 
 
 @pytest.mark.parametrize("terminal", [False, True])
@@ -1003,7 +1017,10 @@ def test_idle_shutdown_charges_only_disposal_not_prior_idle(
         launcher,
         managed_sessions,
     )
+    from chipiron.environments.morpion.bootstrap.phase_report import load_traces
 
+    trace_dir = Path(os.environ.get("CHIPIRON_BOOTSTRAP_TRACE_DIR", tmp_path / "diag"))
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(trace_dir))
     _unmanaged_configuration(tmp_path)
     (tmp_path / "run_state.json").write_text("{}")
     monkeypatch.setattr(
@@ -1061,6 +1078,139 @@ def test_idle_shutdown_charges_only_disposal_not_prior_idle(
     value = json.loads((tmp_path / "pipeline/worker_processes/growth.json").read_text())
     assert value["phase"] == "stopped" and value["exit_code"] == 143
     assert not list((tmp_path / "pipeline/worker_processes").glob("failure-*.json"))
+    [total] = load_traces(trace_dir)["cumulative"]
+    release = total["aggregates"]["worker.resource_release"]
+    assert release["calls"] == 1 and release["failures"] == 0
+    assert release["inclusive_s"] == release["self_s"] == 3.0
+    assert total["aggregates"]["worker.final_status"]["failures"] == 0
+
+
+@pytest.mark.parametrize(
+    "outcome", ["completed", "failed_wait", "secondary_wait", "observer_failure"]
+)
+def test_final_growth_release_observes_wait_and_preserves_unwind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """Use the real close path; observation never changes its existing suppression."""
+    import random
+
+    from chipiron.environments.morpion.bootstrap import (
+        accepted_growth_runtime as runtime,
+    )
+    from chipiron.environments.morpion.bootstrap import performance_trace as trace
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
+    from chipiron.environments.morpion.bootstrap.phase_report import load_traces
+
+    monkeypatch.setenv(trace.ENV, str(tmp_path))
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_SESSION", "release-session")
+    clock = [100.0]
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: clock[0])
+    owner = runtime.AcceptedGrowthRuntime()
+    owner.paths = MorpionBootstrapPaths.from_work_dir(tmp_path)
+    owner._live = runtime._LiveOwnership("retained-incarnation", {}, 0)
+    released: list[str] = []
+    owner._model.callback(released.append, "model")
+    owner._source.callback(released.append, "source")
+    original = ValueError("original worker failure")
+    secondary = RuntimeError("final ownership wait failed")
+    waits: list[float] = []
+
+    @contextmanager
+    def ownership(_paths: Any, *, wait: bool, wait_until: float) -> Iterator[None]:
+        assert wait and wait_until == clock[0] + 1.0
+        waits.append(wait_until)
+        clock[0] += 0.25
+        if outcome in {"failed_wait", "secondary_wait"}:
+            raise secondary
+        yield
+
+    monkeypatch.setattr(runtime, "growth_receipt_ownership", ownership)
+    monkeypatch.setattr(
+        runtime,
+        "read_object",
+        lambda _: {"incarnation": "retained-incarnation", "phase": "FAILED"},
+    )
+    if outcome == "observer_failure":
+
+        def unavailable(*_: Any, **__: Any) -> None:
+            message = "diagnostic storage unavailable"
+            raise OSError(message)
+
+        monkeypatch.setattr(trace, "PhaseTrace", unavailable)
+    rng = random.getstate()
+    if outcome in {"failed_wait", "secondary_wait"}:
+        expected = ValueError if outcome == "secondary_wait" else RuntimeError
+        with (
+            pytest.raises(expected) as caught,
+            trace.trace_scope("growth", experiment_id=str(tmp_path), job_id=0),
+        ):
+            if outcome == "secondary_wait":
+                try:
+                    raise original
+                finally:
+                    owner.close()
+            else:
+                owner.close()
+        assert caught.value is (original if outcome == "secondary_wait" else secondary)
+    else:
+        with trace.trace_scope("growth", experiment_id=str(tmp_path), job_id=0):
+            owner.close()
+    assert waits == [101.0] and released == ["model", "source"]
+    assert random.getstate() == rng and owner._live is None
+    if outcome == "observer_failure":
+        assert not list(tmp_path.iterdir())
+        return
+    [total] = load_traces(tmp_path)["cumulative"]
+    aggregate = total["aggregates"]
+    failed = int(outcome in {"failed_wait", "secondary_wait"})
+    assert aggregate["runtime.close_owner_wait"]["failures"] == failed
+    assert aggregate["runtime.close_owner_wait"]["inclusive_s"] == 0.25
+    assert aggregate["runtime.close_live"]["inclusive_s"] == 0.25
+    assert aggregate["runtime.close_live"]["self_s"] == 0.0
+    assert aggregate["runtime.close_live"]["failures"] == failed
+    assert aggregate["runtime.disposal"]["calls"] == (1 if failed else 2)
+    assert total["last_anchor"]["session_id"] == "release-session"
+    assert total["pending_invocation"] is None
+
+
+def test_final_status_close_failure_observed_without_replacing_primary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real final-status boundary retains a secondary close failure separately."""
+    from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
+        MorpionBootstrapPaths,
+    )
+    from chipiron.environments.morpion.bootstrap.phase_report import load_traces
+
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(tmp_path / "diag"))
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    state = status.WorkerJobState(tmp_path, "growth")
+    original_close = state.close
+    primary = ValueError("original worker failure")
+    secondary = OSError("final operational lock close failure")
+
+    def close() -> None:
+        original_close()
+        raise secondary
+
+    monkeypatch.setattr(state, "close", close)
+    with (
+        pytest.raises(ValueError) as caught,
+        worker._process_result(
+            MorpionBootstrapPaths.from_work_dir(tmp_path),
+            state,
+            WorkerObservation(tmp_path, "growth"),
+        ),
+    ):
+        state.retain_failure(primary)
+        raise primary
+    assert caught.value is primary and state.failure is primary
+    assert state.lock.closed
+    [total] = load_traces(tmp_path / "diag")["cumulative"]
+    assert total["aggregates"]["worker.final_status"]["failures"] == 1
+    assert total["pending_invocation"] is None
 
 
 @pytest.mark.parametrize("boundary", ["refused", "poll", "terminal", "cleanup"])
