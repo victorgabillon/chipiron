@@ -704,12 +704,6 @@ def _run_monitored(
     )
     scratch = Path(tempfile.mkdtemp(prefix="session-", dir=scratch_root))
     interrupted: list[str] = []
-    old_handlers = {
-        s: signal.signal(
-            s, lambda number, frame: interrupted.append(signal.Signals(number).name)
-        )
-        for s in (signal.SIGTERM, signal.SIGINT)
-    }
     process: subprocess.Popen[bytes] | None = None
     persistent_mode = "0"
     started = time.monotonic()
@@ -791,8 +785,15 @@ def _run_monitored(
             "Remaining native credit cannot fit the explicit live checkpoint reserve.",
         )
     environment: dict[str, str] = {}
+    # Preflight refusal must not leave replacement signal handlers installed.
+    old_handlers = {
+        s: signal.signal(
+            s, lambda number, frame: interrupted.append(signal.Signals(number).name)
+        )
+        for s in (signal.SIGTERM, signal.SIGINT)
+    }
 
-    def shutdown_wait(seconds: float, *, final_margin: float = 20) -> float:
+    def shutdown_wait(seconds: float, *, final_margin: float = 25) -> float:
         """Clamp native waits; filesystem/kernel stalls remain observable failures."""
         if not bounded_closure:
             return seconds
@@ -1010,7 +1011,7 @@ def _run_monitored(
             else now + policy.shutdown_grace_seconds
         )
         if bounded_closure:
-            closure_deadline = min(closure_deadline, absolute_deadline - 20)
+            closure_deadline = min(closure_deadline, absolute_deadline - 25)
         # Live role admission is already closed by the barrier or by native
         # group shutdown. Never mutate the older durable frame after a cut.
         admission_closed = True if live_enabled else close_admission(paths)
@@ -1226,13 +1227,13 @@ def _run_monitored(
             from .managed_sessions import begin_owned
 
             deadline_options: dict[str, dict[str, float]] = {}
-            if pause_setting is not None:
+            if bounded_closure:
                 assert final_pause_at is not None
                 deadline_options["operational_deadlines"] = {
                     "absolute_monotonic_s": absolute_deadline,
                     "checkpoint_monotonic_s": live_deadline,
                     "final_pause_monotonic_s": final_pause_at,
-                    "final_pause_charged_seconds": float(pause_setting),
+                    "final_pause_charged_seconds": consumed + final_pause_at - started,
                 }
             managed_link = begin_owned(
                 paths,
@@ -1266,6 +1267,7 @@ def _run_monitored(
                 MORPION_RESOURCE_MONITOR_SESSION=identifier,
                 MORPION_SUPERVISOR_SHUTDOWN_FD=str(supervisor_control.fileno()),
                 MORPION_CLUSTER_MAX_SECONDS=str(supervisor_limit),
+                MORPION_CLUSTER_WORK_DEADLINE=str(live_deadline),
                 MORPION_CLUSTER_STOP_GRACE_SECONDS=str(policy.shutdown_grace_seconds),
                 MORPION_WORK_DIR=str(paths.work_dir),
                 MORPION_SCRATCH_DIR=str(scratch),
@@ -1281,6 +1283,13 @@ def _run_monitored(
             persistent_mode = environment.setdefault(
                 "MORPION_PERSISTENT_WORKERS", "growth"
             )
+            # One original endpoint bounds ACK, TERM, KILL and confirmation in
+            # both native owners. Startup and prior sessions consume it too.
+            environment.pop("MORPION_CLUSTER_ABSOLUTE_DEADLINE", None)
+            if bounded_closure:
+                environment["MORPION_CLUSTER_ABSOLUTE_DEADLINE"] = str(
+                    absolute_deadline
+                )
             if live_enabled:
                 # The explicit recipe requires four real persistent participants;
                 # ordinary and historical runs retain their existing environment.
@@ -1469,7 +1478,8 @@ def _run_monitored(
                             with phase("supervisor.reap"):
                                 process.wait(
                                     timeout=shutdown_wait(
-                                        policy.shutdown_grace_seconds + 10
+                                        policy.shutdown_grace_seconds
+                                        + (5 if bounded_closure else 10)
                                         if shutdown is None
                                         else max(
                                             0.0, shutdown.deadline - time.monotonic()
@@ -1480,13 +1490,13 @@ def _run_monitored(
                             shutdown_grace_expired = True
                             forced_group_cleanup = True
                             kill_confirmation_deadline = (
-                                time.monotonic() + shutdown_wait(5, final_margin=15)
+                                time.monotonic() + shutdown_wait(5, final_margin=20)
                             )
                             for group in owned_groups:
                                 with suppress(ProcessLookupError):
                                     os.killpg(group, signal.SIGKILL)
                             with phase("supervisor.reap"):
-                                process.wait(timeout=shutdown_wait(5, final_margin=15))
+                                process.wait(timeout=shutdown_wait(5, final_margin=20))
                     # Dispatch can race the pre-TERM scan and Bash's PID registration.
                     # Once the supervisor is reaped, recover any final detached group.
                     remember_owned_groups()
@@ -1497,7 +1507,7 @@ def _run_monitored(
                         forced_group_cleanup = True
                         if kill_confirmation_deadline is None:
                             kill_confirmation_deadline = (
-                                time.monotonic() + shutdown_wait(5, final_margin=15)
+                                time.monotonic() + shutdown_wait(5, final_margin=20)
                             )
                         while live and time.monotonic() < kill_confirmation_deadline:
                             for group in owned_groups:
@@ -1534,7 +1544,7 @@ def _run_monitored(
                             with suppress(ProcessLookupError):
                                 os.killpg(group, signal.SIGKILL)
                         with phase("supervisor.reap"):
-                            process.wait(timeout=shutdown_wait(5, final_margin=15))
+                            process.wait(timeout=shutdown_wait(5, final_margin=20))
                     raise
             if (
                 shutdown_confirmed

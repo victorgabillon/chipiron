@@ -1118,8 +1118,10 @@ def test_final_growth_release_observes_wait_and_preserves_unwind(
     waits: list[float] = []
 
     @contextmanager
-    def ownership(_paths: Any, *, wait: bool, wait_until: float) -> Iterator[None]:
-        assert wait and wait_until == clock[0] + 1.0
+    def ownership(
+        _paths: Any, *, wait: bool, wait_until: float, closing: bool
+    ) -> Iterator[None]:
+        assert wait and closing and wait_until == clock[0] + 1.0
         waits.append(wait_until)
         clock[0] += 0.25
         if outcome in {"failed_wait", "secondary_wait"}:

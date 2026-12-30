@@ -522,6 +522,7 @@ class AcceptedGrowthRuntime:
                                 self.paths,
                                 wait=True,
                                 wait_until=time.monotonic() + 1.0,
+                                closing=True,
                             )
                         )
                     actual = read_object(live_state.root_path(self.paths))
