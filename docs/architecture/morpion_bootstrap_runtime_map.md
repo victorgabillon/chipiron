@@ -206,18 +206,17 @@ it may select the newer accepted generation and request its actual input.
 Consequently, a finite rolling pass alone does not establish eventual activation.
 The permitted ordering is:
 
-```mermaid
-sequenceDiagram
-    participant G as Growth
-    participant R as Reevaluation
-    Note over G,R: Authentic verified promotion; old model still active
-    R->>G: Final packet of finite pass at generation g
-    G->>G: Apply EMA, accept g+1, acknowledge packet
-    Note over G: Release producer ownership; no search or activation
-    R->>G: Request actual input for source g+1
-    G->>G: Prepare requested input at worker boundary
-    R->>G: Publish next old-model pass packet before Growth reacquires
-    Note over G,R: The finite schedule can repeat; deadline is unchanged
+```text
+Growth owner                              Reevaluation producer
+     |       authentic verified promotion; old model active
+     | <--------------------------------- final packet of pass g
+ apply EMA; accept g+1; acknowledge packet
+ release producer lock (no search/activation)
+     | <--------------------------------- request input for g+1
+ prepare actual input at worker boundary
+     | <--------------------------------- publish next old-model packet
+     |       before Growth reacquires producer ownership
+     +------- finite schedule can repeat; deadline unchanged
 ```
 
 The real-service witness is
