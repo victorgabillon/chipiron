@@ -204,14 +204,15 @@
       "python": "supported-opt-in",
       "rust": "shared-application-partial",
       "owner": "chipiron",
-      "reason": "Optional application-level collector and retained graph snapshots preserve scientific return values, original exceptions and recovery authority. Backend internals are measured only where explicit hooks exist.",
+      "reason": "Optional application-level collector and retained graph snapshots preserve scientific return values, original exceptions and recovery authority. Pre-dispatch boundaries, explicit dispatch outcomes and emitted cleanup/poll intervals retain bounded cumulative totals across detail rollover and process restarts; kernel-owned observational writes expose interrupted or refused updates. Backend internals are measured only where explicit hooks exist.",
       "follow_up": "Qualify installed overhead for the declared workload and storage bound before scientific adoption; preserve explicit unmeasured native-internal and unavailable-clock gaps.",
-      "domain": "Macro phases, accepted live/restored/checkpoint graph observations, bounded append history and segmented read-only Overview. Shared application stages apply to both backends; Python search hooks do not claim native search internals.",
+      "domain": "Macro phases, accepted live/restored/checkpoint graph observations, bounded append history and segmented read-only Overview. Cumulative invocation and worker-boundary summaries are separate from detail rings and durable graph history; missing intervals remain unknown. Shared application stages apply to both backends; Python search hooks do not claim native search internals.",
       "numerical": "No RNG, frame, evaluator, optimizer, objective, budget or authority changes from optional observation; diagnostics can be incomplete.",
       "evidence": [
         "tests/environments/test_morpion_phase_trace.py",
         "tests/environments/test_morpion_graph_history.py",
-        "docs/maintenance/bootstrap_observability.md"
+        "docs/maintenance/bootstrap_observability.md",
+        "tests/environments/test_morpion_persistent_workers.py::test_live_boundary_and_dispatch_observations_preserve_cleanup"
       ]
     }
   ],
@@ -467,7 +468,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/live_growth.py": {
-      "surface_sha256": "3740de03c2b144f89dc62bcccf89ea62d2eb3021321fee45f48869880c1f6d2b",
+      "surface_sha256": "e5a4fbb2326f465ce33bbd350a3093ee93166e4e54c8e5a8563a8f88d93a497c",
       "features": [
         "live-workers",
         "acceptance-ema",
@@ -490,7 +491,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/live_worker.py": {
-      "surface_sha256": "30faf661d905d95190e1ef357ecbca96e0023c3dcfb97767ec910e637ff0310e",
+      "surface_sha256": "9ff64618db559791f14afda7ebae5c8f1e03d6397c2ef50ad5e71ee76f723e85",
       "features": [
         "same-backend-recovery",
         "live-workers",
@@ -505,7 +506,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/persistent_worker.py": {
-      "surface_sha256": "4db8f2e72d82d0f1af91d02cbfaebf5dd52296e5c9ab18abb0c0d74d3097151f",
+      "surface_sha256": "ec14a69b8e78a385f33483a36589775acbc569883bb6c7bbdb9afbfd964c0490",
       "features": [
         "same-backend-recovery",
         "live-workers",
