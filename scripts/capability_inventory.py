@@ -15,6 +15,7 @@ PATTERNS = (
     "src/chipiron/bootstrap/**/*.py",
     "src/chipiron/environments/*/bootstrap/__init__.py",
     "src/chipiron/environments/integer_reduction/bootstrap/*.py",
+    "src/chipiron/environments/nim/bootstrap/*.py",
     "src/chipiron/environments/morpion/bootstrap/backend_selection.py",
     "src/chipiron/environments/morpion/bootstrap/config.py",
     "src/chipiron/environments/morpion/bootstrap/evaluator_config.py",

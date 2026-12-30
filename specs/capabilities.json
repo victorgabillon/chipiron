@@ -50,7 +50,7 @@
       "rust": "canonical-parent",
       "owner": "chipiron",
       "reason": "Transport metadata actions are canonical-parent tuples while native state refs are physical first-discovery frames. Current scientific consumers use identities/topology, not replay of metadata actions.",
-      "follow_up": "Before a generic action consumer is adopted, owner Chipiron must require an explicit frame contract; H pending common/Nim work is not integrated.",
+      "follow_up": "Before a generic Morpion action consumer is adopted, require an explicit frame contract. Compact Integer/Nim adapters do not alter Morpion first-discovery frames.",
       "domain": "Not cross-backend replayable raw edge tuples; do not treat native metadata as actions in exported physical state.",
       "numerical": "Exact geometry; no symmetry averaging or orientation change.",
       "evidence": [
@@ -133,13 +133,14 @@
       "python": "supported",
       "rust": "optional-supported",
       "owner": "chipiron",
-      "reason": "H6 integrated consumer uses existing graph/learning contract with game-specific objective.",
-      "follow_up": "Reconcile H pending common Bootstrap changes against these guards during its separately coordinated integration.",
-      "domain": "Accumulated steps, parallel actions and nonzero initial offsets; H7-H12 at3c1ef6cd pending, not integrated.",
+      "reason": "Integer Reduction adapts the shared compact application engine to the existing Python and optional Rust search owners; learning and recovery remain shared Python code.",
+      "follow_up": "Retain paired Integer learning/recovery witnesses whenever shared engine contracts change; native Nim remains unsupported.",
+      "domain": "Accumulated steps, parallel actions and nonzero initial offsets; same-backend cold continuation only, no migration.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
-        "src/chipiron/environments/integer_reduction/bootstrap/search.py",
-        "src/chipiron/environments/integer_reduction/bootstrap/native_search.py"
+        "src/chipiron/environments/integer_reduction/bootstrap/native_search.py",
+        "tests/bootstrap/test_integer_native.py",
+        "tests/bootstrap/test_compact_bootstrap.py"
       ]
     },
     {
@@ -147,9 +148,9 @@
       "python": "outside-this-consumer",
       "rust": "unsupported",
       "owner": "chipiron",
-      "reason": "Atomheart/Anemone game support does not imply a native Chipiron Bootstrap binding.",
+      "reason": "Upstream game support does not imply a native Chipiron Bootstrap binding; Nim is tracked separately.",
       "follow_up": "Require an explicit game consumer support decision and paired learning/recovery fixtures before adoption.",
-      "domain": "Native Nim consumer is absent and H pending implementation rejects rust. Chess/checkers application adapters remain Python-owned.",
+      "domain": "Chess/checkers application adapters remain Python-owned; no additional native Bootstrap games.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
         "src/chipiron/bootstrap/search_backend.py"
@@ -166,6 +167,36 @@
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
         "src/chipiron/environments/morpion/bootstrap/backend_selection.py"
+      ]
+    },
+    {
+      "id": "compact-bootstrap",
+      "python": "supported",
+      "rust": "shared-application-integer-only",
+      "owner": "chipiron",
+      "reason": "One Python coordinator, candidate-specific optimizer/RNG histories, held-out comparison and recovery protocol serve bounded Integer Reduction and Nim. Search ownership is selected through the existing SearchBackend contract.",
+      "follow_up": "Require paired Integer witnesses for shared changes; qualify any future native game binding separately. Morpion migration is outside this scope.",
+      "domain": "Bounded compact examples; no concurrent Morpion runtime replacement, cross-backend checkpoint migration or native Nim support.",
+      "numerical": "Existing exact proof protection, evaluator representations, objective and RNG behavior; no new tolerance or symmetry semantics.",
+      "evidence": [
+        "tests/bootstrap/test_compact_bootstrap.py",
+        "tests/bootstrap/test_integer_native.py",
+        "tests/bootstrap/test_nim_search.py"
+      ]
+    },
+    {
+      "id": "nim-bootstrap",
+      "python": "supported",
+      "rust": "unsupported-explicit-refusal",
+      "owner": "chipiron",
+      "reason": "Adversarial Nim has a Python search/codec adapter over the shared compact learning engine; no native application binding exists.",
+      "follow_up": "A native Nim consumer requires a separately approved binding and paired learning/recovery qualification.",
+      "domain": "Both players, incomplete proofs, transpositions and same-backend cold continuation; exhaustive independent oracle covers bounded search.",
+      "numerical": "Exact win/loss proof protection, side-to-move values and candidate-specific RNG/Adam histories; no symmetry research or new scientific feature.",
+      "evidence": [
+        "tests/bootstrap/test_nim_search.py",
+        "tests/bootstrap/test_compact_bootstrap.py::test_nim_rust_refuses_before_workspace",
+        "tests/bootstrap/test_compact_bootstrap.py::test_other_candidate_rng_and_false_parent_lineage_refuse"
       ]
     },
     {
@@ -310,16 +341,18 @@
       ]
     },
     "src/chipiron/environments/integer_reduction/bootstrap/__main__.py": {
-      "surface_sha256": "530e54ed0c1d7ac5d7d89de459563ebbf8c3fe841b0c797cee6c7adee2847ef3",
       "features": [
-        "integer-bootstrap"
-      ]
+        "integer-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "aec9547925e98c57026f84f672e0eaafd4c844fd446c8996d78346cb05248bb1"
     },
     "src/chipiron/environments/integer_reduction/bootstrap/artifacts.py": {
-      "surface_sha256": "3dd306e808f2add7e527d9e4f651f8465959af9362e9a755294e90f885ef37ea",
       "features": [
-        "integer-bootstrap"
-      ]
+        "integer-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "e61b6bc60df2ad4438cf2e0d2751dc2d02058f1c2ae195b83d4e326f8b9921f7"
     },
     "src/chipiron/environments/integer_reduction/bootstrap/backends.py": {
       "surface_sha256": "fb8cac86bf3837a201a082bf6655ed3c5fc335a0f74a8012d37bbca1efe9dd8a",
@@ -334,22 +367,25 @@
       ]
     },
     "src/chipiron/environments/integer_reduction/bootstrap/cycle.py": {
-      "surface_sha256": "943e762bf02fa9325d24bbb8bab6b5b65da29fc3be9f835169035f7caaddf70e",
       "features": [
-        "integer-bootstrap"
-      ]
+        "integer-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "0437ad4e5497e0c8333e07750c315e06d6c62fc9692c0bdaa538a190fd0a016c"
     },
     "src/chipiron/environments/integer_reduction/bootstrap/evaluation.py": {
-      "surface_sha256": "c598d8475a04d80c0097e0040db12758b0da90898ac467c2cad7ffe9a5803869",
       "features": [
-        "integer-bootstrap"
-      ]
+        "integer-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "687eae6195004dcf81511ebf36b30ddf5e2e52f887905d2c2fd5b2d142d5f912"
     },
     "src/chipiron/environments/integer_reduction/bootstrap/learning.py": {
-      "surface_sha256": "5d855ab28c2fedfb2cc23d4f7b10a019ba39179fefd00a3253458be097e8a4eb",
       "features": [
-        "integer-bootstrap"
-      ]
+        "integer-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "7c3ee85ca601ea17dd45b1f5f8c7bf55241d2d55e7226a6364b99a78a673490c"
     },
     "src/chipiron/environments/integer_reduction/bootstrap/native_search.py": {
       "surface_sha256": "b9fec980e26674b07b928f7ff1cc80591e277bf65da4b2f8bd313c63d569f60d",
@@ -358,16 +394,18 @@
       ]
     },
     "src/chipiron/environments/integer_reduction/bootstrap/recovery.py": {
-      "surface_sha256": "da836bf586c58d76ac26e821d1babc49f411d9d1d2ed8d9345ce4827d77c8dcd",
       "features": [
-        "integer-bootstrap"
-      ]
+        "integer-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "a1be92988a471787908695f32ff3ff0d80a365bf732d702b54fb8711d69f573f"
     },
     "src/chipiron/environments/integer_reduction/bootstrap/search.py": {
-      "surface_sha256": "cd9a90e74afd41cb74337aaffc0c4b2fa7edb08ae444277fe6af4fe0440aac57",
       "features": [
-        "integer-bootstrap"
-      ]
+        "integer-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "19f0e50897e4b0f60db736b49accdecd6cf794abc894c528edb4fcfbede0e9ff"
     },
     "src/chipiron/environments/morpion/bootstrap/__init__.py": {
       "surface_sha256": "a282967adf652810aa8cae2c0f3dc970b7dc18eee01ff408b643ada26bad6914",
@@ -704,6 +742,96 @@
         "representations",
         "learning-models"
       ]
+    },
+    "src/chipiron/bootstrap/compact/__init__.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "src/chipiron/bootstrap/compact/artifacts.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "3dd306e808f2add7e527d9e4f651f8465959af9362e9a755294e90f885ef37ea"
+    },
+    "src/chipiron/bootstrap/compact/cycle.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "33af9efa350e06c8f98b330b56837c9681af945a5a97c453bd5e099738fbc418"
+    },
+    "src/chipiron/bootstrap/compact/learning.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "7cbead405217423d7edf2516b7dff96c74f23216529b9a40d4fab5f0fb2d94c8"
+    },
+    "src/chipiron/bootstrap/compact/problem.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "d564e536beb3fb8f4ff361d26990427ccda9fc2926c1862926e6c67906762320"
+    },
+    "src/chipiron/bootstrap/compact/recovery.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "c35c654f10577d7b60e59ac93d25030a61de4ecb17c4c27ebad8b2a140053323"
+    },
+    "src/chipiron/bootstrap/compact/runner.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "5692f3257e7d7e849170b02c7a63588e3469a458589a44a8bd6fb0192bcb22a9"
+    },
+    "src/chipiron/bootstrap/python_search.py": {
+      "features": [
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "d30bdad6a350733c465d8976af5555f0a7253dfeb8440e60e00387a9719d1db5"
+    },
+    "src/chipiron/environments/nim/bootstrap/__init__.py": {
+      "features": [
+        "nim-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "src/chipiron/environments/nim/bootstrap/__main__.py": {
+      "features": [
+        "nim-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "b1e1ab7b1b82dba067faf234549ef66959daae508b7c2efdb4f91b37633e101b"
+    },
+    "src/chipiron/environments/nim/bootstrap/evaluation.py": {
+      "features": [
+        "nim-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "97ef6168098a5c9e612b4dee1ffdf7931688b48de393f4788dbed3468252f612"
+    },
+    "src/chipiron/environments/nim/bootstrap/learning.py": {
+      "features": [
+        "nim-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "93cd40faa95286b5d2d872e29313086ab9c4bd2677182ec479c6816f588f13aa"
+    },
+    "src/chipiron/environments/nim/bootstrap/oracle.py": {
+      "features": [
+        "nim-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "c2f1107876b00e16ab8a8ce375b80ad4d12e6ea3196419d5dc79c199251823b1"
+    },
+    "src/chipiron/environments/nim/bootstrap/search.py": {
+      "features": [
+        "nim-bootstrap",
+        "compact-bootstrap"
+      ],
+      "surface_sha256": "c93f397475acc9ff36544ece96b54a95d8709a4d00a70f2e1c2fa031ea2793ad"
     }
   }
 }

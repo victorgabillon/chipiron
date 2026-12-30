@@ -36,6 +36,7 @@ include_patterns = [
     "src/chipiron/environments/morpion/bootstrap/README.md",
     "docs/architecture/morpion_bootstrap_runtime_map.md",
     "docs/architecture/bootstrap_integer_reduction.md",
+    "docs/bootstrap/*.md",
     "docs/architecture/native_morpion_backend_readiness.md",
     "docs/architecture/native_morpion_backend.md",
     "docs/morpion_run_lifecycle.md",
