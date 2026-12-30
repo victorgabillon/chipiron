@@ -1,6 +1,8 @@
 """Focused recovery checks: no scientific workers, real time waits or downloads."""
 
 import json
+import sys
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -229,11 +231,22 @@ def test_recovery_keeps_worker_failure(
 
 
 @pytest.mark.fast
+@pytest.mark.parametrize("evicted", [False, True])
 def test_operator_recovery_delegates_to_launcher(
-    endpoint: Any, monkeypatch: pytest.MonkeyPatch
+    endpoint: Any, monkeypatch: pytest.MonkeyPatch, evicted: bool
 ) -> None:
     """Keep the explicit recovery command bound to the existing launcher checks."""
-    from chipiron.environments.morpion.bootstrap import launcher, operator_cli
+    from chipiron.environments.morpion.bootstrap import operator_cli
+
+    module_name = "chipiron.environments.morpion.bootstrap.launcher"
+    import_module(module_name)
+    if evicted:
+        # Import-isolation tests can evict the cache while the package still has
+        # its former module attribute. The CLI imports the current cache entry.
+        package = import_module(module_name.rpartition(".")[0])
+        monkeypatch.setattr(package, "launcher", package.launcher)
+        monkeypatch.delitem(sys.modules, module_name)
+    launcher = import_module(module_name)
 
     paths, _, _ = endpoint
     calls = []

@@ -730,6 +730,119 @@ def _native(
     return receipt, decision
 
 
+def _failed_worker_before_shutdown(
+    launch: dict[str, Any], receipt: dict[str, Any]
+) -> None:
+    """Prove a native-observed failure before a still-running supervisor was stopped.
+
+    Exit 143 records the supervisor's later termination, not the worker's result.
+    Only the original decision and kernel-observed birth inventory can establish
+    this distinction; a current status file or exit code alone cannot repair it.
+    """
+    from .persistent_worker_state import STAGES, read_process_identity
+
+    decision = receipt["decision"]
+    owner = launch["owner"]
+    trigger = decision.get("triggering_worker_pid")
+    supervisor = decision.get("supervisor_pid")
+    require(
+        isinstance(trigger, int)
+        and not isinstance(trigger, bool)
+        and trigger > 1
+        and isinstance(supervisor, int)
+        and not isinstance(supervisor, bool)
+        and supervisor > 1
+        and supervisor != trigger
+        and decision.get("supervisor_exit_code", 0) is None
+        and "control_failure" in decision
+        and decision["control_failure"] is None
+        and "supervisor_shutdown" in decision
+        and decision["supervisor_shutdown"] is None
+        and [trigger, "persistent_worker_failed"] in decision["worker_failures"],
+        "Exit 143 lacks a failed worker before native supervisor shutdown.",
+    )
+    workers = decision.get("workers")
+    require(isinstance(workers, list), "Missing decisive worker observations.")
+    assert isinstance(workers, list)
+    observed = [
+        worker.get("status")
+        for worker in workers
+        if isinstance(worker, dict) and worker.get("pid") == trigger
+    ]
+    require(
+        len(observed) == 1 and isinstance(observed[0], dict),
+        "Missing or ambiguous decisive failed worker.",
+    )
+    status = observed[0]
+    assert isinstance(status, dict)
+    identity = status.get("identity")
+    require(isinstance(identity, dict), "Missing failed worker birth identity.")
+    assert isinstance(identity, dict)
+    births = receipt.get("environment_owned_processes")
+    groups = receipt.get("managed_owned_groups")
+    require(
+        isinstance(births, dict)
+        and isinstance(groups, list)
+        and status.get("schema_version") == 1
+        and not isinstance(status.get("schema_version"), bool)
+        and status.get("worker") in STAGES
+        and status.get("phase") == "stopped"
+        and isinstance(status.get("exit_code"), int)
+        and not isinstance(status.get("exit_code"), bool)
+        and status["exit_code"] not in {0, 143}
+        and identity.get("pid") == trigger
+        and identity.get("monitor_pid") == owner["pid"]
+        and identity.get("monitor_start_ticks") == owner["start_ticks"]
+        and all(
+            identity.get(key) == owner[key] for key in ("boot", "host", "pid_namespace")
+        )
+        and str(trigger) in births
+        and births.get(str(trigger)) == identity.get("start_ticks")
+        and str(supervisor) in births
+        and supervisor in groups
+        and identity.get("session") in groups,
+        "Failed worker does not bind the original monitored launch and birth inventory.",
+    )
+    assert isinstance(births, dict)
+    started = _number(launch["started_monotonic_s"])
+    decisive = _number(decision["monotonic_s"])
+    cleanup = _number(receipt.get("cleanup_confirmed_monotonic_s"))
+    elapsed = _number(receipt.get("elapsed_seconds"))
+    require(
+        started
+        <= _number(status.get("process_started_monotonic_s"))
+        <= _number(status.get("job_started_monotonic_s"))
+        <= _number(status.get("heartbeat_monotonic_s"))
+        <= decisive
+        <= cleanup
+        <= started + elapsed
+        <= time.monotonic()
+        and math.isclose(
+            _number(receipt["budget_elapsed_seconds"]),
+            _number(launch["consumed_seconds"]) + elapsed,
+            rel_tol=0,
+            abs_tol=1e-7,
+        ),
+        "Failed worker decision, shutdown and consumed clocks conflict.",
+    )
+    # The monitor recorded these births from the inherited launch environment,
+    # independently of worker status. A reused PID is not the former process.
+    for pid, ticks in births.items():
+        require(
+            isinstance(pid, str)
+            and re.fullmatch(r"[1-9][0-9]*", pid) is not None
+            and int(pid) > 1
+            and isinstance(ticks, str)
+            and re.fullmatch(r"[1-9][0-9]*", ticks) is not None,
+            "Invalid native process birth inventory.",
+        )
+        actual = read_process_identity(int(pid))
+        require(
+            actual is None or actual[2] != ticks,
+            "An original failed launch process remains active.",
+        )
+
+
 def failed_live_endpoint(
     paths: MorpionBootstrapPaths,
     config: MorpionBootstrapConfig,
@@ -769,7 +882,7 @@ def failed_live_endpoint(
                 and receipt.get("shutdown_grace_expired") is False
                 and isinstance(receipt.get("supervisor_exit_code"), int)
                 and not isinstance(receipt.get("supervisor_exit_code"), bool)
-                and receipt["supervisor_exit_code"] == 1
+                and receipt["supervisor_exit_code"] in {1, 143}
                 and bool(decision.get("worker_failures"))
                 and decision.get("control_failure") is None
             )
@@ -789,6 +902,8 @@ def failed_live_endpoint(
             "recovery_boot": _local_identity()["boot"],
         }
     else:
+        if receipt["supervisor_exit_code"] == 143:
+            _failed_worker_before_shutdown(launch, receipt)
         _quiescent(launch, receipt)
     from .generation_publication_io import read_object
 
