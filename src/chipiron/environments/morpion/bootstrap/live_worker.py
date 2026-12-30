@@ -9,6 +9,7 @@ import os
 import time
 from typing import TYPE_CHECKING, Any
 
+from chipiron.bootstrap.observation import count, observed
 from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
 
 from . import live_prediction_origins, live_state
@@ -109,6 +110,7 @@ class LiveWorker:
         path.unlink()
         sync_directory(path.parent)
 
+    @observed("worker.initialize")
     def _initialize(self) -> bool:
         """Growth restores once; other roles remain idle until that same root exists."""
         from .live_growth import initialize_live_growth
@@ -219,11 +221,14 @@ class LiveWorker:
                 raise
         return True
 
+    @observed("worker.boundary")
     def boundary(self, *, jobs_exhausted: bool = False) -> bool:
         """Return true only when this role may dispatch its next original bounded job."""
         if self.paused:
+            count("boundary.refused.paused")
             return False
         if self.incarnation is None and not self._initialize():
+            count("boundary.refused.initializing")
             return False
         assert self.incarnation is not None
         if self.role == "growth" and not jobs_exhausted:
@@ -268,11 +273,13 @@ class LiveWorker:
             frozen = root["phase"] == "FROZEN" and self.role == "growth"
             if root["phase"] == "PAUSED":
                 self.paused = True
+                count("boundary.refused.paused")
                 return False
             if root["phase"] == "RUNNING":
                 return True
         if frozen:
             self._cut()
+        count("boundary.refused.barrier")
         return False
 
     @observed_job("checkpoint")

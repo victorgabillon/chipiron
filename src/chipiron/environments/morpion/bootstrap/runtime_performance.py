@@ -1,19 +1,26 @@
 """Passive bounded boundary records using the existing performance clock schema.
 
-No locks, scheduling, admission or scientific reads. Wait intervals are sampled
+No scientific locks, scheduling, admission or scientific reads. Wait intervals are sampled
 between worker decisions, including polling/restart overhead, not CPU blocking.
 """
 
 import hashlib
 import json
 import logging
+import math
 import os
+import stat
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from chipiron.bootstrap.integrity import require
 
 from .performance import StageMeasurement, process_identity
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 LOGGER = logging.getLogger(__name__)
 RUNTIME_SLOTS = 256
@@ -320,3 +327,357 @@ def observe_worker_boundary(
             "generation": None,
         },
     )
+    # Reuse the emitted measurement, outside the invocation trace: no extra clock
+    # sample, GC, polling or scheduling change. Disabled tracing stays unchanged.
+    if directory := os.environ.get("CHIPIRON_BOOTSTRAP_TRACE_DIR"):
+        observe_cumulative(
+            Path(directory),
+            {
+                "worker": worker,
+                "experiment_id": os.environ.get(
+                    "CHIPIRON_BOOTSTRAP_TRACE_EXPERIMENT", str(work_dir)
+                ),
+                "source_identity": os.environ.get(
+                    "CHIPIRON_BOOTSTRAP_TRACE_SOURCE", "unspecified"
+                )[:1024],
+                "boundary": stage,
+                "job_id": job_id,
+                "measurement": record,
+            },
+        )
+
+
+# Fixed role names keep this addition bounded independently of invocation count.
+SUMMARY_WORKERS = (
+    "growth",
+    "dataset_worker",
+    "training_worker",
+    "reevaluation",
+    "other",
+)
+MAX_SUMMARY_BYTES = 64 * 1024
+SUMMARY_KEYS = 128
+SUMMARY_FORMAT = "bootstrap_cumulative_v1"
+SUMMARY_BOUNDARIES = ("worker_cleanup", "worker_poll")
+
+
+def _summary_read(path: Path) -> dict[str, Any]:
+    """Refuse linked, oversized or malformed totals rather than resetting them."""
+    require(
+        not any(part.is_symlink() for part in (path, *path.parents)),
+        "Linked cumulative evidence",
+    )
+    with path.open("rb") as stream:
+        metadata = os.fstat(stream.fileno())
+        require(
+            stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1,
+            "Linked or nonregular cumulative evidence",
+        )
+        raw = stream.read(MAX_SUMMARY_BYTES + 1)
+    require(len(raw) <= MAX_SUMMARY_BYTES, "Oversized cumulative evidence")
+    value = json.loads(raw)
+    require(
+        isinstance(value, dict) and value.get("format") == SUMMARY_FORMAT,
+        "Invalid cumulative format",
+    )
+    assert isinstance(value, dict)
+    for key in ("counts", "counters"):
+        _summary_numbers(value[key])
+    aggregates = value["aggregates"]
+    require(
+        isinstance(aggregates, dict) and len(aggregates) <= SUMMARY_KEYS,
+        "Invalid cumulative aggregates",
+    )
+    for name, metrics in aggregates.items():
+        require(
+            isinstance(name, str) and len(name) <= 96,
+            "Invalid cumulative phase",
+        )
+        _summary_numbers(metrics)
+    for key in ("first_anchor", "last_anchor"):
+        require(isinstance(value[key], dict), "Invalid cumulative anchor")
+    for key in ("boundaries", "boundary_cursors"):
+        entries = value.get(key, {})
+        require(
+            isinstance(entries, dict) and entries.keys() <= set(SUMMARY_BOUNDARIES),
+            "Invalid cumulative boundaries",
+        )
+        for metrics in entries.values():
+            if key == "boundaries":
+                _summary_numbers(metrics)
+            else:
+                require(isinstance(metrics, dict), "Invalid boundary cursor")
+                require(
+                    isinstance(metrics["process_identity"], str)
+                    and isinstance(metrics["job_id"], int)
+                    and not isinstance(metrics["job_id"], bool),
+                    "Invalid boundary identity",
+                )
+                _summary_numbers({
+                    key: metrics[key] for key in ("started_unix_s", "finished_unix_s")
+                })
+    return value
+
+
+def _summary_numbers(values: Any) -> None:
+    """Validate the bounded finite numeric vocabulary before updating or display."""
+    require(
+        isinstance(values, dict) and len(values) <= SUMMARY_KEYS,
+        "Invalid cumulative metrics",
+    )
+    for name, value in values.items():
+        valid_number = type(value) in (int, float) and math.isfinite(value)
+        require(
+            isinstance(name, str) and len(name) <= 96 and valid_number,
+            "Invalid cumulative metric",
+        )
+
+
+def _summary_add(target: dict[str, Any], delta: dict[str, Any]) -> int:
+    dropped = 0
+    _summary_numbers(delta)
+    for name, value in delta.items():
+        if name in target or len(target) < SUMMARY_KEYS:
+            target[name] = target.get(name, 0) + value
+        else:
+            dropped += 1
+    return dropped
+
+
+def _summary_update(total: dict[str, Any], record: dict[str, Any]) -> None:
+    if "boundary" in record:
+        _summary_boundary(total, record)
+        return
+    invocation = record["invocation_id"]
+    counts = total["counts"]
+    if record["outcome"] == "incomplete":
+        if total["pending_invocation"] == invocation:
+            return
+        counts["unclosed"] += int(total["pending_invocation"] is not None)
+        counts["started"] += 1
+        anchor = record["restart_anchor"]
+        counts["process_segments"] += int(
+            anchor["process_identity"] != total["last_anchor"]["process_identity"]
+        )
+        total.update(pending_invocation=invocation, last_anchor=anchor)
+        return
+    if total.get("last_completed_invocation") == invocation:
+        return
+    require(
+        total["pending_invocation"] == invocation,
+        "Cumulative completion has no matching start",
+    )
+    counts[record["outcome"]] += 1
+    counts["detail_rows_dropped"] += record["dropped_rows"]
+    counts["observer_errors"] += record["observer_errors"]
+    counts["keys_dropped"] += _summary_add(total["counters"], record["counters"])
+    for name, values in record["aggregates"].items():
+        if name in total["aggregates"] or len(total["aggregates"]) < SUMMARY_KEYS:
+            target = total["aggregates"].setdefault(name, {})
+            counts["keys_dropped"] += _summary_add(target, values)
+        else:
+            counts["keys_dropped"] += 1
+    total.update(pending_invocation=None, last_completed_invocation=invocation)
+
+
+def _summary_boundary(total: dict[str, Any], record: dict[str, Any]) -> None:
+    """Sum disjoint emitted intervals once, fenced by trace process and job order."""
+    stage, measurement, job_id = (
+        record["boundary"],
+        record["measurement"],
+        record["job_id"],
+    )
+    require(stage in SUMMARY_BOUNDARIES, "Unknown cumulative boundary")
+    require(
+        isinstance(job_id, int) and not isinstance(job_id, bool) and job_id > 0,
+        "Invalid boundary job",
+    )
+    identity = measurement["process_identity"]
+    require(
+        identity == total["last_anchor"]["process_identity"],
+        "Boundary does not belong to current observed process",
+    )
+    cursor = {
+        "process_identity": identity,
+        "job_id": job_id,
+        "started_unix_s": measurement["started_unix_s"],
+        "finished_unix_s": measurement["finished_unix_s"],
+        "evidence_status": measurement["evidence_status"],
+    }
+    cursors = total.setdefault("boundary_cursors", {})
+    previous = cursors.get(stage, {})
+    if previous.get("process_identity") == identity:
+        if previous == cursor:
+            return
+        require(job_id > previous["job_id"], "Reordered or conflicting boundary")
+    outcome = measurement["evidence_status"]
+    require(outcome in ("completed", "incomplete"), "Unknown boundary outcome")
+    delta = {
+        "calls": 1,
+        outcome: 1,
+        "elapsed_s": measurement["elapsed_s"],
+        "cpu_s": measurement["cpu_s"],
+    }
+    if measurement.get("children_cpu_s") is not None:
+        delta.update(children_cpu_s=measurement["children_cpu_s"], children_cpu_calls=1)
+    _summary_add(total.setdefault("boundaries", {}).setdefault(stage, {}), delta)
+    cursors[stage] = cursor
+
+
+def _summary_gap(path: Path, reason: str) -> None:
+    """Retain the first loss when possible, never following a linked destination."""
+    try:
+        if not any(part.is_symlink() for part in path.parents):
+            with path.with_suffix(".gap").open("x") as stream:
+                stream.write(reason[:96] + "\n")
+    except OSError:
+        pass
+
+
+@contextmanager
+def _summary_writer(path: Path) -> Iterator[Path]:
+    """Kernel-released, nonblocking observation ownership; stable lock inode."""
+    import fcntl
+
+    temporary, lock_path = path.with_suffix(".tmp"), path.with_suffix(".lock")
+    require(
+        not any(part.is_symlink() for part in (path, temporary, *path.parents)),
+        "Linked cumulative destination",
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "rb") as lock:
+        metadata = os.fstat(lock.fileno())
+        require(
+            stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1,
+            "Linked or nonregular cumulative lock",
+        )
+        # Like capsule_lease, never unlink the stable lock inode. Unlike scientific
+        # ownership, contention drops only this observation and never waits.
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            if temporary.exists():
+                metadata = temporary.lstat()
+                require(
+                    stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1,
+                    "Linked or nonregular cumulative temporary",
+                )
+                _summary_gap(
+                    path, "Interrupted cumulative writer; uncommitted update lost"
+                )
+                LOGGER.warning(
+                    "Recovering interrupted cumulative writer: %s", path.name
+                )
+                temporary.unlink()
+            try:
+                yield temporary
+            finally:
+                with suppress(OSError):
+                    temporary.unlink(missing_ok=True)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _summary_initial(record: dict[str, Any], worker: str) -> dict[str, Any]:
+    require("boundary" not in record, "Boundary lacks observed process registration")
+    return {
+        "format": SUMMARY_FORMAT,
+        "worker": worker,
+        "experiment_id": record["experiment_id"],
+        "source_identity": record["source_identity"],
+        "first_anchor": record["restart_anchor"],
+        "last_anchor": record["restart_anchor"],
+        "pending_invocation": None,
+        "counts": dict.fromkeys(
+            (
+                "started",
+                "completed",
+                "failed",
+                "unclosed",
+                "keys_dropped",
+                "detail_rows_dropped",
+                "observer_errors",
+            ),
+            0,
+        )
+        | {"process_segments": 1},
+        "aggregates": {},
+        "counters": {},
+        "scope": "Observed invocations and emitted cleanup/poll intervals only; gaps, disabled collection and offline time unknown. Inclusive phases overlap; never active time or makespan. First/latest anchors only; segment history not retained.",
+    }
+
+
+def observe_cumulative(work_dir: Path, record: dict[str, Any]) -> None:
+    """Accumulate before detail trimming; never wait, reset old evidence or fsync.
+
+    A stable kernel lock excludes active writers without waiting. After process
+    death its next owner removes only the abandoned fixed temporary, marking loss.
+    Old totals survive failures; a missing end is counted, never timed.
+    """
+    worker = record["worker"] if record["worker"] in SUMMARY_WORKERS else "other"
+    root = work_dir / "pipeline" / "performance" / "runtime"
+    path = root / f"cumulative-{worker}.json"
+    try:
+        with _summary_writer(path) as temporary:
+            try:
+                total = _summary_read(path)
+            except FileNotFoundError:
+                total = _summary_initial(record, worker)
+            require(
+                all(
+                    total[key] == record[key]
+                    for key in ("experiment_id", "source_identity")
+                ),
+                "Cumulative source or experiment changed",
+            )
+            _summary_update(total, record)
+            raw = json.dumps(total, allow_nan=False)
+            require(
+                len(raw.encode()) <= MAX_SUMMARY_BYTES,
+                "Cumulative capacity exhausted",
+            )
+            with temporary.open("x", encoding="utf-8") as stream:
+                require(stream.write(raw) == len(raw), "Incomplete cumulative write")
+            temporary.replace(path)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        with suppress(Exception):
+            LOGGER.warning("Cumulative observations incomplete: %s", type(exc).__name__)
+        _summary_gap(path, type(exc).__name__)
+
+
+def load_cumulative(work_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """Read five known summary files; expose failures and unresolved starts."""
+    records, warnings = [], []
+    root = work_dir / "pipeline" / "performance" / "runtime"
+    for worker in SUMMARY_WORKERS:
+        name = f"cumulative-{worker}"
+        if (root / f"{name}.gap").exists() or (root / f"{name}.tmp").exists():
+            warnings.append(
+                f"{name}: lost update or interrupted writer; totals partial"
+            )
+        try:
+            record = _summary_read(root / f"{name}.json")
+            records.append(record)
+            counts = record["counts"]
+            if record["pending_invocation"] or any(
+                counts[key] for key in ("unclosed", "keys_dropped", "observer_errors")
+            ):
+                warnings.append(
+                    f"{name}: unfinished or missing observations; totals partial"
+                )
+            if any(
+                row.get("incomplete", 0)
+                for row in record.get("boundaries", {}).values()
+            ):
+                warnings.append(
+                    f"{name}: interrupted poll measured only until interruption"
+                )
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            warnings.append(
+                f"{name}: {type(exc).__name__}; cumulative costs unavailable"
+            )
+    if not records:
+        warnings.append("No cumulative observations; historical totals unavailable")
+    return records, warnings

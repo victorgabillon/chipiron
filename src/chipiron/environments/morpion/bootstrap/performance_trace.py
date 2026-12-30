@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from chipiron.bootstrap.observation import CURRENT, phase
 
 from .performance import optional_finish, optional_measurement, process_identity
-from .runtime_performance import MAX_RUNTIME_BYTES, _slot, _write
+from .runtime_performance import MAX_RUNTIME_BYTES, _slot, _write, observe_cumulative
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -333,6 +333,7 @@ class PhaseTrace:
                     "scope": "successful instrumented hashes only; bounded, content equality by SHA256",
                 },
             }
+            observe_cumulative(self.directory, record)
             if failure is not None:
                 record["failure"] = {
                     "origin": "observed invocation; original exception propagated",

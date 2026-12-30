@@ -599,3 +599,136 @@ def test_growth_lease_contention_polls_but_computation_errors_stop(
             assert calls == [1]
     finally:
         lease.close()
+
+
+def test_live_boundary_and_dispatch_observations_preserve_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real loop observes pre-dispatch work and keeps cleanup on no-work/refusal."""
+    from chipiron.bootstrap.observation import CURRENT, phase
+    from chipiron.environments.morpion.bootstrap import launcher, live_worker
+    from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
+    from chipiron.environments.morpion.bootstrap.phase_report import load_traces
+    from chipiron.environments.morpion.learning.value_supervision import (
+        SAMPLING_CONTRACT,
+    )
+
+    monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
+    args = _launcher(tmp_path, worker_max_jobs=None, worker_poll_seconds=0.001)
+    args = replace(
+        args,
+        bootstrap_args=replace(
+            args.bootstrap_args,
+            live_checkpoint_seconds=30,
+            live_checkpoint_reserve_seconds=5,
+            learning_schedule=Policy(),
+            continual_learning=MorpionContinualLearningPolicy(
+                automatic_activation=True
+            ),
+            queued_reevaluation=True,
+            pipeline_mode="artifact_pipeline",
+            training_export_mode="sharded",
+            save_after_seconds=0,
+            max_growth_steps_per_cycle=1,
+            dataset_confidence_policy="selected_value_v2",
+            dataset_family_target_policy="none",
+            dataset_target_source="effective",
+            use_backed_up_value=None,
+            value_supervision_policy="D",
+            validation_fraction=0.25,
+            runtime_checkpoint_format="sharded",
+            max_rows=4,
+            training_max_rows=None,
+            dataset_sampling_policy={
+                "contract": SAMPLING_CONTRACT,
+                "seed": 1729,
+                "nonterminal_sampling": "uniform_over_depths",
+                "terminal_sampling": "uniform_over_distinct_terminals",
+                "terminal_fraction": 0.2,
+            },
+            search=replace(
+                args.bootstrap_args.search,
+                rollout=replace(
+                    args.bootstrap_args.search.rollout,
+                    enabled=True,
+                    allocation_count=1,
+                    allocation_random_seed=17,
+                    evidence_mode="value_only",
+                ),
+            ),
+        ),
+    )
+    save_bootstrap_config(
+        bootstrap_config_from_args(args.bootstrap_args),
+        tmp_path / "bootstrap_config.json",
+    )
+    (tmp_path / "run_state.json").write_text("{}")
+    monkeypatch.setattr(
+        worker, "monitored_identity", lambda: {**_identity(), "session": os.getpid()}
+    )
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    monkeypatch.setattr(
+        launcher, "_scientific_args", lambda supplied, _config: supplied
+    )
+    monkeypatch.setenv("CHIPIRON_BOOTSTRAP_TRACE_DIR", str(tmp_path))
+    events: list[str] = []
+
+    @contextmanager
+    def execution(
+        configured: MorpionBootstrapLauncherArgs,
+    ) -> Iterator[MorpionBootstrapLauncherArgs]:
+        yield configured
+
+    class Live:
+        incarnation: str | None = None
+        waiting_for_input = False
+        calls = 0
+        dispatched = 0
+
+        def __init__(self, *_: Any) -> None:
+            assert CURRENT.get() is not None
+
+        def boundary(self, **_: Any) -> bool:
+            assert CURRENT.get() is not None
+            self.calls += 1
+            if self.calls == 1:
+                # Drive the actual early refusal through its existing decorated seam.
+                participant = live_type.__new__(live_type)
+                participant.paused = True
+                with phase("worker.initialize"), phase("growth.initialize_restore"):
+                    return participant.boundary()
+            if self.calls == 5:
+                raise SystemExit(0)
+            self.incarnation = "synthetic-incarnation"
+            return True
+
+        def dispatch(self, _: Any) -> bool:
+            self.dispatched += 1
+            events.append("dispatch")
+            if self.dispatched == 3:
+                raise worker.GrowthAdmissionContendedError("busy")
+            return self.dispatched == 2
+
+        def fail(self, _: str) -> None:
+            pass
+
+    live_type = live_worker.LiveWorker
+    monkeypatch.setattr(live_worker, "LiveWorker", Live)
+    monkeypatch.setattr(worker, "launcher_execution", execution)
+    monkeypatch.setattr(worker, "_cleanup", lambda: events.append("cleanup"))
+    with pytest.raises(SystemExit) as caught:
+        worker.run_persistent_worker(args)
+    assert caught.value.code == 0
+    assert events == ["dispatch", "cleanup"] * 3
+    [total] = load_traces(tmp_path)["cumulative"]
+    assert total["counters"]["dispatch.calls"] == 3
+    assert total["counters"]["dispatch.no_work_reported"] == 1
+    assert total["counters"]["dispatch.progress_reported"] == 1
+    assert total["counters"]["dispatch.refused.ownership_contended"] == 1
+    assert total["counters"]["boundary.refused.paused"] == 1
+    assert total["aggregates"]["worker.initialize"]["calls"] == 1
+    assert total["aggregates"]["growth.initialize_restore"]["calls"] == 1
+    assert total["boundaries"]["worker_cleanup"]["completed"] == 3
+    assert total["boundaries"]["worker_poll"]["completed"] == 3
+    assert total["boundaries"]["worker_cleanup"]["elapsed_s"] > 0
+    assert total["boundaries"]["worker_poll"]["elapsed_s"] > 0
