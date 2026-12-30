@@ -212,6 +212,16 @@ Use the reviewed corrected executable and unchanged scientific dependencies;
 and deterministic sibling destination. It is an explicit software transition,
 not an exception to ordinary resume.
 
+A failed worker may cause the native monitor to stop a still-running supervisor,
+whose final status is then 143. That status alone never authorizes continuation.
+The failed endpoint must retain the original pre-shutdown failed-worker observation,
+matching monitor/worker birth identities, ordered failure and cleanup clocks, closed
+admission, confirmed unforced shutdown and charged cleanup time. Original owned
+processes and groups must be quiescent. Missing or conflicting evidence refuses;
+this remains a failed endpoint, never a clean close or a same-boot forced-shutdown
+exception. Ordinary resume, one-hour durability and uncertain-publication refusal
+remain unchanged.
+
 An explicitly approved larger operational save allowance can be recorded by
 adding `--live-checkpoint-reserve-seconds 1200` to `continue-live`. The authenticated
 origin records the old and new reserve; the historical recipe remains byte-for-byte
