@@ -49,7 +49,7 @@ class LiveWorker:
         self.identity = monitored_identity()
         self.incarnation: str | None = None
         self.paused = False
-        self.waiting_for_input = False
+        self.waiting_for_handoff = False
         self.deadline = float(os.environ["MORPION_LIVE_DEADLINE"])
         self.started = float(os.environ["MORPION_LIVE_STARTED"])
         require(
@@ -274,6 +274,27 @@ class LiveWorker:
                 count("boundary.refused.paused")
                 return False
             if root["phase"] == "RUNNING":
+                self.waiting_for_handoff = worker.get("input_request") is not None
+                if self.role == "training_worker":
+                    from . import continuous_publication as publication
+                    from . import continuous_transitions as transitions
+                    from .promotion import current_model_reevaluated
+
+                    frame = publication.load_frame(self.paths, state)
+                    # Preserve this owned hint if nonblocking comparison admission
+                    # loses the lock. Every retry still rechecks live authority,
+                    # the original deadline, cadence and Reevaluation fairness.
+                    self.waiting_for_handoff |= (
+                        frame.state.admission_open
+                        and frame.state.cohort is None
+                        and transitions.comparison_owed(
+                            frame, publication.slot_records(self.paths, frame)
+                        )
+                        and (
+                            frame.state.incumbent_epoch == 0
+                            or current_model_reevaluated(self.paths, state)
+                        )
+                    )
                 return True
         if frozen:
             self._cut()
@@ -362,7 +383,7 @@ class LiveWorker:
                 root["workers"][self.role]["job"] is None,
                 "Live service left an unfinished admitted job.",
             )
-            self.waiting_for_input = (
+            self.waiting_for_handoff = (
                 root["workers"][self.role].get("input_request") is not None
             )
         return progressed

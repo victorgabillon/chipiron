@@ -532,11 +532,12 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         paths.work_dir, launcher.pipeline_stage, job_id, "worker_poll"
                     ),
                 ):
-                    # A requested immutable input is an in-flight handoff, not
-                    # ordinary idle work. Reuse this interruptible native wait.
+                    # Immutable inputs and an owed comparison whose admission
+                    # was contended are in-flight handoffs. Reuse the same
+                    # interruptible wait; the next boundary rechecks authority.
                     poll_seconds = (
                         min(0.1, launcher.worker_poll_seconds)
-                        if live is not None and live.waiting_for_input
+                        if live is not None and live.waiting_for_handoff
                         else launcher.worker_poll_seconds
                     )
                     deadline = time.monotonic() + poll_seconds
