@@ -25,6 +25,8 @@ PATTERNS = (
     "src/chipiron/environments/morpion/bootstrap/compact_dataset.py",
     "src/chipiron/environments/morpion/bootstrap/live_inputs.py",
     "src/chipiron/environments/morpion/bootstrap/live_growth.py",
+    "src/chipiron/environments/morpion/bootstrap/promotion.py",
+    "src/chipiron/environments/morpion/bootstrap/reevaluation_transaction.py",
     "src/chipiron/environments/morpion/bootstrap/sharded_training_v2.py",
     "src/chipiron/environments/morpion/players/evaluators/neural_networks/model.py",
     "src/chipiron/environments/morpion/players/evaluators/neural_networks/feature_schema.py",

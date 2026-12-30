@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
-from chipiron.bootstrap.observation import observed, phase
+from chipiron.bootstrap.observation import count, event, observed, phase
 from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
 from chipiron.environments.morpion.learning.mixed_source import LIVE_CONTEXT_FIELDS
 
@@ -24,8 +24,6 @@ from .config import load_bootstrap_config
 from .continuous_contract import (
     Comparison,
     ControlRecord,
-    Opportunity,
-    Reservation,
     Source,
 )
 from .continuous_dataset import boundary
@@ -62,7 +60,7 @@ from .pipeline.observability import (
     configure_linoo_selection_artifact_for_growth,
 )
 from .prediction_lineage import LiveApplication
-from .promotion import reservation, resolve_owned
+from .promotion import resolve_owned, verified
 from .record_archive import RecordArchive, RecordOrigin
 from .reevaluation_patch_consumer import apply_pending_reevaluation_patch_to_runner
 from .reevaluation_reader_source import prepare_live_nodes
@@ -362,7 +360,7 @@ def prepare_requested_inputs(
                     assert launcher.bootstrap_args.continual_learning is not None
                     cadence = launcher.bootstrap_args.continual_learning.dataset_every_generations
                     preserve = (
-                        _promotion(paths, state) is not None
+                        verified(paths, state) is not None
                         or (state.generation + 1) % cadence != 0
                         or wait_reason(
                             replace(state, cycle_index=state.cycle_index + 1), paths
@@ -519,39 +517,6 @@ def _configure_outcomes(
     return str(reference["run_id"])
 
 
-@observed("growth.promotion")
-def _promotion(
-    paths: MorpionBootstrapPaths, state: MorpionBootstrapRunState
-) -> tuple[ControlRecord, ControlRecord, dict[str, Any]] | None:
-    """Resolve only the existing verified common-population comparison."""
-    reserved = reservation(paths, state)
-    if reserved is None:
-        return None
-    value = reserved.payload
-    assert isinstance(value, Reservation)
-    if value.phase != "VERIFIED":
-        return None
-    assert value.comparison is not None
-    comparison = continuous.read_record(paths, value.comparison, reserved.context)
-    opportunity = continuous.read_record(paths, value.opportunity, reserved.context)
-    assert isinstance(comparison, ControlRecord) and isinstance(
-        comparison.payload, Comparison
-    )
-    assert isinstance(opportunity, ControlRecord) and isinstance(
-        opportunity.payload, Opportunity
-    )
-    model, _ = committed_evaluator(paths.work_dir, state)
-    require(
-        continuous.read_ref(paths, value.incumbent) == model,
-        "Comparison incumbent changed before live activation.",
-    )
-    return (
-        reserved,
-        comparison,
-        continuous.read_ref(paths, opportunity.payload.candidate),
-    )
-
-
 @observed_job("growth")
 def run_live_growth(
     launcher: MorpionBootstrapLauncherArgs,
@@ -566,7 +531,7 @@ def run_live_growth(
         if initial["phase"] != "RUNNING":
             return False
         state = live_state.scientific_state(initial)
-        activation = _promotion(paths, state)
+        activation = verified(paths, state)
         if activation is None and wait_reason(state, paths) is not None:
             return False
     prepare_requested_inputs(
@@ -575,16 +540,17 @@ def run_live_growth(
     with ExitStack() as locks, ExitStack() as model_pins:
         # Same order as ordinary activation: producer -> tree -> publication.
         if activation is not None:
-            locks.enter_context(
-                reevaluation_queue.producer_ownership(paths, enabled=True)
-            )
+            with phase("promotion.producer_wait"):
+                locks.enter_context(
+                    reevaluation_queue.producer_ownership(paths, enabled=True)
+                )
         locks.enter_context(growth_tree_ownership(paths))
         with growth_receipt_ownership(paths, admission=True):
             current = live_state.read_owned(paths, incarnation)
             if current["phase"] != "RUNNING":
                 return False
             state = live_state.scientific_state(current)
-            activation = _promotion(paths, state) if activation is not None else None
+            activation = verified(paths, state) if activation is not None else None
             job = uuid.uuid4().hex
             admitted = live_state.admit_owned(
                 paths, incarnation, "growth", identity, job
@@ -596,18 +562,23 @@ def run_live_growth(
                 paths, runner, state, job_id=job, revision=admitted["revision"]
             )
         try:
-            return _execute(
-                launcher,
-                paths,
-                incarnation,
-                identity,
-                owner,
-                runner,
-                state,
-                job,
-                activation,
-                model_pins,
-            )
+            with phase(
+                "promotion.interaction"
+                if activation is not None
+                else "growth.interaction"
+            ):
+                return _execute(
+                    launcher,
+                    paths,
+                    incarnation,
+                    identity,
+                    owner,
+                    runner,
+                    state,
+                    job,
+                    activation,
+                    model_pins,
+                )
         except BaseException:
             with growth_receipt_ownership(paths, wait=True):
                 live_state.fail_owned(
@@ -668,7 +639,12 @@ def _execute(
     live_prediction_origins.begin_observations(
         tracker, incarnation=incarnation, source=source
     )
-    with growth_receipt_ownership(paths, wait=True):
+    with (
+        growth_receipt_ownership(paths, wait=True),
+        phase(
+            "promotion.patch_apply" if activation is not None else "growth.reevaluation"
+        ),
+    ):
         pending, application, raw, next_cursor = _pending(
             paths,
             state,
@@ -917,6 +893,32 @@ def _execute(
             reevaluation_queue.acknowledge(paths, pending.patch)
             paths.pipeline_reevaluation_patch_path.unlink()
             sync_directory(paths.pipeline_dir)
+    if activation is not None:
+        assert isinstance(activation[1].payload, Comparison)
+        packets = 0
+        if pending is not None:
+            group = pending.patch.metadata.get(reevaluation_queue.GROUP_KEY)
+            packets = len(group) if isinstance(group, list) else 1
+        count("promotion.activations" if promoted else "promotion.drains")
+        count("promotion.drained_packets", packets)
+        event(
+            "promotion.accepted",
+            reservation=activation[1].payload.reservation_id,
+            generation=proposed.generation,
+            cycle=proposed.cycle_index,
+            epoch=epoch,
+            activated=promoted,
+            packets=packets,
+            rows=0 if application is None else application.rows_requested,
+        )
+    else:
+        event(
+            "growth.accepted",
+            generation=proposed.generation,
+            cycle=proposed.cycle_index,
+            epoch=epoch,
+            nodes=node_count,
+        )
     runner.finish_accepted_job()
     persist_stage_measurement(
         paths.work_dir,

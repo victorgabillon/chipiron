@@ -669,6 +669,10 @@ def native_interactions(
         _run(children["training_worker"], timeout_seconds=response_timeout_seconds),
     )
     done(
+        "reevaluation",
+        _run(children["reevaluation"], timeout_seconds=response_timeout_seconds),
+    )
+    done(
         "comparison",
         _run(children["training_worker"], timeout_seconds=response_timeout_seconds),
     )
@@ -689,10 +693,6 @@ def native_interactions(
         assert comparison.payload.decision in {"promote", "retain"}
         if round_number == 1:
             assert comparison.payload.decision == "promote"
-    done(
-        "reevaluation",
-        _run(children["reevaluation"], timeout_seconds=response_timeout_seconds),
-    )
     done("ema_drain", advance())
     done("activation", advance())
     with growth_receipt_ownership(paths):
@@ -1006,8 +1006,8 @@ def test_four_learning_rounds_retire_inputs_and_restore_checkpoint(
             assert not _run(children["dataset_worker"])
             assert current.exists()
             assert _run(children["training_worker"])
-            assert _run(children["training_worker"])
             assert _run(children["reevaluation"])
+            assert _run(children["training_worker"])
             assert advance()
             assert advance()
             with growth_receipt_ownership(paths):

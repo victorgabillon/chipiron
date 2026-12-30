@@ -31,8 +31,8 @@ TRACE = [
     "growth",
     "dataset",
     "training",
-    "comparison",
     "reevaluation",
+    "comparison",
     "ema_drain",
     "activation",
 ]

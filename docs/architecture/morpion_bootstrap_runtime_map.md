@@ -193,150 +193,150 @@ isolated pilot results as default-on or production-certified behavior.
 
 The separate producer is real; it is **not** a proposed B4 component.
 
-### Live promotion and rolling-pass liveness
+### Live promotion: bounded admitted-work drain
 
-In live mode, a verified promotion acquires the Reevaluation producer lock for
-one Growth interaction. If an old-model packet is pending, that interaction
-applies and acknowledges the packet, accepts a new generation and releases the
-lock. It does not search or activate the candidate. A later interaction with no
-pending packet can activate it. The producer currently does not gate a new
-rolling pass on the verified reservation: after a complete pass is accepted,
-it may select the newer accepted generation and request its actual input.
-
-Consequently, a finite rolling pass alone does not establish eventual activation.
-The permitted ordering is:
+A verified promotion closes **new** live Reevaluation admission. The shared
+`promotion.verified` binding authenticates the existing reservation, comparison,
+candidate and current incumbent; both Growth and Reevaluation use it. The producer
+checks it under existing producer → publication ownership, before requesting a
+new input or admitting a job. Comparison publication uses the same publication
+ownership, so admission is ordered before or after verification. Retain decisions
+leave admission open. No new persistent flag or scheduling algorithm is added.
 
 ```text
-Growth owner                              Reevaluation producer
-     |       authentic verified promotion; old model active
-     | <--------------------------------- final packet of pass g
- apply EMA; accept g+1; acknowledge packet
- release producer lock (no search/activation)
-     | <--------------------------------- request input for g+1
- prepare actual input at worker boundary
-     | <--------------------------------- publish next old-model packet
-     |       before Growth reacquires producer ownership
-     +------- finite schedule can repeat; deadline unchanged
+Reevaluation                             Growth / Training
+ producer + publication ownership
+ admit existing job
+ release publication; retain producer
+ infer bounded batch  <------------------ publish VERIFIED promote comparison
+ publish old-model packet; finish job
+ release producer
+ next admission refuses                  acquire producer → tree → publication
+                                         apply admitted packet; accept; exact ACK
+ next admission still refuses            acquire same ownership; activate once
+ next admission uses new model           accept normal Growth / next learning source
 ```
 
-The real-service witness is
-[`test_morpion_live_promotion_liveness.py`](../../tests/environments/test_morpion_live_promotion_liveness.py).
-It earns a strictly improving comparison with the existing four-role fixture,
-orders three complete passes without sleeping, authenticates packet/cursor and
-reservation identities, and checks unchanged graph count, cycle and incumbent
-epoch despite accepted generations. An empty producer turn then permits exactly
-one activation and resumed search. Separate cases cover a genuine retain
-decision, pending-promotion cold restore and interruption/deadline/revision
-refusal before drain acceptance. This characterizes a finite source behavior;
-it is not attribution of an entire historical plateau to this interleaving.
+An earlier job keeps producer ownership through selection, inference and packet
+publication. It is honored even if verification occurs during inference. Growth
+cannot activate until that producer releases ownership. Existing input hints are
+not job admissions; materialization already underway may finish without advancing
+the Reevaluation cursor. Publication, ownership, deadlines and resource refusals
+remain authoritative. A failed or uncertain acceptance does not permit discarding
+packets, granting new credit or retrying blindly.
 
-### Admission alternatives: whole pass or already-admitted work
+#### Why completion of the whole pass is unnecessary
 
-The initial proposal was to finish the current finite pass before activation.
-The existing schema-3 contract does **not** require that: an incomplete pass is
-bound to its source inventory, independently of the current model.
-`rolling_source_generation` and `_validate_rolling_prefix` in
+Schema3 binds an incomplete pass to its finite source inventory independently of
+the active model. `rolling_source_generation` and `_validate_rolling_prefix` in
 [`reevaluation_transaction.py`](../../src/chipiron/environments/morpion/bootstrap/reevaluation_transaction.py)
-already preserve the exact continuation across activation. Ordinary
-[`rolling reevaluation tests`](../../tests/environments/test_morpion_rolling_reevaluation.py)
-exercise A → B → C within one pass, reject stale-model inference, and verify
-cursor/receipt deduplication. Completing a pass means covering its finite source;
-it does not mean every value was predicted by one model or the newest model.
+already preserve the accepted continuation through model changes. Existing
+[`rolling tests`](../../tests/environments/test_morpion_rolling_reevaluation.py)
+exercise A → B → C within one pass and reject stale-model inference. Completing a
+pass means covering its inventory, not making every value equally fresh.
 
-| Policy | Work allowed after a fixed verified promotion | Tradeoff |
+| Considered policy | Work after verification | Consequence |
 | --- | --- | --- |
-| A: finish the frozen pass | Remaining old-model batches of that source, plus outstanding packets; forbid starting another source | More old-model coverage before activation, but latency and additional EMA applications scale with the unvisited source prefix. The pass may already contain predictions from earlier models. |
-| B: finish admitted work | Existing mailbox/queue and any already-admitted inference; no further old-model job | Earlier model freshness; the same source continues from its accepted cursor under the new model. Different model ages and EMA order can change later search, even though no source prefix is skipped. |
+| Finish the whole pass | Remaining old-model batches of that fixed source, then activate | Activation latency and additional old-model applications scale with the unvisited source prefix. The pass may already contain predictions from multiple models. |
+| **Adopted: finish admitted work** | Existing mailbox/queue and any already-admitted batch, then activate | Resume the same source at its accepted cursor with the new model. Earlier freshness changes model-age/EMA/search scheduling; this consequence was explicitly approved. |
 
-**Recommend B**, subject to the explicit scientific scheduling decision. It
-reuses the existing cursor and publication rules, avoids making source size an
-activation prerequisite, and matches `_execute`'s existing instruction to drain
-*produced* old-model work. No production admission policy is changed here.
+The retained pre-implementation comparison used a 159-node graph and 67-node source.
+Finishing the pass admitted three additional batches and activated at generation 8;
+admitted-work-only activated at generation 5 with cursor 38 preserved. Accepted
+old-model rows / numeric rows actually applied were 67/1 versus 32/0: repeated
+predictions must not be reported as numeric EMA updates. These are tiny controlled
+observations, not a scale benchmark or attribution of the historical 76-minute gap.
 
-**Exact proposed boundary.** Publication of an authenticated `VERIFIED`
-reservation with a genuine `promote` comparison, for the current incumbent,
-closes new Reevaluation admission. The producer must check that same authoritative
-state while holding its existing producer lock, then Growth publication ownership,
-before requesting/preparing a new input or calling `live_state.admit_owned`.
-Both comparison publication and job admission use publication ownership, giving
-an ordering: a job admitted first is honored; a job arriving after closure waits.
-The check must reuse the existing promotion validation contract, not duplicate
-comparison science or trust a cached flag. Retain decisions do not close admission.
+#### Progress bound and actual scheduling assumptions
 
-`run_live_reevaluation` holds producer ownership across admission, immutable
-selection, inference, packet publication and job completion. Thus at most one
-producer job can already be in flight. Its selected batch, including work before
-the inference call, remains admitted and may finish. Input-request hints are not
-job admissions; materialization already underway may finish safely but does not
-advance the Reevaluation cursor or apply EMA. Growth takes producer ownership
-before activation, so it cannot change the model halfway through that admitted
-batch. The authenticated reservation can supply the closure state: no additional
-persistent boolean, pass restart or cursor schema is needed in principle. A
-production correction still needs an atomic-gate race/recovery regression.
+For one fixed VERIFIED promotion, assume valid bounded packets, terminating
+admitted work/I/O and fair ownership scheduling. There is at most one in-flight
+producer job. After it finishes, no new packet enters the old-model drain.
+`reevaluation_queue.promote` folds the finite queued suffix into one proposal; a
+pre-existing mailbox may require a separate first drain. Hence at most two
+accepted drain interactions and one activation follow producer completion. A
+conservative row bound is existing mailbox rows + queued rows + one admitted
+chunk, possibly double-counting mailbox/queue overlap. No wall-clock promise,
+deadline renewal or fair-kernel-lock guarantee follows.
 
-**Finite-work argument, not a time promise.** Fix one verified promotion and
-assume valid bounded packets, terminating admitted work/I/O, and fair scheduling
-of Growth and the producer. Once the one in-flight job finishes, no new packet
-can enter under B. `reevaluation_queue.promote` folds the finite queued suffix
-into one proposal; a pre-existing mailbox may require a separate first drain.
-Consequently, after producer completion there are at most two accepted drain
-interactions and one activation interaction. A conservative row bound is the
-existing mailbox rows plus queued rows plus one admitted chunk; this may count
-overlapping mailbox/queue rows twice, but is finite. Under A the bound additionally
-contains all remaining rows of the fixed source, with strictly advancing nonempty
-prefixes. Neither bound renews the absolute/durability deadline, guarantees fair
-kernel lock acquisition, or allows healthy work to survive an exhausted resource
-limit. Failures still fence authority and retain uncertainty.
+`ResolvePromotion` preserves a later pending opportunity. However live
+`continuous_publication.on_publication_owned` offers Dataset sources only when
+an accepted **Growth cycle changes**. Drain and activation generations do not
+supply new learning input. Between Growth cycles, the finite pending-source,
+Dataset, Ready, cohort, pending-opportunity and reserved-opportunity slots can
+supply only finitely many resolutions: consumed source generations advance and
+cannot be trained repeatedly. This prevents a self-sustaining chain of promotions
+fed solely by its own drain/activation generations. Existing learning debt,
+resource and source-validity gates still apply; progress assumes their admitted
+work terminates or reports a failure.
 
-The bound ends at that **fixed** activation. `ResolvePromotion` in
-[`bounded_transitions.py`](../../src/chipiron/bootstrap/bounded_transitions.py)
-preserves a pending opportunity when clearing the reservation. Endless later
-promotions therefore require a separate scheduling argument; one observed
-post-activation Growth cycle is not a universal search-liveness proof.
+After the first activation, a new comparison is not admitted until the current
+incumbent has an accepted cursor or a valid queued cursor prefix naming that
+model. This uses the existing transaction/queue authority under publication
+ownership; it adds no flag, deadline or second progress ledger. Queue planning
+checks bounded storage and the exact cursor chain. The shared proposal-identity
+validator then checks workspace/epoch/producer, scientific source, patch/cursor
+fields and numeric provenance, and the prerequisite binds the exact model
+envelope to the committed incumbent. It does not reread graph/model payloads.
+Full prefix, model-byte, EMA and receipt validation still belongs to the existing
+producer/consumer acceptance paths; identity evidence alone never accepts science. A queued prefix
+is deliberately sufficient: promotion debt may already block ordinary Growth
+from accepting it. Requiring accepted EMA first would create a circular wait.
+The next verified promotion still drains that prefix before changing the model.
 
-**Controlled real-service evidence.** The added
-`test_real_inflight_batch_and_partial_pass_activation_boundaries` pauses actual
-Reevaluation inference through deterministic IPC while its producer lock and job
-are held. Real Dataset/Training services then earn the winning comparison. Only
-which later producer dispatches are eligible is test-controlled; the test does
-not implement a production admission gate. In the retained two-policy fixture:
+Thus an adversarial ordering that repeatedly runs Growth, Dataset and Training
+first cannot close Reevaluation admission again before one current-model batch.
+The producer remains eligible through those comparison attempts, rather than
+needing to win an arbitrarily short gap. Progress still assumes fair scheduling
+of continuously enabled work, terminating ownership holders/I/O, sufficient
+resources and unexpired real deadlines. There is no FIFO flock or wall-clock
+promise. A finished finite source moves to a later accepted inventory; incomplete
+source cursors continue unchanged. An empty inventory is invalid (every valid
+live graph retains its root); all-exact or numerically unchanged rows still count
+as traversal and do not require a fictitious numeric EMA update.
 
-| Observation | A: whole pass | B: admitted work |
-| --- | --- | --- |
-| Resident graph / frozen source inventory | 159 / 67 nodes | 159 / 67 nodes |
-| Already-admitted batch when comparison becomes ready | 16 rows | 16 rows |
-| Further old-model batches admitted after readiness | 3 | 0 |
-| Accepted generation at activation | 8 | 5 |
-| Accepted old-model rows / numeric rows applied before activation | 67 / 1 | 32 / 0 |
-| Preserved cursor at activation | Completed pass | `38`, same source generation 2 |
+The production regressions exercise two genuine consecutive promotions and the
+opposite schedule: favor Growth/learning until debt blocks Growth, preserve that
+wait through a complete cold cut, then publish a current-model packet and resolve
+a genuine comparison without a debt/admission cycle. They also give the producer
+every closed-gap turn and retain real losses rather than force improvement.
 
-Most old-model predictions in this fixture are repeated predictions, not new
-numeric EMA writes; accepted rows must not be reported as applied updates. Both
-policies activate exactly once without advancing the Growth cycle during drain,
-preserve the cursor/application ledger at activation, then accept genuine search
-and 16 new-model numeric applications. B's next packet starts exactly at `38`,
-without repeating the preceding batch. A subsequent complete native cut restores
-the exact graph, prediction origins, application ledger and cursor in both cases.
+**Dataset cadence remains generation-based after the cycle-change guard.** An
+eligible Growth publication must also satisfy `generation % dataset_every_generations
+== 0` (and generation > 1). Fewer drain generations can therefore shift which
+subsequent Growth cycle lands on that modulo, even with the same configured
+cadence. Neither changing cadence to cycles nor silently normalizing this shift
+is part of the admission fix. Ordinary sealed-head freshness repair is a separate
+orchestrator path, not an extra live offer at every drain.
 
-**Acceptance, acknowledgement and crash boundary.** Growth remains the only
-owner of EMA mutation and accepted cursor advancement. It validates packet bytes,
-source/model identity, epoch, finite prefix and ownership; records the application
-with its actual model and blend coefficient; accepts state before exact-byte queue
-ACK. Activation changes epoch once without replaying the cursor or EMA ledger.
-Existing ordinary queue tests cover accepted-receipt retry after interrupted ACK
-and a legacy mailbox plus queued tail. Those durable guarantees do not make
-uncheckpointed live acceptance durable. New live fault cases interrupt immediately
-before activation acceptance and after drain acceptance but before ACK: authority
-becomes `FAILED`, the absolute deadline and last durable root stay unchanged,
-packets remain, stale ownership refuses, and cold restoration returns exactly the
-last complete cut. Uncheckpointed work may be recomputed. This is not permission
-to resume a failed scientific run or normalize uncertain resource accounting.
+#### Recovery, evidence and timing
 
-No packet is discarded, scientific assertion weakened, deadline extended or
-second production algorithm introduced by this comparison. Qualification of the
-actual admission gate, retain/no-reservation races, crash reconciliation and mixed
-model provenance remains required before changing production scheduling. These
-finite witnesses do not attribute all of the historical 76-minute plateau.
+[`test_morpion_live_promotion_liveness.py`](../../tests/environments/test_morpion_live_promotion_liveness.py)
+uses the actual gate, real models/comparisons and deterministic IPC, with no sleeps
+or synthetic losses. It checks refusal at every producer gap, an admitted inference
+straddling verification, queued-prefix/cursor/epoch preservation, genuine retain,
+interruptions, stale authority/revision and deadline failure. A full native cut
+restores exact graph, prediction origins, application ledger and cursor. Ordinary
+queue tests cover interrupted ACK and a legacy mailbox plus queued tail.
+
+Growth alone applies EMA, accepts the cursor and then ACKs exact bytes. Activation
+changes epoch once without replaying either. Interrupted live acceptance is fenced
+and cold restoration returns the last complete cut; uncheckpointed work may be
+recomputed. Ordinary durable receipt deduplication does not make every live
+acceptance durable or authorize a scientific restart.
+
+Existing bounded diagnostics now expose matching `promotion.verified`,
+`promotion.reevaluation_wait` and `promotion.accepted` events by reservation
+identity, with generation/cycle/epoch and drained packet/row counts. Subsequent
+`growth.accepted` events identify real search resumption. Join timestamps only in
+matching experiment/boot/monotonic domains. Missing endpoints after retention or
+restart mean an unknown interval; cumulative counts cannot reconstruct it.
+`promotion.producer_wait` measures only lock acquisition;
+`promotion.patch_apply` is nested packet validation/application;
+`promotion.interaction` includes the existing execution through accepted
+publication and ACK. They are inclusive/nested spans, not additive costs, and
+none alone is VERIFIED-to-activation elapsed time. The latter requires a valid
+paired event interval and includes other scheduling/preparation costs.
 
 1. The scientific launcher dispatches
    `run_morpion_reevaluation_worker_once(...,
