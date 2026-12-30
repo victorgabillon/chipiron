@@ -794,7 +794,7 @@ def test_live_boundary_and_dispatch_observations_preserve_cleanup(
 
     class Live:
         incarnation: str | None = None
-        waiting_for_input = False
+        waiting_for_handoff = False
         calls = 0
         dispatched = 0
 
@@ -1293,7 +1293,7 @@ def _boundary_observer_cost_arm(root: Path, enabled: bool) -> dict[str, Any]:
 
     class Live:
         incarnation: str | None = None
-        waiting_for_input = False
+        waiting_for_handoff = False
 
         def __init__(self, *_: Any) -> None:
             pass
