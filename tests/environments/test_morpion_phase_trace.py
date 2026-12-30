@@ -248,8 +248,19 @@ def test_busy_or_crashed_sink_slot_never_removes_another_writer(
         collector = trace.PhaseTrace(tmp_path, "growth")
         collector.persist("completed")
     assert stale.read_text() == "partial dead writer"
-    assert list(directory.iterdir()) == [stale]
-    assert load_traces(tmp_path)["warnings"]
+    assert not list(directory.glob("trace-*.json"))
+    assert set(directory.iterdir()) == {
+        stale,
+        directory / "cumulative-growth.lock",
+        directory / "cumulative-growth.json",
+    }
+    summary = load_traces(tmp_path)
+    [total] = summary["cumulative"]
+    assert total["counts"]["started"] == 3
+    assert total["counts"]["completed"] == 3
+    assert total["counts"]["failed"] == 0
+    assert total["counts"]["unclosed"] == 0
+    assert summary["warnings"]
 
 
 def test_six_inherited_hashes_is_conditional_on_both_complete_callbacks(
