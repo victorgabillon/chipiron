@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from chipiron.bootstrap.observation import observed
+from chipiron.bootstrap.observation import observed, phase
 
 from . import live_source, live_state
 from .continuous_contract import Source
@@ -510,14 +510,21 @@ class AcceptedGrowthRuntime:
         # This finalizer must not replace the exception already unwinding its
         # caller. With no primary error, propagate every close/fencing failure.
         # The one-second wait bounds teardown; it is not a productive job deadline.
-        with suppress(BaseException) if unwinding else nullcontext():
+        with (
+            suppress(BaseException) if unwinding else nullcontext(),
+            phase("runtime.close_live"),
+        ):
             try:
-                with growth_receipt_ownership(
-                    self.paths,
-                    wait=True,
-                    wait_until=time.monotonic() + 1.0,
-                    closing=True,
-                ):
+                with ExitStack() as ownership:
+                    with phase("runtime.close_owner_wait"):
+                        ownership.enter_context(
+                            growth_receipt_ownership(
+                                self.paths,
+                                wait=True,
+                                wait_until=time.monotonic() + 1.0,
+                                closing=True,
+                            )
+                        )
                     actual = read_object(live_state.root_path(self.paths))
                     if (
                         actual.get("incarnation") == self._live.incarnation
