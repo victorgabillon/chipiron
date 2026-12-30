@@ -9,6 +9,15 @@
 .wy-side-nav-search, .wy-nav-top { background: var(--chipiron-cream); }
 .wy-side-nav-search > a:hover { background: transparent; }
 .wy-side-nav-search > a img.logo { width: 202px; max-width: 100%; }
+.wy-side-nav-search > div.switch-menus,
+.wy-side-nav-search > div.switch-menus > div.version-switch select,
+.wy-side-nav-search > div.switch-menus > div.version-switch select:is(:hover, :focus, :active) {
+    color: var(--chipiron-ink);
+}
+.wy-side-nav-search select:focus-visible {
+    outline: 2px solid var(--chipiron-green);
+    outline-offset: 3px;
+}
 .wy-side-nav-search input[type="text"] { border-color: var(--chipiron-green); }
 .wy-nav-side { background: var(--chipiron-ink); }
 .wy-menu-vertical p.caption { color: #97e3c9; }
