@@ -119,7 +119,7 @@ paths=MorpionBootstrapPaths.from_work_dir(Path(sys.argv[1]))
 role=sys.argv[2]
 live=len(sys.argv)<4 or sys.argv[3]=='live'
 args=_scientific_args(MorpionBootstrapArgs(paths.work_dir),load_bootstrap_config(paths.bootstrap_config_path))
-launcher=MorpionBootstrapLauncherArgs(args,pipeline_stage=role,scientific=True,reevaluation_max_nodes_per_patch=2)
+launcher=MorpionBootstrapLauncherArgs(args,pipeline_stage=role,scientific=True,reevaluation_max_nodes_per_patch=int(sys.argv[4]) if len(sys.argv)>4 else 2)
 with bootstrap_execution(args,process_start=True):
     status=WorkerJobState(paths.work_dir,role)
     instrumentation=ExitStack()
@@ -327,6 +327,7 @@ def native_runtime(
     max_rows: int = 32,
     checkpoint_reserve_seconds: int = 30,
     response_timeout_seconds: float = 15.0,
+    reevaluation_rows: int = 2,
     live_checkpoint_enabled: bool = True,
     _ordinary_cache: AcceptedGrowthRuntime | None = None,
 ) -> Iterator[tuple[Any, ...]]:
@@ -433,6 +434,7 @@ def native_runtime(
                         str(root),
                         role,
                         "live" if live_checkpoint_enabled else "ordinary",
+                        str(reevaluation_rows),
                     ],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
