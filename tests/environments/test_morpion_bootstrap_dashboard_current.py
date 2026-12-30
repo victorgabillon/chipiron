@@ -217,6 +217,7 @@ def test_live_pid_requires_boot_and_start_ticks(tmp_path: Path) -> None:
         ("idle", 10, 1, "unknown"),
         ("running", 100, 1, "working"),
         ("cleanup", 100, 1, "working"),
+        ("boundary", 100, 1, "working"),
         ("idle", 1, 99, "unknown"),
     ],
 )

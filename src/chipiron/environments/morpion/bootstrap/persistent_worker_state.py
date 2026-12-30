@@ -5,10 +5,14 @@ falls back to process age; only a live matching idle record excludes idle time.
 """
 
 import fcntl
+import json
+import logging
 import math
 import os
 import socket
 import time
+import traceback
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -78,6 +82,7 @@ def monitored_identity() -> dict[str, Any]:
 
 STAGES = frozenset({"growth", "dataset_worker", "training_worker", "reevaluation"})
 MAX_STATUS_BYTES = 16 * 1024
+LOGGER = logging.getLogger(__name__)
 
 
 def _clock(value: object, now: float) -> bool:
@@ -191,6 +196,7 @@ class WorkerJobStatus:
         """Freeze an authorized stopped job at its terminal heartbeat, not process birth."""
         if self.record is not None and self.record["phase"] in {
             "starting",
+            "boundary",
             "running",
             "cleanup",
         }:
@@ -226,6 +232,7 @@ class WorkerJobState:
             self.lock.close()
             raise
         self.identity = monitored_identity()
+        self.failure: BaseException | None = None
         self.record: dict[str, Any] = {
             "schema_version": 1,
             "worker": worker,
@@ -234,7 +241,7 @@ class WorkerJobState:
             "job_id": 0,
             "phase": "starting",
             "job_started_monotonic_s": time.monotonic(),
-            "heartbeat_scope": "job boundaries and idle polling; active jobs use elapsed bound",
+            "heartbeat_scope": "operation boundaries and idle polling; boundary, dispatch and cleanup share elapsed bound",
         }
         self.update("starting")
 
@@ -245,7 +252,7 @@ class WorkerJobState:
     def update(self, phase: str, **details: object) -> None:
         """Publish supervision state; failures are fatal, never silently idle."""
         require(
-            phase in {"starting", "running", "cleanup", "idle", "stopped"},
+            phase in {"starting", "boundary", "running", "cleanup", "idle", "stopped"},
             "Invalid worker phase",
         )
         require(
@@ -259,11 +266,75 @@ class WorkerJobState:
         )
         atomic_json(self.path, self.record)
 
+    def retain_failure(self, error: BaseException) -> None:
+        """Record the original fatal error before fencing/status/teardown can mask it.
+
+        One bounded receipt per failed process survives the rolling trace and a
+        later process registration. It is diagnostic, never recovery authority.
+        Native supervision remains independent of this best-effort filesystem IO.
+        """
+        if self.failure is not None:
+            return
+        self.failure = error
+        try:
+            evidence: dict[str, Any] = {
+                "schema_version": 1,
+                "kind": "persistent_worker_failure",
+                "worker": self.record["worker"],
+                "identity": self.identity,
+                "job_id": self.record["job_id"],
+                "phase": self.record["phase"],
+                "operation": self.record.get("operation"),
+                "job_started_monotonic_s": self.record["job_started_monotonic_s"],
+                "observed_monotonic_s": time.monotonic(),
+                "observed_unix_s": time.time(),
+                "ownership_wait": getattr(error, "ownership_wait", None),
+                "deadlines": {
+                    key: os.environ.get(key, "")[:128]
+                    for key in (
+                        "MORPION_LIVE_DEADLINE",
+                        "MORPION_GROWTH_HARD_DEADLINE",
+                        "MORPION_GROWTH_JOB_DEADLINE",
+                    )
+                },
+                "exception_type": type(error).__name__[:128],
+                "message": str(error)[:1024],
+                "traceback": "".join(traceback.format_exception(error, limit=12))[
+                    -8192:
+                ],
+            }
+            while (
+                len(
+                    (json.dumps(evidence, indent=2, sort_keys=True) + "\n").encode(
+                        "utf-8"
+                    )
+                )
+                > MAX_STATUS_BYTES
+            ):
+                require(
+                    bool(evidence["traceback"]),
+                    "Fatal diagnostic metadata exceeds bound.",
+                )
+                evidence["traceback"] = evidence["traceback"][
+                    len(evidence["traceback"]) // 2 :
+                ]
+            with suppress(Exception):
+                LOGGER.error(
+                    "Original persistent worker failure: %s", json.dumps(evidence)
+                )
+            name = (
+                f"failure-{self.record['worker']}-{self.identity['boot']}-"
+                f"{self.identity['pid']}-{self.identity['start_ticks']}.json"
+            )
+            atomic_json(self.path.parent / name, evidence)
+        except Exception:  # pylint: disable=broad-exception-caught
+            # A full disk or failed observer must not replace the scientific error.
+            with suppress(Exception):
+                LOGGER.exception("Unable to retain original persistent worker failure")
+
 
 def read_job_status(work_dir: Path, pid: int, process_age: float) -> WorkerJobStatus:
     """Read real identity and clocks once; retain evidence for the pre-cleanup decision."""
-    import json
-
     try:
         fields = (
             Path(f"/proc/{pid}/stat")
@@ -315,7 +386,7 @@ def read_job_status(work_dir: Path, pid: int, process_age: float) -> WorkerJobSt
             )
             if data["phase"] == "idle" and now - heartbeat <= 5:
                 return WorkerJobStatus(0.0, data)
-            if data["phase"] in {"starting", "running", "cleanup"}:
+            if data["phase"] in {"starting", "boundary", "running", "cleanup"}:
                 return WorkerJobStatus(now - float(started), data)
             if data["phase"] == "stopped":
                 return WorkerJobStatus(process_age, data)

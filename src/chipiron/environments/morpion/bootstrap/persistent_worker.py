@@ -6,7 +6,7 @@ import os
 import shutil
 import signal
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from tempfile import mkdtemp
@@ -35,7 +35,7 @@ from .run_state import load_bootstrap_run_state
 from .runtime_performance import WorkerObservation, observe_worker_boundary
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from types import FrameType
 
     from .launcher import MorpionBootstrapLauncherArgs
@@ -166,6 +166,49 @@ def _await_terminal_shutdown(state: WorkerJobState, deadline: float) -> None:
     raise TimeoutError(message)
 
 
+@contextmanager
+def _process_result(
+    paths: MorpionBootstrapPaths, state: WorkerJobState, observation: WorkerObservation
+) -> Iterator[None]:
+    """Publish the final process result only after retained resources are disposed."""
+    exit_code = 1
+    try:
+        yield
+    except BaseException as exc:
+        if isinstance(exc, SystemExit):
+            exit_code = exc.code if isinstance(exc.code, int) else 1
+        if not isinstance(exc, SystemExit) or exit_code not in (
+            0,
+            128 + signal.SIGINT,
+            128 + signal.SIGTERM,
+        ):
+            state.retain_failure(exc)
+        # A deferred close failure must not replace the first fatal exception
+        # already retained before live fencing/teardown.
+        if state.failure is not None:
+            exit_code = 1
+            if state.failure is not exc:
+                raise state.failure from exc
+        raise
+    else:
+        exit_code = 0
+    finally:
+        try:
+            try:
+                observation.finish(exit_code)
+                if load_morpion_bootstrap_process_state(paths).pid == os.getpid():
+                    mark_current_launcher_process_stopped(paths, exit_code=exit_code)
+                state.update("stopped", exit_code=exit_code)
+            finally:
+                state.close()
+        except BaseException as exc:
+            state.retain_failure(exc)
+            if state.failure is not exc:
+                assert state.failure is not None
+                raise state.failure from exc
+            raise
+
+
 def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
     """Run bounded existing jobs; any failure exits, preserving conservative claims."""
     from .config import load_bootstrap_config
@@ -207,7 +250,7 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
     observation = WorkerObservation(paths.work_dir, launcher.pipeline_stage)
     reader = _ReaderScope(launcher)
     exit_code = 1
-    with ExitStack() as resources:
+    with _process_result(paths, state, observation), ExitStack() as resources:
         from .accepted_growth_runtime import persistent_growth_runtime
         from .reevaluation_reader_source import persistent_reevaluation_reader
 
@@ -222,18 +265,20 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
             else None
         )
         live = None
-        if launcher.bootstrap_args.live_checkpoint_seconds is not None:
-            from .live_worker import LiveWorker
-
-            with (
-                trace_scope(launcher.pipeline_stage, experiment_id=str(paths.work_dir)),
-                phase("worker.registration"),
-            ):
-                live = LiveWorker(launcher, paths, growth_session)
         for sig in (signal.SIGINT, signal.SIGTERM):
             previous = signal.signal(sig, _interrupt)
             resources.callback(signal.signal, sig, previous)
         try:
+            if launcher.bootstrap_args.live_checkpoint_seconds is not None:
+                from .live_worker import LiveWorker
+
+                with (
+                    trace_scope(
+                        launcher.pipeline_stage, experiment_id=str(paths.work_dir)
+                    ),
+                    phase("worker.registration"),
+                ):
+                    live = LiveWorker(launcher, paths, growth_session)
             job_id = 0
             policy = launcher.bootstrap_args.continual_learning
             assert policy is not None
@@ -252,6 +297,9 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 or launcher.worker_max_jobs is None
                 or job_id < launcher.worker_max_jobs
             ):
+                # Publish active work BEFORE boundary preparation or ownership
+                # waits. Never leave an old idle heartbeat during those operations
+                # or renew this clock between preparation, dispatch and cleanup.
                 if (
                     live is not None
                     and live.incarnation is None
@@ -259,7 +307,16 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 ):
                     # Preserve the original process/start clock during cold
                     # initialization; it is not an idle interval or a fresh job.
-                    state.update("starting")
+                    state.update("starting", operation="live_initialization")
+                else:
+                    state.update(
+                        "boundary",
+                        job_started_monotonic_s=time.monotonic(),
+                        operation="live_boundary"
+                        if live is not None
+                        else "job_boundary",
+                    )
+                job_started = float(state.record["job_started_monotonic_s"])
                 if live is not None:
                     with trace_scope(
                         launcher.pipeline_stage, experiment_id=str(paths.work_dir)
@@ -285,14 +342,12 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     # existing idle heartbeat until its authenticated stop signal.
                     _await_terminal_shutdown(state, wait_deadline)
                 if growth_session is not None:
+                    state.update("boundary", operation="pre_dispatch_owner_validation")
                     growth_session.evict_if_needed(memory_floor)
                 job_id += 1
                 if reader_session is not None:
                     reader_session.produced = False
-                job_started = time.monotonic()
-                state.update(
-                    "running", job_id=job_id, job_started_monotonic_s=job_started
-                )
+                state.update("running", job_id=job_id, operation="dispatch")
                 # This job's native watchdog can be earlier than the aggregate
                 # deadline. It is not a new allowance for a resumed trajectory.
                 if (
@@ -367,10 +422,11 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         terminal = False
                     elif growth_session is not None:
                         growth_session.close()
-                state.update("cleanup")
+                state.update("cleanup", operation="post_dispatch_owner_validation")
                 cleanup = StageMeasurement()
                 if growth_session is not None:
                     growth_session.evict_if_needed(memory_floor)
+                state.update("cleanup", operation="cleanup")
                 _cleanup()
                 if launcher.pipeline_stage == "dataset_worker":
                     reader.close()
@@ -436,35 +492,39 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
             # Preserve orderly signal exits in operational status as well as the
             # actual process code; consumers must not label normal cleanup failed.
             exit_code = exc.code if isinstance(exc.code, int) else 1
+            if exit_code not in (0, 128 + signal.SIGINT, 128 + signal.SIGTERM):
+                state.retain_failure(exc)
             if live is not None:
                 try:
                     live.fail(
                         "supervised participant interrupted before a complete cut"
                     )
-                except OSError, ValueError:
-                    LOGGER.exception("Unable to fence interrupted live participant")
+                except Exception:  # pylint: disable=broad-exception-caught
+                    with suppress(Exception):
+                        LOGGER.exception("Unable to fence interrupted live participant")
             raise
-        except BaseException:
+        except BaseException as exc:
+            state.retain_failure(exc)
             if live is not None:
                 try:
                     live.fail("supervised participant failed")
-                except OSError, ValueError:
-                    LOGGER.exception("Unable to fence failed live participant")
+                except Exception:  # pylint: disable=broad-exception-caught
+                    with suppress(Exception):
+                        LOGGER.exception("Unable to fence failed live participant")
             raise
         else:
             exit_code = 0
             return 0
         finally:
-            # On exceptions, never publish idle/reclaimability. The supervisor
-            # reaps the complete session before deleting its outer cache root.
-            try:
-                if exit_code == 0:
-                    reader.close()
-            finally:
-                observation.finish(exit_code)
-                if load_morpion_bootstrap_process_state(paths).pid == os.getpid():
-                    mark_current_launcher_process_stopped(paths, exit_code=exit_code)
-                try:
-                    state.update("stopped", exit_code=exit_code)
-                finally:
-                    state.close()
+            # Keep disposal active and charged. Final status belongs outside the
+            # ExitStack: its retained graph/reader callbacks can still fail.
+            # A real idle interval is not part of this new disposal operation.
+            # Active boundary/dispatch/cleanup clocks must never be renewed.
+            details = (
+                {"job_started_monotonic_s": time.monotonic()}
+                if state.record["phase"] == "idle"
+                else {}
+            )
+            state.update("cleanup", operation="process_disposal", **details)
+            if exit_code == 0:
+                reader.close()

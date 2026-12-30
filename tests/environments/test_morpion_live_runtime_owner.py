@@ -9,6 +9,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from chipiron.environments.morpion.bootstrap import accepted_growth_runtime as runtime
+from chipiron.environments.morpion.bootstrap import (
+    generation_publication_io as publication,
+)
 from chipiron.environments.morpion.bootstrap import live_source
 from chipiron.environments.morpion.bootstrap import live_state as live
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
@@ -338,3 +341,116 @@ def test_close_preserves_primary_error_and_fences_under_ownership(
             c.owner.close()
     assert read_object(live.root_path(c.paths))["phase"] == "FAILED"
     assert c.events == ["graph", "model", "source"]
+
+
+@pytest.mark.parametrize("operation", ["select", "eviction"])
+def test_live_boundary_waits_for_original_deadline_not_one_second(
+    context: Any, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """A real competing flock can outlive idle freshness without losing authority."""
+    c = context
+    before = live.root_path(c.paths).read_bytes()
+    checks: list[int] = []
+    monkeypatch.setattr(
+        runtime, "log_available_ram_guard", lambda **_: checks.append(1) or True
+    )
+    with (c.paths.pipeline_dir / ".growth_patch_consumer.lock").open("a+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def release_after_observed_contention(_seconds: float) -> None:
+            # The actual flock attempt has failed. Advance beyond both the old
+            # one-second failure and the five-second idle-heartbeat grace.
+            c.clock[0] += 6.0
+            fcntl.flock(other, fcntl.LOCK_UN)
+
+        monkeypatch.setattr(
+            publication.time, "sleep", release_after_observed_contention
+        )
+        if operation == "select":
+            assert c.owner.select(c.paths) is c.runner
+        else:
+            c.owner.evict_if_needed(1024)
+            assert checks == [1]
+    assert c.clock[0] == 106.0
+    assert live.root_path(c.paths).read_bytes() == before
+    assert c.owner.runner is c.runner and not c.events
+
+
+@pytest.mark.parametrize("interruption", ["deadline", "signal"])
+def test_live_boundary_wait_is_interruptible_and_never_renews_deadline(
+    context: Any, monkeypatch: pytest.MonkeyPatch, interruption: str
+) -> None:
+    """No authority/RAM validation executes without the original owned boundary."""
+    c = context
+    before = live.root_path(c.paths).read_bytes()
+    monkeypatch.setattr(
+        runtime, "log_available_ram_guard", lambda **_: pytest.fail("entered ownership")
+    )
+    with (c.paths.pipeline_dir / ".growth_patch_consumer.lock").open("a+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def interrupt(_seconds: float) -> None:
+            if interruption == "signal":
+                raise SystemExit(143)
+            c.clock[0] = 1000.0
+            fcntl.flock(other, fcntl.LOCK_UN)
+
+        monkeypatch.setattr(publication.time, "sleep", interrupt)
+        expected = (
+            SystemExit
+            if interruption == "signal"
+            else publication.GrowthOwnershipBlockingIOError
+        )
+        with pytest.raises(expected) as caught:
+            c.owner.evict_if_needed(1024)
+        wait = caught.value.__dict__["ownership_wait"]
+        assert wait["started_monotonic_s"] == 100.0
+        assert wait["deadline_monotonic_s"] == 1000.0
+        assert wait["acquired_monotonic_s"] is None
+        assert wait["outcome"] == (
+            "interrupted" if interruption == "signal" else "contention_timeout"
+        )
+        assert wait["wait_s"] == (0.0 if interruption == "signal" else 900.0)
+    assert live.root_path(c.paths).read_bytes() == before
+    assert c.owner.runner is c.runner
+
+
+def test_live_boundary_refuses_changed_deadline(context: Any) -> None:
+    """A mutated live deadline cannot silently grant the retained owner more time."""
+    c = context
+    value = read_object(live.root_path(c.paths))
+    value["deadline"] += 100
+    atomic_json(live.root_path(c.paths), value)
+    with pytest.raises(runtime.LiveGrowthRuntimeError):
+        c.owner.evict_if_needed(1024)
+    assert read_object(live.root_path(c.paths))["phase"] == "FAILED"
+    assert c.owner.runner is None
+
+
+@pytest.mark.parametrize("loss", ["authority", "memory"])
+def test_live_boundary_rechecks_authority_and_resources_after_contention(
+    context: Any, monkeypatch: pytest.MonkeyPatch, loss: str
+) -> None:
+    """Waiting successfully never makes the retained mutable cache authoritative."""
+    c = context
+    monkeypatch.setattr(
+        runtime, "log_available_ram_guard", lambda **_: loss != "memory"
+    )
+    with (c.paths.pipeline_dir / ".growth_patch_consumer.lock").open("a+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def invalidate_and_release(_seconds: float) -> None:
+            c.clock[0] += 6.0
+            if loss == "authority":
+                value = read_object(live.root_path(c.paths))
+                value["workers"]["growth"]["identity"] = {"replacement": True}
+                atomic_json(live.root_path(c.paths), value)
+            fcntl.flock(other, fcntl.LOCK_UN)
+
+        monkeypatch.setattr(publication.time, "sleep", invalidate_and_release)
+        with pytest.raises(runtime.LiveGrowthRuntimeError) as caught:
+            c.owner.evict_if_needed(1024)
+    assert caught.value.__dict__["ownership_wait"]["wait_s"] == 6.0
+    assert caught.value.__dict__["ownership_wait"]["outcome"] == "failed_owned_body"
+    assert read_object(live.root_path(c.paths))["phase"] == "FAILED"
+    assert c.owner.runner is None and c.events == ["graph", "model", "source"]

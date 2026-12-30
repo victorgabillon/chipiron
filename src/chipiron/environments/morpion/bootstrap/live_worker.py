@@ -239,9 +239,7 @@ class LiveWorker:
                 self.launcher, self.paths, self.incarnation, self.identity, self.owner
             )
         frozen = False
-        with growth_receipt_ownership(
-            self.paths, wait=True, wait_until=max(self.deadline, time.monotonic() + 1)
-        ):
+        with growth_receipt_ownership(self.paths, wait=True, wait_until=self.deadline):
             root = live_state.read_owned(self.paths, self.incarnation)
             state = live_state.scientific_state(root)
             worker = root["workers"][self.role]
@@ -358,9 +356,7 @@ class LiveWorker:
                 self.identity,
                 max_nodes_per_patch=launcher.reevaluation_max_nodes_per_patch,
             )
-        with growth_receipt_ownership(
-            self.paths, wait=True, wait_until=max(self.deadline, time.monotonic() + 1)
-        ):
+        with growth_receipt_ownership(self.paths, wait=True, wait_until=self.deadline):
             root = live_state.read_owned(self.paths, self.incarnation)
             require(
                 root["workers"][self.role]["job"] is None,
@@ -375,6 +371,8 @@ class LiveWorker:
         """Fence matching live authority before the native supervisor stops all roles."""
         if self.incarnation is None:
             return
+        # Bounded failure fencing only; the independent monitor still stops the
+        # complete session if the publisher cannot release ownership in time.
         with growth_receipt_ownership(
             self.paths, wait=True, wait_until=time.monotonic() + 1
         ):

@@ -24,6 +24,33 @@ It applies to ordinary workers as well as persistent jobs; the existing
 `--no-limit-growth-job-runtime` exemption is narrower and only covers verified
 persistent Growth jobs.
 
+Persistent workers publish an active `boundary` before input preparation or
+ownership validation. Its clock continues through dispatch and cleanup; an old
+idle heartbeat is never left behind during a blocking boundary. Idle freshness
+still expires after five seconds, and missing or mismatched identities still
+fall back conservatively to process age. A fresh heartbeat does not reset an
+active operation's elapsed bound.
+
+Live owner selection and pre/post-dispatch validation wait only until the
+original authenticated live deadline. Waiting grants no ownership or additional
+time: authority and RAM checks still run after acquisition. Explicit worker
+limits and the independent native resource/deadline supervisor remain effective
+while the lock is held elsewhere. The separate one-second waits in failure
+fencing and final disposal remain bounded teardown attempts; they do not retry
+scientific work or bypass publication uncertainty.
+
+Before failure fencing or stopped-state publication, a persistent worker retains
+its original exception and traceback in `pipeline/worker_processes/failure-*.json`
+and the worker log. Each process receipt is at most 16 KiB, identifies the worker,
+job and operation, and includes the actual ownership wait/hold interval and
+original deadline when available. It survives the rolling performance trace.
+Stopped status is published only after retained graph and reader disposal; a
+late disposal failure cannot be reported as a successful process exit. The first
+fatal exception remains primary if later cleanup also fails.
+These diagnostics are not recovery authority. Failed storage or an operating
+system kill can still prevent capture; resource supervision does not depend on
+a successful diagnostic write.
+
 Historical saved policies retain their recorded timeout (including 600 seconds);
 metadata without that field retains its historical 7200-second default. Explicit
 JSON `null` identifies the new uncapped-worker policy. This source change is not
