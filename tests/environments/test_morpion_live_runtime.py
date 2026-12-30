@@ -143,11 +143,22 @@ with bootstrap_execution(args,process_start=True):
                 assert worker is not None
                 result=not worker.boundary()
             else:
-                assert operation=='run'
-                if worker is not None:assert worker.boundary()
-                status.update('running',job_id=number,job_started_monotonic_s=time.monotonic())
-                result=worker.dispatch(launcher) if worker is not None else _run_launcher_cli(launcher,_job_id=number)==0
-                status.update('idle')
+                assert operation in ('run','run_paused_inference')
+                with ExitStack() as dispatch_hooks:
+                    if operation=='run_paused_inference':
+                        assert live and role=='reevaluation'
+                        from unittest.mock import patch
+                        from chipiron.environments.morpion.bootstrap.reevaluation_worker import MorpionActiveModelNodeReevaluationEvaluator
+                        evaluate=MorpionActiveModelNodeReevaluationEvaluator.evaluate_node_window
+                        def paused_inference(evaluator,nodes):
+                            print('LIVE_FIXTURE:'+json.dumps({'paused':'admitted_inference','nodes':[node.node_id for node in nodes]}),flush=True)
+                            assert sys.stdin.readline().strip()=='continue'
+                            return evaluate(evaluator,nodes)
+                        dispatch_hooks.enter_context(patch.object(MorpionActiveModelNodeReevaluationEvaluator,'evaluate_node_window',paused_inference))
+                    if worker is not None:assert worker.boundary()
+                    status.update('running',job_id=number,job_started_monotonic_s=time.monotonic())
+                    result=worker.dispatch(launcher) if worker is not None else _run_launcher_cli(launcher,_job_id=number)==0
+                    status.update('idle')
             if operations is not None:
                 module.write(paths.work_dir.parent/(role+'-operations.json'),dict(operations))
             print('LIVE_FIXTURE:'+json.dumps({'result':result}),flush=True)
