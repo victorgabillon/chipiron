@@ -763,6 +763,7 @@ def _failed_worker_before_shutdown(
     )
     workers = decision.get("workers")
     require(isinstance(workers, list), "Missing decisive worker observations.")
+    assert isinstance(workers, list)
     observed = [
         worker.get("status")
         for worker in workers
@@ -773,8 +774,10 @@ def _failed_worker_before_shutdown(
         "Missing or ambiguous decisive failed worker.",
     )
     status = observed[0]
+    assert isinstance(status, dict)
     identity = status.get("identity")
     require(isinstance(identity, dict), "Missing failed worker birth identity.")
+    assert isinstance(identity, dict)
     births = receipt.get("environment_owned_processes")
     groups = receipt.get("managed_owned_groups")
     require(
@@ -800,6 +803,7 @@ def _failed_worker_before_shutdown(
         and identity.get("session") in groups,
         "Failed worker does not bind the original monitored launch and birth inventory.",
     )
+    assert isinstance(births, dict)
     started = _number(launch["started_monotonic_s"])
     decisive = _number(decision["monotonic_s"])
     cleanup = _number(receipt.get("cleanup_confirmed_monotonic_s"))
