@@ -178,60 +178,89 @@ def growth_receipt_ownership(
         started_unix_s = time.time()
         started = time.monotonic()
         deadline = started + timeout if wait_until is None else wait_until
-        contended = False
-        while True:
-            try:
-                if wait_until is not None and time.monotonic() >= deadline:
-                    message = "Original publication ownership deadline exhausted."
-                    raise GrowthOwnershipBlockingIOError(message)
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as exc:
-                if not contended:
-                    LOGGER.info(
-                        "[ownership] contention timeout_seconds=%.3f",
-                        deadline - started,
-                    )
-                    contended = True
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    if create:
-                        observe_ownership(
-                            paths.work_dir,
-                            started_unix_s=started_unix_s,
-                            started=started,
-                            acquired=None,
-                            finished=time.monotonic(),
-                            outcome="contention_timeout",
-                        )
-                    refusal = (
-                        GrowthAdmissionContendedError
-                        if admission
-                        else GrowthOwnershipBlockingIOError
-                    )
-                    raise refusal(*exc.args) from exc
-                time.sleep(min(0.05, remaining))
-        acquired = time.monotonic()
-        LOGGER.info("[ownership] acquired wait_seconds=%.6f", acquired - started)
-        completed = False
+        acquired: float | None = None
         try:
-            yield
-            completed = True
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            finished = time.monotonic()
-            # Rejected operations retain their existing byte-identical workspace
-            # contract; diagnostics must not introduce a mutation on that path.
-            if create and completed:
-                observe_ownership(
-                    paths.work_dir,
-                    started_unix_s=started_unix_s,
-                    started=started,
-                    acquired=acquired,
-                    finished=finished,
-                    outcome="released",
+            contended = False
+            while True:
+                try:
+                    if wait_until is not None and time.monotonic() >= deadline:
+                        message = "Original publication ownership deadline exhausted."
+                        raise GrowthOwnershipBlockingIOError(message)
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    if not contended:
+                        LOGGER.info(
+                            "[ownership] contention timeout_seconds=%.3f",
+                            deadline - started,
+                        )
+                        contended = True
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        if create:
+                            observe_ownership(
+                                paths.work_dir,
+                                started_unix_s=started_unix_s,
+                                started=started,
+                                acquired=None,
+                                finished=time.monotonic(),
+                                outcome="contention_timeout",
+                            )
+                        refusal = (
+                            GrowthAdmissionContendedError
+                            if admission
+                            else GrowthOwnershipBlockingIOError
+                        )
+                        raise refusal(*exc.args) from exc
+                    time.sleep(min(0.05, remaining))
+            acquired = time.monotonic()
+            LOGGER.info("[ownership] acquired wait_seconds=%.6f", acquired - started)
+            completed = False
+            try:
+                yield
+                completed = True
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                finished = time.monotonic()
+                # Rejected operations retain their existing byte-identical workspace
+                # contract; diagnostics must not introduce a mutation on that path.
+                if create and completed:
+                    observe_ownership(
+                        paths.work_dir,
+                        started_unix_s=started_unix_s,
+                        started=started,
+                        acquired=acquired,
+                        finished=finished,
+                        outcome="released",
+                    )
+                LOGGER.info(
+                    "[ownership] released held_seconds=%.6f", finished - acquired
                 )
-            LOGGER.info("[ownership] released held_seconds=%.6f", finished - acquired)
+        except BaseException as exc:
+            # Keep the original wait/hold boundaries on the original exception.
+            # This adds no workspace writes to refused operations. Persistent
+            # workers retain this bounded context before any failure fencing.
+            finished = time.monotonic()
+            exc.__dict__.setdefault(
+                "ownership_wait",
+                {
+                    "started_unix_s": started_unix_s,
+                    "started_monotonic_s": started,
+                    "deadline_monotonic_s": deadline,
+                    "acquired_monotonic_s": acquired,
+                    "finished_monotonic_s": finished,
+                    "elapsed_s": finished - started,
+                    "wait_s": (acquired if acquired is not None else finished)
+                    - started,
+                    "held_s": finished - acquired if acquired is not None else None,
+                    "outcome": "failed_owned_body"
+                    if acquired is not None
+                    else (
+                        "contention_timeout" if finished >= deadline else "interrupted"
+                    ),
+                },
+            )
+            raise
 
 
 @observed("io.artifact_digest", detail=False)

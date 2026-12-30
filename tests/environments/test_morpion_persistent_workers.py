@@ -81,6 +81,59 @@ def _unmanaged_configuration(tmp_path: Path) -> None:
     )
 
 
+def _live_launcher(tmp_path: Path, **changes: Any) -> MorpionBootstrapLauncherArgs:
+    """Reuse the supported live recipe for operational loop regressions."""
+    from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
+    from chipiron.environments.morpion.learning.value_supervision import (
+        SAMPLING_CONTRACT,
+    )
+
+    args = _launcher(tmp_path, **changes)
+    return replace(
+        args,
+        bootstrap_args=replace(
+            args.bootstrap_args,
+            live_checkpoint_seconds=30,
+            live_checkpoint_reserve_seconds=5,
+            learning_schedule=Policy(),
+            continual_learning=MorpionContinualLearningPolicy(
+                automatic_activation=True
+            ),
+            queued_reevaluation=True,
+            pipeline_mode="artifact_pipeline",
+            training_export_mode="sharded",
+            save_after_seconds=0,
+            max_growth_steps_per_cycle=1,
+            dataset_confidence_policy="selected_value_v2",
+            dataset_family_target_policy="none",
+            dataset_target_source="effective",
+            use_backed_up_value=None,
+            value_supervision_policy="D",
+            validation_fraction=0.25,
+            runtime_checkpoint_format="sharded",
+            max_rows=4,
+            training_max_rows=None,
+            dataset_sampling_policy={
+                "contract": SAMPLING_CONTRACT,
+                "seed": 1729,
+                "nonterminal_sampling": "uniform_over_depths",
+                "terminal_sampling": "uniform_over_distinct_terminals",
+                "terminal_fraction": 0.2,
+            },
+            search=replace(
+                args.bootstrap_args.search,
+                rollout=replace(
+                    args.bootstrap_args.search.rollout,
+                    enabled=True,
+                    allocation_count=1,
+                    allocation_random_seed=17,
+                    evidence_mode="value_only",
+                ),
+            ),
+        ),
+    )
+
+
 @pytest.mark.fast
 def test_default_cli_stays_fresh_and_optin_is_launcher_only() -> None:
     """Operational persistence does not add a scientific hyperparameter."""
@@ -130,7 +183,8 @@ def test_unsupported_lifetime_refuses_before_dispatch(
 
 @pytest.mark.fast
 @pytest.mark.parametrize(
-    "phase,age", [("running", 20.0), ("cleanup", 20.0), ("idle", 0.0)]
+    "phase,age",
+    [("boundary", 20.0), ("running", 20.0), ("cleanup", 20.0), ("idle", 0.0)],
 )
 def test_monitor_separates_job_age_from_process_lifetime(
     tmp_path: Path,
@@ -320,6 +374,112 @@ def test_success_waits_only_after_cleanup_and_failure_never_retries(
         fail_at is not None
     )
     assert record.get("completed_jobs", 0) == (2 if fail_at is None else 0)
+    failures = list((tmp_path / "pipeline/worker_processes").glob("failure-*.json"))
+    if fail_at:
+        [retained] = failures
+        evidence = json.loads(retained.read_text())
+        assert evidence["exception_type"] == "ValueError"
+        assert f"injected {fail_at} failure" in evidence["traceback"]
+        assert evidence["job_id"] == 1
+        assert evidence["phase"] == ("running" if fail_at == "job" else "cleanup")
+    else:
+        assert not failures
+
+
+def test_pre_and_post_dispatch_waits_remain_active_under_one_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Old persistent Python never appears idle while its boundary work is blocked."""
+    from chipiron.environments.morpion.bootstrap import (
+        accepted_growth_runtime,
+        launcher,
+    )
+
+    clock = [100.0]
+    ages: list[float] = []
+    monkeypatch.setattr(worker.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        worker, "monitored_identity", lambda: {**_identity(), "session": os.getpid()}
+    )
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    _unmanaged_configuration(tmp_path)
+    (tmp_path / "run_state.json").write_text("{}")
+
+    class Owner:
+        def evict_if_needed(self, _floor: int) -> None:
+            clock[0] += 6.0
+            reading = status.read_job_status(tmp_path, os.getpid(), 10000)
+            assert reading.record is not None
+            assert reading.record["phase"] in {"boundary", "cleanup"}
+            ages.append(reading.active_age(None, clock[0]))
+
+    @contextmanager
+    def owner_scope() -> Iterator[Owner]:
+        yield Owner()
+
+    @contextmanager
+    def execution(
+        args: MorpionBootstrapLauncherArgs,
+    ) -> Iterator[MorpionBootstrapLauncherArgs]:
+        yield args
+
+    def dispatch(*_: Any, **__: Any) -> int:
+        assert status.active_job_age(tmp_path, os.getpid(), 10000) == 6.0
+        return 0
+
+    monkeypatch.setattr(
+        accepted_growth_runtime, "persistent_growth_runtime", owner_scope
+    )
+    monkeypatch.setattr(worker, "launcher_execution", execution)
+    monkeypatch.setattr(launcher, "_run_launcher_cli", dispatch)
+    monkeypatch.setattr(worker, "_cleanup", lambda: None)
+    assert (
+        worker.run_persistent_worker(
+            _launcher(tmp_path, pipeline_stage="growth", worker_max_jobs=1)
+        )
+        == 0
+    )
+    assert ages == [6.0, 12.0]
+
+
+@pytest.mark.parametrize("unwritable", [False, True])
+def test_original_failure_receipt_is_bounded_and_capture_failure_is_secondary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unwritable: bool
+) -> None:
+    """The primary cause is captured independently of rolling observations and teardown."""
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    state = status.WorkerJobState(tmp_path, "growth")
+    state.update("cleanup", job_id=661, operation="post_dispatch_owner_validation")
+    original = ValueError("original fatal " + "é" * 20000)
+    if unwritable:
+
+        def unavailable(*_: Any, **__: Any) -> None:
+            message = "disk exhausted"
+            raise OSError(message)
+
+        monkeypatch.setattr(status, "atomic_json", unavailable)
+        monkeypatch.setattr(status.LOGGER, "error", unavailable)
+        monkeypatch.setattr(status.LOGGER, "exception", unavailable)
+    try:
+        try:
+            raise original
+        except ValueError as exc:
+            state.retain_failure(exc)
+            assert exc is original
+        files = list(state.path.parent.glob("failure-*.json"))
+        if unwritable:
+            assert not files
+        else:
+            [path] = files
+            assert path.stat().st_size <= status.MAX_STATUS_BYTES
+            value = json.loads(path.read_text())
+            assert value["phase"] == "cleanup" and value["job_id"] == 661
+            assert value["identity"] == _identity()
+            assert "original fatal" in value["message"]
+            state.update("stopped", exit_code=1)
+            assert path.exists()
+    finally:
+        state.close()
 
 
 def test_queued_dispatch_skips_idle_only_when_chunk_was_published(
@@ -607,57 +767,10 @@ def test_live_boundary_and_dispatch_observations_preserve_cleanup(
     """The real loop observes pre-dispatch work and keeps cleanup on no-work/refusal."""
     from chipiron.bootstrap.observation import CURRENT, phase
     from chipiron.environments.morpion.bootstrap import launcher, live_worker
-    from chipiron.environments.morpion.bootstrap.continuous_contract import Policy
     from chipiron.environments.morpion.bootstrap.phase_report import load_traces
-    from chipiron.environments.morpion.learning.value_supervision import (
-        SAMPLING_CONTRACT,
-    )
 
     monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
-    args = _launcher(tmp_path, worker_max_jobs=None, worker_poll_seconds=0.001)
-    args = replace(
-        args,
-        bootstrap_args=replace(
-            args.bootstrap_args,
-            live_checkpoint_seconds=30,
-            live_checkpoint_reserve_seconds=5,
-            learning_schedule=Policy(),
-            continual_learning=MorpionContinualLearningPolicy(
-                automatic_activation=True
-            ),
-            queued_reevaluation=True,
-            pipeline_mode="artifact_pipeline",
-            training_export_mode="sharded",
-            save_after_seconds=0,
-            max_growth_steps_per_cycle=1,
-            dataset_confidence_policy="selected_value_v2",
-            dataset_family_target_policy="none",
-            dataset_target_source="effective",
-            use_backed_up_value=None,
-            value_supervision_policy="D",
-            validation_fraction=0.25,
-            runtime_checkpoint_format="sharded",
-            max_rows=4,
-            training_max_rows=None,
-            dataset_sampling_policy={
-                "contract": SAMPLING_CONTRACT,
-                "seed": 1729,
-                "nonterminal_sampling": "uniform_over_depths",
-                "terminal_sampling": "uniform_over_distinct_terminals",
-                "terminal_fraction": 0.2,
-            },
-            search=replace(
-                args.bootstrap_args.search,
-                rollout=replace(
-                    args.bootstrap_args.search.rollout,
-                    enabled=True,
-                    allocation_count=1,
-                    allocation_random_seed=17,
-                    evidence_mode="value_only",
-                ),
-            ),
-        ),
-    )
+    args = _live_launcher(tmp_path, worker_max_jobs=None, worker_poll_seconds=0.001)
     save_bootstrap_config(
         bootstrap_config_from_args(args.bootstrap_args),
         tmp_path / "bootstrap_config.json",
@@ -732,3 +845,216 @@ def test_live_boundary_and_dispatch_observations_preserve_cleanup(
     assert total["boundaries"]["worker_poll"]["completed"] == 3
     assert total["boundaries"]["worker_cleanup"]["elapsed_s"] > 0
     assert total["boundaries"]["worker_poll"]["elapsed_s"] > 0
+
+
+@pytest.mark.parametrize("registration", [False, True])
+def test_original_failure_is_retained_before_live_fencing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registration: bool
+) -> None:
+    """The real outer loop records a failure before secondary fencing can fail."""
+    from chipiron.environments.morpion.bootstrap import launcher, live_worker
+    from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+        growth_receipt_ownership,
+    )
+
+    monkeypatch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
+    args = _live_launcher(tmp_path)
+    save_bootstrap_config(
+        bootstrap_config_from_args(args.bootstrap_args),
+        tmp_path / "bootstrap_config.json",
+    )
+    (tmp_path / "run_state.json").write_text("{}")
+    monkeypatch.setattr(
+        worker, "monitored_identity", lambda: {**_identity(), "session": os.getpid()}
+    )
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    monkeypatch.setattr(
+        launcher, "_scientific_args", lambda supplied, _config: supplied
+    )
+    fenced: list[bool] = []
+
+    class Live:
+        incarnation = "original"
+
+        def __init__(self, _args: Any, paths: Any, _owner: Any) -> None:
+            self.paths = paths
+            if registration:
+                self.fail_original()
+
+        def fail_original(self) -> None:
+            with growth_receipt_ownership(
+                self.paths, wait=True, wait_until=time.monotonic() - 1
+            ):
+                pytest.fail("Entered expired ownership")
+
+        def boundary(self, **_: Any) -> bool:
+            self.fail_original()
+            return False
+
+        def fail(self, _: str) -> None:
+            [receipt] = list(
+                (tmp_path / "pipeline/worker_processes").glob("failure-*.json")
+            )
+            value = json.loads(receipt.read_text())
+            assert value["exception_type"] == "GrowthOwnershipBlockingIOError"
+            assert value["ownership_wait"]["outcome"] == "contention_timeout"
+            assert value["ownership_wait"]["acquired_monotonic_s"] is None
+            fenced.append(True)
+            message = "secondary fencing error"
+            raise RuntimeError(message)
+
+    monkeypatch.setattr(live_worker, "LiveWorker", Live)
+    with pytest.raises(GrowthOwnershipBlockingIOError, match="deadline exhausted"):
+        worker.run_persistent_worker(args)
+    [receipt] = list((tmp_path / "pipeline/worker_processes").glob("failure-*.json"))
+    value = json.loads(receipt.read_text())
+    assert value["phase"] == ("starting" if registration else "boundary")
+    assert (
+        value["ownership_wait"]["deadline_monotonic_s"] < value["observed_monotonic_s"]
+    )
+    assert fenced == ([] if registration else [True])
+    state = json.loads((receipt.parent / "training_worker.json").read_text())
+    assert state["phase"] == "stopped" and state["exit_code"] == 1
+
+
+@pytest.mark.parametrize("stage", ["growth", "reevaluation"])
+@pytest.mark.parametrize("primary_failure", [False, True])
+def test_deferred_disposal_failure_precedes_stopped_status_and_preserves_primary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, primary_failure: bool
+) -> None:
+    """ExitStack failures cannot follow a successful stopped receipt unnoticed."""
+    from chipiron.environments.morpion.bootstrap import (
+        accepted_growth_runtime,
+        launcher,
+        reevaluation_reader_source,
+    )
+
+    _unmanaged_configuration(tmp_path)
+    (tmp_path / "run_state.json").write_text("{}")
+    monkeypatch.setattr(
+        worker, "monitored_identity", lambda: {**_identity(), "session": os.getpid()}
+    )
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    monkeypatch.setattr(worker._ReaderScope, "next", lambda _: None)
+    monkeypatch.setattr(worker, "_cleanup", lambda: None)
+    primary = ValueError("original dispatch failure")
+    secondary = RuntimeError("deferred disposal failure")
+    path = tmp_path / f"pipeline/worker_processes/{stage}.json"
+
+    class Owner:
+        produced = False
+
+        def evict_if_needed(self, _floor: int) -> None:
+            pass
+
+    @contextmanager
+    def lifetime() -> Iterator[Owner]:
+        try:
+            yield Owner()
+        finally:
+            value = json.loads(path.read_text())
+            assert value["phase"] == "cleanup"
+            assert value["operation"] == "process_disposal"
+            assert "exit_code" not in value
+            raise secondary
+
+    @contextmanager
+    def execution(
+        args: MorpionBootstrapLauncherArgs,
+    ) -> Iterator[MorpionBootstrapLauncherArgs]:
+        yield args
+
+    def dispatch(*_: Any, **__: Any) -> int:
+        if primary_failure:
+            raise primary
+        return 0
+
+    monkeypatch.setattr(accepted_growth_runtime, "persistent_growth_runtime", lifetime)
+    monkeypatch.setattr(
+        reevaluation_reader_source, "persistent_reevaluation_reader", lifetime
+    )
+    monkeypatch.setattr(worker, "launcher_execution", execution)
+    monkeypatch.setattr(launcher, "_run_launcher_cli", dispatch)
+    with pytest.raises(ValueError if primary_failure else RuntimeError) as caught:
+        worker.run_persistent_worker(
+            _launcher(tmp_path, pipeline_stage=stage, worker_max_jobs=1)
+        )
+    assert caught.value is (primary if primary_failure else secondary)
+    value = json.loads(path.read_text())
+    assert value["phase"] == "stopped" and value["exit_code"] == 1
+    [receipt] = list(path.parent.glob("failure-*.json"))
+    retained = json.loads(receipt.read_text())
+    assert retained["message"] == str(caught.value)
+    assert retained["operation"] == (
+        "dispatch" if primary_failure else "process_disposal"
+    )
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_idle_shutdown_charges_only_disposal_not_prior_idle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: bool
+) -> None:
+    """Ordinary polling and terminal idle retain their exemption during shutdown."""
+    from chipiron.environments.morpion.bootstrap import (
+        accepted_growth_runtime,
+        launcher,
+        managed_sessions,
+    )
+
+    _unmanaged_configuration(tmp_path)
+    (tmp_path / "run_state.json").write_text("{}")
+    monkeypatch.setattr(
+        worker, "monitored_identity", lambda: {**_identity(), "session": os.getpid()}
+    )
+    monkeypatch.setattr(status, "monitored_identity", _identity)
+    monkeypatch.setattr(worker, "_cleanup", lambda: None)
+    clock = [100.0]
+    monkeypatch.setattr(worker.time, "monotonic", lambda: clock[0])
+    charged: list[float] = []
+
+    def interrupted_idle(_seconds: float) -> None:
+        reading = status.read_job_status(tmp_path, os.getpid(), 10000)
+        assert reading.record is not None and reading.record["phase"] == "idle"
+        clock[0] += 2000
+        raise SystemExit(143)
+
+    monkeypatch.setattr(worker.time, "sleep", interrupted_idle)
+    if terminal:
+
+        def terminated(_paths: Any) -> None:
+            raise managed_sessions.ManagedScientificTerminationError
+
+        monkeypatch.setattr(managed_sessions, "require_managed_execution", terminated)
+
+    class Owner:
+        def evict_if_needed(self, _floor: int) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    @contextmanager
+    def lifetime() -> Iterator[Owner]:
+        try:
+            yield Owner()
+        finally:
+            reading = status.read_job_status(tmp_path, os.getpid(), 12000)
+            assert reading.record is not None and reading.record["phase"] == "cleanup"
+            clock[0] += 3
+            charged.append(reading.active_age(None, clock[0]))
+
+    @contextmanager
+    def execution(
+        args: MorpionBootstrapLauncherArgs,
+    ) -> Iterator[MorpionBootstrapLauncherArgs]:
+        yield args
+
+    monkeypatch.setattr(accepted_growth_runtime, "persistent_growth_runtime", lifetime)
+    monkeypatch.setattr(worker, "launcher_execution", execution)
+    monkeypatch.setattr(launcher, "_run_launcher_cli", lambda *_args, **_kw: 0)
+    with pytest.raises(SystemExit) as caught:
+        worker.run_persistent_worker(_launcher(tmp_path, pipeline_stage="growth"))
+    assert caught.value.code == 143 and charged == [3.0]
+    value = json.loads((tmp_path / "pipeline/worker_processes/growth.json").read_text())
+    assert value["phase"] == "stopped" and value["exit_code"] == 143
+    assert not list((tmp_path / "pipeline/worker_processes").glob("failure-*.json"))

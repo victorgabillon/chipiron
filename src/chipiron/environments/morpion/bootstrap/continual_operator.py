@@ -924,7 +924,8 @@ def _run_monitored(
             runtime_limited(reading)
             and reading.record is not None
             and (
-                reading.record["phase"] in {"starting", "running", "cleanup"}
+                reading.record["phase"]
+                in {"starting", "boundary", "running", "cleanup"}
                 or (
                     shutdown is not None
                     and reading.shutdown_failure(shutdown, now) is None

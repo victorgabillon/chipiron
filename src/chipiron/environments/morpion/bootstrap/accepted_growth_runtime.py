@@ -50,6 +50,7 @@ class _LiveOwnership:
     incarnation: str
     identity: dict[str, Any]
     revision: int
+    deadline: float | None = None
     source: Source | None = None
     model_sha256: str | None = None
     job_id: str | None = None
@@ -81,10 +82,11 @@ class AcceptedGrowthRuntime:
         """Select a runner only; this read grants no reuse or mutation authority."""
         if self._live is not None:
             assert self.paths is not None
-            # Selection grants no mutation authority; contend only for this short
-            # owner check, never recursively inside an owned job method.
+            assert self._live.deadline is not None
+            # Selection grants no mutation authority. Wait under the original live
+            # deadline, never recursively inside an already owned job method.
             with growth_receipt_ownership(
-                self.paths, wait=True, wait_until=time.monotonic() + 1.0
+                self.paths, wait=True, wait_until=self._live.deadline
             ):
                 try:
                     value, state = self._read_live_owned(paths)
@@ -218,8 +220,11 @@ class AcceptedGrowthRuntime:
         state = live_state.scientific_state(value)
         require(
             value["workers"]["growth"]["identity"] == self._live.identity
-            and state.metadata[live_state.KEY]["incarnation"] == self._live.incarnation,
-            "Live runtime worker or scientific incarnation changed.",
+            and state.metadata[live_state.KEY]["incarnation"] == self._live.incarnation
+            and (
+                self._live.deadline is None or value["deadline"] == self._live.deadline
+            ),
+            "Live runtime worker, scientific incarnation or deadline changed.",
         )
         return value, state
 
@@ -314,6 +319,7 @@ class AcceptedGrowthRuntime:
                 "Live adoption differs from idle registered authority.",
             )
             self._live.source, self._live.model_sha256 = self._source_model(actual)
+            self._live.deadline = value["deadline"]
             self.state = actual
         except Exception as exc:
             failure = self._live_failure_owned(
@@ -503,6 +509,7 @@ class AcceptedGrowthRuntime:
         unwinding = sys.exc_info()[0] is not None
         # This finalizer must not replace the exception already unwinding its
         # caller. With no primary error, propagate every close/fencing failure.
+        # The one-second wait bounds teardown; it is not a productive job deadline.
         with suppress(BaseException) if unwinding else nullcontext():
             try:
                 with growth_receipt_ownership(
@@ -543,8 +550,9 @@ class AcceptedGrowthRuntime:
         """Yield the private cache to the existing RAM floor at job boundaries."""
         if self._live is not None:
             assert self.paths is not None
+            assert self._live.deadline is not None
             with growth_receipt_ownership(
-                self.paths, wait=True, wait_until=time.monotonic() + 1.0
+                self.paths, wait=True, wait_until=self._live.deadline
             ):
                 try:
                     _, state = self._read_live_owned(self.paths)

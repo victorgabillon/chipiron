@@ -332,7 +332,7 @@ def worker_summary(
     state = "unknown"
     if phase == "idle" and heartbeat is not None and now - heartbeat <= 5:
         state = "idle"
-    elif phase in {"starting", "running", "cleanup"}:
+    elif phase in {"starting", "boundary", "running", "cleanup"}:
         state = "working"
     observed = record.get("updated_unix_s")
     detail = f"Job {record.get('job_id', 'unknown')} · {phase}; observation Unix seconds {observed}. "

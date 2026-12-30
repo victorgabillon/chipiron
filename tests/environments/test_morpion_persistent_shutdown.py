@@ -262,6 +262,8 @@ def test_decision_uses_one_clock_for_elapsed_and_job_age(
 @pytest.mark.parametrize(
     "phase,age,elapsed,interrupt,exit_code,expected",
     [
+        ("boundary", 1799.0, 7199.8, False, 0, "supervisor_deadline"),
+        ("boundary", 1801.0, 7199.8, False, 0, "maximum_worker_runtime"),
         ("running", 1799.0, 7199.8, False, 0, "supervisor_deadline"),
         ("running", 1801.0, 7199.8, False, 0, "maximum_worker_runtime"),
         ("cleanup", 1799.0, 7199.8, False, 0, "supervisor_deadline"),
@@ -437,7 +439,9 @@ def _reading(
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("phase", ["starting", "running", "cleanup", "stopped"])
+@pytest.mark.parametrize(
+    "phase", ["starting", "boundary", "running", "cleanup", "stopped"]
+)
 @pytest.mark.parametrize("age", [1799.0, 1801.0])
 def test_real_job_bound_survives_authorized_shutdown(
     tmp_path: Path,
