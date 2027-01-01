@@ -501,6 +501,14 @@ This accelerated regression covers lifecycle composition, not full-size checkpoi
 timing or permission to resume a failed session. Qualify the exact installed
 candidate separately; matching version strings alone are insufficient.
 
+Two additional composed cases prepare a fresh graph through one real, bounded
+Growth interaction before the baseline cut, then exercise the SAVING pause and
+cutoff with the same independent cold reader. Genesis remains root-only, with
+ordinary origin tracking and owned Growth admission. These cases do not train
+candidates or represent a long learning history; their opt-in phase trace uses the
+existing performance collector. They extend the small regression beyond genesis,
+not the production-size capacity claim.
+
 The overlap cases also put a separate, registered Growth process under actual
 checkpoint ownership when the planned final pause arrives. A periodic barrier in
 `DRAINING` or `FROZEN` converts to the final pause without renewing its identity or

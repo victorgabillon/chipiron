@@ -1,4 +1,4 @@
-"""Compose native bounded shutdown, a tiny complete cut and managed accounting.
+"""Compose native bounded shutdown, complete cuts and managed accounting.
 
 Only time and participant dispatch are controlled: the monitor, cut preparation,
 validation, authority publication and managed lifecycle are production callers.
@@ -20,12 +20,16 @@ from typing import Any
 import psutil
 import pytest
 
+from chipiron.bootstrap.observation import CURRENT
 from chipiron.environments.morpion.bootstrap import continual_operator as operator
 from chipiron.environments.morpion.bootstrap import (
     live_prediction_origins,
     live_recovery,
     live_state,
     managed_sessions,
+)
+from chipiron.environments.morpion.bootstrap.accepted_growth_runtime import (
+    AcceptedGrowthRuntime,
 )
 from chipiron.environments.morpion.bootstrap.bootstrap_args import MorpionBootstrapArgs
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
@@ -46,7 +50,14 @@ from chipiron.environments.morpion.bootstrap.launcher import (
     MorpionBootstrapLauncherArgs,
     _scientific_args,
 )
-from chipiron.environments.morpion.bootstrap.live_growth import initialize_live_growth
+from chipiron.environments.morpion.bootstrap.live_growth import (
+    initialize_live_growth,
+    run_live_growth,
+)
+from chipiron.environments.morpion.bootstrap.performance_trace import (
+    PhaseTrace,
+    observed_job,
+)
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
     monitored_identity,
     read_process_identity,
@@ -102,6 +113,7 @@ def _rendezvous(path: Path, stage: str) -> dict[str, Any]:
     raise AssertionError(message)
 
 
+@observed_job("closure_fixture_growth")
 def _overlap_owner() -> None:
     """Be the actual registered Growth process and hold its real cut ownership."""
     root = Path(os.environ["MORPION_WORK_DIR"])
@@ -111,6 +123,8 @@ def _overlap_owner() -> None:
     children = []
     cuts = []
     counts = {"verified": 0, "published": 0}
+    preparation_steps = int(os.environ["TEST_CLOSURE_PREPARATION_STEPS"])
+    prepared_owner = AcceptedGrowthRuntime() if preparation_steps else None
 
     def stopped(*_: Any) -> None:
         if mode == "periodic_forced":
@@ -167,7 +181,10 @@ def _overlap_owner() -> None:
                 )
                 lifetime.callback(sources.close)
                 lifetime.callback(models.close)
-                lifetime.callback(runner.discard_uncommitted_runtime)
+                if prepared_owner is None:
+                    lifetime.callback(runner.discard_uncommitted_runtime)
+                else:
+                    lifetime.callback(prepared_owner.close)
                 tracker = runner.prediction_origins()
                 assert tracker is not None
                 value = live_state.create_owned(
@@ -180,9 +197,35 @@ def _overlap_owner() -> None:
                     reserve_seconds=1200,
                 )
                 incarnation = value["incarnation"]
+                if prepared_owner is not None:
+                    prepared_owner.adopt_live_owned(
+                        paths,
+                        runner,
+                        live_state.scientific_state(value),
+                        incarnation=incarnation,
+                        worker_identity=own,
+                        revision=value["revision"],
+                        source_pins=sources,
+                        model_pins=models,
+                    )
+
+            if prepared_owner is not None:
+                assert run_live_growth(
+                    launcher, paths, incarnation, own, prepared_owner
+                )
+                # The batch target stops between complete expansions, not inside one.
+                assert runner.current_tree_size() == 319
+            native_payload = object_digest(payload(runner))
+            nodes = runner.current_tree_size()
 
             def report(stage: str) -> None:
                 value = read_object(live_state.root_path(paths))
+                if stage == "final_done":
+                    # Preserve finished cut phases before native shutdown can interrupt
+                    # observer teardown; this snapshot never certifies process closure.
+                    collector = CURRENT.get()
+                    if isinstance(collector, PhaseTrace):
+                        collector.persist("incomplete")
                 atomic_json(
                     events,
                     {
@@ -192,7 +235,8 @@ def _overlap_owner() -> None:
                         "barrier": value["barrier"],
                         "phase": value["phase"],
                         "incarnation": incarnation,
-                        "native_payload": object_digest(payload(runner)),
+                        "native_payload": native_payload,
+                        "nodes": nodes,
                         "module": operator.__file__,
                         "owner_pid": os.getpid(),
                         "cut_counts": dict(counts),
@@ -255,6 +299,17 @@ def _overlap_owner() -> None:
                             "origins"
                         ],
                     )
+                    assert object_digest(payload(runner)) == native_payload
+                    if prepared_owner is not None:
+                        current = live_state.read_owned(paths, incarnation)
+                        if current["phase"] == "PAUSED":
+                            prepared_owner.release_live_owned(
+                                paths, runner, saved, revision=current["revision"]
+                            )
+                        else:
+                            prepared_owner.accept_live_cut_owned(
+                                paths, runner, saved, revision=current["revision"]
+                            )
 
             with growth_receipt_ownership(paths):
                 live_state.request_barrier_owned(paths, incarnation, reason="periodic")
@@ -298,6 +353,7 @@ def _overlap_owner() -> None:
                 child.wait(timeout=2)
 
 
+@observed_job("closure_fixture_cold")
 def _cold_restore(root: Path) -> None:
     """Independently restore actual native science, then require original credit."""
     result = read_object(root / "result.json")
@@ -367,7 +423,8 @@ def _cold_restore(root: Path) -> None:
         )
 
 
-def _composed_monitor(root: Path, mode: str) -> None:
+@observed_job("closure_fixture_monitor")
+def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None:
     """Run in a separate owner process so final inspection proves quiescence."""
     with pytest.MonkeyPatch.context() as monkeypatch, ExitStack() as lifetime:
         local_leaderboard(monkeypatch, root.parent)
@@ -386,7 +443,13 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 process_start=True,
             )
         )
-        args, paths = _prepare(root, seconds=36000, checkpoint_reserve_seconds=1200)
+        args, paths = _prepare(
+            root,
+            seconds=36000,
+            checkpoint_reserve_seconds=1200,
+            growth_steps=preparation_steps or 1,
+            growth_batch_new_nodes=256 if preparation_steps else None,
+        )
         # Reuse the small accounting fixture solely for prior, already-closed credit.
         # The session under test must produce its own native monitor receipts.
         controlled_close(paths, early=True)
@@ -407,6 +470,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         overlap = mode.startswith("periodic_")
         failed = mode in {"verify_interrupted", "periodic_cutoff", "periodic_forced"}
         monkeypatch.setenv("TEST_CLOSURE_MODE", mode)
+        monkeypatch.setenv("TEST_CLOSURE_PREPARATION_STEPS", str(preparation_steps))
         script.write_text(
             '#!/bin/bash\nexec "$PYTHON_BIN" -I -B -c '
             "'" + _PARTICIPANTS.replace("'", "'\"'\"'") + "'\n"
@@ -431,6 +495,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         overlap_barrier = {}
         native_payload = None
         cut_counts = None
+        nodes = 1
 
         def command(stage: str) -> None:
             atomic_json(root / "cut-control.json", {"stage": stage, "clock": clock[0]})
@@ -473,6 +538,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         def launch(*arguments: Any, **kwargs: Any) -> Any:
             nonlocal runner, tracker, workers, incarnation, last_positive
             nonlocal cuts, overlap_barrier, native_payload
+            nonlocal nodes
             environment = kwargs["env"]
             assert float(environment["MORPION_LIVE_DEADLINE"]) == (
                 origin + 35940 - consumed
@@ -491,6 +557,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 incarnation = baseline["incarnation"]
                 cuts = baseline["cuts"]
                 native_payload = baseline["native_payload"]
+                nodes = baseline["nodes"]
                 assert baseline["module"] == operator.__file__
                 assert workers["growth"]["pid"] == baseline["owner_pid"] != os.getpid()
                 last_positive = paths.run_state_path.read_bytes()
@@ -731,7 +798,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         )
         assert len(cuts) == len(set(cuts))
         state = load_bootstrap_run_state(paths.run_state_path)
-        assert state.tree_size_at_last_save == 1
+        assert state.tree_size_at_last_save == nodes
         assert state.latest_runtime_checkpoint_path == cuts[0 if interrupted else -1]
         if interrupted:
             assert paths.run_state_path.read_bytes() == last_positive
@@ -755,6 +822,8 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 "workers": workers,
                 "mode": mode,
                 "native_payload": native_payload,
+                "nodes": nodes,
+                "preparation_steps": preparation_steps,
                 "cut_counts": cut_counts,
                 "monitor_pid": os.getpid(),
                 "module": operator.__file__,
@@ -763,20 +832,30 @@ def _composed_monitor(root: Path, mode: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "mode",
+    ("mode", "preparation_steps"),
     [
-        "normal",
-        "verify_interrupted",
-        "periodic_draining",
-        "periodic_frozen",
-        "periodic_saving",
-        "periodic_cutoff",
-        "periodic_forced",
-        "periodic_late_pause",
+        *[
+            pytest.param(mode, 0, id=mode)
+            for mode in (
+                "normal",
+                "verify_interrupted",
+                "periodic_draining",
+                "periodic_frozen",
+                "periodic_saving",
+                "periodic_cutoff",
+                "periodic_forced",
+                "periodic_late_pause",
+            )
+        ],
+        pytest.param("periodic_saving", 4, id="prepared-periodic-saving"),
+        pytest.param("periodic_cutoff", 4, id="prepared-periodic-cutoff"),
     ],
 )
 def test_final_cut_native_receipt_and_managed_close(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    preparation_steps: int,
 ) -> None:
     """A durable cut and reaped workers alone never authorize an uncertain close."""
     root = tmp_path / "work"
@@ -788,10 +867,12 @@ def test_final_cut_native_receipt_and_managed_close(
             (
                 "import sys;from pathlib import Path;"
                 "from tests.environments.test_morpion_live_final_accounting "
-                "import _composed_monitor;_composed_monitor(Path(sys.argv[1]),sys.argv[2])"
+                "import _composed_monitor;"
+                "_composed_monitor(Path(sys.argv[1]),sys.argv[2],int(sys.argv[3]))"
             ),
             str(root),
             mode,
+            str(preparation_steps),
         ],
         capture_output=True,
         text=True,
@@ -799,6 +880,11 @@ def test_final_cut_native_receipt_and_managed_close(
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     result = read_object(root / "result.json")
+    assert result["preparation_steps"] == preparation_steps
+    if preparation_steps:
+        assert result["nodes"] == 319
+    else:
+        assert result["nodes"] == 1
     # Inspection shares the deliberately accelerated clock, after the real owner exited.
     monkeypatch.setattr(
         managed_sessions, "time", SimpleNamespace(monotonic=lambda: result["clock"])
