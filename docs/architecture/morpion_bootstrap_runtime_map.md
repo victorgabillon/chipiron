@@ -202,6 +202,17 @@ waits in a production trajectory remain unmeasured. Reconsider the path if fresh
 admission/observation starts retaining resources or populating job caches; preserve
 real-consumer work and memory witnesses when extending it.
 
+A small installed CPU-only comparison used that fixture with real cleanup in
+isolated sessions, alternating two processes per arm. Across eight logical
+attempts per arm, disabling only the idle proof required eight full cleanups;
+the candidate required four, while both executed eight session/child scans.
+Cumulative loop CPU was 4.134 versus 3.176 seconds, including cleanup CPU of
+2.005 versus 0.987 seconds. Split caches stayed empty and sampled RSS stayed flat
+across the two idle polls in each process (about 409 MiB). This is a bounded
+work-benefit witness, not a long idle-streak memory qualification, timing threshold
+or throughput estimate. The earlier approximately 99 ms empty-cache GC observation
+does not predict an exclusive elapsed saving in a real workload.
+
 ## Immutable population handoff: engineering contract
 
 The population handoff is an engineering candidate, not an enabled live execution
