@@ -874,15 +874,19 @@ def _collect_extraction_stats(
         if node.state_ref_payload is None and not _allow_missing_state_ref:
             continue
         selected_exact = None
+        target = None
         if confidence is not None:
-            selected = _choose_target_value_and_source(
+            target = _choose_target_value_and_source(
                 node,
                 use_backed_up_value=use_backed_up_value,
                 dataset_target_source=dataset_target_source,
             )
-            selected_exact = selected is not None and is_certified(
+            selected_exact = target is not None and is_certified(
                 confidence.selected(
-                    node, *selected, explicit=dataset_target_source is not None
+                    node,
+                    *target,
+                    explicit=dataset_target_source is not None,
+                    _include_source_value_contract=False,
                 )["raw_target_certainty"]
             )
         if not _passes_filters(
@@ -893,11 +897,12 @@ def _collect_extraction_stats(
             selected_target_is_exact=selected_exact,
         ):
             continue
-        target = _choose_target_value_and_source(
-            node,
-            use_backed_up_value=use_backed_up_value,
-            dataset_target_source=dataset_target_source,
-        )
+        if confidence is None:
+            target = _choose_target_value_and_source(
+                node,
+                use_backed_up_value=use_backed_up_value,
+                dataset_target_source=dataset_target_source,
+            )
         if target is None:
             skipped_no_target_count += 1
             continue

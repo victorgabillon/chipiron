@@ -100,6 +100,21 @@ disagreement.
 
 ## Focused contributor loop
 
+Python Dataset population observations may reuse immutable physical facts within
+one runner/runtime lifetime. One complete guard binds the concrete typed variant,
+move count, points, segments, directional usage and played moves for each node.
+Only successful historical legal replay and compact-coordinate validation can
+create a proof; unsupported representations always take that original validator.
+The store keeps at most one current proof per captured live node ID, retires removed
+IDs on capture and clears on runtime replacement/disposal or validator change.
+It stores neither decoded states nor checkpoint authority. Cold restore starts
+without proofs, and evicted handles still resolve before lookup. Independent
+selected-anchor validation, current scientific values/topology/origins, source
+fences and the shared sampler are unchanged. Guards require the existing exclusive
+tree ownership; proofs grant no concurrency or publication authority. Witnesses live in
+`tests/environments/test_python_population_proofs.py` beside the original complete
+JSONL and refusal comparisons.
+
 Use the existing pinned environment and ordinary testing guide. The cheap guard is
 `pytest -q -x --no-cov tests/maintenance/test_capability_inventory.py
 tests/maintenance/test_engineering_parity.py`. Optional installed execution uses

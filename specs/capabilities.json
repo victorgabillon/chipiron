@@ -35,14 +35,15 @@
       "python": "supported",
       "rust": "supported",
       "owner": "chipiron",
-      "reason": "One backend-independent deferred population capability and one sampler. Python retains all-node legal replay and compact-code validation; native reached-state legality remains engine-owned. Complete selected JSONL is unchanged; no cross-generation cache or second graph.",
+      "reason": "One backend-independent deferred population capability and one sampler. Python may reuse runtime-owned physical facts only behind a complete typed physical guard and the original legal replay/compact-code validator on misses; unsupported representations always revalidate. At most one ephemeral proof per live node, reset on runtime replacement or validator change. Selected anchors validate independently; values, topology, origins and fences remain current. Native reached-state legality remains engine-owned. No second graph or persisted proof trust.",
       "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
       "domain": "Direct/tree/effective values, certainty, descendant labels, source fencing, first-discovery physical state refs.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
         "tests/environments/test_search_observations.py",
         "tests/environments/test_native_population_sampling.py",
-        "tests/environments/test_python_population_sampling.py"
+        "tests/environments/test_python_population_sampling.py",
+        "tests/environments/test_python_population_proofs.py"
       ]
     },
     {
@@ -651,13 +652,14 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/runner.py": {
-      "surface_sha256": "e25b6e1498ebb8f4ff35765b1bf0a5c6e31fe410c0e484e5e177768a1eaf4cd7",
+      "surface_sha256": "9f64febc712d1ad2b10fc7e4fa6e09430ab6b5f1fd8f074543506f7815313d65",
       "features": [
         "search-backend",
         "morpion-growth",
         "live-workers",
         "same-backend-recovery",
-        "performance-observations"
+        "performance-observations",
+        "population-dataset"
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/runtime_control.py": {

@@ -264,7 +264,9 @@ def compact_dataset_stream(
         return result
 
     def population() -> Iterable[MorpionSupervisedRow]:
-        return (adjusted(row) for row in rows.values())
+        # Sampling reads family-adjusted certainty, depth and identity only.
+        # Keep full-population evidence above and annotate every selected row.
+        return (family.adjust_row(row) for row in rows.values())
 
     metadata.update(
         family.summary_for_rows(family.adjust_row(row) for row in rows.values())
