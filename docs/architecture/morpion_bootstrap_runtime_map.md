@@ -146,6 +146,44 @@ Reconsider retention if representative sources do not amortize index constructio
 or if bounded scratch cannot be maintained; record the tradeoff and replacement
 guard rather than silently reverting the consumer to a full scan.
 
+### Decision: a false dispatch is not an idle proof — 2027-01-01
+
+Keep the current cleanup and admission checks until a particular wait state has
+an independently established availability contract. The existing dispatch return
+reports scientific progress; it does not report allocations, retirement, integrity
+checks or all work that may release capacity. In particular:
+
+- Dataset retires consumed inputs **before** selecting its next source. A false
+  result can follow successful retirement. Skipping a seemingly full consumer
+  can prevent the very retirement that frees its capacity.
+- An input request survives preparation until consumer admission. Waiting for the
+  request to disappear can therefore deadlock an already prepared input.
+- Training services due comparisons before selecting a training generation.
+  `waiting_for_handoff` is not proof that this work is unnecessary.
+
+The persistent loop also validates execution, device, ownership and resources
+outside the dispatcher. It publishes active status before boundary preparation
+and keeps the original job clock through waiting and cleanup. Moving a return
+across those boundaries changes failure detection, heartbeat meaning and possibly
+the finite job limit or handoff cadence. Neither a false result nor an unchanged
+generation authorizes skipping GC, process/session checks or CUDA cleanup.
+
+The alternative is a narrow, authenticated availability decision for one consumer,
+including retirement and pending comparison obligations. Consider it only with
+real-loop evidence: input absent then ready while the request persists, source
+replacement, capacity retirement, interruption and cold recovery. The same test
+must reject an always-wait bypass by lost progress and an always-dispatch bypass
+by excess work, without changing accepted outputs. A new generic idle cache would
+duplicate admission knowledge without establishing those properties.
+
+Existing counterexamples are executable in
+[cleanup attribution](../../tests/environments/test_morpion_cleanup_attribution.py),
+[input-request lifetime](../../tests/environments/test_morpion_live_source.py),
+[comparison contention](../../tests/environments/test_morpion_live_comparison_contention.py)
+and [promotion liveness](../../tests/environments/test_morpion_live_promotion_liveness.py).
+Keep cumulative cleanup measurements separate from exclusive elapsed time;
+overlapping workers and unclassified false results cannot establish a saving.
+
 ## Immutable population handoff: engineering contract
 
 The population handoff is an engineering candidate, not an enabled live execution
