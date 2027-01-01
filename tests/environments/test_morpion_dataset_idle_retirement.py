@@ -116,12 +116,15 @@ def _assert_retirement_progress(snapshot: dict[str, Any]) -> None:
     assert snapshot["job"] is None
 
 
-def _assert_dispatch_bound(total: dict[str, Any], cleanup_calls: int) -> None:
+def _assert_dispatch_bound(
+    total: dict[str, Any], cleanup_calls: int, idle_attempts: int = 2
+) -> None:
     """Reject dispatch or full cleanup of an already clean, proven idle attempt."""
     assert total["counters"]["dispatch.calls"] == 2, "unexpected extra dispatch"
     assert cleanup_calls == 2
-    assert total["boundaries"]["worker_cleanup"]["completed"] == 4
-    assert total["counters"]["dispatch.skipped.dataset_idle"] == 2
+    assert total["boundaries"]["worker_cleanup"]["completed"] == idle_attempts + 2
+    assert total["boundaries"]["worker_poll"]["completed"] == idle_attempts + 2
+    assert total["counters"]["dispatch.skipped.dataset_idle"] == idle_attempts
 
 
 @pytest.fixture
@@ -159,34 +162,60 @@ def test_real_loop_pinned_ready_and_released_retirement(
     loop_launcher: MorpionBootstrapLauncherArgs,
     monkeypatch: pytest.MonkeyPatch,
     control: str,
+    *,
+    idle_attempts: int = 2,
 ) -> None:
-    """Two identical False polls retain Ready; releasing it requires real retirement.
+    """Identical idle polls retain Ready; releasing it requires real retirement.
 
     Always-wait suppresses the required retirement. Always-dispatch crosses the
     real terminal barrier. Prior behavior disables only the new idle observation.
     Both excess-work controls retain identical scientific bytes and fail the same
-    dispatch/cleanup bound.
+    dispatch/cleanup bound. Engineering measurements can extend the same loop
+    without making the ordinary CI selection a long-running memory study.
     """
+    assert idle_attempts >= 2
     f = consumer
+    loop_launcher = replace(loop_launcher, worker_max_jobs=idle_attempts + 2)
+    retirement_boundary = idle_attempts + 2
+    stop_boundary = idle_attempts + 4
     boundary = live_worker.LiveWorker.boundary
     boundary_calls = 0
     cleanup_calls = 0
     process_checks = 0
-    pinned_roots: list[bytes] = []
+    pinned_root: bytes | None = None
+    pinned_observations = 0
+    last_heartbeat = 0.0
+    attempt_started = 0.0
     observed: dict[str, Any] = {}
     accepted_rows: bytes | None = None
+    with growth_receipt_ownership(f.paths):
+        original_deadline = live_state.read_owned(f.paths, f.incarnation)["deadline"]
 
     def observe_boundary(
         participant: live_worker.LiveWorker, *, jobs_exhausted: bool = False
     ) -> bool:
-        nonlocal boundary_calls, accepted_rows
+        nonlocal boundary_calls, accepted_rows, pinned_root, pinned_observations
+        nonlocal attempt_started
         boundary_calls += 1
-        if boundary_calls in {2, 3, 4, 6}:
+        status = json.loads(
+            (f.paths.pipeline_dir / "worker_processes/dataset_worker.json").read_text()
+        )
+        assert status["phase"] == "boundary"
+        assert status["job_id"] == process_checks
+        assert status.get("completed_jobs", 0) == process_checks
+        attempt_started = status["job_started_monotonic_s"]
+        assert attempt_started > last_heartbeat
+        assert participant.deadline == original_deadline
+        if (
+            2 <= boundary_calls <= retirement_boundary
+            or boundary_calls == stop_boundary
+        ):
             with growth_receipt_ownership(f.paths):
                 root = live_state.read_owned(f.paths, f.incarnation)
                 state = live_state.scientific_state(root)
                 entries = prepared_dataset_storage.entries(state)
-                if boundary_calls in {2, 3, 4}:
+                assert root["deadline"] == original_deadline
+                if 2 <= boundary_calls <= retirement_boundary:
                     assert len(entries) == 1
                     key, entry = next(iter(entries.items()))
                     assert entry["phase"] == "COMPLETE"
@@ -199,14 +228,18 @@ def test_real_loop_pinned_ready_and_released_retirement(
                         )
                         is None
                     )
-                    pinned_roots.append(live_state.root_path(f.paths).read_bytes())
+                    root_bytes = live_state.root_path(f.paths).read_bytes()
+                    if pinned_root is None:
+                        pinned_root = root_bytes
+                    assert root_bytes == pinned_root
+                    pinned_observations += 1
                     observed["directory"] = prepared_dataset_storage.directory(
                         f.paths, key
                     )
                     observed["rows"] = f.paths.work_dir / entry["rows"]["path"]
                     if accepted_rows is None:
                         accepted_rows = observed["rows"].read_bytes()
-                if boundary_calls == 4:
+                if boundary_calls == retirement_boundary:
                     frame = continuous_publication.load_frame(f.paths, state)
                     assert frame.state.ready is not None
                     ready = continuous_publication.read_record(
@@ -230,7 +263,7 @@ def test_real_loop_pinned_ready_and_released_retirement(
                     released = _commit(f, dropped, role="growth")
                     assert not continuous_publication.prepared_roots(f.paths, released)
                     assert prepared_dataset_storage.entries(released) == entries
-                if boundary_calls == 6:
+                if boundary_calls == stop_boundary:
                     directory = observed["directory"]
                     observed.update(
                         entries=entries,
@@ -243,10 +276,10 @@ def test_real_loop_pinned_ready_and_released_retirement(
                         phase=root["phase"],
                         parked=root["workers"]["dataset_worker"]["parked"],
                     )
-            if boundary_calls == 6:
+            if boundary_calls == stop_boundary:
                 raise SystemExit(0)
         allowed = boundary(participant, jobs_exhausted=jobs_exhausted)
-        if control == "always_wait" and boundary_calls >= 4:
+        if control == "always_wait" and boundary_calls >= retirement_boundary:
             return False
         return True if control == "always_dispatch" else allowed
 
@@ -256,14 +289,21 @@ def test_real_loop_pinned_ready_and_released_retirement(
         persistent_worker._check_processes()
 
     def observe_process_checks() -> None:
-        nonlocal process_checks
+        nonlocal process_checks, last_heartbeat
         process_checks += 1
         status = json.loads(
             (f.paths.pipeline_dir / "worker_processes/dataset_worker.json").read_text()
         )
         assert status["phase"] == "cleanup"
+        assert status["job_id"] == process_checks
+        assert status.get("completed_jobs", 0) == process_checks - 1
+        assert status["job_started_monotonic_s"] == attempt_started
+        assert status["heartbeat_monotonic_s"] > last_heartbeat
+        assert status["heartbeat_monotonic_s"] >= attempt_started
+        last_heartbeat = status["heartbeat_monotonic_s"]
         with growth_receipt_ownership(f.paths):
             root = live_state.read_owned(f.paths, f.incarnation)
+            assert root["deadline"] == original_deadline
             assert root["workers"]["dataset_worker"]["job"] is None
 
     monkeypatch.setattr(live_worker.LiveWorker, "boundary", observe_boundary)
@@ -274,7 +314,7 @@ def test_real_loop_pinned_ready_and_released_retirement(
     with pytest.raises(SystemExit) as stopped:
         persistent_worker.run_persistent_worker(loop_launcher)
     assert stopped.value.code == 0
-    assert pinned_roots[0] == pinned_roots[1] == pinned_roots[2]
+    assert pinned_observations == idle_attempts + 1
     assert observed["rows"].read_bytes() == accepted_rows
     assert f.paths.run_state_path.read_bytes() == f.recovery
     [total] = load_traces(f.paths.work_dir)["cumulative"]
@@ -290,21 +330,25 @@ def test_real_loop_pinned_ready_and_released_retirement(
         assert total["counters"]["dataset.retirement.keys_completed"] == 1
         assert total["counters"]["dataset.retirement.finished"] == 1
         assert total["counters"]["dataset.returned_false.no_generation"] == (
-            3 if control == "prior_behavior" else 1
+            idle_attempts + 1 if control == "prior_behavior" else 1
         )
         assert observed["phase"] == "DRAINING" and observed["parked"] is not None
         if control in {"always_dispatch", "prior_behavior"}:
             with pytest.raises(AssertionError, match="unexpected extra dispatch"):
-                _assert_dispatch_bound(total, cleanup_calls)
-            assert cleanup_calls == (3 if control == "always_dispatch" else 4)
-            assert process_checks == (5 if control == "always_dispatch" else 4)
+                _assert_dispatch_bound(total, cleanup_calls, idle_attempts)
+            assert cleanup_calls == (
+                3 if control == "always_dispatch" else idle_attempts + 2
+            )
+            assert process_checks == (
+                idle_attempts + 3 if control == "always_dispatch" else idle_attempts + 2
+            )
             if control == "always_dispatch":
                 assert (
                     total["counters"]["dataset.returned_false.phase_not_running"] == 1
                 )
         else:
-            _assert_dispatch_bound(total, cleanup_calls)
-            assert process_checks == 4
+            _assert_dispatch_bound(total, cleanup_calls, idle_attempts)
+            assert process_checks == idle_attempts + 2
 
 
 @pytest.mark.parametrize(
