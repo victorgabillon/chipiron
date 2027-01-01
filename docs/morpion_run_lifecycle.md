@@ -494,6 +494,19 @@ This accelerated regression covers lifecycle composition, not full-size checkpoi
 timing or permission to resume a failed session. Qualify the exact installed
 candidate separately; matching version strings alone are insufficient.
 
+The overlap cases also put a separate, registered Growth process under actual
+checkpoint ownership when the planned final pause arrives. A periodic barrier in
+`DRAINING` or `FROZEN` converts to the final pause without renewing its identity or
+deadline. A cut already in `SAVING` completes as periodic; the monitor then requests
+a second complete final cut. The successful path proves managed closure and
+independent cold restoration with the original remaining credit. Holding that owner
+until the cutoff proves termination, preservation of the prior authoritative root
+and refusal of unproved recovery credit. It does not produce a positive managed
+close merely because the previous graph can be restored. Equal node counts alone
+do not establish that the complete scientific and operational states are equal.
+These one-node, accelerated tests do not establish that two full cuts fit the
+configured reserve at production graph size and accumulated learning history.
+
 ### Waiting on operational ownership
 
 Admitted publication, shared preparation and split-cache locks inherit the earliest
