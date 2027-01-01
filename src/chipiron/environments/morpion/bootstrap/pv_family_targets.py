@@ -43,11 +43,13 @@ def principal_variation_families_from_selected_child(
     known_node_ids.update(
         child_id for child_id in selected_child_by_node.values() if child_id is not None
     )
+    representative_by_node: dict[str, str] = {}
     families: dict[str, list[str]] = {}
     for node_id in sorted(known_node_ids):
         representative = _principal_variation_representative(
             node_id,
             selected_child_by_node,
+            representative_by_node,
         )
         families.setdefault(representative, []).append(node_id)
     return {
@@ -219,20 +221,29 @@ def family_node_target(
 def _principal_variation_representative(
     node_id: str,
     selected_child_by_node: dict[str, str | None],
+    representative_by_node: dict[str, str],
 ) -> str:
-    """Return the final node reached by following selected-child links."""
+    """Resolve one path, reusing only suffixes completed in this grouping call."""
     seen: set[str] = set()
+    path: list[str] = []
     current_id = node_id
-    while True:
+    while current_id not in representative_by_node:
         if current_id in seen:
             raise ValueError(  # noqa: TRY003
                 "Principal-variation family traversal found a cycle."
             )
         seen.add(current_id)
+        path.append(current_id)
         next_id = selected_child_by_node.get(current_id)
         if next_id is None:
-            return current_id
+            representative = current_id
+            break
         current_id = next_id
+    else:
+        representative = representative_by_node[current_id]
+    for path_node_id in path:
+        representative_by_node[path_node_id] = representative
+    return representative
 
 
 def _uses_exact_family_rule(
