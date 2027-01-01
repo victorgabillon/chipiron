@@ -578,6 +578,20 @@ def test_legacy_finite_selector_keeps_runtime_string_conversion() -> None:
         connection.close()
 
 
+@pytest.mark.parametrize("cursor", [0, [], b"node-1"])
+def test_malformed_cursor_keeps_original_runtime_refusal(
+    compact: Any, cursor: Any
+) -> None:
+    """The typed cursor contract does not erase defensive runtime compatibility."""
+    with pytest.raises(TypeError) as cold:
+        _window(compact, cursor)
+    with reader.persistent_reevaluation_reader():
+        _window(compact)
+        with pytest.raises(TypeError) as warm:
+            _window(compact, cursor)
+    assert str(warm.value) == str(cold.value)
+
+
 def test_finite_cursor_refusal_is_identical_cold_and_warm(compact: Any) -> None:
     """An absent cursor retains the original refusal and never wraps or restarts."""
     with pytest.raises(ValueError) as cold:

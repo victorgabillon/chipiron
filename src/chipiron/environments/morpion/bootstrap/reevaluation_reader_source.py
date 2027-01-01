@@ -10,7 +10,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -108,9 +108,10 @@ def persistent_reevaluation_reader() -> Iterator[ReevaluationReaderSession]:
     try:
         yield session
     except BaseException as exc:
+        # Cleanup failure must not mask the original exception, including signals.
         try:
             session.close()
-        except BaseException as cleanup:
+        except BaseException as cleanup:  # pylint: disable=broad-exception-caught
             exc.add_note(f"Reevaluation reader cleanup failed: {cleanup!r}")
         raise
     finally:
@@ -408,10 +409,15 @@ class _LiveNodeIndex:
         maximum = max(64 * 1024, self.path.stat().st_size)
         if managed_temporary_directory() is None:
             return maximum
-        from . import continuous_publication
-        from .config import load_bootstrap_config
-        from .continuous_resources import COMMIT_HEADROOM, logical_bytes, outstanding
-        from .learning_policy import policy_from_metadata
+        # Runtime-only policy imports: callers finish initialization before builds.
+        from . import continuous_publication  # pylint: disable=cyclic-import
+        from .config import load_bootstrap_config  # pylint: disable=cyclic-import
+        from .continuous_resources import (  # pylint: disable=cyclic-import
+            COMMIT_HEADROOM,
+            logical_bytes,
+            outstanding,
+        )
+        from .learning_policy import policy_from_metadata  # pylint: disable=cyclic-import
         from .pipeline_memory import native_scratch_root
 
         policy = policy_from_metadata(
@@ -451,7 +457,8 @@ class _LiveNodeIndex:
     ) -> tuple[tuple[TrainingNodeSnapshot, ...], str | None, bool]:
         from chipiron.utils.path_runtime import assert_test_output_path
 
-        from .continuous_resources import (
+        # Runtime-only admission edge; no resource module is loaded at import time.
+        from .continuous_resources import (  # pylint: disable=cyclic-import
             AdmissionDeferredError,
             require_reader_disk_headroom,
         )
@@ -515,11 +522,10 @@ class _LiveNodeIndex:
             except BaseException as exc:
                 try:
                     connection.close()
-                except BaseException as cleanup:
+                except BaseException as cleanup:  # pylint: disable=broad-exception-caught
                     exc.add_note(f"Live index connection cleanup failed: {cleanup!r}")
                 raise
-            else:
-                connection.close()
+            connection.close()
             require(
                 self._index_stamp() == self._stamp,
                 "Live reader index changed before reopening.",
@@ -561,13 +567,15 @@ class _LiveNodeIndex:
                     raise
                 try:
                     self.close()
-                except BaseException as cleanup:
+                except BaseException as cleanup:  # pylint: disable=broad-exception-caught
                     exc.add_note(f"Live index capacity cleanup failed: {cleanup!r}")
                     raise exc from cleanup
                 self._disabled = True
                 return _scan_live_window(self.path, start_cursor, maximum)
         self.validate_reuse()
-        if start_cursor is not None and not isinstance(start_cursor, str):
+        if start_cursor is not None and not isinstance(
+            cast("object", start_cursor), str
+        ):
             return _scan_live_window(self.path, start_cursor, maximum)
         keys, continuation, finished = _select_finite_node_window(
             self._connection,
@@ -623,11 +631,10 @@ class _LiveNodeIndex:
         except BaseException as exc:
             try:
                 self._discard_owned_index()
-            except BaseException as cleanup:
+            except BaseException as cleanup:  # pylint: disable=broad-exception-caught
                 exc.add_note(f"Live index file cleanup failed: {cleanup!r}")
             raise
-        else:
-            self._discard_owned_index()
+        self._discard_owned_index()
 
 
 def live_node_window(
@@ -680,11 +687,10 @@ def live_node_window(
         if session is not None:
             try:
                 session.close()
-            except BaseException as cleanup:
+            except BaseException as cleanup:  # pylint: disable=broad-exception-caught
                 exc.add_note(f"Live reader cleanup failed: {cleanup!r}")
         raise
-    else:
-        return result
+    return result
 
 
 if __name__ == "__main__":
