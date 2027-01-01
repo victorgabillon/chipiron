@@ -213,6 +213,15 @@ work-benefit witness, not a long idle-streak memory qualification, timing thresh
 or throughput estimate. The earlier approximately 99 ms empty-cache GC observation
 does not predict an exclusive elapsed saving in a real workload.
 
+A subsequent installed witness extended the same loop to 128 consecutive idle
+attempts. It performed 130 process checks and only two full dispatches/cleanups,
+kept 129 byte-identical pinned-root observations, and retired the input on the
+first attempt after its root was released. Original deadlines, per-attempt
+heartbeats and counters remained checked. Sampled idle RSS was unchanged at
+428,363,776 bytes across all 129 samples, with empty split/state caches and
+automatic GC active. This addresses accumulation in that fixed idle fixture;
+it is not a full-scale memory or ten-hour throughput qualification.
+
 ## Immutable population handoff: engineering contract
 
 The population handoff is an engineering candidate, not an enabled live execution
@@ -406,6 +415,45 @@ persisting unverified trust. It needs a new, explicit contract and representativ
 evidence; this result does not authorize another transport variant, a scale campaign
 or a scientific launch. Pylint/type qualification and compiled Rust adoption remain
 unresolved; passing Ruff and these Python fixtures does not substitute for them.
+
+For scaling, distinguish the immutable anchors from each generation's mutable
+projection. Writing new anchors can follow the changed population, but projection
+construction and full physical authentication still traverse the population.
+Retaining every projection grows with the sum of historical population sizes;
+complete-cut and cold consumers still inspect those admitted dependencies. The
+three observed sizes (67, 159 and 230) do not establish an asymptotic timing slope.
+They expose the work that a larger fixture must account for, rather than justify
+extrapolating the small throughput ratios.
+
+Coherent source identity, complete scientific checks, atomic acceptance and
+independent cold validation remain necessary. Reopening the same physical content
+at several consumers is measured repeated work, but those consumers protect
+different trust boundaries; removing it requires an explicit scoped reuse contract.
+Here the additional overlap benefit would need to exceed the 0.437-second serial
+gap, compared with the observed 0.047 seconds. The 0.044-second extraction alone
+cannot explain such a gain on this fixture. A larger/deeper population could change
+that balance, as could contention, so this is a measured local break-even condition,
+not a universal rejection of asynchronous Dataset preparation.
+
+### Cumulative qualification and B6 readiness
+
+The accepted configuration retains the existing Growth-owned Dataset preparation
+and the P1/P2/P4/P5 improvements; it does not adopt the disabled P3 transport.
+The narrowly proven P6 path needs the ordinary exact-head installed/static and
+documentation gates before integration. Milestone measurements cannot be added
+to predict a total speedup.
+
+| Remaining qualification question | Required evidence and decision |
+| --- | --- |
+| Cumulative performance versus the original B5 source | Bind both installed identities, dependencies and the final accepted configuration. Reuse earlier complete-output comparisons only for unchanged inputs; compare cold and successive-generation work, CPU, memory, retention, checkpoint and restore together. Earlier extraction gains exclude the final P5/P6 composition. |
+| Useful end-to-end progress | Keep matched deterministic work separate from independent asynchronous trajectories. Count accepted Growth and learning, model age and complete-path elapsed, not overlapping phase sums or publications inside an artificially longer job. |
+| Closure, interruption and recovery | Retain the existing composed accounting/failure and independent four-role cold witnesses. Requalify changed paths; do not infer full-size final-checkpoint capacity from tiny fixtures or reuse a frozen experiment's permission. |
+| Resource and scientific readiness | Record the proposed source, recipe, absolute budgets, checkpoint/closure policy and fresh resource preflight. B6 remains a separate scientific authorization, not a consequence of successful engineering CI. |
+
+No additional transport variant or scale campaign is implied by this checklist.
+The next decision is whether the final qualified synchronous configuration has
+sufficient representative evidence for a scientific proposal. Missing scale evidence
+and any remaining performance risks must stay visible in that proposal.
 
 ## November 2026 snapshot
 
