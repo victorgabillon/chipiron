@@ -111,7 +111,7 @@ Use the same revision's source, dependencies and installed test selection.
 | Python observations → runtime-owned physical proofs | Reuse complete immutable physical validation only after an exact typed guard. Prune with the population; clear on validator/runtime replacement. State resolution after eviction still happens before lookup; this is not decoded-state retention or a persisted recovery proof. | [Warm/cold, corruption, replacement, eviction and real restore](../../tests/environments/test_python_population_proofs.py). |
 | Frozen checkpoint → `live_recovery._runtime_dependencies` | Reuse file references and accepted Dataset semantics within that one frozen inventory. Independent precommit and cold recovery repeat validation; all Training models, expectations and mutation fences remain. | [Reference inventory guards](../../tests/environments/test_morpion_live_dependency_reuse.py); [semantic validation counts and hot/cold refusals](../../tests/environments/test_morpion_dependency_semantic_reuse.py). Successful accounting/final closure requires its own lifecycle evidence. |
 | Persistent Reevaluation producer and Growth `_pending` → `ReevaluationReaderSession` | One private validated offset index per eligible session/source. Warm windows decode K rows; three full source hashes remain. Producer and consumer authenticate independently; cold, changed-source and capacity-fallback paths still scan the full inventory. | [Index, cursor, mutation and resource guards](../../tests/environments/test_morpion_live_reader_index.py); [actual Growth boundary, runtime lifetime and bypass control](../../tests/environments/test_morpion_growth_reader_retention.py). |
-| Persistent dispatch → [worker cleanup](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py) | Attributed preparation, retirement, admission and cleanup costs. No cleanup skipping follows from a false dispatch result: retirement can already have done work. Session/process/CUDA/GC safeguards remain. | [Cleanup attribution, short-circuit and false-result counterexamples](../../tests/environments/test_morpion_cleanup_attribution.py). Safe cleanup elimination remains unqualified. |
+| Persistent dispatch → [worker cleanup](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py) | After a completed CPU Dataset cleanup, freshly owned no-generation/no-retirement attempts omit dispatch and repeated disposal. Every attempt retains process/session checks, clocks and job accounting; other states keep full cleanup. | [Real-loop pinned/released roots, prior-behavior work guard and changed-source/refusal cases](../../tests/environments/test_morpion_dataset_idle_retirement.py); [cleanup ordering and failures](../../tests/environments/test_morpion_cleanup_attribution.py). |
 
 P3's independent population handoff is described below as a candidate. It is not
 part of the active production path merely because a capture adapter passes tests.
@@ -148,41 +148,79 @@ guard rather than silently reverting the consumer to a full scan.
 
 ### Decision: a false dispatch is not an idle proof — 2027-01-01
 
-Keep the current cleanup and admission checks until a particular wait state has
-an independently established availability contract. The existing dispatch return
-reports scientific progress; it does not report allocations, retirement, integrity
-checks or all work that may release capacity. In particular:
+A dispatch return reports scientific progress, not allocations or all work that
+may release capacity. The following alternatives remain unsafe:
 
-- Dataset retires consumed inputs **before** selecting its next source. A false
-  result can follow successful retirement. Skipping a seemingly full consumer
-  can prevent the very retirement that frees its capacity.
+- Dataset retires consumed inputs **before** selecting a source. Waiting merely
+  because capacity is full can suppress the retirement that releases it.
 - An input request survives preparation until consumer admission. Waiting for the
-  request to disappear can therefore deadlock an already prepared input.
-- Training services due comparisons before selecting a training generation.
-  `waiting_for_handoff` is not proof that this work is unnecessary.
+  request to disappear can deadlock an already prepared input.
+- Training services comparisons before selecting a training generation. Its
+  `waiting_for_handoff` flag cannot establish that these comparisons are unnecessary.
+- Requiring no prepared entries misses normal waits with pinned Ready/cohort roots.
+  Neither an unchanged generation nor `False` proves an empty or clean process.
 
-The persistent loop also validates execution, device, ownership and resources
-outside the dispatcher. It publishes active status before boundary preparation
-and keeps the original job clock through waiting and cleanup. Moving a return
-across those boundaries changes failure detection, heartbeat meaning and possibly
-the finite job limit or handoff cadence. Neither a false result nor an unchanged
-generation authorizes skipping GC, process/session checks or CUDA cleanup.
+The narrow Dataset path instead reuses the actual retirement selection under fresh
+Growth receipt ownership and the actual `dispatch_generation` reader. It requires
+RUNNING authority, the same incarnation and worker, no admitted/parked job, only
+COMPLETE prepared entries, no eligible retirement and no selected generation.
+A pending generation without prepared rows still dispatches and requests input.
+Every poll decodes current roots and source eligibility; no cached False, input
+request, revision or proof grants permission. A newly unrooted entry dispatches
+real retirement even if its final progress Boolean is false. Training, Growth and
+Reevaluation keep their existing dispatch behavior.
 
-The alternative is a narrow, authenticated availability decision for one consumer,
-including retirement and pending comparison obligations. Consider it only with
-real-loop evidence: input absent then ready while the request persists, source
-replacement, capacity retirement, interruption and cold recovery. The same test
-must reject an always-wait bypass by lost progress and an always-dispatch bypass
-by excess work, without changing accepted outputs. A new generic idle cache would
-duplicate admission knowledge without establishing those properties.
+The persistent process uses this proof only after its own successful full Dataset
+cleanup and reader disposal, on CPU with automatic GC enabled and CUDA not
+initialized. Cold/restarted processes execute their first full attempt. Cache
+clearing and explicit GC are omitted for subsequent proven idle attempts; ordinary
+automatic collection remains active. All attempts retain configuration/device and
+managed authority checks, boundary/checkpoint handling, original clocks, finite job
+accounting, heartbeat updates, interruptible polling and real session/descendant
+scans. Contention falls back to existing cleanup. An invalid record, authority loss
+or surviving process still refuses. No resource monitor, deadline or shutdown
+safeguard is disabled; the optimization does not apply to a GPU process.
 
-Existing counterexamples are executable in
-[cleanup attribution](../../tests/environments/test_morpion_cleanup_attribution.py),
-[input-request lifetime](../../tests/environments/test_morpion_live_source.py),
-[comparison contention](../../tests/environments/test_morpion_live_comparison_contention.py)
-and [promotion liveness](../../tests/environments/test_morpion_live_promotion_liveness.py).
-Keep cumulative cleanup measurements separate from exclusive elapsed time;
-overlapping workers and unclassified false results cannot establish a saving.
+The [actual loop regression](../../tests/environments/test_morpion_dataset_idle_retirement.py)
+prepares real Dataset rows, holds a pinned Ready across two polls, then releases
+its root through the ordinary transition. Four logical attempts require only two
+dispatch/full-cleanup calls and four process checks, with identical row and recovery
+bytes. Disabling the idle proof reproduces four full calls and fails the same
+work bound; always-wait loses retirement, while always-dispatch crosses the terminal
+barrier. Separate real-loop cases exercise a new source, changed authority, corrupt
+root evidence and a process-check failure. Existing
+[input-request](../../tests/environments/test_morpion_live_source.py),
+[cleanup failure](../../tests/environments/test_morpion_cleanup_attribution.py),
+[comparison](../../tests/environments/test_morpion_live_comparison_contention.py) and
+[shutdown](../../tests/environments/test_morpion_persistent_shutdown.py) guards remain.
+
+This shared application decision uses the same readers for Python and native
+backends; small Python consumer evidence does not establish compiled native scale
+or GPU parity. Keep cumulative CPU/cleanup measurements separate from exclusive
+elapsed time and scientific throughput. The population and frequency of eligible
+waits in a production trajectory remain unmeasured. Reconsider the path if fresh
+admission/observation starts retaining resources or populating job caches; preserve
+real-consumer work and memory witnesses when extending it.
+
+A small installed CPU-only comparison used that fixture with real cleanup in
+isolated sessions, alternating two processes per arm. Across eight logical
+attempts per arm, disabling only the idle proof required eight full cleanups;
+the candidate required four, while both executed eight session/child scans.
+Cumulative loop CPU was 4.134 versus 3.176 seconds, including cleanup CPU of
+2.005 versus 0.987 seconds. Split caches stayed empty and sampled RSS stayed flat
+across the two idle polls in each process (about 409 MiB). This is a bounded
+work-benefit witness, not a long idle-streak memory qualification, timing threshold
+or throughput estimate. The earlier approximately 99 ms empty-cache GC observation
+does not predict an exclusive elapsed saving in a real workload.
+
+A subsequent installed witness extended the same loop to 128 consecutive idle
+attempts. It performed 130 process checks and only two full dispatches/cleanups,
+kept 129 byte-identical pinned-root observations, and retired the input on the
+first attempt after its root was released. Original deadlines, per-attempt
+heartbeats and counters remained checked. Sampled idle RSS was unchanged at
+428,363,776 bytes across all 129 samples, with empty split/state caches and
+automatic GC active. This addresses accumulation in that fixed idle fixture;
+it is not a full-scale memory or ten-hour throughput qualification.
 
 ## Immutable population handoff: engineering contract
 
@@ -228,6 +266,194 @@ total cost and memory/storage bounds. Identical fixed-source outputs do not impl
 identical asynchronous trajectories: generation cadence, model age and activation
 timing must be reported separately. Scientific launches retain their own explicit
 authorization and configuration identities.
+
+### Shared-segment candidate: qualification method and retained negatives — 2027-01-01
+
+This is evidence for an unpublished, disabled candidate, not adoption of the
+transport above. Source `86cff8d4e0cf9b10374ce5c1bededc99334ae98b`, tree
+`c742a19e1809d7ce3ed58048b8b571f55886ebee`, exports newly encountered physical
+anchors into shared immutable segments and retains a complete projection for each
+Source. Its wheel SHA-256 is
+`572b7deff8ec8ba409e193dd3998a0bda45ebd6b5579067996ca797078fde6a9`;
+702 installed members and 78 focused cases were qualified. Those checks do not
+establish a throughput benefit or satisfy the outstanding strict static checks.
+
+The fixed fixture uses seed 1729, eight selected rows, a 256-node ceiling and three
+complete natural expansions. A batch request of one new node is checked after an
+entire expansion; the observed populations are 67, 159 and 230, not increments of
+one. Every completed arm retains three accepted cohorts, a complete cut and a
+fresh-process comparison of the restored graph and native payload. Complete JSONL
+parity includes metadata and key order, without normalization.
+
+Retained failed attempts are part of the evidence:
+
+| Attempt | Disposition |
+| --- | --- |
+| `SEGMENTS_COST_01` | The 128-node fixture reached its legitimate frontier limit. The corrected ceiling is 256; the search algorithm was unchanged. |
+| `SEGMENTS_COST_02` | The oracle incorrectly nested output reservations. Its completed legacy arm predates the recipe correction and is historical only. |
+| `SEGMENTS_COST_03` | Complete-byte comparison failed. Fresh fixture Growth received pre-serialization policy key order while Dataset loaded the persisted recipe; production loads that same recipe for every role. Expected bytes were not retained, so this is not proof of a production divergence. |
+| `SEGMENTS_COST_04` | All arms load the persisted scientific recipe before Growth, preserving recipe bytes and options. Legacy and full capture completed; the aggregate deadline interrupted segments after partial progress. This is a supervision limit, not a candidate functional failure. |
+| `SEGMENTS_COST_05` | Only the missing segments arm completed, with all three complete-byte comparisons and independent cold recovery. Comparisons with the earlier completed arms are cross-attempt observations, not robust timing estimates. |
+| `CONCURRENCY_01` causal | The real three-cohort trace, complete-byte comparisons and cold recovery finished. Its postprocessor then incorrectly required one Dataset publication per job; the real path publishes rows, preparation state and readiness separately. The original exit 1 is retained. Corrected analysis reuses the saved trace without rerunning the fixture. |
+
+On that last sequential protocol, shared segments stored 230 anchor records rather
+than 456 repeated records. Unique retained Source bytes fell from 767,879 to
+680,618 compared with full capture. All historical projections remain retained.
+Reopening the previous Source also replayed and authenticated its entire physical
+content under Growth ownership: 0.335 seconds for two additional opens in this
+small trace. Export counts therefore do not count all codec or validation work.
+Against the historical-path arm, observed phase elapsed increased from 20.809 to
+28.999 seconds and role CPU from 12.540 to 20.626 seconds; independent cold restore
+increased from 1.849 to 3.553 seconds. These cross-attempt sequential costs alone
+neither establish nor rule out a concurrent critical-path benefit.
+
+The subsequent candidate-owned `scripts/measure_morpion_population_handoff.py`
+probe separates two questions. Its causal mode stops the original population iterator
+after the shared extractor has consumed one real row, requires accepted Growth
+beyond that Source, then completes extraction, exact output comparison and cold
+recovery. This explicit barrier proves ownership, not performance. Timed modes
+add no pause and no extra Growth-side Dataset oracle. They observe original
+admission, extraction and acceptance calls while the same installed candidate runs
+with the persisted opt-in off/on. Both schedules move one existing Growth
+expansion before the first Training and omit the corresponding later expansion.
+The serial control finishes Dataset before that expansion; the concurrent arm
+starts it after Dataset admission. This holds useful work and model-use order
+constant while changing the opportunity for overlap. It is an explicit controlled
+schedule, not a reconstruction of production throughput.
+The primary comparison is legacy-concurrent versus segments-concurrent: the
+legacy path already permits Growth to overlap Dataset's work after materializing
+its rows. Serial controls must not assign that existing benefit only to P3.
+
+Report full request-to-completion critical path separately from overlapping phase
+sums, useful accepted Growth during the job and during actual extraction, total
+CPU, activation/model age, capture ownership, prior-source reopening, cut/cold and
+retained bytes. Boundary RSS samples are not peaks; cgroup memory charges are not
+process RSS. Scheduling can legitimately change later sources and model timing,
+so cross-trajectory byte equality is not asserted. Fixed-source parity remains an
+independent obligation. No result from this fixture predicts B5-scale benefit.
+
+For the first controlled joint window, let `P` be Growth-owned input preparation,
+`G` the following accepted expansion and `D` the admitted Dataset job. The
+uncontended lower bound is `P + max(G, D)`, whereas the serial control does
+`P + G + D`; publication contention and supervision add cost. Extra capture or
+prior-source verification inside `P` cannot be hidden behind Dataset. This bound
+helps distinguish work moved outside ownership from work eliminated. It does not
+replace measured accepted progress, complete-path timing or cold/recovery costs.
+
+### Shared-segment result: concurrency works, adoption remains refused — 2027-01-01
+
+The causal trace accepted Growth G3 while the original shared extractor was
+consuming Source G2. All three complete-byte comparisons and independent cold
+recovery passed. Eight subsequent timed arms, two observations per cell in
+alternating orders, also completed three cohorts and cold recovery. They used the
+same 702-member installed candidate, fixture and dependency identities, with two
+logical CPUs, one numerical thread per process and a 4 GiB cgroup limit. No
+Dataset pause or extra Growth-side oracle was present in these timed arms.
+
+The measured harness SHA-256 is
+`1f93635322f1bc729a23ff5e2b7602ae5f4859950b2d3a835067b76c40f3eebf`.
+All eight arms had identical scientific Dataset options, accepted 229 new nodes
+and ended with 230 nodes. Their accepted Sources were G2, G3 and G8, with model
+ages of 3, 4 and 2 generations at completed activation. These are observed values,
+not an assumption that asynchronous trajectories must always match.
+
+| Mode | First joint acceptance, seconds (range) | Three-cohort accepted-work elapsed, seconds (range) |
+| --- | ---: | ---: |
+| Legacy, serial control | 2.187–2.250 | 16.139–16.300 |
+| Segments, serial control | 2.644–2.668 | 23.649–24.082 |
+| Legacy, concurrent | 1.451–1.460 | 15.569–15.785 |
+| Segments, concurrent | 1.832–1.858 | 22.886–23.077 |
+
+The primary concurrent comparison therefore remains unfavorable. Median joint
+acceptance took 1.845 rather than 1.455 seconds; useful accepted-node throughput
+was 9.965 rather than 14.608 nodes/second over the three-cohort interval. Whole
+process CPU, including startup, cut and cold work, was 40.905 rather than 30.431
+seconds; external process elapsed was 44.487 rather than 34.086 seconds. These
+are descriptive two-observation medians and ranges, not statistical estimates or
+predictions for B5.
+
+Both concurrent modes execute real Growth while Dataset works. In both segments
+observations, 92 new nodes were accepted before Dataset finished its first job.
+That acceptance occurred after the 0.044-second extraction had finished; no timed
+arm demonstrates an accepted publication inside that short extraction interval.
+The separately labelled causal barrier proves that the ownership contract permits
+it. The historical concurrent arm finished its shorter Dataset job before Growth
+accepted, yet still had the better joint critical path. Counting only publications
+inside the job would reward a longer Dataset job and misstate useful throughput.
+
+Concurrency saved 0.811 seconds of the first segments joint window versus its
+serial control, but also saved 0.764 seconds for legacy. The additional overlap
+benefit was about 0.047 seconds; it did not offset the 0.437-second serial gap.
+First-source preparation occupied Growth's tree for 0.431 rather than 0.209
+seconds. Across the trace, segments added eight Growth-side capture-reader opens
+totalling about 1.650 seconds; that includes prior-source reopening and independent
+source validation, not just serialization. Live phase CPU rose from 10.755 to
+19.670 seconds. Moving extraction outside Growth did not eliminate this repeated
+authentication work.
+
+Complete-cut elapsed was 4.063 versus 2.490 seconds, and independent cold restore
+was 3.498 versus 1.783 seconds. The candidate retained 681,265 Source bytes versus
+109,987 for legacy, including 521,572 projection bytes and 156,526 shared segment
+bytes. Physical sharing avoids duplicate exported anchors, but every historical
+projection remains a dependency of accepted-cohort, Training and cold validation.
+The absolute workspace cap still bounds failure, not history length or steady
+storage consumption.
+
+Boundary sums of process RSS were approximately 1.59–1.60 GB; they double-count
+shared pages and are samples, not peaks. Recorded in-flight cgroup peak charges
+were approximately 1.22–1.25 GB, distinct from RSS and not a final full-run peak.
+The unit's final printed sub-megabyte peak contradicted those in-flight readings
+and is unusable as whole-process memory evidence. Actual affinity, cgroup limits
+and thread counts were verified in all four roles. The 4 GiB limit was preserved;
+no memory-efficiency improvement is claimed.
+
+Keep the candidate disabled and out of adoption. The missing benefit is now an
+observed end-to-end result on this bounded fixture, not an inference from summed
+sequential phases. Any future proposal must reduce Growth-owned capture or repeated
+independent physical validation and address historical projection lifetime without
+persisting unverified trust. It needs a new, explicit contract and representative
+evidence; this result does not authorize another transport variant, a scale campaign
+or a scientific launch. Pylint/type qualification and compiled Rust adoption remain
+unresolved; passing Ruff and these Python fixtures does not substitute for them.
+
+For scaling, distinguish the immutable anchors from each generation's mutable
+projection. Writing new anchors can follow the changed population, but projection
+construction and full physical authentication still traverse the population.
+Retaining every projection grows with the sum of historical population sizes;
+complete-cut and cold consumers still inspect those admitted dependencies. The
+three observed sizes (67, 159 and 230) do not establish an asymptotic timing slope.
+They expose the work that a larger fixture must account for, rather than justify
+extrapolating the small throughput ratios.
+
+Coherent source identity, complete scientific checks, atomic acceptance and
+independent cold validation remain necessary. Reopening the same physical content
+at several consumers is measured repeated work, but those consumers protect
+different trust boundaries; removing it requires an explicit scoped reuse contract.
+Here the additional overlap benefit would need to exceed the 0.437-second serial
+gap, compared with the observed 0.047 seconds. The 0.044-second extraction alone
+cannot explain such a gain on this fixture. A larger/deeper population could change
+that balance, as could contention, so this is a measured local break-even condition,
+not a universal rejection of asynchronous Dataset preparation.
+
+### Cumulative qualification and B6 readiness
+
+The accepted configuration retains the existing Growth-owned Dataset preparation
+and the P1/P2/P4/P5 improvements; it does not adopt the disabled P3 transport.
+The narrowly proven P6 path needs the ordinary exact-head installed/static and
+documentation gates before integration. Milestone measurements cannot be added
+to predict a total speedup.
+
+| Remaining qualification question | Required evidence and decision |
+| --- | --- |
+| Cumulative performance versus the original B5 source | Bind both installed identities, dependencies and the final accepted configuration. Reuse earlier complete-output comparisons only for unchanged inputs; compare cold and successive-generation work, CPU, memory, retention, checkpoint and restore together. Earlier extraction gains exclude the final P5/P6 composition. |
+| Useful end-to-end progress | Keep matched deterministic work separate from independent asynchronous trajectories. Count accepted Growth and learning, model age and complete-path elapsed, not overlapping phase sums or publications inside an artificially longer job. |
+| Closure, interruption and recovery | Retain the existing composed accounting/failure and independent four-role cold witnesses. Requalify changed paths; do not infer full-size final-checkpoint capacity from tiny fixtures or reuse a frozen experiment's permission. |
+| Resource and scientific readiness | Record the proposed source, recipe, absolute budgets, checkpoint/closure policy and fresh resource preflight. B6 remains a separate scientific authorization, not a consequence of successful engineering CI. |
+
+No additional transport variant or scale campaign is implied by this checklist.
+The next decision is whether the final qualified synchronous configuration has
+sufficient representative evidence for a scientific proposal. Missing scale evidence
+and any remaining performance risks must stay visible in that proposal.
 
 ## November 2026 snapshot
 
@@ -356,7 +582,10 @@ isolated pilot results as default-on or production-certified behavior.
 The opt-in phase collector in
 [`persistent_worker.py`](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py)
 times the actual dispatch, dispatch identity reads, post-dispatch Growth validation
-and Dataset reader disposal. `worker_cleanup` remains the inclusive operational
+and Dataset reader disposal. `worker.dataset_idle_admission` measures the fresh
+owned decision; `dispatch.skipped.dataset_idle` counts accepted idle proofs, not
+false returns. `worker.idle_process_checks` contains the retained session/child
+checks on those attempts. `worker_cleanup` remains the inclusive operational
 boundary; its nested `worker.cleanup` phase separates split-cache clearing, GC,
 the CUDA initialization check, synchronization, allocator cache release, owned-session
 scan and descendant scan. CUDA operations run only for an initialized context.
@@ -373,7 +602,7 @@ function's `True` result, not a byte-reclamation measurement. Dataset admission 
 finish are separate counters, as are the three false-return reasons: the phase is
 not running, no eligible generation, or an input request was published. A failure
 after admission does not increment finish. The historical `dispatch.no_work_reported`
-counter still denotes only a false Boolean; `dispatch.false_return_work_unknown`+makes its limit explicit. Retirement and input requests can be real work during
+counter still denotes only a false Boolean; `dispatch.false_return_work_unknown` makes its limit explicit. Retirement and input requests can be real work during
 such an invocation. Other uninstrumented work remains unknown.
 
 These observations use the existing bounded detail slots and cumulative summaries.
