@@ -298,6 +298,8 @@ def _validate_python_history(state: MorpionState) -> None:
 
 def _integer_tuple(value: object, size: int) -> bool:
     """Admit only the concrete coordinate representation used by the codec."""
+    # Subclasses and bool coordinates must not borrow a concrete integer proof.
+    # pylint: disable=unidiomatic-typecheck
     return (
         type(value) is tuple
         and len(value) == size
@@ -312,6 +314,8 @@ def _python_physical_guard(state: MorpionState) -> str | None:
     representations use the original full validator, including its exact failures.
     No state or geometry is retained with the resulting digest.
     """
+    # Exact types are the proof-eligibility contract, not general validation.
+    # pylint: disable=unidiomatic-typecheck
     if not (
         type(state) is MorpionState
         and type(state.variant) is Variant
@@ -588,8 +592,9 @@ class PythonObservations:
         self._current_facts: tuple[str, PopulationFacts] | None = None
         self.validate()
         prepare_proofs = getattr(runner, "_population_proofs_for", None)
-        self._population_proofs: _PythonPopulationProofs | None = (
-            prepare_proofs(self.ids) if callable(prepare_proofs) else None
+        self._population_proofs = cast(
+            "_PythonPopulationProofs | None",
+            prepare_proofs(self.ids) if callable(prepare_proofs) else None,
         )
 
     def validate(self) -> None:

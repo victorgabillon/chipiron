@@ -353,7 +353,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         self._action_comparison_step = 0
         self._action_collection_seconds = 0.0
         self._prediction_origins: GrowthPredictionOrigins | None = None
-        self._runtime: object | None = None
+        self._runtime = None
         self._runtime_collection_pending = False
         self._random_generator = Random(self._args.random_seed)
         self._dynamics = MorpionDynamics()
