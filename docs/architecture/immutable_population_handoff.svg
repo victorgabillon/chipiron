@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="650" viewBox="0 0 1000 650" role="img" aria-labelledby="title desc">
+  <title id="title">Immutable population handoff: proposed ownership and publication sequence</title>
+  <desc id="desc">Growth is the only live-tree owner. It captures a coherent population, publishes it with an exact Source binding, then resumes search. Dataset admits that immutable Source under the original budget and deadline, performs shared extraction, sampling and independent derivation validation, then rechecks Source, job and deadline before atomic row acceptance. This engineering candidate is not an enabled live mode.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#334155"/></marker>
+    <style>text{font-family:system-ui,sans-serif;font-size:15px;fill:#0f172a}.heading{font-size:19px;font-weight:600}.small{font-size:13px}.box{stroke:#64748b;stroke-width:1.5;rx:8}.lifeline{stroke:#94a3b8;stroke-width:1.5;stroke-dasharray:6 6}.arrow{fill:none;stroke:#334155;stroke-width:1.8;marker-end:url(#arrow)}</style>
+  </defs>
+  <rect width="1000" height="650" fill="#fff"/>
+  <text x="24" y="29" class="heading">Immutable population handoff — engineering candidate</text>
+  <rect class="box" x="25" y="50" width="250" height="58" fill="#ecfdf5"/>
+  <text x="150" y="75" text-anchor="middle">Growth</text>
+  <text x="150" y="96" text-anchor="middle" class="small">Sole live-tree owner</text>
+  <rect class="box" x="375" y="50" width="250" height="58" fill="#f1f5f9"/>
+  <text x="500" y="84" text-anchor="middle">Existing publication authority</text>
+  <rect class="box" x="725" y="50" width="250" height="58" fill="#eff6ff"/>
+  <text x="850" y="84" text-anchor="middle">Dataset</text>
+  <path class="lifeline" d="M150 108V602M500 108V602M850 108V602"/>
+  <text x="25" y="138">1 · Capture coherent population under tree ownership</text>
+  <path class="arrow" d="M150 151H260V180H150"/>
+  <text x="175" y="217">2 · Publish immutable population</text>
+  <text x="175" y="237" class="small">Bind the exact Source</text>
+  <path class="arrow" d="M150 251H500"/>
+  <text x="25" y="288">3 · Resume search after accepted publication</text>
+  <path class="arrow" d="M150 301H260V330H150"/>
+  <text x="530" y="365">4 · Admit that exact Source</text>
+  <text x="530" y="385" class="small">Preserve the original budget and deadline</text>
+  <path class="arrow" d="M850 401H500"/>
+  <text x="600" y="440">5 · Shared extraction and sampling</text>
+  <text x="600" y="460" class="small">Independent derivation validation</text>
+  <path class="arrow" d="M850 476H740V505H850"/>
+  <text x="530" y="543">6 · Recheck Source, job and deadline</text>
+  <text x="530" y="563" class="small">Accept rows atomically</text>
+  <path class="arrow" d="M850 579H500"/>
+  <text x="25" y="631" class="small">Dataset receives immutable data, never mutable live-tree references. No new budget or deadline is granted.</text>
+</svg>

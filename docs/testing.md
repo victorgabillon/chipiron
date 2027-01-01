@@ -72,6 +72,23 @@ No separate plan, audit packet or owner relay is required for a routine fix.
 Scientific execution, installed qualification and publication retain their own
 scope and source requirements.
 
+Before pushing documentation, diagram, navigation or Sphinx configuration changes,
+build the complete documentation locally using an existing compatible environment.
+Record its tool versions against the pins in `docs/requirements.txt`:
+
+```bash
+/path/to/existing/docs-env/bin/python -m sphinx \
+  -E -W --keep-going -b html -c docs . /path/to/task-output/docs-html
+```
+
+This is the hosted strict HTML check with a fresh document environment (`-E`);
+warnings remain errors. Inspect the affected rendered page and diagram as well.
+Use the existing static SVG convention for diagrams: the configured extensions do
+not render Mermaid fences. Do not suppress an unknown-lexer warning. If local
+tools differ from the pins, report that gap; local feedback does not replace
+the exact pinned hosted check. Reuse an unchanged successful build;
+this documentation check does not require rerunning scientific tests.
+
 Use pytest's existing controls within the same explicit file or node scope:
 
 - `--collect-only -q --no-cov` checks which cases would run without executing them.

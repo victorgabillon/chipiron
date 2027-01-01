@@ -190,18 +190,9 @@ The population handoff is an engineering candidate, not an enabled live executio
 mode. The current live path still publishes Growth-owned `dataset_rows`.
 An independent capture reader must qualify before changing admission or defaults.
 
-```mermaid
-sequenceDiagram
-    participant G as Growth, sole live-tree owner
-    participant A as Existing publication authority
-    participant D as Dataset
-    G->>G: Capture a coherent population under tree ownership
-    G->>A: Publish immutable population and exact Source binding
-    G->>G: Resume search after accepted publication
-    D->>A: Admit that exact Source under original budget/deadline
-    D->>D: Shared extraction, sampling and independent derivation validation
-    D->>A: Recheck source, job and deadline; accept rows atomically
-```
+![Population handoff: Growth captures and publishes an immutable Source before
+resuming search; Dataset admits that exact Source, derives rows independently,
+and rechecks authority before atomic acceptance.](immutable_population_handoff.svg)
 
 For one fixed source, the complete JSONL bytes must match the existing extractor:
 selection, order, metadata, physical histories, values, topology, origins and
