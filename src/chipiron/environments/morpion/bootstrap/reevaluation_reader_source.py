@@ -2,7 +2,10 @@
 
 import json
 import math
+import os
+import sqlite3
 import sys
+import tempfile
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -27,14 +30,22 @@ class ReevaluationReaderSession:
         """Start without any pinned source or published progress."""
         self.view: ShardedTrainingGenerationView | None = None
         self.key: tuple[Path, Path | None, bool, bool] | None = None
+        self.live_view: _LiveNodeIndex | None = None
+        self.live_key: tuple[Path, Ref, Path] | None = None
         self.produced = False
 
     def close(self) -> None:
         """Release the source pin before retiring this process's private cache."""
         view, self.view = self.view, None
+        live_view, self.live_view = self.live_view, None
         self.key = None
-        if view is not None:
-            view.close()
+        self.live_key = None
+        try:
+            if view is not None:
+                view.close()
+        finally:
+            if live_view is not None:
+                live_view.close()
 
     def acquire(
         self,
@@ -66,6 +77,18 @@ class ReevaluationReaderSession:
             self.view.validate_reuse()
         return self.view
 
+    def acquire_live(
+        self, paths: MorpionBootstrapPaths, path: Path, ref: Ref, cache_dir: Path
+    ) -> _LiveNodeIndex:
+        """Retain only this source's private, non-recoverable offset index."""
+        key = (path.resolve(), ref, cache_dir.resolve())
+        if key != self.live_key:
+            self.close()
+        if self.live_view is None:
+            self.live_view = _LiveNodeIndex(paths, path, cache_dir)
+            self.live_key = key
+        return self.live_view
+
 
 _SESSION: ContextVar[ReevaluationReaderSession | None] = ContextVar(
     "reevaluation_reader_session", default=None
@@ -84,6 +107,12 @@ def persistent_reevaluation_reader() -> Iterator[ReevaluationReaderSession]:
     token = _SESSION.set(session)
     try:
         yield session
+    except BaseException as exc:
+        try:
+            session.close()
+        except BaseException as cleanup:
+            exc.add_note(f"Reevaluation reader cleanup failed: {cleanup!r}")
+        raise
     finally:
         _SESSION.reset(token)
         session.close()
@@ -259,40 +288,25 @@ def prepare_live_nodes(
     return file_reference(paths, path)
 
 
-def live_node_window(
-    paths: MorpionBootstrapPaths,
-    state: MorpionBootstrapRunState,
-    generation: int,
+def _scan_live_window(
+    path: Path,
     start_cursor: str | None,
     maximum: int,
+    connection: sqlite3.Connection | None = None,
 ) -> tuple[tuple[TrainingNodeSnapshot, ...], str | None, bool]:
-    """Read the same finite lexical prefix with bounded resident selected payloads."""
-    from .continuous_contract import Source
-    from .derived.provenance import inside
+    """Validate every row, optionally recording offsets in a private cold build."""
     from .generation_publication_io import require
-    from .live_source import file_reference, input_reference, record_at
 
-    require(
-        isinstance(maximum, int) and not isinstance(maximum, bool) and maximum > 0,
-        "Invalid live Reevaluation capacity.",
-    )
-    record = record_at(state, generation)
-    ref = input_reference(
-        paths, state, Source.from_metadata(record["source"]), LIVE_INPUT
-    )
-    require(ref is not None, "Live Reevaluation input has not been prepared by Growth.")
-    assert ref is not None
-    path = inside(paths.work_dir, ref.path)
-    require(
-        file_reference(paths, path) == ref, "Live Reevaluation input bytes changed."
-    )
     selected: list[TrainingNodeSnapshot] = []
     continuation = None
     previous = None
     found_start = start_cursor is None
     count = 0
     with path.open(encoding="utf-8") as source:
-        header = json.loads(next(source))
+        header_line = source.readline()
+        if not header_line:
+            raise StopIteration
+        header = json.loads(header_line)
         require(
             isinstance(header, dict)
             and set(header) == {"schema_version", "node_count"}
@@ -304,7 +318,11 @@ def live_node_window(
             and header["node_count"] >= 0,
             "Malformed live Reevaluation inventory header.",
         )
-        for line in source:
+        while True:
+            position = source.tell() if connection is not None else None
+            line = source.readline()
+            if not line:
+                break
             value = json.loads(line)
             require(isinstance(value, dict), "Malformed live Reevaluation input row.")
             node = _live_node(value)
@@ -314,6 +332,13 @@ def live_node_window(
             )
             previous = node.node_id
             count += 1
+            if connection is not None:
+                # TextIO cookies preserve universal-newline/UTF-8 semantics and
+                # can exceed SQLite's signed 64-bit integer range.
+                connection.execute(
+                    "INSERT INTO updates VALUES (?, ?)",
+                    (node.node_id.encode("utf-8", "surrogatepass"), str(position)),
+                )
             found_start = found_start or node.node_id == start_cursor
             if start_cursor is None or node.node_id >= start_cursor:
                 if len(selected) < maximum:
@@ -322,11 +347,331 @@ def live_node_window(
                     continuation = node.node_id
     require(count == header["node_count"], "Incomplete live Reevaluation inventory.")
     require(found_start, "Finite Reevaluation cursor is absent from its inventory.")
-    require(
-        file_reference(paths, path) == ref,
-        "Live Reevaluation input changed while reading.",
-    )
     return tuple(selected), continuation, continuation is None
+
+
+class _LiveNodeIndex:
+    """Session-owned offsets, authenticated by a complete scan of the exact source.
+
+    Never open a previous process's cache as evidence. Cold independent consumers
+    keep the scan; only an existing retained reader pays for and reuses an index.
+    The source is still fully hashed before and after each window by the caller.
+    """
+
+    def __init__(
+        self, paths: MorpionBootstrapPaths, path: Path, cache_dir: Path
+    ) -> None:
+        """Delay all cache work until a retained reader's first requested window."""
+        self.paths = paths
+        self.path = path
+        self.cache_dir = cache_dir
+        self.index_path: Path | None = None
+        self._connection: sqlite3.Connection | None = None
+        self._stamp: tuple[int, int, int, int, int] | None = None
+        self._data_version: tuple[Any, ...] | None = None
+        self._disabled = False
+
+    def _index_stamp(self) -> tuple[int, int, int, int, int]:
+        assert self.index_path is not None
+        stat = self.index_path.stat()
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+        )
+
+    def validate_reuse(self) -> None:
+        """Refuse replaced or modified offsets, just like the retained reader."""
+        from .generation_publication_io import require
+
+        if self._disabled:
+            return
+        assert self._connection is not None
+        require(
+            self._index_stamp() == self._stamp
+            and self._connection.execute("PRAGMA data_version").fetchone()
+            == self._data_version,
+            "Authenticated live reader index changed during reuse.",
+        )
+
+    def _capacity(self, state: MorpionBootstrapRunState) -> int:
+        """Limit optional offsets within existing scratch, workspace and reservations."""
+        import shutil
+
+        from . import continuous_publication
+        from .config import load_bootstrap_config
+        from .continuous_resources import COMMIT_HEADROOM, logical_bytes, outstanding
+        from .learning_policy import policy_from_metadata
+        from .pipeline_memory import managed_temporary_directory, native_scratch_root
+
+        # A compact index never needs an unbounded allocation merely because the
+        # library caller has no managed policy. Oversized indexes use the scan.
+        maximum = max(64 * 1024, self.path.stat().st_size)
+        if managed_temporary_directory() is None:
+            return maximum
+        policy = policy_from_metadata(
+            load_bootstrap_config(self.paths.bootstrap_config_path).metadata
+        )
+        assert policy is not None  # require_reader_disk_headroom already checked it
+        output, scratch = (
+            outstanding(self.paths, state)
+            if continuous_publication.enabled(state)
+            else (0, 0)
+        )
+        return max(
+            0,
+            min(
+                maximum,
+                policy.max_scratch_mb * 2**20
+                - logical_bytes(native_scratch_root(self.paths.work_dir))
+                - scratch,
+                policy.max_workspace_mb * 2**20
+                - logical_bytes(self.paths.work_dir)
+                - output
+                - scratch
+                - COMMIT_HEADROOM,
+                shutil.disk_usage(self.paths.work_dir).free
+                - policy.min_free_disk_mb * 2**20
+                - output
+                - scratch
+                - COMMIT_HEADROOM,
+            ),
+        )
+
+    def _build(
+        self,
+        state: MorpionBootstrapRunState,
+        start_cursor: str | None,
+        maximum: int,
+    ) -> tuple[tuple[TrainingNodeSnapshot, ...], str | None, bool]:
+        from chipiron.utils.path_runtime import assert_test_output_path
+
+        from .continuous_resources import (
+            AdmissionDeferredError,
+            require_reader_disk_headroom,
+        )
+        from .generation_publication_io import require
+        from .sharded_training_reader import _configure_connection
+
+        directory = self.cache_dir.resolve()
+        require(
+            directory != self.path.parent and self.path.parent not in directory.parents,
+            "Live reader cache must be outside the source input directory.",
+        )
+        assert_test_output_path(directory)
+        try:
+            require_reader_disk_headroom(state=state)
+        except AdmissionDeferredError:
+            self._disabled = True
+            return _scan_live_window(self.path, start_cursor, maximum)
+        byte_limit = self._capacity(state)
+        if byte_limit < 4 * 4096:
+            self._disabled = True
+            return _scan_live_window(self.path, start_cursor, maximum)
+        directory.mkdir(parents=True, exist_ok=True)
+        descriptor, name = tempfile.mkstemp(
+            prefix="live-reevaluation-", suffix=".sqlite3", dir=directory
+        )
+        self.index_path = Path(name)
+        created = os.fstat(descriptor)
+        try:
+            connection = sqlite3.connect(self.index_path)
+            try:
+                require(
+                    self._index_stamp()[:2] == (created.st_dev, created.st_ino),
+                    "Live reader index replaced during construction.",
+                )
+                _configure_connection(connection)
+                connection.execute("PRAGMA journal_mode=OFF")
+                connection.execute("PRAGMA synchronous=OFF")
+                connection.execute("PRAGMA page_size=4096")
+                # Main + TEMP page ceilings fit the one capacity. No journal,
+                # TEMP table or sorting operation is needed by these PK queries.
+                connection.execute("PRAGMA temp.journal_mode=OFF")
+                connection.execute("PRAGMA temp.max_page_count=1")
+                connection.execute(f"PRAGMA max_page_count={byte_limit // 4096 - 1}")
+                # UTF-8 surrogate-pass order includes escaped lone surrogates;
+                # the index retains no payloads or additional semantic authority.
+                connection.execute(
+                    "CREATE TABLE updates (node_id BLOB PRIMARY KEY, position TEXT NOT NULL)"
+                )
+                result = _scan_live_window(self.path, start_cursor, maximum, connection)
+                connection.commit()
+                require(
+                    connection.execute("PRAGMA integrity_check").fetchone() == ("ok",),
+                    "Live reader index validation failed.",
+                )
+                self._stamp = self._index_stamp()
+                require(
+                    self._stamp[:2] == (created.st_dev, created.st_ino),
+                    "Live reader index replaced during construction.",
+                )
+            except BaseException as exc:
+                try:
+                    connection.close()
+                except BaseException as cleanup:
+                    exc.add_note(f"Live index connection cleanup failed: {cleanup!r}")
+                raise
+            else:
+                connection.close()
+            require(
+                self._index_stamp() == self._stamp,
+                "Live reader index changed before reopening.",
+            )
+            self._connection = sqlite3.connect(
+                f"{self.index_path.as_uri()}?mode=ro", uri=True
+            )
+            _configure_connection(self._connection)
+            self._connection.execute("PRAGMA temp.journal_mode=OFF")
+            self._connection.execute("PRAGMA temp.max_page_count=1")
+            require(
+                self._index_stamp() == self._stamp,
+                "Live reader index changed while reopening.",
+            )
+            self._data_version = self._connection.execute(
+                "PRAGMA data_version"
+            ).fetchone()
+            return result
+        finally:
+            os.close(descriptor)
+
+    def window(
+        self,
+        state: MorpionBootstrapRunState,
+        start_cursor: str | None,
+        maximum: int,
+    ) -> tuple[tuple[TrainingNodeSnapshot, ...], str | None, bool]:
+        """Decode only requested rows after the complete first validation."""
+        from .generation_publication_io import require
+        from .sharded_training_reader import _select_finite_node_window
+
+        if self._disabled:
+            return _scan_live_window(self.path, start_cursor, maximum)
+        if self._connection is None:
+            try:
+                return self._build(state, start_cursor, maximum)
+            except sqlite3.OperationalError as exc:
+                if getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
+                    raise
+                try:
+                    self.close()
+                except BaseException as cleanup:
+                    exc.add_note(f"Live index capacity cleanup failed: {cleanup!r}")
+                    raise exc from cleanup
+                self._disabled = True
+                return _scan_live_window(self.path, start_cursor, maximum)
+        self.validate_reuse()
+        if start_cursor is not None and not isinstance(start_cursor, str):
+            return _scan_live_window(self.path, start_cursor, maximum)
+        keys, continuation, finished = _select_finite_node_window(
+            self._connection,
+            None
+            if start_cursor is None
+            else start_cursor.encode("utf-8", "surrogatepass"),
+            min(maximum, 2**63 - 2),
+            absent_message="Finite Reevaluation cursor is absent from its inventory.",
+        )
+        selected: list[TrainingNodeSnapshot] = []
+        with self.path.open(encoding="utf-8") as source:
+            for key in keys:
+                row = self._connection.execute(
+                    "SELECT position FROM updates WHERE node_id=?", (key,)
+                ).fetchone()
+                assert row is not None
+                source.seek(int(row[0]))
+                value = json.loads(source.readline())
+                require(
+                    isinstance(value, dict), "Malformed live Reevaluation input row."
+                )
+                node = _live_node(value)
+                require(
+                    node.node_id.encode("utf-8", "surrogatepass") == key,
+                    "Live reader offset differs from its inventory.",
+                )
+                selected.append(node)
+        return (
+            tuple(selected),
+            None
+            if continuation is None
+            else continuation.decode("utf-8", "surrogatepass"),
+            finished,
+        )
+
+    def close(self) -> None:
+        """Release and discard this lifetime's disposable offsets, even on failure."""
+        connection, self._connection = self._connection, None
+        try:
+            if connection is not None:
+                connection.close()
+        except BaseException as exc:
+            try:
+                if self.index_path is not None:
+                    self.index_path.unlink(missing_ok=True)
+            except BaseException as cleanup:
+                exc.add_note(f"Live index file cleanup failed: {cleanup!r}")
+            raise
+        else:
+            if self.index_path is not None:
+                self.index_path.unlink(missing_ok=True)
+
+
+def live_node_window(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    generation: int,
+    start_cursor: str | None,
+    maximum: int,
+) -> tuple[tuple[TrainingNodeSnapshot, ...], str | None, bool]:
+    """Authenticate the entire source; retain offsets only in an existing session."""
+    from .continuous_contract import Source
+    from .derived.provenance import inside
+    from .generation_publication_io import require
+    from .live_source import file_reference, input_reference, record_at
+    from .pipeline_memory import reader_cache_directory
+
+    session = active_reader_session()
+    try:
+        require(
+            isinstance(maximum, int) and not isinstance(maximum, bool) and maximum > 0,
+            "Invalid live Reevaluation capacity.",
+        )
+        record = record_at(state, generation)
+        ref = input_reference(
+            paths, state, Source.from_metadata(record["source"]), LIVE_INPUT
+        )
+        require(
+            ref is not None, "Live Reevaluation input has not been prepared by Growth."
+        )
+        assert ref is not None
+        path = inside(paths.work_dir, ref.path)
+        require(
+            file_reference(paths, path) == ref, "Live Reevaluation input bytes changed."
+        )
+        view = None
+        if session is None:
+            result = _scan_live_window(path, start_cursor, maximum)
+        else:
+            directory = reader_cache_directory(work_dir=paths.work_dir)
+            assert directory is not None
+            view = session.acquire_live(paths, path, ref, directory)
+            result = view.window(state, start_cursor, maximum)
+        require(
+            file_reference(paths, path) == ref,
+            "Live Reevaluation input changed while reading.",
+        )
+        if view is not None:
+            view.validate_reuse()
+    except BaseException as exc:
+        if session is not None:
+            try:
+                session.close()
+            except BaseException as cleanup:
+                exc.add_note(f"Live reader cleanup failed: {cleanup!r}")
+        raise
+    else:
+        return result
 
 
 if __name__ == "__main__":

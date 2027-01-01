@@ -47,6 +47,25 @@ experiment, start with the recorded producer and saved recipe.
 - **Queued Reevaluation.** [The queue](../../src/chipiron/environments/morpion/bootstrap/reevaluation_queue.py)
   can hold several chunks. Growth commits progress through the receipt.
   Distinguish pending files from accepted updates.
+  For live compact inputs, the existing persistent Reevaluation reader retains
+  a private offset index after validating the complete inventory. Later windows
+  decode only selected rows, while every call still authenticates all source bytes
+  before and after reading. The same reader serves Python and native projections;
+  finite inclusive cursors, Python Unicode ordering and text newline semantics
+  stay unchanged. Independent acceptance without a retained session still performs
+  the full scan and creates no index. Offsets live in the existing accounted reader
+  scratch namespace, close on source/scope change or failure, and are discarded
+  on session shutdown. Interrupted files are never reopened as validation evidence;
+  modified or replaced live indexes refuse, including replacement during construction
+  or reopening. Main and TEMP SQLite page limits fit the available existing scratch,
+  workspace and reservation envelope; journals are disabled and window queries use
+  the primary-key index without sorting spill. Insufficient capacity or SQLite FULL
+  disables this optional index for that session/source and retains the complete scan.
+  Source/schema failures still refuse, including after capacity fallback. The existing
+  native monitor continues to own aggregate concurrent usage. Neither model selection, source pins,
+  deadlines nor recovery authority moves into this cache. Thus warm parsing is
+  O(window), full authentication remains O(source bytes), and independent cold
+  acceptance remains O(inventory). See [live index regressions](../../tests/environments/test_morpion_live_reader_index.py).
 - **Continuation.** Compare [ordinary resume](../morpion_run_lifecycle.md) with
   [explicit recipe changes in a descendant](../research/morpion_quiescent_fork.md).
   See [transition tests](../../tests/environments/test_morpion_recipe_transition.py).
