@@ -79,6 +79,15 @@ def _finish(c: Any, state: Any, job: str = "reader") -> None:
         )
 
 
+def _assert_warm_pending(
+    actual: Any, expected: Any, *, decodes: int, hashes: int, selected: int
+) -> None:
+    """Protect complete output and authentication before checking avoided work."""
+    assert actual == expected, "Growth reader output changed"
+    assert hashes == 3, "Growth reader authentication count changed"
+    assert decodes <= selected, "Growth warm reader decoded beyond selected window"
+
+
 def test_pending_promotion_and_validation_share_only_growth_reader(
     owned: Any, compact: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -150,8 +159,44 @@ def test_pending_promotion_and_validation_share_only_growth_reader(
         hashes.clear()
         state = _begin(c, "next")
         with growth_receipt_ownership(f.paths):
-            assert (
-                live_growth._pending(
+            warm = live_growth._pending(
+                f.paths,
+                f.state,
+                c.runner,
+                tracker,
+                f.model,
+                c.incarnation,
+                source,
+                0.1,
+                c.owner,
+            )
+        _assert_warm_pending(
+            warm,
+            result,
+            decodes=len(calls),
+            hashes=len(hashes),
+            selected=len(patch.rows),
+        )
+        assert c.owner._reevaluation_reader is consumer
+        assert reader.active_reader_session() is producer
+        _finish(c, state, "next")
+
+        # A realistic caller regression can preserve all scientific output while
+        # discarding the retained reader at every window. Exercise the same real
+        # pending path and require its ordinary work guard to detect that bypass.
+        original_window = reader.live_node_window
+
+        def cold_window(*args: Any, **kwargs: Any) -> Any:
+            with reader.persistent_reevaluation_reader():
+                return original_window(*args, **kwargs)
+
+        calls.clear()
+        hashes.clear()
+        state = _begin(c, "bypassed")
+        with monkeypatch.context() as bypass:
+            bypass.setattr(reader, "live_node_window", cold_window)
+            with growth_receipt_ownership(f.paths):
+                cold = live_growth._pending(
                     f.paths,
                     f.state,
                     c.runner,
@@ -162,12 +207,20 @@ def test_pending_promotion_and_validation_share_only_growth_reader(
                     0.1,
                     c.owner,
                 )
-                == result
+        with pytest.raises(
+            AssertionError, match="Growth warm reader decoded beyond selected window"
+        ):
+            _assert_warm_pending(
+                cold,
+                result,
+                decodes=len(calls),
+                hashes=len(hashes),
+                selected=len(patch.rows),
             )
-        assert len(calls) == len(patch.rows) and len(hashes) == 3
         assert c.owner._reevaluation_reader is consumer
-        assert reader.active_reader_session() is producer
-        _finish(c, state, "next")
+        assert reader.active_reader_session() is producer and producer.produced
+        assert c.paths.run_state_path.read_bytes() == before
+        _finish(c, state, "bypassed")
     assert reader.active_reader_session() is None
     assert consumer.live_view is not None
 
