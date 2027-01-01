@@ -464,16 +464,15 @@ def test_real_live_dataset_admission_and_acceptance_share_one_authority(
     _prepare_live_dataset(consumer)
 
 
-def test_live_training_consumes_and_accepts_without_reading_recovery(
-    consumer: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A real two-candidate cohort uses Ready, own parents and one live acceptance."""
+def _prepare_live_training(
+    f: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> MorpionBootstrapRunState:
+    """Share the actual tiny accepted cohort and all its authority assertions."""
     from chipiron.environments.morpion.bootstrap.continuous_resources import (
         output_remaining,
     )
     from chipiron.utils.bounded_output import output_allowance
 
-    f = consumer
     _prepare_live_dataset(f)
 
     def no_recovery(*_args: Any, **_kwargs: Any) -> Any:
@@ -601,6 +600,14 @@ def test_live_training_consumes_and_accepts_without_reading_recovery(
         assert actual.active_evaluator_name == admitted.active_evaluator_name
         assert actual.generation == admitted.generation
     assert f.paths.run_state_path.read_bytes() == f.recovery
+    return actual
+
+
+def test_live_training_consumes_and_accepts_without_reading_recovery(
+    consumer: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real two-candidate cohort uses Ready, own parents and one live acceptance."""
+    _prepare_live_training(consumer, monkeypatch)
 
 
 @pytest.mark.parametrize("damage", ["stale", "incarnation", "descriptor"])

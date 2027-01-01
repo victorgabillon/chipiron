@@ -174,13 +174,15 @@ def _runtime_dependencies(
     it is never called for an ordinary logical acceptance.
 
     Hot callers own the frozen all-participant barrier and tree/publication locks.
-    Only within that invocation may an unchanged file reuse its first full hash.
+    Only within that invocation may an unchanged file reuse its first full hash
+    or Training borrow the same fully validated accepted Dataset identity.
     Cold restoration retains independent full reads, without that ownership premise.
     """
     from . import continuous_publication as continuous
     from . import dataset_publication, training_publication
     from .record_archive import NAMESPACE, read_record_witness
 
+    state_identity = None if recovering else object_digest(asdict(state))
     config = load_bootstrap_config(paths.bootstrap_config_path)
     require(
         bootstrap_config_sha256(config) == state.metadata["bootstrap_config_hash"],
@@ -334,14 +336,29 @@ def _runtime_dependencies(
             visit(ref, "source/inputs")
         visit(descriptor, "source")
         visit(record, "source")
+        dataset_identity_json = None
         if "accepted_dataset" in record:
-            dataset_publication.accepted_dataset_identity(
+            identity = dataset_publication.accepted_dataset_identity(
                 paths, state, source.generation
             )
+            if not recovering:
+                # All source/result files above are already in this inventory's
+                # fences. Keep a value, never an alias into mutable run metadata.
+                dataset_identity_json = json.dumps(identity, sort_keys=True)
         if "accepted_training" in record:
-            training_publication.accepted_selected_model(
-                paths, state, source.generation
-            )
+            if dataset_identity_json is None:
+                training_publication.accepted_selected_model(
+                    paths, state, source.generation
+                )
+            else:
+                # Private frozen-inventory bridge; public readers fully revalidate.
+                # pylint: disable-next=protected-access
+                training_publication._accepted_selected_model(
+                    paths,
+                    state,
+                    source.generation,
+                    dataset_identity_json=dataset_identity_json,
+                )
     if continuous.enabled(state):
         frame = continuous.load_frame(paths, state)
         for ref, slot_record in continuous.slot_records(paths, frame).items():
@@ -383,6 +400,10 @@ def _runtime_dependencies(
             artifact_stat_identity(checked) == before,
             "Recovery dependency changed during inventory.",
         )
+    require(
+        state_identity is None or object_digest(asdict(state)) == state_identity,
+        "Recovery state changed during inventory.",
+    )
     return refs, models
 
 

@@ -166,8 +166,9 @@ class DatasetConfidenceContext:
         source: str,
         *,
         explicit: bool = False,
+        _include_source_value_contract: bool = True,
     ) -> dict[str, Any]:
-        """Associate the raw scalar with its actual source, never node flags."""
+        """Validate the selected source; scalar-only consumers may omit its copy."""
         contract = self.load_contract(node.node_id)
         values, certainties = _validated_value_contract(contract)
         slot = (
@@ -222,7 +223,7 @@ class DatasetConfidenceContext:
                     and self.mixed_source.origins[direct_origin].kind == "ema_patch_v1",
                 ),
             }
-        return {
+        result = {
             **origin_metadata,
             "contract": CONFIDENCE_CONTRACT,
             "node_is_exact": node.is_exact,
@@ -234,8 +235,10 @@ class DatasetConfidenceContext:
             "training_target_value": value,
             "training_target_source": "raw_target",
             "training_target_certainty": certainty,
-            "source_value_contract": copy.deepcopy(dict(contract)),
         }
+        if _include_source_value_contract:
+            result["source_value_contract"] = copy.deepcopy(dict(contract))
+        return result
 
 
 def _validated_value_contract(
