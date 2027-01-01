@@ -891,8 +891,7 @@ def _failed_accounting(
         usage == record["usage"]
         and usage["session"] == launch["native_session"]
         and usage["reason"] == receipt["reason"]
-        and usage["elapsed_seconds"] == consumed
-        and data["consumed_seconds"] <= consumed
+        and usage["elapsed_seconds"] == consumed >= data["consumed_seconds"]
         and math.isclose(
             _number(receipt["elapsed_seconds"]),
             consumed - launch["consumed_seconds"],

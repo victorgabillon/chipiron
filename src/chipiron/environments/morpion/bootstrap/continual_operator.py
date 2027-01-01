@@ -698,7 +698,8 @@ def _run_monitored(
 
             try:
                 finalize_failed_session_owned(paths)
-            except BaseException as accounting_error:
+            # Persistence interruption must not replace the original failure.
+            except BaseException as accounting_error:  # pylint: disable=broad-exception-caught
                 primary.add_note(
                     "FAILED accounting was not sealed: "
                     f"{type(accounting_error).__name__}: {accounting_error}"
