@@ -9,6 +9,13 @@ Trace one real caller, owner, reader and behavioral test. Recover the reason for
 the design from code, its contract or history; name the changed constraint before
 reversing it. Use `docs/ecosystem.md` to locate responsibility.
 
+For a consequential replacement, search targeted Git history (including old names
+and deleted paths), sibling owners, alternative execution modes and existing tests.
+In the existing PR or nearest design note, answer: what already solves this, which
+installed caller uses or bypasses it, why direct reuse is insufficient, and which
+test protects the useful property afterward. Distinguish missing, disabled,
+superseded and incompatible mechanisms; do not assume a new path is faster.
+
 Compare extending today's mechanism with one materially different alternative.
 Show both call sites and one plausible next change. Count caller knowledge about
 ordering, failures, configuration, cost, cleanup and recovery. Omit a layer if
@@ -47,3 +54,16 @@ or hard-to-reverse contracts; settled implementation needs no new design approva
 Update the nearest contract for lasting changes. When relevant work reveals a
 misleading instruction, cite the concrete mistake or successful example and replace
 stale advice; keep small tasks easy and executable invariants in tests.
+
+Record consequential decisions briefly in that contract: evidence, alternatives,
+selected tradeoff, scientific/resource effects, interruption and cold recovery,
+executable protection and a condition for reconsideration. Link superseded decisions.
+Account for the previous implementation: consolidate, retire through the reviewed
+change, or name its continuing consumer. Preserve historical evidence and runtimes.
+
+For performance, protect the real caller as well as the helper: count meaningful
+work, exercise cold/warm/refusal paths, and demonstrate a controlled bypass is
+detected without changing scientific outputs. Prefer properties permitting a better
+implementation over exact incidental call sequences. Keep representative timings
+and peak resource measurements in bounded qualification; no wall-clock CI threshold
+or duplicate expensive lane follows from this guidance.

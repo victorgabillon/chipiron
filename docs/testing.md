@@ -87,6 +87,23 @@ Keep small contracts beside their component; use shared preparation only when
 its inputs are identical and every mutable trial remains independent. Retain the
 real end-to-end witness for behavior that crosses processes or package boundaries.
 
+Before pushing changes to a consumer discovered by `scripts/capability_inventory.py`
+or to `specs/capabilities.json`, also run the inexpensive
+`make test-capabilities PYTHON=/path/to/existing/env/bin/python` selection in the
+compatible existing environment. Review the affected Python/Rust support decision
+and success/refusal evidence before changing a fingerprint; never regenerate it
+merely to make the gate pass. Existing paired and installed checks remain required.
+
+For a material optimization, retain output and refusal checks plus a deterministic
+bound through its production consumer. A small operation-count fixture should catch
+repeated parsing, replay, validation or traversal even if the scientific output is
+unchanged. Demonstrate detection using a test-only bypass or previous implementation;
+never merge the deliberate production regression. Use events/barriers for concurrency,
+not machine-dependent speed thresholds. The runtime map's
+[computational contracts](architecture/morpion_bootstrap_runtime_map.md#computational-contracts-and-their-consumers)
+link the existing guards. They run in existing selections; measurements of cold cost,
+amortization, peak resources and useful throughput remain separate qualification.
+
 Activation crash tests share only earned, immutable preparation within one worker;
 every crash uses a private copy and its original real child/recovery sequence.
 Changing a preparation helper requires its isolation test and representative crash

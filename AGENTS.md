@@ -32,6 +32,15 @@ revision and relevant edits; distinguish source changes from the package used by
   recoverable history. Require a named consumer for compatibility bridges.
 - Update the nearest guide when an operator command, default or ownership contract
   changes. Link authoritative definitions; keep transient status out of repository docs.
+- Before replacing a consequential reader, cache, worker or persistence path, trace
+  its installed caller and search current code, targeted history and sibling owners
+  for existing solutions. Explain what is reused, bypassed, incompatible or retired.
+  Follow [the design guidance](.agents/skills/chipiron-design/SKILL.md); routine fixes
+  need no separate design record.
+- Preserve computational benefits as well as outputs. Use deterministic work counts
+  and a real consumer regression, with a test-only bypass or prior behavior proving
+  it detects lost reuse. Keep timing studies separate. Update the nearest architecture
+  decision and tests together when intentionally changing a protected work bound.
 - At authorized integration, verify the resulting default identity and the disposition
   of this task's PR/branch/worktree. Retire only authorized targets after preservation
   and usage checks. Do not invent a whole-workspace cleanup gate for routine changes.
