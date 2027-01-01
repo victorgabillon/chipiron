@@ -483,6 +483,17 @@ workspace for later authorized retirement rather than an unbounded recursive
 delete during closure. Kernel scheduling and uninterruptible I/O prevent an OS
 hard-real-time guarantee; failed exit verification must remain explicit.
 
+`test_morpion_live_final_accounting.py` composes the actual monitor, managed launch
+and finalizer, full one-node runtime cuts, and inspection after the monitor exits.
+Its accelerated clock includes previously consumed credit. A normal final cut
+permits a validated pause close; interruption at final verification preserves the
+last positive cut and factual native usage, while managed accounting remains
+blocked/uncertain and existing recovery entrypoints refuse. Inert participants
+provide real kernel identities and group reaping without scientific dispatch.
+This accelerated regression covers lifecycle composition, not full-size checkpoint
+timing or permission to resume a failed session. Qualify the exact installed
+candidate separately; matching version strings alone are insufficient.
+
 ### Waiting on operational ownership
 
 Admitted publication, shared preparation and split-cache locks inherit the earliest
