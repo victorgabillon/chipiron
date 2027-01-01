@@ -116,7 +116,10 @@
         "tests/environments/test_morpion_live_runtime_owner.py",
         "tests/environments/test_morpion_persistent_workers.py",
         "tests/environments/test_morpion_persistent_shutdown.py",
-        "tests/environments/test_morpion_live_promotion_liveness.py"
+        "tests/environments/test_morpion_live_promotion_liveness.py",
+        "tests/environments/test_morpion_growth_reader_retention.py::test_pending_promotion_and_validation_share_only_growth_reader",
+        "tests/environments/test_morpion_growth_reader_retention.py::test_runner_accessors_and_projection_sources_share_retention_contract",
+        "tests/environments/test_morpion_growth_reader_retention.py::test_runtime_reset_cannot_reuse_offsets_or_retain_old_graph"
       ]
     },
     {
@@ -487,7 +490,7 @@
         "acceptance-ema",
         "performance-observations"
       ],
-      "review": "Approved admitted-work-only promotion scheduling and current-incumbent Reevaluation prerequisite use the common Python application authority for either backend. No backend algorithm, numerical policy, recovery format or native capacity changes; real-service Python adversarial/cold witnesses and existing optional native consumer qualification remain distinct."
+      "review": "Approved admitted-work-only promotion scheduling and current-incumbent Reevaluation prerequisite use the common Python application authority for either backend. No backend algorithm, numerical policy, recovery format or native capacity changes; real-service Python adversarial/cold witnesses and existing optional native consumer qualification remain distinct. Growth also owns an independent retained Reevaluation reader inside the real pending/promote boundary. Weak identity binds the actual scientific runtime; source/owner replacement, failure and disposal invalidate offsets, with all three source hashes and independent producer/consumer validation preserved. Python/native runtime-accessor and projection fixtures cover the shared application contract, not compiled native scale."
     },
     "src/chipiron/environments/morpion/bootstrap/live_inputs.py": {
       "surface_sha256": "d1b8806b00e9515339b8f820948c3c205a449af845ecb43eb3580a89a4bbc5f2",

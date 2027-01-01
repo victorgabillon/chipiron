@@ -72,6 +72,23 @@ No separate plan, audit packet or owner relay is required for a routine fix.
 Scientific execution, installed qualification and publication retain their own
 scope and source requirements.
 
+Before pushing documentation, diagram, navigation or Sphinx configuration changes,
+build the complete documentation locally using an existing compatible environment.
+Record its tool versions against the pins in `docs/requirements.txt`:
+
+```bash
+/path/to/existing/docs-env/bin/python -m sphinx \
+  -E -W --keep-going -b html -c docs . /path/to/task-output/docs-html
+```
+
+This is the hosted strict HTML check with a fresh document environment (`-E`);
+warnings remain errors. Inspect the affected rendered page and diagram as well.
+Use the existing static SVG convention for diagrams: the configured extensions do
+not render Mermaid fences. Do not suppress an unknown-lexer warning. If local
+tools differ from the pins, report that gap; local feedback does not replace
+the exact pinned hosted check. Reuse an unchanged successful build;
+this documentation check does not require rerunning scientific tests.
+
 Use pytest's existing controls within the same explicit file or node scope:
 
 - `--collect-only -q --no-cov` checks which cases would run without executing them.
@@ -86,6 +103,23 @@ code passed, and never replace the exact regression selection or CI evidence.
 Keep small contracts beside their component; use shared preparation only when
 its inputs are identical and every mutable trial remains independent. Retain the
 real end-to-end witness for behavior that crosses processes or package boundaries.
+
+Before pushing changes to a consumer discovered by `scripts/capability_inventory.py`
+or to `specs/capabilities.json`, also run the inexpensive
+`make test-capabilities PYTHON=/path/to/existing/env/bin/python` selection in the
+compatible existing environment. Review the affected Python/Rust support decision
+and success/refusal evidence before changing a fingerprint; never regenerate it
+merely to make the gate pass. Existing paired and installed checks remain required.
+
+For a material optimization, retain output and refusal checks plus a deterministic
+bound through its production consumer. A small operation-count fixture should catch
+repeated parsing, replay, validation or traversal even if the scientific output is
+unchanged. Demonstrate detection using a test-only bypass or previous implementation;
+never merge the deliberate production regression. Use events/barriers for concurrency,
+not machine-dependent speed thresholds. The runtime map's
+[computational contracts](architecture/morpion_bootstrap_runtime_map.md#computational-contracts-and-their-consumers)
+link the existing guards. They run in existing selections; measurements of cold cost,
+amortization, peak resources and useful throughput remain separate qualification.
 
 Activation crash tests share only earned, immutable preparation within one worker;
 every crash uses a private copy and its original real child/recovery sequence.

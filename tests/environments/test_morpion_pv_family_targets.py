@@ -8,8 +8,17 @@ from typing import TYPE_CHECKING, get_args
 import pytest
 
 import chipiron.environments.morpion.bootstrap.pv_family_targets as pv
+from chipiron.environments.morpion.bootstrap import dataset_family_targets
+from tests.environments.test_python_population_sampling import (
+    PopulationRunner,
+    extract,
+    population,
+)
 
 if TYPE_CHECKING:
+    from pathlib import Path
+    from typing import Any
+
     from pytest import MonkeyPatch
 
 
@@ -97,6 +106,49 @@ def test_pv_transposed_suffix_reuses_links_and_keeps_family_order() -> None:
     updated = pv.principal_variation_families_from_selected_child(counted)
     assert tuple(updated.items()) == tuple(_legacy_families(dict(counted)).items())
     assert counted.lookups == known_count
+
+
+@pytest.mark.fast
+def test_live_dataset_writer_preserves_pv_suffix_work_bound(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The real input writer must use suffix reuse, not merely an unused helper."""
+    mappings: list[_CountingChildren] = []
+    targets = dataset_family_targets.family_adjusted_targets
+
+    def counted_targets(**kwargs: Any) -> pv.PvFamilyTargets:
+        children = _CountingChildren(kwargs["selected_child_by_node"])
+        mappings.append(children)
+        return targets(**{**kwargs, "selected_child_by_node": children})
+
+    def require_linear_work(children: _CountingChildren) -> None:
+        known = set(children) | {
+            child for child in children.values() if child is not None
+        }
+        assert children.lookups <= len(known), "PV suffix work bound exceeded"
+
+    monkeypatch.setattr(
+        dataset_family_targets, "family_adjusted_targets", counted_targets
+    )
+    actual = extract(
+        PopulationRunner(population()), tmp_path / "memoized.jsonl", deferred=True
+    )
+    assert len(mappings) == 1, "The input writer bypassed the shared family consumer"
+    require_linear_work(mappings[0])
+
+    # Reconnect the historical, scientifically equivalent traversal through the
+    # same real writer. Complete output stays equal; the same work guard fails.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            pv, "principal_variation_families_from_selected_child", _legacy_families
+        )
+        previous = extract(
+            PopulationRunner(population()), tmp_path / "legacy.jsonl", deferred=True
+        )
+    assert previous == actual
+    assert len(mappings) == 2
+    with pytest.raises(AssertionError, match="PV suffix work bound exceeded"):
+        require_linear_work(mappings[1])
 
 
 @pytest.mark.parametrize(

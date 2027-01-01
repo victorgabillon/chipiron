@@ -1012,6 +1012,55 @@ def test_early_workflow_checks_without_coverage() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("failure", ["none", "update", "install"])
+def test_system_installation_preserves_failure_and_partial_log(
+    tmp_path: Path, failure: str
+) -> None:
+    """The real hosted script stops on setup failure and retains its exact output."""
+    sudo = tmp_path / "sudo"
+    sudo.write_text(
+        "#!/usr/bin/env bash\n"
+        'echo "$*" >> "$APT_CALLS"\n'
+        'echo "fake apt: $*"\n'
+        'if [[ "$APT_FAILURE" != none && " $* " == *" $APT_FAILURE "* ]]; '
+        "then exit 42; fi\n"
+    )
+    sudo.chmod(0o755)
+    calls = tmp_path / "apt-calls"
+    result = subprocess.run(
+        ["bash", str(ROOT / ".github/scripts/install_system_dependencies.sh")],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "APT_CALLS": str(calls),
+            "APT_FAILURE": failure,
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    commands = calls.read_text().splitlines()
+    assert len(commands) == (1 if failure == "update" else 2)
+    assert result.returncode == (0 if failure == "none" else 42)
+    assert ("::error title=System dependency installation failed" in result.stdout) == (
+        failure != "none"
+    )
+    assert (tmp_path / ".ci-reports/system-dependencies.log").read_text() == "".join(
+        f"fake apt: {command}\n" for command in commands
+    )
+    assert "APT::Update::Error-Mode=any update" in commands[0]
+    for command in commands:
+        assert "Acquire::http::Timeout=30" in command
+        assert "Acquire::https::Timeout=30" in command
+        assert "Acquire::Retries=0" in command
+        assert "DPkg::Lock::Timeout=60" in command
+    if len(commands) == 2:
+        assert commands[1].startswith("env DEBIAN_FRONTEND=noninteractive apt-get ")
+        assert "--fix-missing" not in commands[1]
+
+
 def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts() -> (
     None
 ):
@@ -1029,6 +1078,19 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
     assert [x["lane"] for x in job["strategy"]["matrix"]["include"]] == list(gate.LANES)
     assert job["strategy"]["fail-fast"] == "false" and job["timeout-minutes"] == "120"
     steps = job["steps"]
+    for name in ("pytest", "static"):
+        system = next(
+            s
+            for s in jobs[name]["steps"]
+            if s.get("name") == "Install system deps (Qt + OpenGL bits)"
+        )
+        assert system["timeout-minutes"] == "5"
+        assert system["run"] == "bash .github/scripts/install_system_dependencies.sh"
+        assert "continue-on-error" not in system
+        if name == "pytest":
+            assert system["if"] == "matrix.lane != 'dashboard'"
+        else:
+            assert "if" not in system
     full = next(s for s in steps if s.get("name") == "Test installed package")
     assert full["timeout-minutes"] == "60"
     assert (
@@ -1094,6 +1156,7 @@ def test_workflow_preserves_resource_selection_identity_and_aggregate_contracts(
         if step.get("name") == "Dashboard installed-package regression"
     )
     assert dashboard["if"] == "matrix.lane == 'dashboard'"
+    assert dashboard["env"]["MPLBACKEND"] == "Agg"
     assert "--no-cov -n 0" in dashboard["run"]
     assert "import streamlit" in dashboard["run"]
     verify = [s for s in steps if "verify-candidate" in s.get("run", "")]

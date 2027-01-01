@@ -15,6 +15,9 @@ data and engines. Most focused checks can use existing local dependencies.
 3. Describe the behavior change, tests run and remaining risks. For persistence
    changes, explain what happens to old data and how recovery is tested.
    For performance claims, include the baseline, workload and elapsed time.
+   For consequential replacements, briefly identify the reused mechanism, its real
+   caller, the reason direct reuse was insufficient and the fate of the previous
+   path. Link the nearest architecture decision instead of creating another report.
 4. Keep experiments and generated outputs outside the source tree. See the
    [artifact policy](docs/maintenance/artifacts.md).
 
@@ -28,6 +31,16 @@ For Python/native search changes, review the owned
 success/refusal evidence or document an intentional support difference. A discovered
 extension needs a support decision; updating a fingerprint alone is not that decision.
 Keep upstream candidate, pinned native build and installed consumer results distinct.
+Run `make test-capabilities` with the compatible existing `PYTHON` before pushing
+changes to discovered consumers or their support declarations.
+
+Material optimizations need output/refusal parity and a deterministic work bound
+through the application consumer. Demonstrate that a prior inefficient path or a
+test-only bypass fails the guard. Use counts, scaling and controlled interleavings;
+keep machine-dependent timing thresholds out of ordinary CI. Review intentional
+relaxations with measured tradeoffs and replacement protection. The
+[runtime map](docs/architecture/morpion_bootstrap_runtime_map.md#computational-contracts-and-their-consumers)
+links current Morpion protections and their limits.
 
 Use one accountable maintainer for a task. A small bug fix needs a reproducing
 behavioral check, its implementation and a concise result; it does not need a

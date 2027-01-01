@@ -101,6 +101,16 @@ def active_reader_session() -> ReevaluationReaderSession | None:
 
 
 @contextmanager
+def activate_reader_session(session: ReevaluationReaderSession) -> Iterator[None]:
+    """Activate an independently owned reader only for its caller's bounded scope."""
+    token = _SESSION.set(session)
+    try:
+        yield
+    finally:
+        _SESSION.reset(token)
+
+
+@contextmanager
 def persistent_reevaluation_reader() -> Iterator[ReevaluationReaderSession]:
     """Release retained resources on normal shutdown, signals and job failures."""
     session = ReevaluationReaderSession()

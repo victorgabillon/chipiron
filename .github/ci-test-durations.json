@@ -712,6 +712,7 @@
         "tests/environments/test_morpion_continuous_races.py::test_fresh_cold_activation_then_nonzero_growth"
       ],
       "isolated_files": [
+        "tests/environments/test_morpion_live_final_accounting.py",
         "tests/environments/test_morpion_live_native_lifecycle.py",
         "tests/environments/test_morpion_progressive_default.py",
         "tests/environments/test_morpion_persistent_shutdown.py",

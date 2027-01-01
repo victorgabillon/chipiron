@@ -239,53 +239,57 @@ def _pending(
     incarnation: str,
     source: Source,
     alpha: float,
+    owner: AcceptedGrowthRuntime,
 ) -> tuple[
     PendingPatch | None, LiveApplication | None, bytes | None, dict[str, Any] | None
 ]:
     """Consume the existing queue once; keep its exact bytes until live acceptance."""
-    reevaluation_queue.promote(paths, state)
-    pending = observe_pending_patch(paths.pipeline_reevaluation_patch_path)
-    if pending is None:
-        return None, None, None, None
-    require(
-        not any(
-            item["application"]["patch_id"] == pending.patch.patch_id
-            for item in tracker.live_applications.values()
-        ),
-        "Already accepted live patch remained pending.",
-    )
-    envelope = validate_proposal(state, pending.patch, work_dir=paths.work_dir)
-    require(envelope["model"] == model, "Reevaluation belongs to another incumbent.")
-    sync_artifact(paths.pipeline_reevaluation_patch_path, paths.work_dir)
-    raw = paths.pipeline_reevaluation_patch_path.read_bytes()
-    require(
-        observe_pending_patch(paths.pipeline_reevaluation_patch_path) == pending,
-        "Patch changed before application.",
-    )
-    result = apply_pending_reevaluation_patch_to_runner(
-        paths=paths,
-        runner=runner,
-        delete_after_apply=False,
-        patch_snapshot=pending.patch,
-    )
-    patch = pending.patch
-    assert patch.tree_generation is not None
-    application = LiveApplication(
-        patch.patch_id,
-        pending.content_sha256,
-        patch.tree_generation,
-        model["generation"],
-        model["name"],
-        model["path"],
-        model["sha256"],
-        len(patch.rows),
-        result.num_rows,
-        alpha,
-        incarnation,
-        source,
-        state.generation + 1,
-    )
-    return pending, application, raw, envelope["next_cursor"]
+    with owner.reevaluation_reader_owned(runner, incarnation):
+        reevaluation_queue.promote(paths, state)
+        pending = observe_pending_patch(paths.pipeline_reevaluation_patch_path)
+        if pending is None:
+            return None, None, None, None
+        require(
+            not any(
+                item["application"]["patch_id"] == pending.patch.patch_id
+                for item in tracker.live_applications.values()
+            ),
+            "Already accepted live patch remained pending.",
+        )
+        envelope = validate_proposal(state, pending.patch, work_dir=paths.work_dir)
+        require(
+            envelope["model"] == model, "Reevaluation belongs to another incumbent."
+        )
+        sync_artifact(paths.pipeline_reevaluation_patch_path, paths.work_dir)
+        raw = paths.pipeline_reevaluation_patch_path.read_bytes()
+        require(
+            observe_pending_patch(paths.pipeline_reevaluation_patch_path) == pending,
+            "Patch changed before application.",
+        )
+        result = apply_pending_reevaluation_patch_to_runner(
+            paths=paths,
+            runner=runner,
+            delete_after_apply=False,
+            patch_snapshot=pending.patch,
+        )
+        patch = pending.patch
+        assert patch.tree_generation is not None
+        application = LiveApplication(
+            patch.patch_id,
+            pending.content_sha256,
+            patch.tree_generation,
+            model["generation"],
+            model["name"],
+            model["path"],
+            model["sha256"],
+            len(patch.rows),
+            result.num_rows,
+            alpha,
+            incarnation,
+            source,
+            state.generation + 1,
+        )
+        return pending, application, raw, envelope["next_cursor"]
 
 
 @observed("growth.requested_inputs")
@@ -654,6 +658,7 @@ def _execute(
             incarnation,
             source,
             effective.reevaluation_blend_alpha,
+            owner,
         )
     # Drain already produced old-model work before any cutover, with no new search
     # during this activation interaction. A later interaction performs the switch.

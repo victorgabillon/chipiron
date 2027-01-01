@@ -1,6 +1,8 @@
 """High-value native Streamlit integration checks for navigation and operator safety."""
 
 import json
+import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,6 +24,37 @@ def _app(work_dir: Path) -> AppTest:
         f"run_dashboard_app(Path({str(work_dir)!r}))\n",
         default_timeout=30,
     )
+
+
+def test_dashboard_starts_without_desktop_imports(tmp_path: Path) -> None:
+    """The actual Streamlit page must not acquire Qt/OpenGL desktop dependencies."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            (
+                "import importlib.abc,os,sys\n"
+                "os.environ['MPLBACKEND']='Agg'\n"
+                "from pathlib import Path\n"
+                "class RejectDesktop(importlib.abc.MetaPathFinder):\n"
+                " def find_spec(self,fullname,path=None,target=None):\n"
+                "  if fullname.split('.')[0] in "
+                "{'PySide6','PyQt6','PyQt5','PySide2','OpenGL'}:\n"
+                "   raise AssertionError('Desktop import in dashboard: '+fullname)\n"
+                "sys.meta_path.insert(0,RejectDesktop())\n"
+                "from tests.environments.test_morpion_bootstrap_operator_ui import _app\n"
+                "app=_app(Path(sys.argv[1])).run()\n"
+                "assert not app.exception, [e.message for e in app.exception]\n"
+            ),
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_empty_pages_navigation_and_pipeline_controls(tmp_path: Path) -> None:

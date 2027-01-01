@@ -305,6 +305,21 @@ def test_expensive_file_starts_first_without_reordering_its_cases(
 
 
 @pytest.mark.fast
+def test_final_accounting_witness_uses_existing_serial_shard(
+    metrics: ModuleType,
+) -> None:
+    """Keep the composed real-process deadline witness in the isolation lane."""
+    path = "tests/environments/test_morpion_live_final_accounting.py"
+    ids = [
+        path + "::test_final_cut_native_receipt_and_managed_close[normal]",
+        path + "::test_final_cut_native_receipt_and_managed_close[verify_interrupted]",
+    ]
+    assigned = metrics.assign_shards(ids, 6, "normal", workers=[1, 3, 3, 3, 3, 3])
+    assert set(assigned) == set(ids)
+    assert set(assigned.values()) == {0}
+
+
+@pytest.mark.fast
 def test_capacity_placement_isolates_process_witnesses_and_orders_feedback(
     metrics: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

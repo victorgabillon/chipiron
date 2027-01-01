@@ -53,9 +53,9 @@ experiment, start with the recorded producer and saved recipe.
   hashes: input-reference validation plus explicit checks before and after reading.
   The same reader serves Python and native projections;
   finite inclusive cursors, Python Unicode ordering and text newline semantics
-  stay unchanged. Growth's independent acceptance without a retained session still
-  performs the full scan and creates no index; only the retained producer session
-  reuses semantic parsing. Offsets live in the existing accounted reader
+  stay unchanged. Growth retains its own independently validated session only around
+  `_pending`, including queue promotion, under the accepted-runtime owner. Cold
+  acceptance without an eligible retained session still performs the full scan. Offsets live in the existing accounted reader
   scratch namespace, close on source/scope change or failure, and are discarded
   on session shutdown. Interrupted files are never reopened as validation evidence;
   modified or replaced live indexes refuse, including replacement during construction
@@ -96,6 +96,138 @@ Start at the [operator](../../src/chipiron/environments/morpion/bootstrap/README
 [actor training contract](../learning/morpion_actor_training.md) and
 [Record guide](../learning/morpion_dashboard.md). The source links above identify
 actual owners; the historical review below supplies context, not new defaults.
+
+## Computational contracts and their consumers
+
+These are current execution contracts, not timing promises. N denotes population
+size, E links and K selected rows. Full authentication, complete scientific checks
+and cold reconstruction can remain global even when a warm computation is bounded.
+Use the same revision's source, dependencies and installed test selection.
+
+| Operation and actual consumer | Work avoided; retained boundary | Executable protection |
+| --- | --- | --- |
+| Growth `prepare_requested_inputs` → `live_inputs.prepare_native_dataset_input` → [compact extraction](../../src/chipiron/environments/morpion/bootstrap/compact_dataset.py), Python/native observation adapters | Encode full export anchors for K selected rows, not all N. Validate excluded nodes, physical histories, values and topology; shared sampling and ordered JSONL remain exact. | [Python selected-anchor counts and excluded-node refusals](../../tests/environments/test_python_population_sampling.py); [native projection equivalent](../../tests/environments/test_native_population_sampling.py). Native DTO tests alone do not qualify a compiled application. |
+| Compact extraction → [PV family resolution](../../src/chipiron/environments/morpion/bootstrap/pv_family_targets.py) and scalar confidence consumers | Reuse selected-link suffixes across deep chains and transpositions; avoid discarded full annotations and repeated contract copies. Ordering/sorting, exact targets, equal-score origins and cycle refusal remain. | [PV traversal/order/cycle guards](../../tests/environments/test_morpion_pv_family_targets.py); [scalar output parity, copies and calculation counts](../../tests/environments/test_dataset_scalar_reuse.py). |
+| Python observations → runtime-owned physical proofs | Reuse complete immutable physical validation only after an exact typed guard. Prune with the population; clear on validator/runtime replacement. State resolution after eviction still happens before lookup; this is not decoded-state retention or a persisted recovery proof. | [Warm/cold, corruption, replacement, eviction and real restore](../../tests/environments/test_python_population_proofs.py). |
+| Frozen checkpoint → `live_recovery._runtime_dependencies` | Reuse file references and accepted Dataset semantics within that one frozen inventory. Independent precommit and cold recovery repeat validation; all Training models, expectations and mutation fences remain. | [Reference inventory guards](../../tests/environments/test_morpion_live_dependency_reuse.py); [semantic validation counts and hot/cold refusals](../../tests/environments/test_morpion_dependency_semantic_reuse.py). Successful accounting/final closure requires its own lifecycle evidence. |
+| Persistent Reevaluation producer and Growth `_pending` → `ReevaluationReaderSession` | One private validated offset index per eligible session/source. Warm windows decode K rows; three full source hashes remain. Producer and consumer authenticate independently; cold, changed-source and capacity-fallback paths still scan the full inventory. | [Index, cursor, mutation and resource guards](../../tests/environments/test_morpion_live_reader_index.py); [actual Growth boundary, runtime lifetime and bypass control](../../tests/environments/test_morpion_growth_reader_retention.py). |
+| Persistent dispatch → [worker cleanup](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py) | Attributed preparation, retirement, admission and cleanup costs. No cleanup skipping follows from a false dispatch result: retirement can already have done work. Session/process/CUDA/GC safeguards remain. | [Cleanup attribution, short-circuit and false-result counterexamples](../../tests/environments/test_morpion_cleanup_attribution.py). Safe cleanup elimination remains unqualified. |
+
+P3's independent population handoff is described below as a candidate. It is not
+part of the active production path merely because a capture adapter passes tests.
+
+### Decision: retain the reader in each real consumer — 2027-01-01
+
+The producer's indexed reader did not remove the independent Growth consumer's
+full semantic scan. The shared `live_node_window` helper stayed optimized, but
+Growth called it without a persistent session. The old path was scientifically
+correct and repeatedly decoded the complete source.
+
+Reuse the existing reader inside Growth's real `_pending` boundary, including
+queue promotion. Its accepted-runtime owner retains the session, bound to the
+owner incarnation and weak identity of the actual scientific runtime. Replacement,
+failure and disposal close it; a periodic cut preserves it only for the same
+runtime. A non-weak-referenceable runtime reuses it only within one boundary.
+Source/Ref/scratch changes remain the reader's responsibility. The surrounding
+producer context is restored and never borrowed as consumer validation evidence.
+
+Alternatives were keeping the complete scan or sharing the producer's trust.
+The former repeats decoding; the latter weakens independent acceptance. A separate
+index costs cold CPU and scratch, and keeps three complete hashes per call. The
+full scan remains necessary for cold validation and capacity fallback. There is
+no new sampler, scheduler, checkpoint format or persisted cache authority.
+
+The Growth regression exercises real queue promotion and pending validation with
+small deterministic projections. It observes bounded warm decoding and unchanged
+full authentication. Its test-only cold-session bypass must violate that work
+bound while preserving output. Native application in that fixture is stubbed;
+compiled-backend and complete lifecycle qualification remain separate obligations.
+Reconsider retention if representative sources do not amortize index construction
+or if bounded scratch cannot be maintained; record the tradeoff and replacement
+guard rather than silently reverting the consumer to a full scan.
+
+### Decision: a false dispatch is not an idle proof — 2027-01-01
+
+Keep the current cleanup and admission checks until a particular wait state has
+an independently established availability contract. The existing dispatch return
+reports scientific progress; it does not report allocations, retirement, integrity
+checks or all work that may release capacity. In particular:
+
+- Dataset retires consumed inputs **before** selecting its next source. A false
+  result can follow successful retirement. Skipping a seemingly full consumer
+  can prevent the very retirement that frees its capacity.
+- An input request survives preparation until consumer admission. Waiting for the
+  request to disappear can therefore deadlock an already prepared input.
+- Training services due comparisons before selecting a training generation.
+  `waiting_for_handoff` is not proof that this work is unnecessary.
+
+The persistent loop also validates execution, device, ownership and resources
+outside the dispatcher. It publishes active status before boundary preparation
+and keeps the original job clock through waiting and cleanup. Moving a return
+across those boundaries changes failure detection, heartbeat meaning and possibly
+the finite job limit or handoff cadence. Neither a false result nor an unchanged
+generation authorizes skipping GC, process/session checks or CUDA cleanup.
+
+The alternative is a narrow, authenticated availability decision for one consumer,
+including retirement and pending comparison obligations. Consider it only with
+real-loop evidence: input absent then ready while the request persists, source
+replacement, capacity retirement, interruption and cold recovery. The same test
+must reject an always-wait bypass by lost progress and an always-dispatch bypass
+by excess work, without changing accepted outputs. A new generic idle cache would
+duplicate admission knowledge without establishing those properties.
+
+Existing counterexamples are executable in
+[cleanup attribution](../../tests/environments/test_morpion_cleanup_attribution.py),
+[input-request lifetime](../../tests/environments/test_morpion_live_source.py),
+[comparison contention](../../tests/environments/test_morpion_live_comparison_contention.py)
+and [promotion liveness](../../tests/environments/test_morpion_live_promotion_liveness.py).
+Keep cumulative cleanup measurements separate from exclusive elapsed time;
+overlapping workers and unclassified false results cannot establish a saving.
+
+## Immutable population handoff: engineering contract
+
+The population handoff is an engineering candidate, not an enabled live execution
+mode. The current live path still publishes Growth-owned `dataset_rows`.
+An independent capture reader must qualify before changing admission or defaults.
+
+![Population handoff: Growth captures and publishes an immutable Source before
+resuming search; Dataset admits that exact Source, derives rows independently,
+and rechecks authority before atomic acceptance.](immutable_population_handoff.svg)
+
+For one fixed source, the complete JSONL bytes must match the existing extractor:
+selection, order, metadata, physical histories, values, topology, origins and
+targets. Python and Rust feed the same capture contract and sampling algorithm.
+Capture or consumer failures cannot authorize an alternative source, a partial
+population, a fresh deadline, recovery from an orphan, or another scientific run.
+An output digest authored by Dataset alone does not establish correct derivation;
+authentication must independently bind the complete result to the captured
+population and recipe. Keep the historical `dataset_rows` authority intact.
+
+Capture must hold no mutable graph aliases after ownership is released. A complete
+first representation can serialize every node and replay anchor; its cost is
+O(N + E + total history lengths), not O(selected rows). This can reverse some of
+the savings from deferred anchors. Measure capture occupancy, consumer CPU and
+elapsed time, total bytes and peak memory separately. Moving work to Dataset is
+not eliminating that work.
+
+Before enabling the handoff, reserve capture publication and concurrent output
+capacity under existing workspace/scratch/floor limits. Keep admitted sources
+pinned across later Growth and source coalescence. The current prepared-tensor
+retirement proof does not authorize removal of population captures. Conservatively
+retaining them under the absolute workspace cap preserves evidence, but grows with
+history and can exhaust capacity; it is not a bounded-count retention design.
+Checkpoint construction must enumerate every capture file explicitly and validate
+its domain contract even when no Dataset has yet been accepted. Keep independent
+cold validation and the four-worker checkpoint barrier.
+
+Required adoption evidence includes source/output mutation and corruption refusals,
+interruption before and after publication, original-deadline exhaustion, pinned
+admitted sources, pending-source coalescence, checkpoint dependencies, independent
+cold recovery, real accepted Growth during Dataset preparation, and representative
+total cost and memory/storage bounds. Identical fixed-source outputs do not imply
+identical asynchronous trajectories: generation cadence, model age and activation
+timing must be reported separately. Scientific launches retain their own explicit
+authorization and configuration identities.
 
 ## November 2026 snapshot
 

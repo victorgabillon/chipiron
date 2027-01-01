@@ -13,6 +13,7 @@ from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
+from weakref import ref
 
 from chipiron.bootstrap.observation import observed, phase
 
@@ -34,8 +35,10 @@ from .run_state import MorpionBootstrapRunState, load_bootstrap_run_state
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from weakref import ReferenceType
 
     from .bootstrap_paths import MorpionBootstrapPaths
+    from .reevaluation_reader_source import ReevaluationReaderSession
     from .runtime.runner import AnemoneMorpionSearchRunner
 
 LOGGER = logging.getLogger(__name__)
@@ -69,6 +72,72 @@ class AcceptedGrowthRuntime:
         self._source = ExitStack()
         self._model = ExitStack()
         self._live: _LiveOwnership | None = None
+        self._reevaluation_reader: ReevaluationReaderSession | None = None
+        self._reevaluation_runtime: ReferenceType[object] | None = None
+        self._reevaluation_incarnation: str | None = None
+
+    def _close_reevaluation_reader(self) -> None:
+        """Drop optional offsets without retaining an old graph or changing its pins."""
+        reader, self._reevaluation_reader = self._reevaluation_reader, None
+        self._reevaluation_runtime = None
+        self._reevaluation_incarnation = None
+        if reader is not None:
+            reader.close()
+
+    @contextmanager
+    def reevaluation_reader_owned(
+        self, runner: AnemoneMorpionSearchRunner, incarnation: str
+    ) -> Iterator[None]:
+        """Lend independent offsets only inside an admitted Growth patch boundary.
+
+        Check the actual scientific runtime, not merely its replaceable runner.
+        Weak identity never keeps a discarded graph alive. An unsupported weak
+        identity can still share this one boundary's reader, then closes it.
+        Source/Ref/cache-scope rotation remains the existing reader's decision.
+        """
+        from .reevaluation_reader_source import (
+            ReevaluationReaderSession,
+            activate_reader_session,
+        )
+
+        try:
+            binding = self._live
+            require(
+                self.runner is runner
+                and binding is not None
+                and binding.incarnation == incarnation
+                and binding.job_id is not None,
+                "Growth reader requires this owner's admitted live runtime.",
+            )
+            runtime = runner.scientific_runtime()
+            if (
+                self._reevaluation_runtime is None
+                or self._reevaluation_runtime() is not runtime
+                or self._reevaluation_incarnation != incarnation
+            ):
+                self._close_reevaluation_reader()
+            if self._reevaluation_reader is None:
+                self._reevaluation_reader = ReevaluationReaderSession()
+                self._reevaluation_incarnation = incarnation
+                try:
+                    self._reevaluation_runtime = ref(runtime)
+                except TypeError:
+                    self._reevaluation_runtime = None
+            with activate_reader_session(self._reevaluation_reader):
+                yield
+            if (
+                self._reevaluation_runtime is None
+                or self._live is not binding
+                or self.runner is not runner
+                or runner.scientific_runtime() is not runtime
+            ):
+                self._close_reevaluation_reader()
+        except BaseException as exc:
+            try:
+                self._close_reevaluation_reader()
+            except BaseException as cleanup:  # pylint: disable=broad-exception-caught
+                exc.add_note(f"Growth reader cleanup failed: {cleanup!r}")
+            raise
 
     @staticmethod
     def _inputs(paths: MorpionBootstrapPaths) -> tuple[str, str | None]:
@@ -418,6 +487,11 @@ class AcceptedGrowthRuntime:
             if model_pins is not None:
                 previous, self._model = self._model, model_pins.pop_all()
                 previous.close()
+            if self._reevaluation_reader is not None and (
+                self._reevaluation_runtime is None
+                or self._reevaluation_runtime() is not runner.scientific_runtime()
+            ):
+                self._close_reevaluation_reader()
             self._live.source, self._live.model_sha256 = source, model
             self._live.revision = revision
             self._live.job_id = None
@@ -462,6 +536,11 @@ class AcceptedGrowthRuntime:
                 "Live cut is not the exact complete accepted recovery root.",
             )
             self._same_live_graph(actual, cut=True)
+            if self._reevaluation_reader is not None and (
+                self._reevaluation_runtime is None
+                or self._reevaluation_runtime() is not runner.scientific_runtime()
+            ):
+                self._close_reevaluation_reader()
             self._live.revision, self.state = revision, actual
         except Exception as exc:
             failure = self._live_failure_owned(
@@ -547,11 +626,14 @@ class AcceptedGrowthRuntime:
         self.paths = None
         self.inputs = None
         try:
-            if runner is not None:
-                runner.discard_uncommitted_runtime()
-                # Native links are cyclic. Eviction must release their memory
-                # before a subsequent cold admission, not after its allocation.
-                gc.collect()
+            try:
+                self._close_reevaluation_reader()
+            finally:
+                if runner is not None:
+                    runner.discard_uncommitted_runtime()
+                    # Native links are cyclic. Eviction must release their memory
+                    # before a subsequent cold admission, not after its allocation.
+                    gc.collect()
         finally:
             self._model.close()
             self._source.close()
