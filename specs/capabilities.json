@@ -107,7 +107,7 @@
       "python": "supported",
       "rust": "optional-supported",
       "owner": "chipiron",
-      "reason": "Growth/Dataset/Training/Reevaluation use existing leases and source fences. Shared Python supervision accounts for pre-dispatch ownership waits through cleanup under original native bounds for both backends; no scientific algorithm or native scale claim changes.",
+      "reason": "Growth/Dataset/Training/Reevaluation use existing leases and source fences. Shared Python supervision accounts for pre-dispatch ownership waits through cleanup under original native bounds for both backends; no scientific algorithm or native scale claim changes. CPU Dataset may omit dispatch and repeated disposal only after a successful same-process full cleanup and a fresh owned no-generation/no-retirement proof; all logical attempts retain process scans and accounting. No False/input-request cache grants authority.",
       "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
       "domain": "Cancellation, clean pause, remaining credit and worker death; no scientific activation implied by engineering evidence. Active boundary clocks, authenticated authority/deadline validation, interrupted waits and late-disposal failure reporting use the common application worker loop. Fatal receipts are bounded diagnostics and never grant retry or recovery authority. Admitted-work-only live promotion drains a finite old-model prefix; a current-incumbent accepted/queued cursor gates later comparison admission so repeated promotions cannot consume every Reevaluation opportunity. Shared application policy applies to both backends; real adversarial local evidence is Python, with optional installed native qualification remaining in its existing lane.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
@@ -119,7 +119,8 @@
         "tests/environments/test_morpion_live_promotion_liveness.py",
         "tests/environments/test_morpion_growth_reader_retention.py::test_pending_promotion_and_validation_share_only_growth_reader",
         "tests/environments/test_morpion_growth_reader_retention.py::test_runner_accessors_and_projection_sources_share_retention_contract",
-        "tests/environments/test_morpion_growth_reader_retention.py::test_runtime_reset_cannot_reuse_offsets_or_retain_old_graph"
+        "tests/environments/test_morpion_growth_reader_retention.py::test_runtime_reset_cannot_reuse_offsets_or_retain_old_graph",
+        "tests/environments/test_morpion_dataset_idle_retirement.py"
       ]
     },
     {
@@ -508,12 +509,13 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/live_worker.py": {
-      "surface_sha256": "9ff64618db559791f14afda7ebae5c8f1e03d6397c2ef50ad5e71ee76f723e85",
+      "surface_sha256": "af95ea94fdc97772c305196f6859e545f5f715ef537cdcc1b349c99b55c8cade",
       "features": [
         "same-backend-recovery",
         "live-workers",
         "performance-observations"
-      ]
+      ],
+      "review": "Fresh Dataset idle admission reuses shared application source/retirement authority for either backend. CPU-only cleanup eligibility, current owner/root reads, per-attempt process scans and cold full cleanup remain; real-loop Python work/refusal guards do not claim compiled native scale or GPU optimization."
     },
     "src/chipiron/environments/morpion/bootstrap/model_activation.py": {
       "surface_sha256": "c30cea735cc710bcbb3e0644822350d4da305664ecfecdf979b453560fa66eea",
@@ -528,7 +530,8 @@
         "same-backend-recovery",
         "live-workers",
         "performance-observations"
-      ]
+      ],
+      "review": "Fresh Dataset idle admission reuses shared application source/retirement authority for either backend. CPU-only cleanup eligibility, current owner/root reads, per-attempt process scans and cold full cleanup remain; real-loop Python work/refusal guards do not claim compiled native scale or GPU optimization."
     },
     "src/chipiron/environments/morpion/bootstrap/persistent_worker_state.py": {
       "surface_sha256": "ea0689e75b778a6b902b17fbb882ebda72a9c03428b5233863bf774b030a0870",

@@ -388,6 +388,39 @@ class LiveWorker:
             )
         return progressed
 
+    def dataset_idle(self) -> bool:
+        """Prove this Dataset attempt has neither retirement nor selected input.
+
+        This is a fresh owned observation, never a cached False dispatch result.
+        Any source/root change is examined again at the next ordinary poll.
+        """
+        from . import continuous_publication as publication
+        from .prepared_dataset_storage import entries
+
+        assert self.role == "dataset_worker" and self.incarnation is not None
+        with growth_receipt_ownership(self.paths, admission=True):
+            root = live_state.read_owned(self.paths, self.incarnation)
+            worker = root["workers"][self.role]
+            require(
+                worker["identity"] == self.identity, "Dataset worker identity changed."
+            )
+            require(worker["job"] is None, "Dataset worker already has a live job.")
+            if root["phase"] != "RUNNING" or worker["parked"] is not None:
+                return False
+            state = live_state.scientific_state(root)
+            data = entries(state)
+            if any(record["phase"] != "COMPLETE" for record in data.values()):
+                return False
+            if _retirement_keys(self.paths, state, data):
+                return False
+            if (
+                publication.dispatch_generation(self.paths, state, training=False)
+                is not None
+            ):
+                return False
+            self.waiting_for_handoff = worker.get("input_request") is not None
+            return True
+
     def fail(self, reason: str) -> None:
         """Fence matching live authority before the native supervisor stops all roles."""
         if self.incarnation is None:
@@ -406,6 +439,24 @@ class LiveWorker:
                     live_state.fail_owned(self.paths, self.incarnation, reason)
 
 
+def _retirement_keys(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    data: dict[str, dict[str, Any]],
+) -> tuple[str, ...]:
+    """Select the same eligible keys for live retirement and owned idle admission."""
+    from .continuous_publication import prepared_roots
+
+    if not data:
+        return ()
+    unrooted = set(data) - prepared_roots(paths, state)
+    return tuple(
+        key
+        for key, record in data.items()
+        if key in unrooted and record["phase"] in {"COMPLETE", "RETIRED"}
+    )
+
+
 @observed("dataset.retirement")
 def _retire_live_inputs(
     paths: MorpionBootstrapPaths, incarnation: str, identity: dict[str, Any]
@@ -413,7 +464,6 @@ def _retire_live_inputs(
     """Release consumed slots before Dataset admission, outside scientific work."""
     import uuid
 
-    from .continuous_publication import prepared_roots
     from .prepared_dataset import retire
     from .prepared_dataset_storage import entries
 
@@ -425,12 +475,7 @@ def _retire_live_inputs(
         data = entries(state)
         if not data:
             return
-        unrooted = set(data) - prepared_roots(paths, state)
-        keys = [
-            key
-            for key, record in data.items()
-            if key in unrooted and record["phase"] in {"COMPLETE", "RETIRED"}
-        ]
+        keys = _retirement_keys(paths, state, data)
         if not keys:
             return
         job = uuid.uuid4().hex

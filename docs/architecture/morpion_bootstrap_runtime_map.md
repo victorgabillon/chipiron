@@ -111,7 +111,7 @@ Use the same revision's source, dependencies and installed test selection.
 | Python observations → runtime-owned physical proofs | Reuse complete immutable physical validation only after an exact typed guard. Prune with the population; clear on validator/runtime replacement. State resolution after eviction still happens before lookup; this is not decoded-state retention or a persisted recovery proof. | [Warm/cold, corruption, replacement, eviction and real restore](../../tests/environments/test_python_population_proofs.py). |
 | Frozen checkpoint → `live_recovery._runtime_dependencies` | Reuse file references and accepted Dataset semantics within that one frozen inventory. Independent precommit and cold recovery repeat validation; all Training models, expectations and mutation fences remain. | [Reference inventory guards](../../tests/environments/test_morpion_live_dependency_reuse.py); [semantic validation counts and hot/cold refusals](../../tests/environments/test_morpion_dependency_semantic_reuse.py). Successful accounting/final closure requires its own lifecycle evidence. |
 | Persistent Reevaluation producer and Growth `_pending` → `ReevaluationReaderSession` | One private validated offset index per eligible session/source. Warm windows decode K rows; three full source hashes remain. Producer and consumer authenticate independently; cold, changed-source and capacity-fallback paths still scan the full inventory. | [Index, cursor, mutation and resource guards](../../tests/environments/test_morpion_live_reader_index.py); [actual Growth boundary, runtime lifetime and bypass control](../../tests/environments/test_morpion_growth_reader_retention.py). |
-| Persistent dispatch → [worker cleanup](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py) | Attributed preparation, retirement, admission and cleanup costs. No cleanup skipping follows from a false dispatch result: retirement can already have done work. Session/process/CUDA/GC safeguards remain. | [Cleanup attribution, short-circuit and false-result counterexamples](../../tests/environments/test_morpion_cleanup_attribution.py). Safe cleanup elimination remains unqualified. |
+| Persistent dispatch → [worker cleanup](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py) | After a completed CPU Dataset cleanup, freshly owned no-generation/no-retirement attempts omit dispatch and repeated disposal. Every attempt retains process/session checks, clocks and job accounting; other states keep full cleanup. | [Real-loop pinned/released roots, prior-behavior work guard and changed-source/refusal cases](../../tests/environments/test_morpion_dataset_idle_retirement.py); [cleanup ordering and failures](../../tests/environments/test_morpion_cleanup_attribution.py). |
 
 P3's independent population handoff is described below as a candidate. It is not
 part of the active production path merely because a capture adapter passes tests.
@@ -148,41 +148,59 @@ guard rather than silently reverting the consumer to a full scan.
 
 ### Decision: a false dispatch is not an idle proof — 2027-01-01
 
-Keep the current cleanup and admission checks until a particular wait state has
-an independently established availability contract. The existing dispatch return
-reports scientific progress; it does not report allocations, retirement, integrity
-checks or all work that may release capacity. In particular:
+A dispatch return reports scientific progress, not allocations or all work that
+may release capacity. The following alternatives remain unsafe:
 
-- Dataset retires consumed inputs **before** selecting its next source. A false
-  result can follow successful retirement. Skipping a seemingly full consumer
-  can prevent the very retirement that frees its capacity.
+- Dataset retires consumed inputs **before** selecting a source. Waiting merely
+  because capacity is full can suppress the retirement that releases it.
 - An input request survives preparation until consumer admission. Waiting for the
-  request to disappear can therefore deadlock an already prepared input.
-- Training services due comparisons before selecting a training generation.
-  `waiting_for_handoff` is not proof that this work is unnecessary.
+  request to disappear can deadlock an already prepared input.
+- Training services comparisons before selecting a training generation. Its
+  `waiting_for_handoff` flag cannot establish that these comparisons are unnecessary.
+- Requiring no prepared entries misses normal waits with pinned Ready/cohort roots.
+  Neither an unchanged generation nor `False` proves an empty or clean process.
 
-The persistent loop also validates execution, device, ownership and resources
-outside the dispatcher. It publishes active status before boundary preparation
-and keeps the original job clock through waiting and cleanup. Moving a return
-across those boundaries changes failure detection, heartbeat meaning and possibly
-the finite job limit or handoff cadence. Neither a false result nor an unchanged
-generation authorizes skipping GC, process/session checks or CUDA cleanup.
+The narrow Dataset path instead reuses the actual retirement selection under fresh
+Growth receipt ownership and the actual `dispatch_generation` reader. It requires
+RUNNING authority, the same incarnation and worker, no admitted/parked job, only
+COMPLETE prepared entries, no eligible retirement and no selected generation.
+A pending generation without prepared rows still dispatches and requests input.
+Every poll decodes current roots and source eligibility; no cached False, input
+request, revision or proof grants permission. A newly unrooted entry dispatches
+real retirement even if its final progress Boolean is false. Training, Growth and
+Reevaluation keep their existing dispatch behavior.
 
-The alternative is a narrow, authenticated availability decision for one consumer,
-including retirement and pending comparison obligations. Consider it only with
-real-loop evidence: input absent then ready while the request persists, source
-replacement, capacity retirement, interruption and cold recovery. The same test
-must reject an always-wait bypass by lost progress and an always-dispatch bypass
-by excess work, without changing accepted outputs. A new generic idle cache would
-duplicate admission knowledge without establishing those properties.
+The persistent process uses this proof only after its own successful full Dataset
+cleanup and reader disposal, on CPU with automatic GC enabled and CUDA not
+initialized. Cold/restarted processes execute their first full attempt. Cache
+clearing and explicit GC are omitted for subsequent proven idle attempts; ordinary
+automatic collection remains active. All attempts retain configuration/device and
+managed authority checks, boundary/checkpoint handling, original clocks, finite job
+accounting, heartbeat updates, interruptible polling and real session/descendant
+scans. Contention falls back to existing cleanup. An invalid record, authority loss
+or surviving process still refuses. No resource monitor, deadline or shutdown
+safeguard is disabled; the optimization does not apply to a GPU process.
 
-Existing counterexamples are executable in
-[cleanup attribution](../../tests/environments/test_morpion_cleanup_attribution.py),
-[input-request lifetime](../../tests/environments/test_morpion_live_source.py),
-[comparison contention](../../tests/environments/test_morpion_live_comparison_contention.py)
-and [promotion liveness](../../tests/environments/test_morpion_live_promotion_liveness.py).
-Keep cumulative cleanup measurements separate from exclusive elapsed time;
-overlapping workers and unclassified false results cannot establish a saving.
+The [actual loop regression](../../tests/environments/test_morpion_dataset_idle_retirement.py)
+prepares real Dataset rows, holds a pinned Ready across two polls, then releases
+its root through the ordinary transition. Four logical attempts require only two
+dispatch/full-cleanup calls and four process checks, with identical row and recovery
+bytes. Disabling the idle proof reproduces four full calls and fails the same
+work bound; always-wait loses retirement, while always-dispatch crosses the terminal
+barrier. Separate real-loop cases exercise a new source, changed authority, corrupt
+root evidence and a process-check failure. Existing
+[input-request](../../tests/environments/test_morpion_live_source.py),
+[cleanup failure](../../tests/environments/test_morpion_cleanup_attribution.py),
+[comparison](../../tests/environments/test_morpion_live_comparison_contention.py) and
+[shutdown](../../tests/environments/test_morpion_persistent_shutdown.py) guards remain.
+
+This shared application decision uses the same readers for Python and native
+backends; small Python consumer evidence does not establish compiled native scale
+or GPU parity. Keep cumulative CPU/cleanup measurements separate from exclusive
+elapsed time and scientific throughput. The population and frequency of eligible
+waits in a production trajectory remain unmeasured. Reconsider the path if fresh
+admission/observation starts retaining resources or populating job caches; preserve
+real-consumer work and memory witnesses when extending it.
 
 ## Immutable population handoff: engineering contract
 
@@ -356,7 +374,10 @@ isolated pilot results as default-on or production-certified behavior.
 The opt-in phase collector in
 [`persistent_worker.py`](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py)
 times the actual dispatch, dispatch identity reads, post-dispatch Growth validation
-and Dataset reader disposal. `worker_cleanup` remains the inclusive operational
+and Dataset reader disposal. `worker.dataset_idle_admission` measures the fresh
+owned decision; `dispatch.skipped.dataset_idle` counts accepted idle proofs, not
+false returns. `worker.idle_process_checks` contains the retained session/child
+checks on those attempts. `worker_cleanup` remains the inclusive operational
 boundary; its nested `worker.cleanup` phase separates split-cache clearing, GC,
 the CUDA initialization check, synchronization, allocator cache release, owned-session
 scan and descendant scan. CUDA operations run only for an initialized context.
@@ -373,7 +394,7 @@ function's `True` result, not a byte-reclamation measurement. Dataset admission 
 finish are separate counters, as are the three false-return reasons: the phase is
 not running, no eligible generation, or an input request was published. A failure
 after admission does not increment finish. The historical `dispatch.no_work_reported`
-counter still denotes only a false Boolean; `dispatch.false_return_work_unknown`+makes its limit explicit. Retirement and input requests can be real work during
+counter still denotes only a false Boolean; `dispatch.false_return_work_unknown` makes its limit explicit. Retirement and input requests can be real work during
 such an invocation. Other uninstrumented work remains unknown.
 
 These observations use the existing bounded detail slots and cumulative summaries.

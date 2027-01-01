@@ -80,7 +80,6 @@ def _validate(launcher: MorpionBootstrapLauncherArgs) -> None:
 @observed("worker.cleanup")
 def _cleanup() -> None:
     """Discard per-invocation split memory and allocator slack, never disk artifacts."""
-    import psutil
     import torch
 
     from chipiron.environments.morpion.players.evaluators.neural_networks.training.state_split import (
@@ -107,6 +106,13 @@ def _cleanup() -> None:
             torch.cuda.synchronize()
         with phase("worker.cleanup.cuda_empty_cache"):
             torch.cuda.empty_cache()
+    _check_processes()
+
+
+def _check_processes() -> None:
+    """Keep the same session and child refusal on full cleanup and proven idle polls."""
+    import psutil
+
     survivors = []
     scanned = 0
     with phase("worker.cleanup.session_scan"):
@@ -134,6 +140,21 @@ def _cleanup() -> None:
         not survivors and not children,
         "Persistent job left child processes; session must stop before retry",
     )
+
+
+def _idle_cleanup_available(device: str, cleaned_dataset: bool) -> bool:
+    """Require completed Dataset disposal and automatic CPU collection this process."""
+    if (
+        not cleaned_dataset
+        or device != "cpu"
+        or not gc.isenabled()
+        or gc.get_threshold()[0] == 0
+    ):
+        return False
+    import torch
+
+    is_initialized: Callable[[], bool] = torch.cuda.is_initialized
+    return not is_initialized()
 
 
 def _interrupt(number: int, _frame: FrameType | None) -> None:
@@ -340,6 +361,7 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                 ):
                     live = LiveWorker(launcher, paths, growth_session)
             job_id = 0
+            cleaned_dataset = False
             policy = launcher.bootstrap_args.continual_learning
             assert policy is not None
             memory_floor = max(
@@ -448,6 +470,7 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     os.environ.pop("MORPION_GROWTH_JOB_DEADLINE", None)
                 # Re-read configuration and state through the ordinary launcher;
                 # neither admission nor permitted-source selection is duplicated.
+                dataset_idle = False
                 try:
                     with (
                         trace_scope(
@@ -462,45 +485,63 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                             configured.bootstrap_args.training_device == process_device,
                             "Persistent process device changed; restart required",
                         )
-                        with phase("worker.dispatch_identity"):
-                            state.update(
-                                "running",
-                                dispatch_config_sha256=file_digest(
-                                    paths.bootstrap_config_path
-                                ),
-                                dispatch_state_sha256=file_digest(paths.run_state_path),
-                                dispatch_identity_scope="observed at dispatch; existing admission records select permitted source/model",
-                            )
-                        configured = replace(
-                            configured,
-                            reader_cache_dir=reader.next() if live is None else None,
-                        )
+                        dispatched = False
                         try:
-                            count("dispatch.calls")
-                            with phase("worker.dispatch"):
-                                if live is None:
-                                    _run_launcher_cli(configured, _job_id=job_id)
-                                    count("dispatch.returned_outcome_unknown")
-                                else:
-                                    progressed = live.dispatch(configured)
-                                    if progressed:
-                                        count("dispatch.progress_reported")
+                            if (
+                                live is not None
+                                and launcher.pipeline_stage == "dataset_worker"
+                                and _idle_cleanup_available(
+                                    process_device, cleaned_dataset
+                                )
+                            ):
+                                with phase("worker.dataset_idle_admission"):
+                                    dataset_idle = live.dataset_idle()
+                            if dataset_idle:
+                                count("dispatch.skipped.dataset_idle")
+                            else:
+                                cleaned_dataset = False
+                                with phase("worker.dispatch_identity"):
+                                    state.update(
+                                        "running",
+                                        dispatch_config_sha256=file_digest(
+                                            paths.bootstrap_config_path
+                                        ),
+                                        dispatch_state_sha256=file_digest(
+                                            paths.run_state_path
+                                        ),
+                                        dispatch_identity_scope="observed at dispatch; existing admission records select permitted source/model",
+                                    )
+                                configured = replace(
+                                    configured,
+                                    reader_cache_dir=reader.next()
+                                    if live is None
+                                    else None,
+                                )
+                                dispatched = True
+                                count("dispatch.calls")
+                                with phase("worker.dispatch"):
+                                    if live is None:
+                                        _run_launcher_cli(configured, _job_id=job_id)
+                                        count("dispatch.returned_outcome_unknown")
                                     else:
-                                        count("dispatch.no_work_reported")
-                                        # Keep the historical return-value counter;
-                                        # Dataset can retire inputs before False.
-                                        count("dispatch.false_return_work_unknown")
+                                        progressed = live.dispatch(configured)
+                                        if progressed:
+                                            count("dispatch.progress_reported")
+                                        else:
+                                            count("dispatch.no_work_reported")
+                                            # Dataset can retire inputs before False.
+                                            count("dispatch.false_return_work_unknown")
                         except GrowthAdmissionContendedError:
+                            cleaned_dataset = False
                             if live is None and launcher.pipeline_stage != "growth":
                                 raise
-                            # Nonblocking admission contention owns no lease. Skip
-                            # this job and poll normally; computation errors fail.
                             count("dispatch.refused.ownership_contended")
                             LOGGER.info(
                                 "[persistent-worker] initial ownership contended"
                             )
                         except BaseException:
-                            count("dispatch.failed")
+                            if dispatched:
+                                count("dispatch.failed")
                             raise
                 except ManagedScientificTerminationError:
                     # The terminal commit may race the boundary read. This typed
@@ -528,10 +569,15 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                         with phase("worker.post_dispatch_owner_validation"):
                             growth_session.evict_if_needed(memory_floor)
                     state.update("cleanup", operation="cleanup")
-                    _cleanup()
-                    if launcher.pipeline_stage == "dataset_worker":
-                        with phase("worker.reader_job_disposal"):
-                            reader.close()
+                    if dataset_idle:
+                        with phase("worker.idle_process_checks"):
+                            _check_processes()
+                    else:
+                        _cleanup()
+                        if launcher.pipeline_stage == "dataset_worker":
+                            with phase("worker.reader_job_disposal"):
+                                reader.close()
+                            cleaned_dataset = True
                 state.update("idle", cleanup=cleanup_record, completed_jobs=job_id)
                 LOGGER.info(
                     "[persistent-worker] job=%s stage=%s idle; all job ownership released",
