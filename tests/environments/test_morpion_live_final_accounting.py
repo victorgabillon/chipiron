@@ -19,14 +19,17 @@ from typing import Any
 
 import psutil
 import pytest
+import torch
 
 from chipiron.bootstrap.observation import CURRENT
 from chipiron.environments.morpion.bootstrap import continual_operator as operator
 from chipiron.environments.morpion.bootstrap import (
+    continuous_publication,
     live_prediction_origins,
     live_recovery,
     live_state,
     managed_sessions,
+    training_publication,
 )
 from chipiron.environments.morpion.bootstrap.accepted_growth_runtime import (
     AcceptedGrowthRuntime,
@@ -41,6 +44,7 @@ from chipiron.environments.morpion.bootstrap.execution_profile import (
     bootstrap_execution,
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
+    artifact_digest,
     growth_receipt_ownership,
     growth_tree_ownership,
     object_digest,
@@ -54,15 +58,21 @@ from chipiron.environments.morpion.bootstrap.live_growth import (
     initialize_live_growth,
     run_live_growth,
 )
+from chipiron.environments.morpion.bootstrap.live_worker import LiveWorker
 from chipiron.environments.morpion.bootstrap.performance_trace import (
     PhaseTrace,
     observed_job,
 )
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
+    WorkerJobState,
     monitored_identity,
     read_process_identity,
 )
+from chipiron.environments.morpion.bootstrap.reevaluation_transaction import (
+    TRANSACTION_KEY,
+)
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
+from tests.environments import test_morpion_live_runtime as native_fixture
 from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
 from tests.environments.test_morpion_live_runtime import _prepare
 from tests.environments.test_morpion_managed_sessions import controlled_close
@@ -100,9 +110,11 @@ finally:
 """
 
 
-def _rendezvous(path: Path, stage: str) -> dict[str, Any]:
+def _rendezvous(
+    path: Path, stage: str, *, timeout_seconds: float = 15
+) -> dict[str, Any]:
     """Wait for one explicit fixture message, never infer it from a later state."""
-    end = time.monotonic() + 15
+    end = time.monotonic() + timeout_seconds
     while time.monotonic() < end:
         if path.exists():
             value = read_object(path)
@@ -111,6 +123,59 @@ def _rendezvous(path: Path, stage: str) -> dict[str, Any]:
         time.sleep(0.01)
     message = f"Missing bounded fixture rendezvous {stage}: {path}"
     raise AssertionError(message)
+
+
+def _learned_payload(paths: MorpionBootstrapPaths, state: Any) -> dict[str, Any]:
+    """Bind every accepted candidate, including losers and continued Adam state."""
+    rounds = []
+    previous = None
+    steps = {}
+    names = ["linear_a", "linear_b"]
+    for record in training_publication._candidate_records(state):
+        if training_publication.ACCEPTED not in record:
+            continue
+        accepted = record[training_publication.ACCEPTED]
+        proposal = training_publication._proposal(paths, accepted)
+        assert sorted(proposal["models"]) == names
+        models = {}
+        for name, reference in proposal["models"].items():
+            parent = proposal["admission"]["parents"][name]
+            assert (
+                (parent is None)
+                if previous is None
+                else (parent["accepted_training"] == previous)
+            )
+            bundle = paths.work_dir / reference["path"]
+            assert artifact_digest(bundle) == reference["sha256"]
+            continuation = read_object(bundle / "morpion_manifest.json")["metadata"][
+                "continuation"
+            ]
+            adam = torch.load(bundle / "optimizer.pt", weights_only=True)
+            current = max(int(value["step"]) for value in adam["state"].values())
+            assert continuation["starting_optimizer_step_count"] == steps.get(name, 0)
+            assert continuation["final_optimizer_step_count"] == current
+            assert current > steps.get(name, 0)
+            steps[name] = current
+            models[name] = {"reference": reference, "continuation": continuation}
+        rounds.append({
+            "accepted": accepted,
+            "models": models,
+            "status": proposal["status"],
+        })
+        previous = accepted
+    frame = continuous_publication.load_frame(paths, state)
+    assert len(rounds) == frame.state.last_accepted_round == 2
+    assert frame.state.incumbent_epoch >= 1
+    assert state.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
+    return {
+        "rounds": rounds,
+        "candidate_heads": training_publication.latest_candidate_parents(
+            paths, state, names
+        ),
+        "continuous_state": frame.state.to_metadata(),
+        "reevaluation": state.metadata[TRANSACTION_KEY],
+        "active_evaluator": state.active_evaluator_name,
+    }
 
 
 @observed_job("closure_fixture_growth")
@@ -124,7 +189,12 @@ def _overlap_owner() -> None:
     cuts = []
     counts = {"verified": 0, "published": 0}
     preparation_steps = int(os.environ["TEST_CLOSURE_PREPARATION_STEPS"])
-    prepared_owner = AcceptedGrowthRuntime() if preparation_steps else None
+    learning_rounds = int(os.environ["TEST_CLOSURE_LEARNING_ROUNDS"])
+    prepared_owner = (
+        AcceptedGrowthRuntime() if preparation_steps or learning_rounds else None
+    )
+    role_children = {}
+    learned_payload = None
 
     def stopped(*_: Any) -> None:
         if mode == "periodic_forced":
@@ -163,9 +233,35 @@ def _overlap_owner() -> None:
             own = monitored_identity()
             workers = {"growth": own}
             for role in sorted(live_state.ROLES - {"growth"}):
-                child = subprocess.Popen(
-                    [sys.executable, "-I", "-B", "-c", "import time;time.sleep(60)"],
-                )
+                if learning_rounds:
+                    log = lifetime.enter_context((root / f"{role}.log").open("w"))
+                    child = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-B",
+                            "-c",
+                            native_fixture._CHILD,
+                            str(root),
+                            role,
+                            "live",
+                            "2",
+                        ],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=log,
+                        text=True,
+                    )
+                    role_children[role] = child
+                else:
+                    child = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-I",
+                            "-B",
+                            "-c",
+                            "import time;time.sleep(60)",
+                        ],
+                    )
                 children.append(child)
                 identity = read_process_identity(child.pid)
                 assert identity is not None
@@ -175,6 +271,9 @@ def _overlap_owner() -> None:
                     "session": identity[1],
                     "start_ticks": identity[2],
                 }
+            for role, child in role_children.items():
+                ready = native_fixture._reply(child)
+                assert ready["identity"] == workers[role]
             with growth_tree_ownership(paths), growth_receipt_ownership(paths):
                 runner, state, sources, models = initialize_live_growth(
                     launcher, paths, load_bootstrap_run_state(paths.run_state_path)
@@ -209,7 +308,44 @@ def _overlap_owner() -> None:
                         model_pins=models,
                     )
 
-            if prepared_owner is not None:
+            if learning_rounds:
+                torch.manual_seed(1729)
+                assert prepared_owner is not None
+                growth = LiveWorker(launcher, paths, prepared_owner)
+                assert growth.boundary() and growth.incarnation == incarnation
+                status = WorkerJobState(root, "growth")
+                lifetime.callback(status.close)
+                for role, child in role_children.items():
+
+                    def prepare_input(role: str = role) -> bool:
+                        with growth_receipt_ownership(paths):
+                            value = live_state.read_owned(paths, incarnation)
+                            needed = value["workers"][role]["input_request"] is not None
+                        if needed:
+                            assert growth.boundary()
+                        return needed
+
+                    native_fixture._INPUT_PREPARERS[child.pid] = prepare_input
+                    lifetime.callback(native_fixture._INPUT_PREPARERS.pop, child.pid)
+
+                def advance() -> bool:
+                    status.update("running", job_started_monotonic_s=time.monotonic())
+                    progressed = growth.dispatch(launcher)
+                    status.update("idle")
+                    return progressed
+
+                runtime = (args, paths, growth, role_children, prepared_owner, advance)
+                for number in range(1, learning_rounds + 1):
+                    native_fixture.native_interactions(runtime, round_number=number)
+                assert prepared_owner.runner is runner
+                assert tracker.live_applications
+                with growth_receipt_ownership(paths):
+                    state = live_state.scientific_state(
+                        live_state.read_owned(paths, incarnation)
+                    )
+                    learned_payload = _learned_payload(paths, state)
+                atomic_json(root / "learned.json", learned_payload)
+            elif prepared_owner is not None:
                 assert run_live_growth(
                     launcher, paths, incarnation, own, prepared_owner
                 )
@@ -236,6 +372,7 @@ def _overlap_owner() -> None:
                         "phase": value["phase"],
                         "incarnation": incarnation,
                         "native_payload": native_payload,
+                        "learning_rounds": learning_rounds,
                         "nodes": nodes,
                         "module": operator.__file__,
                         "owner_pid": os.getpid(),
@@ -277,6 +414,8 @@ def _overlap_owner() -> None:
                     live_recovery.validate_runtime_cut(paths, prepared, runner, tracker)
                     counts["verified"] += 1
 
+                for child in role_children.values():
+                    assert native_fixture._run(child, "park")
                 with growth_tree_ownership(paths), growth_receipt_ownership(paths):
                     value = live_state.read_owned(paths, incarnation)
                     for role, identity in workers.items():
@@ -300,6 +439,8 @@ def _overlap_owner() -> None:
                         ],
                     )
                     assert object_digest(payload(runner)) == native_payload
+                    if learned_payload is not None:
+                        assert _learned_payload(paths, saved) == learned_payload
                     if prepared_owner is not None:
                         current = live_state.read_owned(paths, incarnation)
                         if current["phase"] == "PAUSED":
@@ -321,6 +462,8 @@ def _overlap_owner() -> None:
                     paths, incarnation, reason="periodic"
                 )
                 for role, identity in workers.items():
+                    if role in role_children:
+                        continue
                     if mode == "periodic_draining" and role == "growth":
                         continue
                     live_state.park_owned(
@@ -392,6 +535,10 @@ def _cold_restore(root: Path) -> None:
             lifetime.callback(runner.discard_uncommitted_runtime)
             assert restored == state
             assert object_digest(payload(runner)) == result["native_payload"]
+            if result["learning_rounds"]:
+                assert _learned_payload(paths, restored) == read_object(
+                    root / "learned.json"
+                )
             seen.append(state.latest_runtime_checkpoint_path)
 
         with growth_tree_ownership(paths), growth_receipt_ownership(paths):
@@ -424,7 +571,9 @@ def _cold_restore(root: Path) -> None:
 
 
 @observed_job("closure_fixture_monitor")
-def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None:
+def _composed_monitor(
+    root: Path, mode: str, preparation_steps: int = 0, learning_rounds: int = 0
+) -> None:
     """Run in a separate owner process so final inspection proves quiescence."""
     with pytest.MonkeyPatch.context() as monkeypatch, ExitStack() as lifetime:
         local_leaderboard(monkeypatch, root.parent)
@@ -449,6 +598,8 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
             checkpoint_reserve_seconds=1200,
             growth_steps=preparation_steps or 1,
             growth_batch_new_nodes=256 if preparation_steps else None,
+            workspace_mb=64 if learning_rounds else 1024,
+            scratch_mb=16 if learning_rounds else 256,
         )
         # Reuse the small accounting fixture solely for prior, already-closed credit.
         # The session under test must produce its own native monitor receipts.
@@ -471,6 +622,7 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
         failed = mode in {"verify_interrupted", "periodic_cutoff", "periodic_forced"}
         monkeypatch.setenv("TEST_CLOSURE_MODE", mode)
         monkeypatch.setenv("TEST_CLOSURE_PREPARATION_STEPS", str(preparation_steps))
+        monkeypatch.setenv("TEST_CLOSURE_LEARNING_ROUNDS", str(learning_rounds))
         script.write_text(
             '#!/bin/bash\nexec "$PYTHON_BIN" -I -B -c '
             "'" + _PARTICIPANTS.replace("'", "'\"'\"'") + "'\n"
@@ -552,7 +704,11 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
             handle = original_popen(*arguments, **kwargs)
             handles.append(handle)
             if overlap:
-                baseline = _rendezvous(root / "cut-events.json", "baseline")
+                baseline = _rendezvous(
+                    root / "cut-events.json",
+                    "baseline",
+                    timeout_seconds=60 if learning_rounds else 15,
+                )
                 workers = baseline["workers"]
                 incarnation = baseline["incarnation"]
                 cuts = baseline["cuts"]
@@ -824,6 +980,7 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
                 "native_payload": native_payload,
                 "nodes": nodes,
                 "preparation_steps": preparation_steps,
+                "learning_rounds": learning_rounds,
                 "cut_counts": cut_counts,
                 "monitor_pid": os.getpid(),
                 "module": operator.__file__,
@@ -832,10 +989,10 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
 
 
 @pytest.mark.parametrize(
-    ("mode", "preparation_steps"),
+    ("mode", "preparation_steps", "learning_rounds"),
     [
         *[
-            pytest.param(mode, 0, id=mode)
+            pytest.param(mode, 0, 0, id=mode)
             for mode in (
                 "normal",
                 "verify_interrupted",
@@ -847,8 +1004,10 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
                 "periodic_late_pause",
             )
         ],
-        pytest.param("periodic_saving", 4, id="prepared-periodic-saving"),
-        pytest.param("periodic_cutoff", 4, id="prepared-periodic-cutoff"),
+        pytest.param("periodic_saving", 4, 0, id="prepared-periodic-saving"),
+        pytest.param("periodic_cutoff", 4, 0, id="prepared-periodic-cutoff"),
+        pytest.param("periodic_saving", 0, 2, id="learned-periodic-saving"),
+        pytest.param("periodic_cutoff", 0, 2, id="learned-periodic-cutoff"),
     ],
 )
 def test_final_cut_native_receipt_and_managed_close(
@@ -856,6 +1015,7 @@ def test_final_cut_native_receipt_and_managed_close(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
     preparation_steps: int,
+    learning_rounds: int,
 ) -> None:
     """A durable cut and reaped workers alone never authorize an uncertain close."""
     root = tmp_path / "work"
@@ -868,20 +1028,25 @@ def test_final_cut_native_receipt_and_managed_close(
                 "import sys;from pathlib import Path;"
                 "from tests.environments.test_morpion_live_final_accounting "
                 "import _composed_monitor;"
-                "_composed_monitor(Path(sys.argv[1]),sys.argv[2],int(sys.argv[3]))"
+                "_composed_monitor(Path(sys.argv[1]),sys.argv[2],int(sys.argv[3]),int(sys.argv[4]))"
             ),
             str(root),
             mode,
             str(preparation_steps),
+            str(learning_rounds),
         ],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=90 if learning_rounds else 60,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     result = read_object(root / "result.json")
     assert result["preparation_steps"] == preparation_steps
-    if preparation_steps:
+    assert result["learning_rounds"] == learning_rounds
+    if learning_rounds:
+        assert result["nodes"] > 1
+        assert len(read_object(root / "learned.json")["rounds"]) == learning_rounds
+    elif preparation_steps:
         assert result["nodes"] == 319
     else:
         assert result["nodes"] == 1
