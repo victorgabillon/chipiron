@@ -1,7 +1,7 @@
 """Source-fenced observations over the one graph owned by a search runner.
 
 Dataset sampling, descendant labels and acceptance remain with their existing
-application owners. These projections retain no second graph or scientific state.
+application owners. These projections retain no second graph or decoded states.
 """
 
 import json
@@ -286,15 +286,119 @@ def _reference_facts(state: MorpionState) -> PopulationFacts:
 def _validate_python_history(state: MorpionState) -> None:
     """Preserve the historical codec's refusals, including excluded nodes.
 
-    This is deliberately still a legal replay of every Python state. Geometry
-    alone cannot certify a history or the stored usage fields. Reuse the codec's
-    algorithm, including compact-coordinate validation, without constructing,
-    decoding or hashing a population anchor. Cross-generation proof reuse is a
-    separate change; the native owner already guarantees reached-state legality.
+    Geometry alone cannot certify a history or the stored usage fields. Reuse the
+    codec's algorithm, including compact-coordinate validation, without constructing,
+    decoding or hashing a population anchor. Only a runtime-owned proof of the
+    complete physical content can replace this check on a later observation.
     """
     _ = _VARIANT_TO_COMPACT_CODE[state.variant]
     for move in _ordered_played_moves(state):
         _encode_move_code(move)
+
+
+def _integer_tuple(value: object, size: int) -> bool:
+    """Admit only the concrete coordinate representation used by the codec."""
+    return (
+        type(value) is tuple
+        and len(value) == size
+        and all(type(coordinate) is int for coordinate in value)
+    )
+
+
+def _python_physical_guard(state: MorpionState) -> str | None:
+    """Bind every physical field, without equating bool/float/subclass values.
+
+    This is cache eligibility, never a substitute validator. Unknown or malformed
+    representations use the original full validator, including its exact failures.
+    No state or geometry is retained with the resulting digest.
+    """
+    if not (
+        type(state) is MorpionState
+        and type(state.variant) is Variant
+        and type(state.moves) is int
+        and type(state.points) is frozenset
+        and all(_integer_tuple(point, 2) for point in state.points)
+        and type(state.used_unit_segments) is frozenset
+        and all(
+            type(segment) is tuple
+            and len(segment) == 2
+            and all(_integer_tuple(point, 2) for point in segment)
+            for segment in state.used_unit_segments
+        )
+        and type(state.played_moves) is frozenset
+        and all(_integer_tuple(move, 4) for move in state.played_moves)
+        and type(state.dir_usage) is dict
+        and all(
+            type(key) is tuple
+            and len(key) == 2
+            and _integer_tuple(key[0], 2)
+            and type(key[1]) is int
+            and type(value) is int
+            for key, value in state.dir_usage.items()
+        )
+    ):
+        return None
+    try:
+        return object_digest([
+            state.variant.value,
+            state.moves,
+            sorted(state.points),
+            sorted(state.used_unit_segments),
+            sorted(state.dir_usage.items()),
+            sorted(state.played_moves),
+        ])
+    except ValueError, TypeError, OverflowError:
+        # For example, an unencodable huge integer must reach the codec's refusal.
+        return None
+
+
+class _PythonPopulationProofs:
+    """Ephemeral physical facts, with at most one proof per captured live node ID.
+
+    Guard and validation require the caller's existing exclusive tree ownership.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[str, PopulationFacts]] = {}
+        self._contract: tuple[object, ...] = ()
+
+    def clear(self) -> None:
+        """Drop all trust when the owning runtime is discarded or replaced."""
+        self._entries.clear()
+
+    def retain(self, node_ids: tuple[str, ...]) -> None:
+        """Retire removed nodes once per fenced capture, never accumulate history."""
+        live = set(node_ids)
+        for key in self._entries.keys() - live:
+            del self._entries[key]
+
+    def validated_population_facts(
+        self, key: str, state: MorpionState
+    ) -> PopulationFacts:
+        """Validate complete cold content, or reuse its one current physical proof."""
+        contract = (
+            _validate_python_history,
+            _ordered_played_moves,
+            _encode_move_code,
+            _reference_facts,
+            tuple(
+                (type(variant), variant, type(code), code)
+                for variant, code in _VARIANT_TO_COMPACT_CODE.items()
+            ),
+        )
+        if contract != self._contract:
+            self.clear()
+            self._contract = contract
+        guard = _python_physical_guard(state)
+        prior = self._entries.get(key)
+        if guard is not None and prior is not None and prior[0] == guard:
+            return prior[1]
+        self._entries.pop(key, None)
+        _validate_python_history(state)
+        facts = _reference_facts(state)
+        if guard is not None:
+            self._entries[key] = guard, facts
+        return facts
 
 
 class NativeObservations:
@@ -483,6 +587,10 @@ class PythonObservations:
         self._current: tuple[str, dict[str, Any]] | None = None
         self._current_facts: tuple[str, PopulationFacts] | None = None
         self.validate()
+        prepare_proofs = getattr(runner, "_population_proofs_for", None)
+        self._population_proofs: _PythonPopulationProofs | None = (
+            prepare_proofs(self.ids) if callable(prepare_proofs) else None
+        )
 
     def validate(self) -> None:
         """Reject writes, evaluator changes, generation changes and restored graphs."""
@@ -528,13 +636,17 @@ class PythonObservations:
             self.validate()
             node = self._by_id[key]
             state = node.state.to_atomheart_state()
-            _validate_python_history(state)
+            if self._population_proofs is None:
+                _validate_python_history(state)
+                facts = _reference_facts(state)
+            else:
+                facts = self._population_proofs.validated_population_facts(key, state)
             item = self.runner.training_node_snapshot(node, include_state_ref=False)
             self._current = (
                 key,
                 _value_contract(node, item, NodeTargetSource.TREE_VALUE),
             )
-            self._current_facts = key, _reference_facts(state)
+            self._current_facts = key, facts
             yield item
         self.validate()
 

@@ -206,6 +206,7 @@ if TYPE_CHECKING:
     )
     from chipiron.environments.morpion.bootstrap.rollout_outcomes import RolloutOutcomes
 
+    from .observations import _PythonPopulationProofs
     from .rollout_resources import RolloutResources
 
 LOGGER = logging.getLogger(__name__)
@@ -296,6 +297,32 @@ class AnemoneMorpionSearchRunnerArgs:
 
 class AnemoneMorpionSearchRunner(MorpionSearchRunner):
     """Concrete Morpion bootstrap runner backed by one live Anemone runtime."""
+
+    @property
+    def _runtime(self) -> object | None:
+        return self._runtime_instance
+
+    @_runtime.setter
+    def _runtime(self, runtime: object | None) -> None:
+        # Every create, restore, rollback and disposal replaces this authority.
+        # Clear borrowed proof stores too; retain no reference to the old graph.
+        proofs = getattr(self, "_population_proofs", None)
+        if proofs is not None:
+            proofs.clear()
+        self._population_proofs: _PythonPopulationProofs | None = None
+        self._runtime_instance = runtime
+
+    def _population_proofs_for(
+        self, node_ids: tuple[str, ...]
+    ) -> _PythonPopulationProofs:
+        """Lend one runtime-owned proof store to the existing fenced capture."""
+        from .observations import _PythonPopulationProofs
+
+        self.scientific_runtime()
+        if self._population_proofs is None:
+            self._population_proofs = _PythonPopulationProofs()
+        self._population_proofs.retain(node_ids)
+        return self._population_proofs
 
     def __init__(
         self,
