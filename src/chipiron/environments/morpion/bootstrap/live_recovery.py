@@ -351,6 +351,8 @@ def _runtime_dependencies(
                     paths, state, source.generation
                 )
             else:
+                # Private frozen-inventory bridge; public readers fully revalidate.
+                # pylint: disable-next=protected-access
                 training_publication._accepted_selected_model(
                     paths,
                     state,
