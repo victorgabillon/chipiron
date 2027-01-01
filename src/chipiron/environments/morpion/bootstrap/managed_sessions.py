@@ -969,7 +969,7 @@ def finalize_failed_session_owned(paths: MorpionBootstrapPaths) -> None:
         require(
             data is not None and data["active"] is not None, "No failed active launch."
         )
-        assert data is not None
+        assert data is not None and isinstance(data["active"], dict)
         reader = _reader()
         launch = _read(paths, data["active"], reader)
         require(
