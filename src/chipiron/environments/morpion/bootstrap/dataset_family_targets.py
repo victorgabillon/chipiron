@@ -231,7 +231,11 @@ def _node_raw_target_is_certified(
     )
     return is_certified(
         confidence.selected(
-            node, raw, source, explicit=dataset_target_source is not None
+            node,
+            raw,
+            source,
+            explicit=dataset_target_source is not None,
+            _include_source_value_contract=False,
         )["raw_target_certainty"]
     )
 
