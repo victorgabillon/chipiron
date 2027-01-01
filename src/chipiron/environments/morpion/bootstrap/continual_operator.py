@@ -680,6 +680,44 @@ def _run_monitored(
     managed_ceiling: float | None = None,
     recovery: dict[str, Any] | None = None,
 ) -> MorpionBootstrapRunState:
+    """Preserve native failure and independently seal its terminal accounting."""
+    try:
+        return _run_monitored_session(
+            paths,
+            script,
+            policy,
+            monitor,
+            psutil,
+            resources,
+            managed_ceiling=managed_ceiling,
+            recovery=recovery,
+        )
+    except BaseException as primary:
+        if managed_ceiling is not None:
+            from .managed_sessions import finalize_failed_session_owned
+
+            try:
+                finalize_failed_session_owned(paths)
+            # Persistence interruption must not replace the original failure.
+            except BaseException as accounting_error:  # pylint: disable=broad-exception-caught
+                primary.add_note(
+                    "FAILED accounting was not sealed: "
+                    f"{type(accounting_error).__name__}: {accounting_error}"
+                )
+        raise
+
+
+def _run_monitored_session(
+    paths: MorpionBootstrapPaths,
+    script: Path,
+    policy: MorpionContinualLearningPolicy,
+    monitor: Path,
+    psutil: Any,
+    resources: ExitStack,
+    *,
+    managed_ceiling: float | None = None,
+    recovery: dict[str, Any] | None = None,
+) -> MorpionBootstrapRunState:
     usage_path = monitor / "usage.json"
     previous = (
         read_object(usage_path) if usage_path.exists() else {"elapsed_seconds": 0.0}

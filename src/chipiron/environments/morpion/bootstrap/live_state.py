@@ -684,6 +684,29 @@ def commit_cut_owned(
         # measures sixty minutes after a potentially lengthy previous save.
         value["last_cut_started"] = barrier["requested"]
         value["last_cut_completed"] = time.monotonic()
+        if barrier["reason"] == "periodic":
+            from .managed_sessions import KEY as MANAGED
+            from .managed_sessions import pending_pause
+
+            managed = prepared.metadata.get(MANAGED)
+            if isinstance(managed, dict) and managed["active"] is not None:
+                pause = pending_pause(
+                    paths,
+                    {
+                        "enrollment_id": managed["enrollment_id"],
+                        "launch": managed["active"],
+                        "authorized_seconds": managed["authorized_seconds"],
+                    },
+                )
+                if pause is not None:
+                    # The verified complete frame and every participant are still
+                    # parked under this owner. Finish THIS cut without reopening
+                    # admission; a request after this read takes the normal fallback.
+                    barrier["reason"] = "pause"
+                require(
+                    time.monotonic() < barrier["deadline"],
+                    "Pause authentication exceeded the original cut deadline.",
+                )
         value["phase"] = "RUNNING" if barrier["reason"] == "periodic" else "PAUSED"
         if value["phase"] == "RUNNING":
             for worker in value["workers"].values():

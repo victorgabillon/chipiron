@@ -129,6 +129,96 @@ def test_periodic_cut_anchor_includes_previous_drain_and_save(
         assert live.acceptance_deadline(saved) == requested + 300.0
 
 
+@pytest.mark.parametrize(
+    "scenario", ["current", "old", "wrong", "deadline", "interrupted"]
+)
+def test_periodic_cut_pause_authentication_before_depark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    """Use real immutable pause reads at the cut primitive's last parked boundary."""
+    from dataclasses import asdict
+
+    from chipiron.environments.morpion.bootstrap import managed_sessions as managed
+
+    paths, workers, value, clock = _context(tmp_path, monkeypatch)
+    launch = managed._put(
+        paths,
+        "launch-123",
+        {
+            "pause_supported": True,
+            "enrollment_id": "fixture",
+            "authorized_seconds": 1000,
+        },
+    )
+    link = {"launch": launch, "enrollment_id": "fixture", "authorized_seconds": 1000}
+    state = live.scientific_state(value)
+    state = replace(
+        state, metadata={**state.metadata, managed.KEY: {**link, "active": launch}}
+    )
+    value["state"] = asdict(state)
+    live._write(paths, value)
+    save_bootstrap_run_state(state, paths.run_state_path)
+    managed._put(
+        paths,
+        "pause-122" if scenario == "old" else "pause-123",
+        {
+            "operation": "pause",
+            "managed_session": {**link, "enrollment_id": "wrong"}
+            if scenario == "wrong"
+            else link,
+        },
+    )
+    incarnation = value["incarnation"]
+    barrier = live.request_barrier_owned(paths, incarnation, reason="periodic")[
+        "barrier"
+    ]
+    for role in live.ROLES:
+        live.park_owned(paths, incarnation, role, workers[role], barrier["id"])
+    counts = []
+
+    def prepare(frozen: Any) -> Any:
+        counts.append("prepare")
+        return replace(frozen, latest_runtime_checkpoint_path="complete-fixture-cut")
+
+    def verify(_prepared: Any) -> None:
+        counts.append("verify")
+
+    def publish(*args: Any, **kwargs: Any) -> None:
+        save_bootstrap_run_state(*args, **kwargs)
+        counts.append("publish")
+
+    original = managed.pending_pause
+
+    def pause(*args: Any) -> Any:
+        result = original(*args)
+        if scenario == "deadline":
+            clock[0] = barrier["deadline"]
+        if scenario == "interrupted":
+            message = "pause read interrupted after authentication"
+            raise OSError(message)
+        return result
+
+    monkeypatch.setattr(managed, "pending_pause", pause)
+    monkeypatch.setattr(live, "save_bootstrap_run_state", publish)
+    if scenario in {"wrong", "deadline", "interrupted"}:
+        with pytest.raises((ValueError, OSError)):
+            live.commit_cut_owned(
+                paths, incarnation, workers["growth"], prepare, verify
+            )
+        assert read_object(live.root_path(paths))["phase"] == "FAILED"
+    else:
+        live.commit_cut_owned(paths, incarnation, workers["growth"], prepare, verify)
+        actual = live.read_owned(paths, incarnation)
+        assert actual["phase"] == ("RUNNING" if scenario == "old" else "PAUSED")
+        if scenario == "current":
+            assert actual["barrier"] == {**barrier, "reason": "pause"}
+            assert all(
+                worker["parked"] == barrier["id"]
+                for worker in actual["workers"].values()
+            )
+    assert counts == ["prepare", "verify", "publish"]
+
+
 def test_native_graph_and_worker_state_recover_one_cut(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
