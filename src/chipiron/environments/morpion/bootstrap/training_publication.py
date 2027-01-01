@@ -513,6 +513,7 @@ def _validate(
     *,
     verify: bool,
     record: dict[str, Any] | None = None,
+    dataset_identity_json: str | None = None,
 ) -> MorpionPipelineTrainingStatusArtifact:
     require(enabled(state), "Training authority is required.")
     require(
@@ -702,7 +703,11 @@ def _validate(
                 _validate_continuation(paths, admission, name, model)
     if verify:
         require(
-            dataset.accepted_dataset_identity(paths, state, generation)
+            (
+                dataset.accepted_dataset_identity(paths, state, generation)
+                if dataset_identity_json is None
+                else json.loads(dataset_identity_json)
+            )
             == admission["dataset"],
             "Training Dataset bytes changed.",
         )
@@ -865,12 +870,37 @@ def accepted_selected_model(
     generation: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Verify the accepted result and all its original Dataset/model dependencies."""
+    return _accepted_selected_model(paths, state, generation)
+
+
+def _accepted_selected_model(
+    paths: MorpionBootstrapPaths,
+    state: MorpionBootstrapRunState,
+    generation: int,
+    *,
+    dataset_identity_json: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate all Training semantics with an optional frozen-inventory identity.
+
+    Only live_recovery's owned dependency inventory supplies the immutable JSON
+    returned by its first full Dataset validation. It fences all dependency files
+    and the complete run state until return. No ordinary reader or cold restore
+    borrows that invocation-local result; exact Training admission equality below
+    remains mandatory along with every model, selection and provenance check.
+    """
     record = publication_record(state, generation)
     reference = record.get(ACCEPTED)
     require(reference is not None, "No exactly accepted Training result.")
     assert isinstance(reference, dict)
     proposal = _proposal(paths, reference)
-    status = _validate(paths, state, proposal, verify=True, record=record)
+    status = _validate(
+        paths,
+        state,
+        proposal,
+        verify=True,
+        record=record,
+        dataset_identity_json=dataset_identity_json,
+    )
     name = status.selected_evaluator_name
     assert name is not None
     result = status.evaluator_results[name]

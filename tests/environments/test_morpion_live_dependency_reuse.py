@@ -1,4 +1,4 @@
-"""One frozen dependency inventory reuses hashes, never authority or domain checks."""
+"""One frozen dependency inventory reuses evidence, never publication authority."""
 
 import json
 from collections import Counter
@@ -166,6 +166,11 @@ def test_dependency_reuse_keeps_domain_readers(
         training_publication,
         "accepted_selected_model",
         lambda *_: seen.append("training"),
+    )
+    monkeypatch.setattr(
+        training_publication,
+        "_accepted_selected_model",
+        lambda *_, **_kwargs: seen.append("training"),
     )
     hot = recovery._runtime_dependencies(paths, state)
     assert recovery._runtime_dependencies(paths, state, recovering=True) == hot

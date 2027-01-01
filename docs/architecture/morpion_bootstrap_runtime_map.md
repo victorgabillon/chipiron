@@ -36,6 +36,14 @@ experiment, start with the recorded producer and saved recipe.
   retains Growth's native graph and accepts logical interactions.
   [`live_recovery.py`](../../src/chipiron/environments/morpion/bootstrap/live_recovery.py)
   prepares and restores complete cuts; the ordinary durable mode remains separate.
+  Within one frozen dependency inventory, accepted Training borrows the immutable
+  identity returned by that inventory's full accepted-Dataset validation. Source,
+  proposal, rows and model files retain their original inventory fences, and the
+  complete run state is checked unchanged before return. Every Training model,
+  selection, provenance and expected-Dataset comparison still runs. Preparation
+  and precommit start independent inventories; cold recovery and ordinary Training
+  readers retain full validation. No validation trust is persisted or shared
+  across transactions. See [semantic reuse tests](../../tests/environments/test_morpion_dependency_semantic_reuse.py).
 - **Queued Reevaluation.** [The queue](../../src/chipiron/environments/morpion/bootstrap/reevaluation_queue.py)
   can hold several chunks. Growth commits progress through the receipt.
   Distinguish pending files from accepted updates.
