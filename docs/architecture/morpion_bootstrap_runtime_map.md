@@ -49,11 +49,13 @@ experiment, start with the recorded producer and saved recipe.
   Distinguish pending files from accepted updates.
   For live compact inputs, the existing persistent Reevaluation reader retains
   a private offset index after validating the complete inventory. Later windows
-  decode only selected rows, while every call still authenticates all source bytes
-  before and after reading. The same reader serves Python and native projections;
+  decode only selected rows, while every call still performs three complete source
+  hashes: input-reference validation plus explicit checks before and after reading.
+  The same reader serves Python and native projections;
   finite inclusive cursors, Python Unicode ordering and text newline semantics
-  stay unchanged. Independent acceptance without a retained session still performs
-  the full scan and creates no index. Offsets live in the existing accounted reader
+  stay unchanged. Growth's independent acceptance without a retained session still
+  performs the full scan and creates no index; only the retained producer session
+  reuses semantic parsing. Offsets live in the existing accounted reader
   scratch namespace, close on source/scope change or failure, and are discarded
   on session shutdown. Interrupted files are never reopened as validation evidence;
   modified or replaced live indexes refuse, including replacement during construction
