@@ -172,6 +172,10 @@ def _runtime_dependencies(
     This is deliberately a cut/cold operation. It follows immutable Ref/proposal
     links and verifies current candidate continuation through the existing reader;
     it is never called for an ordinary logical acceptance.
+
+    Hot callers own the frozen all-participant barrier and tree/publication locks.
+    Only within that invocation may an unchanged file reuse its first full hash.
+    Cold restoration retains independent full reads, without that ownership premise.
     """
     from . import continuous_publication as continuous
     from . import dataset_publication, training_publication
@@ -187,15 +191,35 @@ def _runtime_dependencies(
     refs: dict[str, Ref] = {}
     models: dict[str, Path] = {}
     visited: set[str] = set()
+    verified: dict[Path, Ref] = {}
+    fences: dict[Path, dict[str, tuple[int, ...]]] = {}
+
+    def checked_reference(path: Path) -> Ref:
+        if recovering:
+            return reference(paths, path)
+        checked = inside(paths.work_dir, paths.relative_to_work_dir(path))
+        if checked not in fences:
+            # Keep the original pre-hash identity, including on the first read.
+            fences[checked] = artifact_stat_identity(checked)
+        if checked not in verified:
+            verified[checked] = reference(paths, checked)
+        require(
+            artifact_stat_identity(checked) == fences[checked],
+            "Recovery dependency changed during inventory.",
+        )
+        return verified[checked]
 
     def add(path: Path) -> None:
         checked = inside(paths.work_dir, paths.relative_to_work_dir(path))
+        if not recovering and checked not in fences:
+            # Fence directory membership before hashing any of its children.
+            fences[checked] = artifact_stat_identity(checked)
         files = sorted(checked.rglob("*")) if checked.is_dir() else [checked]
         count("inventory.entries", len(files))
         for item in files:
             require(not item.is_symlink(), "Symlinked recovery dependency.")
             if item.is_file():
-                ref = reference(paths, item)
+                ref = checked_reference(item)
                 require(refs.get(ref.path, ref) == ref, "Recovery dependency changed.")
                 refs[ref.path] = ref
 
@@ -213,7 +237,7 @@ def _runtime_dependencies(
                 # rows/tensors. Previously committed closure pins are kept below.
                 return
             target = inside(paths.work_dir, ref.path)
-            require(reference(paths, target) == ref, "Recovery input Ref changed.")
+            require(checked_reference(target) == ref, "Recovery input Ref changed.")
             add(target)
             if (
                 ref.path not in visited
@@ -351,8 +375,14 @@ def _runtime_dependencies(
     for value in state.metadata[KEY].get("closure", []):
         ref = Ref.from_metadata(value)
         target = inside(paths.work_dir, ref.path)
-        require(reference(paths, target) == ref, "Previous cut dependency changed.")
+        require(checked_reference(target) == ref, "Previous cut dependency changed.")
         add(target)
+    for path, before in fences.items():
+        checked = inside(paths.work_dir, paths.relative_to_work_dir(path))
+        require(
+            artifact_stat_identity(checked) == before,
+            "Recovery dependency changed during inventory.",
+        )
     return refs, models
 
 

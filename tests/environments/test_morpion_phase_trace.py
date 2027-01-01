@@ -263,7 +263,7 @@ def test_busy_or_crashed_sink_slot_never_removes_another_writer(
     assert summary["warnings"]
 
 
-def test_six_inherited_hashes_is_conditional_on_both_complete_callbacks(
+def test_inherited_hash_reuse_retains_independent_prepare_and_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Count actual leaf hashes on a tiny controlled cut; no scientific qualification."""
@@ -348,9 +348,9 @@ def test_six_inherited_hashes_is_conditional_on_both_complete_callbacks(
     monkeypatch.setenv(trace.ENV, str(tmp_path / "diag"))
     with trace.trace_scope("checkpoint"):
         prepared = live_recovery.prepare_runtime_cut(paths, state, runner, tracker)
-        assert counts[donor] == 3  # previous tail twice + prepared closure once
+        assert counts[donor] == 2  # scoped inventory once + prepared closure once
         live_recovery.validate_runtime_cut(paths, prepared, runner, tracker)
-        assert counts[donor] == 6  # closure once + previous tail twice again
+        assert counts[donor] == 4  # independent closure + fresh scoped inventory
 
 
 def test_native_cut_preserves_nine_adams_rng_and_rollback_when_enabled(

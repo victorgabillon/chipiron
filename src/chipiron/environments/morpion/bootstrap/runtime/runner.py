@@ -595,7 +595,9 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         runtime = self._require_runtime()
         yield from runtime._iter_nodes_by_depth()  # pylint: disable=protected-access
 
-    def training_node_snapshot(self, node: Any) -> TrainingNodeSnapshot:
+    def training_node_snapshot(
+        self, node: Any, *, include_state_ref: bool = True
+    ) -> TrainingNodeSnapshot:
         """Project one owned node with the ordinary scientific export semantics."""
         from anemone.node_evaluation.common.value_snapshot import NodeTargetSource
         from anemone.training_export.builders import build_training_node_snapshot
@@ -605,6 +607,8 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         )
 
         def encode_state_ref_payload(state: Any) -> object:
+            if not include_state_ref:
+                return None
             return self._state_codec.dump_state_ref(cast("MorpionState", state))
 
         return build_training_node_snapshot(
