@@ -134,7 +134,7 @@ def test_learning_setup_failure_preserves_primary_diagnostic(tmp_path: Path) -> 
     path = tmp_path / "cut-events.json"
     atomic_json(path, {"stage": "failed", "dataset_worker": "AdmissionDeferredError"})
     with pytest.raises(
-        AssertionError, match="Owner failed before baseline.*AdmissionDeferredError"
+        AssertionError, match=r"Owner failed before baseline.*AdmissionDeferredError"
     ):
         _rendezvous(path, "baseline")
 
