@@ -13,8 +13,9 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import psutil
 import pytest
@@ -31,25 +32,30 @@ from chipiron.environments.morpion.bootstrap.bootstrap_paths import (
     MorpionBootstrapPaths,
 )
 from chipiron.environments.morpion.bootstrap.config import load_bootstrap_config
+from chipiron.environments.morpion.bootstrap.derived.provenance import atomic_json
 from chipiron.environments.morpion.bootstrap.execution_profile import (
     bootstrap_execution,
 )
 from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     growth_receipt_ownership,
     growth_tree_ownership,
+    object_digest,
     read_object,
 )
 from chipiron.environments.morpion.bootstrap.launcher import (
     MorpionBootstrapLauncherArgs,
+    _scientific_args,
 )
 from chipiron.environments.morpion.bootstrap.live_growth import initialize_live_growth
+from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
+    monitored_identity,
+    read_process_identity,
+)
 from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run_state
 from tests.environments.morpion_fenced_dataset_helpers import local_leaderboard
 from tests.environments.test_morpion_live_runtime import _prepare
 from tests.environments.test_morpion_managed_sessions import controlled_close
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from tests.environments.test_morpion_unique_node_budget import payload
 
 _PARTICIPANTS = """import json,os,signal,subprocess,sys,time
 from pathlib import Path
@@ -81,6 +87,246 @@ finally:
   if child.poll() is None:child.terminate()
  for child in children:child.wait(timeout=2)
 """
+
+
+def _rendezvous(path: Path, stage: str) -> dict[str, Any]:
+    """Wait for one explicit fixture message, never infer it from a later state."""
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        if path.exists():
+            value = read_object(path)
+            if value["stage"] == stage:
+                return value
+        time.sleep(0.01)
+    message = f"Missing bounded fixture rendezvous {stage}: {path}"
+    raise AssertionError(message)
+
+
+def _overlap_owner() -> None:
+    """Be the actual registered Growth process and hold its real cut ownership."""
+    root = Path(os.environ["MORPION_WORK_DIR"])
+    paths = MorpionBootstrapPaths.from_work_dir(root)
+    control, events = root / "cut-control.json", root / "cut-events.json"
+    mode = os.environ["TEST_CLOSURE_MODE"]
+    children = []
+    cuts = []
+
+    def stopped(*_: Any) -> None:
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, stopped)
+    with pytest.MonkeyPatch.context() as patch, ExitStack() as lifetime:
+        patch.setattr(
+            live_state,
+            "time",
+            SimpleNamespace(monotonic=lambda: read_object(control)["clock"]),
+        )
+        base = MorpionBootstrapArgs(
+            root,
+            training_device="cpu",
+            execution_profile="strict_math",
+            torch_intra_op_threads=1,
+            torch_inter_op_threads=1,
+        )
+        lifetime.enter_context(bootstrap_execution(base, process_start=True))
+        args = _scientific_args(
+            base, load_bootstrap_config(paths.bootstrap_config_path)
+        )
+        launcher = MorpionBootstrapLauncherArgs(
+            args, pipeline_stage="growth", scientific=True, max_cycles=1
+        )
+        try:
+            own = monitored_identity()
+            workers = {"growth": own}
+            for role in sorted(live_state.ROLES - {"growth"}):
+                child = subprocess.Popen(
+                    [sys.executable, "-I", "-B", "-c", "import time;time.sleep(60)"],
+                )
+                children.append(child)
+                identity = read_process_identity(child.pid)
+                assert identity is not None
+                workers[role] = {
+                    **own,
+                    "pid": child.pid,
+                    "session": identity[1],
+                    "start_ticks": identity[2],
+                }
+            with growth_tree_ownership(paths), growth_receipt_ownership(paths):
+                runner, state, sources, models = initialize_live_growth(
+                    launcher, paths, load_bootstrap_run_state(paths.run_state_path)
+                )
+                lifetime.callback(sources.close)
+                lifetime.callback(models.close)
+                lifetime.callback(runner.discard_uncommitted_runtime)
+                tracker = runner.prediction_origins()
+                assert tracker is not None
+                value = live_state.create_owned(
+                    paths,
+                    state,
+                    workers,
+                    deadline=float(os.environ["MORPION_LIVE_DEADLINE"]),
+                    last_cut_started=read_object(control)["clock"],
+                    max_loss_seconds=3600,
+                    reserve_seconds=1200,
+                )
+                incarnation = value["incarnation"]
+
+            def report(stage: str) -> None:
+                value = read_object(live_state.root_path(paths))
+                atomic_json(
+                    events,
+                    {
+                        "stage": stage,
+                        "workers": workers,
+                        "cuts": cuts,
+                        "barrier": value["barrier"],
+                        "phase": value["phase"],
+                        "incarnation": incarnation,
+                        "native_payload": object_digest(payload(runner)),
+                        "module": operator.__file__,
+                        "owner_pid": os.getpid(),
+                    },
+                )
+
+            def prepare(frozen: Any) -> Any:
+                prepared = live_recovery.prepare_runtime_cut(
+                    paths, frozen, runner, tracker
+                )
+                cuts.append(prepared.latest_runtime_checkpoint_path)
+                return prepared
+
+            def commit(*, held: bool = False) -> None:
+                def verify(prepared: Any) -> None:
+                    if held:
+                        report("saving")
+                        _rendezvous(control, "release")
+                    live_recovery.validate_runtime_cut(paths, prepared, runner, tracker)
+
+                with growth_tree_ownership(paths), growth_receipt_ownership(paths):
+                    value = live_state.read_owned(paths, incarnation)
+                    for role, identity in workers.items():
+                        if value["workers"][role]["parked"] is None:
+                            live_state.park_owned(
+                                paths,
+                                incarnation,
+                                role,
+                                identity,
+                                value["barrier"]["id"],
+                            )
+                    saved = live_state.commit_cut_owned(
+                        paths, incarnation, workers["growth"], prepare, verify
+                    )
+                    checkpoint = root / saved.latest_runtime_checkpoint_path
+                    live_prediction_origins.accept_checkpoint_binding(
+                        tracker,
+                        checkpoint,
+                        read_object(checkpoint.parent / live_recovery.ORIGINS)[
+                            "origins"
+                        ],
+                    )
+
+            with growth_receipt_ownership(paths):
+                live_state.request_barrier_owned(paths, incarnation, reason="periodic")
+            commit()
+            report("baseline")
+            _rendezvous(control, "periodic")
+            with growth_receipt_ownership(paths):
+                value = live_state.request_barrier_owned(
+                    paths, incarnation, reason="periodic"
+                )
+                for role, identity in workers.items():
+                    if mode == "periodic_draining" and role == "growth":
+                        continue
+                    live_state.park_owned(
+                        paths, incarnation, role, identity, value["barrier"]["id"]
+                    )
+            if mode in {"periodic_draining", "periodic_frozen"}:
+                report("convertible")
+                _rendezvous(control, "final")
+                commit()
+            else:
+                commit(held=True)
+                report("periodic_done")
+                _rendezvous(control, "final")
+                commit()
+            report("final_done")
+            # Only the actual monitor terminates this registered owner.
+            _rendezvous(control, "never-dispatch-again")
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.terminate()
+            for child in children:
+                child.wait(timeout=2)
+
+
+def _cold_restore(root: Path) -> None:
+    """Independently restore actual native science, then require original credit."""
+    result = read_object(root / "result.json")
+    paths = MorpionBootstrapPaths.from_work_dir(root)
+    config = load_bootstrap_config(paths.bootstrap_config_path)
+    original = paths.run_state_path.read_bytes()
+    seen = []
+    with pytest.MonkeyPatch.context() as patch, ExitStack() as lifetime:
+        patch.setenv("CHIPIRON_SHARED_PREPARATION", "1")
+        patch.setenv("CHIPIRON_CANDIDATE_WORKERS", "1")
+        patch.delenv("CHIPIRON_SHARED_PREPARATION_REUSE", raising=False)
+        patch.setattr(
+            managed_sessions, "time", SimpleNamespace(monotonic=lambda: result["clock"])
+        )
+        base = MorpionBootstrapArgs(
+            root,
+            training_device="cpu",
+            execution_profile="strict_math",
+            torch_intra_op_threads=1,
+            torch_inter_op_threads=1,
+        )
+        lifetime.enter_context(bootstrap_execution(base, process_start=True))
+        launcher = MorpionBootstrapLauncherArgs(
+            _scientific_args(base, config),
+            pipeline_stage="growth",
+            scientific=True,
+            max_cycles=1,
+        )
+
+        def scientific(state: Any) -> None:
+            runner, restored, sources, models = initialize_live_growth(
+                launcher, paths, state
+            )
+            lifetime.callback(sources.close)
+            lifetime.callback(models.close)
+            lifetime.callback(runner.discard_uncommitted_runtime)
+            assert restored == state
+            assert object_digest(payload(runner)) == result["native_payload"]
+            seen.append(state.latest_runtime_checkpoint_path)
+
+        with growth_tree_ownership(paths), growth_receipt_ownership(paths):
+            if result["mode"] == "periodic_cutoff":
+                with pytest.raises(
+                    ValueError, match="proven original remaining credit"
+                ):
+                    managed_sessions.load_recovery_owned(
+                        paths, config, validate_scientific=scientific
+                    )
+                remaining = None
+            else:
+                state, remaining = managed_sessions.load_recovery_owned(
+                    paths, config, validate_scientific=scientific
+                )
+                assert (
+                    remaining
+                    == 36000 - state.metadata[managed_sessions.KEY]["consumed_seconds"]
+                )
+        assert len(seen) == 1 and paths.run_state_path.read_bytes() == original
+        atomic_json(
+            root / "cold.json",
+            {
+                "pid": os.getpid(),
+                "module": operator.__file__,
+                "remaining": remaining,
+                "selected": seen[0],
+            },
+        )
 
 
 def _composed_monitor(root: Path, mode: str) -> None:
@@ -120,10 +366,19 @@ def _composed_monitor(root: Path, mode: str) -> None:
             json.dumps(["growth", *sorted(live_state.ROLES - {"growth"})]),
         )
         script = root / "supervisor.sh"
+        overlap = mode.startswith("periodic_")
+        failed = mode in {"verify_interrupted", "periodic_cutoff"}
+        monkeypatch.setenv("TEST_CLOSURE_MODE", mode)
         script.write_text(
             '#!/bin/bash\nexec "$PYTHON_BIN" -I -B -c '
             "'" + _PARTICIPANTS.replace("'", "'\"'\"'") + "'\n"
         )
+        if overlap:
+            script.write_text(
+                '#!/bin/bash\nexec "$PYTHON_BIN" -B -c '
+                "'from tests.environments.test_morpion_live_final_accounting "
+                "import _overlap_owner;_overlap_owner()'\n"
+            )
         handles = []
         waits = []
         cuts = []
@@ -134,6 +389,12 @@ def _composed_monitor(root: Path, mode: str) -> None:
         last_positive = b""
         final_attempted = False
         interrupted = False
+        periodic_released = False
+        overlap_barrier = {}
+        native_payload = None
+
+        def command(stage: str) -> None:
+            atomic_json(root / "cut-control.json", {"stage": stage, "clock": clock[0]})
 
         def verify(prepared: Any) -> None:
             if final_attempted and mode == "verify_interrupted":
@@ -172,6 +433,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
 
         def launch(*arguments: Any, **kwargs: Any) -> Any:
             nonlocal runner, tracker, workers, incarnation, last_positive
+            nonlocal cuts, overlap_barrier, native_payload
             environment = kwargs["env"]
             assert float(environment["MORPION_LIVE_DEADLINE"]) == (
                 origin + 35940 - consumed
@@ -179,8 +441,58 @@ def _composed_monitor(root: Path, mode: str) -> None:
             assert float(environment["MORPION_CLUSTER_ABSOLUTE_DEADLINE"]) == (
                 origin + 36000 - consumed
             )
+            if overlap:
+                clock[0] = origin + 33000 - consumed
+                command("initialize")
             handle = original_popen(*arguments, **kwargs)
             handles.append(handle)
+            if overlap:
+                baseline = _rendezvous(root / "cut-events.json", "baseline")
+                workers = baseline["workers"]
+                incarnation = baseline["incarnation"]
+                cuts = baseline["cuts"]
+                native_payload = baseline["native_payload"]
+                assert baseline["module"] == operator.__file__
+                assert workers["growth"]["pid"] == baseline["owner_pid"] != os.getpid()
+                last_positive = paths.run_state_path.read_bytes()
+                clock[0] = origin + 34739 - consumed
+                command("periodic")
+                message = _rendezvous(
+                    root / "cut-events.json",
+                    "convertible"
+                    if mode in {"periodic_draining", "periodic_frozen"}
+                    else "saving",
+                )
+                overlap_barrier = message["barrier"]
+                assert (
+                    message["phase"]
+                    == {
+                        "periodic_draining": "DRAINING",
+                        "periodic_frozen": "FROZEN",
+                        "periodic_saving": "SAVING",
+                        "periodic_cutoff": "SAVING",
+                    }[mode]
+                )
+                cuts = message["cuts"]
+            else:
+                initialize(handle, kwargs["env"])
+            original_wait = handle.wait
+
+            def wait(timeout: float | None = None) -> int:
+                if timeout is not None:
+                    waits.append(timeout)
+                    assert clock[0] + timeout <= origin + 36000 - consumed
+                result = original_wait(
+                    timeout=2 if timeout is None else min(2, timeout)
+                )
+                clock[0] += 0.1
+                return result
+
+            monkeypatch.setattr(handle, "wait", wait)
+            return handle
+
+        def initialize(handle: Any, environment: dict[str, str]) -> None:
+            nonlocal runner, tracker, workers, incarnation, last_positive
             ready = root / "participants.json"
             deadline = time.monotonic() + 5
             while not ready.exists():
@@ -223,31 +535,66 @@ def _composed_monitor(root: Path, mode: str) -> None:
             last_positive = paths.run_state_path.read_bytes()
             assert len(cuts) == 1
             clock[0] = origin + 34739 - consumed
-            original_wait = handle.wait
-
-            def wait(timeout: float | None = None) -> int:
-                if timeout is not None:
-                    waits.append(timeout)
-                    assert clock[0] + timeout <= origin + 36000 - consumed
-                result = original_wait(
-                    timeout=2 if timeout is None else min(2, timeout)
-                )
-                clock[0] += 0.1
-                return result
-
-            monkeypatch.setattr(handle, "wait", wait)
-            return handle
 
         def advance(_: float) -> None:
             nonlocal final_attempted, interrupted
+            nonlocal periodic_released, cuts
             value = read_object(live_state.root_path(paths))
+            if overlap:
+                if clock[0] < origin + 34740 - consumed:
+                    clock[0] = origin + 34740 - consumed
+                    command("pause-due")
+                elif not final_attempted:
+                    if value["phase"] == "SAVING":
+                        assert value["barrier"] == overlap_barrier
+                        assert paths.run_state_path.read_bytes() == last_positive
+                        usage = read_object(monitor / "usage.json")
+                        assert (
+                            managed_sessions.pending_pause(
+                                paths, usage["managed_session"]
+                            )
+                            is not None
+                        )
+                        if mode == "periodic_cutoff":
+                            final_attempted = interrupted = True
+                            clock[0] = origin + 35940 - consumed
+                            command("cutoff")
+                        else:
+                            command("release")
+                            message = _rendezvous(
+                                root / "cut-events.json", "periodic_done"
+                            )
+                            assert (
+                                message["phase"] == "RUNNING"
+                                and message["barrier"] is None
+                            )
+                            assert paths.run_state_path.read_bytes() != last_positive
+                            cuts = message["cuts"]
+                            periodic_released = True
+                    else:
+                        assert value["barrier"]["reason"] == "pause"
+                        if not periodic_released:
+                            for key in ("id", "requested", "deadline"):
+                                assert value["barrier"][key] == overlap_barrier[key]
+                        else:
+                            assert value["barrier"]["id"] != overlap_barrier["id"]
+                        command("final")
+                        message = _rendezvous(root / "cut-events.json", "final_done")
+                        cuts = message["cuts"]
+                        final_attempted = True
+                        clock[0] = origin + 34741 - consumed
+                        command("closed")
+                else:
+                    time.sleep(0.01)
+                    clock[0] += 0.01
+                return
             if value["barrier"] is None:
                 clock[0] = origin + 34740 - consumed
             elif not final_attempted:
                 assert value["barrier"]["reason"] == "pause"
                 assert value["barrier"]["deadline"] == origin + 35940 - consumed
                 final_attempted = True
-                if mode == "verify_interrupted":
+                if failed:
                     with pytest.raises(SystemExit) as failure:
                         cut()
                     assert failure.value.code == 143
@@ -274,7 +621,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         try:
             with ExitStack() as resources:
                 assert args.continual_learning is not None
-                if mode == "verify_interrupted":
+                if failed:
                     with pytest.raises(
                         ValueError, match="Persistent worker group failed"
                     ):
@@ -302,10 +649,17 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 if handle.poll() is None:
                     os.killpg(handle.pid, signal.SIGKILL)
                     handle.wait(timeout=2)
-        assert final_attempted and len(cuts) == 2 and cuts[0] != cuts[1] and waits
+        assert (
+            final_attempted
+            and len(cuts) == (3 if mode == "periodic_saving" else 2)
+            and waits
+        )
+        assert len(cuts) == len(set(cuts))
         state = load_bootstrap_run_state(paths.run_state_path)
         assert state.tree_size_at_last_save == 1
-        assert state.latest_runtime_checkpoint_path == cuts[0 if interrupted else 1]
+        assert state.latest_runtime_checkpoint_path == cuts[0 if interrupted else -1]
+        if interrupted:
+            assert paths.run_state_path.read_bytes() == last_positive
         assert read_object(live_state.root_path(paths))["phase"] == (
             "FAILED" if interrupted else "PAUSED"
         )
@@ -320,11 +674,25 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 "prior_sessions": prior["sessions"],
                 "cuts": cuts,
                 "workers": workers,
+                "mode": mode,
+                "native_payload": native_payload,
+                "monitor_pid": os.getpid(),
+                "module": operator.__file__,
             })
         )
 
 
-@pytest.mark.parametrize("mode", ["normal", "verify_interrupted"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "normal",
+        "verify_interrupted",
+        "periodic_draining",
+        "periodic_frozen",
+        "periodic_saving",
+        "periodic_cutoff",
+    ],
+)
 def test_final_cut_native_receipt_and_managed_close(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -379,7 +747,7 @@ def test_final_cut_native_receipt_and_managed_close(
         "initial_consumed_seconds": result["consumed"],
     }
     original = paths.run_state_path.read_bytes()
-    if mode == "normal":
+    if mode not in {"verify_interrupted", "periodic_cutoff"}:
         assert receipt["reason"] == "operator_pause"
         assert decision["budget_elapsed_seconds"] == 34741
         assert summary["status"] == "paused" and summary["active"] is None
@@ -405,3 +773,30 @@ def test_final_cut_native_receipt_and_managed_close(
                 paths, config, "refused-resume", result["clock"], 60
             )
     assert paths.run_state_path.read_bytes() == original
+    if mode.startswith("periodic_"):
+        restored = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                (
+                    "import sys;from pathlib import Path;"
+                    "from tests.environments.test_morpion_live_final_accounting "
+                    "import _cold_restore;_cold_restore(Path(sys.argv[1]))"
+                ),
+                str(root),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert restored.returncode == 0, restored.stdout + restored.stderr
+        cold = read_object(root / "cold.json")
+        assert cold["module"] == result["module"] == operator.__file__
+        assert cold["pid"] != result["monitor_pid"]
+        assert cold["pid"] not in {
+            identity["pid"] for identity in result["workers"].values()
+        }
+        assert cold["selected"] == state.latest_runtime_checkpoint_path
+        assert (cold["remaining"] is None) == (mode == "periodic_cutoff")
+        assert paths.run_state_path.read_bytes() == original
