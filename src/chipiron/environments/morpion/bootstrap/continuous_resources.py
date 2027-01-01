@@ -46,14 +46,16 @@ def require_reader_disk_headroom(
     import os
     from pathlib import Path
 
-    from .bootstrap_paths import MorpionBootstrapPaths
-    from .config import load_bootstrap_config
-    from .learning_policy import policy_from_metadata
     from .pipeline_memory import managed_temporary_directory
-    from .run_state import load_bootstrap_run_state
 
     if managed_temporary_directory() is None:
         return
+
+    from .bootstrap_paths import MorpionBootstrapPaths
+    from .config import load_bootstrap_config
+    from .learning_policy import policy_from_metadata
+    from .run_state import load_bootstrap_run_state
+
     paths = MorpionBootstrapPaths.from_work_dir(Path(os.environ["MORPION_WORK_DIR"]))
     policy = policy_from_metadata(
         load_bootstrap_config(paths.bootstrap_config_path).metadata
