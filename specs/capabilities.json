@@ -35,13 +35,14 @@
       "python": "supported",
       "rust": "supported",
       "owner": "chipiron",
-      "reason": "Whole-population scientific analysis and canonical quotas precede bounded selected reads. No second graph.",
+      "reason": "One backend-independent deferred population capability and one sampler. Python retains all-node legal replay and compact-code validation; native reached-state legality remains engine-owned. Complete selected JSONL is unchanged; no cross-generation cache or second graph.",
       "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
       "domain": "Direct/tree/effective values, certainty, descendant labels, source fencing, first-discovery physical state refs.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
         "tests/environments/test_search_observations.py",
-        "tests/environments/test_native_population_sampling.py"
+        "tests/environments/test_native_population_sampling.py",
+        "tests/environments/test_python_population_sampling.py"
       ]
     },
     {
@@ -433,7 +434,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/compact_dataset.py": {
-      "surface_sha256": "8d7d4eba94f5535b0134f3fb9393e51458c335cb520e65e85a5ec220f25af659",
+      "surface_sha256": "e7b6f6c9c50c8429f0933a8331223e9832d3936eb45e857cc046a06cdc14c535",
       "features": [
         "population-dataset",
         "performance-observations"
@@ -607,7 +608,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/observations.py": {
-      "surface_sha256": "7bb030f68e1bb36dfc91f90e5d041dcac3a7f77be9a35adabff4c5b3ef8c0f40",
+      "surface_sha256": "807e722d251d230fea36895b314cfa4bd00e206d4a7c30058d24ed4144d8ddc4",
       "features": [
         "population-dataset",
         "edge-frame-metadata"
@@ -650,7 +651,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/runner.py": {
-      "surface_sha256": "8b59c45173d2938eda4619c2f4c660feaa270bf30cd08c8a6ffea4156a78c41d",
+      "surface_sha256": "e25b6e1498ebb8f4ff35765b1bf0a5c6e31fe410c0e484e5e177768a1eaf4cd7",
       "features": [
         "search-backend",
         "morpion-growth",

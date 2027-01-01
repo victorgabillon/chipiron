@@ -17,9 +17,11 @@ from anemone.node_evaluation.common.value_snapshot import (
 )
 from anemone.training_export import TrainingNodeSnapshot
 from atomheart.games.morpion.checkpoints import (
+    _VARIANT_TO_COMPACT_CODE,
     MorpionStateCheckpointCodec,
     _decode_move_code,
     _encode_move_code,
+    _ordered_played_moves,
 )
 from atomheart.games.morpion.state import MorpionState, Variant, initial_state, norm_seg
 from valanga.evaluations import Certainty, Value
@@ -190,7 +192,7 @@ def snapshot(row: dict[str, Any]) -> TrainingNodeSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
-class NativePopulationFacts:
+class PopulationFacts:
     """Fenced reached-state facts, without inventing or retaining a replay anchor."""
 
     played_moves: int
@@ -201,7 +203,7 @@ class NativePopulationFacts:
 
 def _population_state(
     row: dict[str, Any],
-) -> tuple[MorpionState, NativePopulationFacts]:
+) -> tuple[MorpionState, PopulationFacts]:
     """Check every transported geometry; native dynamics owns reached-state validity.
 
     Complete-population analysis needs physical move counts and canonical identity,
@@ -263,15 +265,36 @@ def _population_state(
         and reached_points.issubset(state.points),
         "Native physical points differ from lines",
     )
-    return state, NativePopulationFacts(
+    return state, _reference_facts(state)
+
+
+def _reference_facts(state: MorpionState) -> PopulationFacts:
+    """Share identity and physical binding after the backend's state validation."""
+    return PopulationFacts(
         played_moves=state.moves,
         canonical_identity=canonical_moves_key(state.variant.value, state.played_moves),
+        # Both callers first validate points and usage against these complete
+        # lines and the standard root. Rehashing the derivable point inventory
+        # would add work without strengthening this physical-frame association.
         physical_sha256=object_digest({
             "variant": state.variant.value,
-            "points": sorted(state.points),
             "lines": sorted(state.played_moves),
         }),
     )
+
+
+def _validate_python_history(state: MorpionState) -> None:
+    """Preserve the historical codec's refusals, including excluded nodes.
+
+    This is deliberately still a legal replay of every Python state. Geometry
+    alone cannot certify a history or the stored usage fields. Reuse the codec's
+    algorithm, including compact-coordinate validation, without constructing,
+    decoding or hashing a population anchor. Cross-generation proof reuse is a
+    separate change; the native owner already guarantees reached-state legality.
+    """
+    _ = _VARIANT_TO_COMPACT_CODE[state.variant]
+    for move in _ordered_played_moves(state):
+        _encode_move_code(move)
 
 
 class NativeObservations:
@@ -314,7 +337,7 @@ class NativeObservations:
         )
         self.nodes = self
         self._current: tuple[str, dict[str, Any]] | None = None
-        self._current_facts: tuple[str, NativePopulationFacts] | None = None
+        self._current_facts: tuple[str, PopulationFacts] | None = None
         self.validate()
 
     def validate(self) -> None:
@@ -397,7 +420,7 @@ class NativeObservations:
             self._current_facts = item.node_id, facts
             yield item
 
-    def reference_facts(self, key: str) -> NativePopulationFacts:
+    def reference_facts(self, key: str) -> PopulationFacts:
         """Associate only the current fenced DTO, never another graph inventory."""
         self.validate()
         require(
@@ -458,6 +481,7 @@ class PythonObservations:
         self.metadata: dict[str, Any] = {}
         self.nodes = self
         self._current: tuple[str, dict[str, Any]] | None = None
+        self._current_facts: tuple[str, PopulationFacts] | None = None
         self.validate()
 
     def validate(self) -> None:
@@ -487,8 +511,42 @@ class PythonObservations:
                 key,
                 _value_contract(node, item, NodeTargetSource.TREE_VALUE),
             )
+            self._current_facts = (
+                key,
+                replace(
+                    _reference_facts(node.state.to_atomheart_state()),
+                    anchor_sha256=state_reference_digest(item.state_ref_payload),
+                ),
+            )
             yield item
         self.validate()
+
+    def population_nodes(self) -> Iterator[TrainingNodeSnapshot]:
+        """Validate all nodes but construct replay anchors only for selected rows."""
+        self.validate()
+        for key in self.ids:
+            self.validate()
+            node = self._by_id[key]
+            state = node.state.to_atomheart_state()
+            _validate_python_history(state)
+            item = self.runner.training_node_snapshot(node, include_state_ref=False)
+            self._current = (
+                key,
+                _value_contract(node, item, NodeTargetSource.TREE_VALUE),
+            )
+            self._current_facts = key, _reference_facts(state)
+            yield item
+        self.validate()
+
+    def reference_facts(self, key: str) -> PopulationFacts:
+        """Bind only the current fenced row; retain no cross-generation cache."""
+        self.validate()
+        require(
+            self._current_facts is not None and self._current_facts[0] == key,
+            "Python population reference is not the current observed row",
+        )
+        assert self._current_facts is not None
+        return self._current_facts[1]
 
     def __iter__(self) -> Iterator[TrainingNodeSnapshot]:
         """Preserve the runner's depth and creation inventory order."""
