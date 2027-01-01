@@ -609,10 +609,16 @@ def _clean_shutdown(receipt: dict[str, Any]) -> bool:
 
 
 def _quiescent(
-    launch: dict[str, Any], receipt: dict[str, Any], *, closing: bool = False
+    launch: dict[str, Any],
+    receipt: dict[str, Any],
+    *,
+    closing: bool = False,
+    failed_accounting: bool = False,
 ) -> None:
     identity = launch["owner"]
-    same_boot = _same_scope(identity, closed=not closing and _clean_shutdown(receipt))
+    same_boot = _same_scope(
+        identity, closed=not closing and (failed_accounting or _clean_shutdown(receipt))
+    )
     current = _local_identity()
     path = Path(f"/proc/{identity['pid']}/stat")
     if same_boot and path.exists() and not (closing and identity == current):
@@ -700,6 +706,7 @@ def _native(
     same_boot = _same_scope(
         launch["owner"],
         closed=reboot_recovery
+        or failed_accounting
         or (close.get("validated") is True and _clean_shutdown(receipt)),
     )
     require(
@@ -876,6 +883,7 @@ def _failed_accounting(
         "Failed accounting differs from its launch or selected root.",
     )
     receipt, decision = _native(paths, record, reader, failed_accounting=True)
+    same_boot = _same_scope(launch["owner"], closed=not closing)
     usage = reader.read(paths.work_dir / "resource_monitor/usage.json")
     consumed = _number(record["consumed_seconds"])
     cleanup = _number(receipt["cleanup_confirmed_monotonic_s"])
@@ -894,7 +902,11 @@ def _failed_accounting(
         and _number(decision["monotonic_s"])
         <= cleanup
         <= launch["started_monotonic_s"] + consumed - launch["consumed_seconds"]
-        <= time.monotonic()
+        and (
+            not same_boot
+            or launch["started_monotonic_s"] + consumed - launch["consumed_seconds"]
+            <= time.monotonic()
+        )
         and receipt.get("shutdown_confirmed") is True
         and receipt.get("admission_closed") is True
         and isinstance(receipt.get("supervisor_exit_code"), int)
@@ -903,7 +915,7 @@ def _failed_accounting(
     )
     # Forced reaping is a factual FAILED endpoint, never a clean close. Recheck
     # kernel identities independently; no upper credit bound can hide an overrun.
-    _quiescent(launch, receipt, closing=closing)
+    _quiescent(launch, receipt, closing=closing, failed_accounting=True)
     from .persistent_worker_state import read_process_identity
 
     identities = receipt.get("environment_owned_processes")
@@ -920,7 +932,7 @@ def _failed_accounting(
             and ticks.isdecimal(),
             "Invalid failed process identity.",
         )
-        actual = read_process_identity(int(pid))
+        actual = read_process_identity(int(pid)) if same_boot else None
         require(actual is None or actual[2] != ticks, "A failed native worker remains.")
     live_path = paths.pipeline_dir / "live_checkpoint_v1/live.json"
     live_digest = reader.digest(live_path) if live_path.exists() else None
@@ -934,7 +946,7 @@ def _failed_accounting(
                 and identity["monitor_start_ticks"] == launch["owner"]["start_ticks"],
                 "Failed live worker belongs to another monitor.",
             )
-            actual = read_process_identity(identity["pid"])
+            actual = read_process_identity(identity["pid"]) if same_boot else None
             require(
                 actual is None or actual[2] != identity["start_ticks"],
                 "A failed live worker remains active.",
@@ -1101,7 +1113,6 @@ def inspect(
         }
     if data["active"] is not None:
         launch = _read(paths, data["active"], reader)
-        status = "running" if _owner_running(launch["owner"]) else "blocked/uncertain"
         failed_path = _record_path(paths, "failed-" + launch["native_session"])
         if failed_path.exists():
             failed = reader.read(failed_path)
@@ -1119,6 +1130,7 @@ def inspect(
                     monitor / f"decision_{launch['native_session']}.json"
                 ),
             }
+        status = "running" if _owner_running(launch["owner"]) else "blocked/uncertain"
         close_path = _record_path(paths, "close-" + launch["native_session"])
         if close_path.exists():
             close = reader.read(close_path)
@@ -1730,7 +1742,11 @@ def status_summary(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
             return None
         summary = inspect(paths, config, state, reader)
         assert summary is not None
-        if summary["active"] is not None and summary["status"] == "blocked/uncertain":
+        if (
+            summary["active"] is not None
+            and summary["status"] == "blocked/uncertain"
+            and summary.get("accounting_status") != "FAILED"
+        ):
             import fcntl
 
             launch = summary["launch"]

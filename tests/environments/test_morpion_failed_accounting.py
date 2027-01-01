@@ -7,6 +7,7 @@ accounting suite supplies the real monitor, cut, shutdown and cold-reader witnes
 import json
 import subprocess
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -147,3 +148,32 @@ def test_failed_accounting_rejects_changed_evidence(fresh: Any, target: str) -> 
     config, state = snapshot(fresh)
     with pytest.raises(ValueError):
         managed.inspect(fresh, config, state)
+
+
+def test_sealed_failure_remains_readable_after_reboot_without_recovery(
+    fresh: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Historical clocks/PIDs are facts of their boot, never new-boot authority."""
+    result = _failure(fresh, "forced")
+    assert result["recorded"]
+    config, state = snapshot(fresh)
+    original = fresh.run_state_path.read_bytes()
+    current = {
+        **managed._local_identity(),
+        "boot": "00000000-0000-0000-0000-000000000001",
+    }
+    monkeypatch.setattr(managed, "_local_identity", lambda: current)
+    monkeypatch.setattr(managed, "time", SimpleNamespace(monotonic=lambda: 1.0))
+    summary = managed.status_summary(fresh)
+    assert summary["status"] == "blocked/uncertain"
+    assert summary["accounting_status"] == "FAILED"
+    assert summary["consumed_seconds"] == result["consumed"]
+    with pytest.raises(ValueError, match="no positively validated close"):
+        managed.recover_close_owned(fresh, config)
+    with pytest.raises(ValueError, match=r"unclosed.*reboot"):
+        managed.failed_live_endpoint(fresh, config, state)
+    with pytest.raises(ValueError, match="blocked/uncertain"):
+        managed.plan_additional_time(fresh, summary, 2)
+    current["host"] = "different-host"
+    assert "same host/PID namespace" in managed.status_summary(fresh)["error"]
+    assert fresh.run_state_path.read_bytes() == original

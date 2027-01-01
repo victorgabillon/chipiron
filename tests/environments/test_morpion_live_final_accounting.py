@@ -110,6 +110,7 @@ def _overlap_owner() -> None:
     mode = os.environ["TEST_CLOSURE_MODE"]
     children = []
     cuts = []
+    counts = {"verified": 0, "published": 0}
 
     def stopped(*_: Any) -> None:
         if mode == "periodic_forced":
@@ -194,8 +195,28 @@ def _overlap_owner() -> None:
                         "native_payload": object_digest(payload(runner)),
                         "module": operator.__file__,
                         "owner_pid": os.getpid(),
+                        "cut_counts": dict(counts),
                     },
                 )
+
+            original_save = live_state.save_bootstrap_run_state
+
+            def save(*args: Any, **kwargs: Any) -> None:
+                original_save(*args, **kwargs)
+                counts["published"] += 1
+
+            patch.setattr(live_state, "save_bootstrap_run_state", save)
+            original_pause = managed_sessions.pending_pause
+
+            def pause(*args: Any, **kwargs: Any) -> Any:
+                result = original_pause(*args, **kwargs)
+                if mode == "periodic_late_pause" and len(cuts) == 2:
+                    assert result is None
+                    report("pre_depark")
+                    _rendezvous(control, "late-pause")
+                return result
+
+            patch.setattr(managed_sessions, "pending_pause", pause)
 
             def prepare(frozen: Any) -> Any:
                 prepared = live_recovery.prepare_runtime_cut(
@@ -210,6 +231,7 @@ def _overlap_owner() -> None:
                         report("saving")
                         _rendezvous(control, "release")
                     live_recovery.validate_runtime_cut(paths, prepared, runner, tracker)
+                    counts["verified"] += 1
 
                 with growth_tree_ownership(paths), growth_receipt_ownership(paths):
                     value = live_state.read_owned(paths, incarnation)
@@ -255,9 +277,16 @@ def _overlap_owner() -> None:
                 commit()
             else:
                 commit(held=True)
-                report("periodic_done")
-                _rendezvous(control, "final")
-                commit()
+                if mode == "periodic_saving":
+                    value = live_state.read_owned(paths, incarnation)
+                    assert value["phase"] == "PAUSED"
+                    assert all(
+                        w["parked"] is not None for w in value["workers"].values()
+                    )
+                else:
+                    report("periodic_done")
+                    _rendezvous(control, "final")
+                    commit()
             report("final_done")
             # Only the actual monitor terminates this registered owner.
             _rendezvous(control, "never-dispatch-again")
@@ -401,6 +430,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         periodic_released = False
         overlap_barrier = {}
         native_payload = None
+        cut_counts = None
 
         def command(stage: str) -> None:
             atomic_json(root / "cut-control.json", {"stage": stage, "clock": clock[0]})
@@ -481,9 +511,13 @@ def _composed_monitor(root: Path, mode: str) -> None:
                         "periodic_saving": "SAVING",
                         "periodic_cutoff": "SAVING",
                         "periodic_forced": "SAVING",
+                        "periodic_late_pause": "SAVING",
                     }[mode]
                 )
                 cuts = message["cuts"]
+                if mode == "periodic_late_pause":
+                    command("release")
+                    _rendezvous(root / "cut-events.json", "pre_depark")
             else:
                 initialize(handle, kwargs["env"])
             original_wait = handle.wait
@@ -556,7 +590,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
 
         def advance(_: float) -> None:
             nonlocal final_attempted, interrupted
-            nonlocal periodic_released, cuts
+            nonlocal periodic_released, cuts, cut_counts
             value = read_object(live_state.root_path(paths))
             if overlap:
                 if clock[0] < origin + 34740 - consumed:
@@ -565,7 +599,9 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 elif not final_attempted:
                     if value["phase"] == "SAVING":
                         assert value["barrier"] == overlap_barrier
-                        assert paths.run_state_path.read_bytes() == last_positive
+                        assert (paths.run_state_path.read_bytes() == last_positive) == (
+                            mode != "periodic_late_pause"
+                        )
                         usage = read_object(monitor / "usage.json")
                         assert (
                             managed_sessions.pending_pause(
@@ -578,10 +614,31 @@ def _composed_monitor(root: Path, mode: str) -> None:
                             clock[0] = origin + 35940 - consumed
                             command("cutoff")
                         else:
-                            command("release")
-                            message = _rendezvous(
-                                root / "cut-events.json", "periodic_done"
+                            command(
+                                "late-pause"
+                                if mode == "periodic_late_pause"
+                                else "release"
                             )
+                            message = _rendezvous(
+                                root / "cut-events.json",
+                                "final_done"
+                                if mode == "periodic_saving"
+                                else "periodic_done",
+                            )
+                            if mode == "periodic_saving":
+                                assert message["phase"] == "PAUSED"
+                                assert message["barrier"] == {
+                                    **overlap_barrier,
+                                    "reason": "pause",
+                                }
+                                cuts, cut_counts = (
+                                    message["cuts"],
+                                    message["cut_counts"],
+                                )
+                                final_attempted = True
+                                clock[0] = origin + 34741 - consumed
+                                command("closed")
+                                return
                             assert (
                                 message["phase"] == "RUNNING"
                                 and message["barrier"] is None
@@ -598,7 +655,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
                             assert value["barrier"]["id"] != overlap_barrier["id"]
                         command("final")
                         message = _rendezvous(root / "cut-events.json", "final_done")
-                        cuts = message["cuts"]
+                        cuts, cut_counts = message["cuts"], message["cut_counts"]
                         final_attempted = True
                         clock[0] = origin + 34741 - consumed
                         command("closed")
@@ -669,7 +726,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
                     handle.wait(timeout=2)
         assert (
             final_attempted
-            and len(cuts) == (3 if mode == "periodic_saving" else 2)
+            and len(cuts) == (3 if mode == "periodic_late_pause" else 2)
             and waits
         )
         assert len(cuts) == len(set(cuts))
@@ -698,6 +755,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 "workers": workers,
                 "mode": mode,
                 "native_payload": native_payload,
+                "cut_counts": cut_counts,
                 "monitor_pid": os.getpid(),
                 "module": operator.__file__,
             })
@@ -714,6 +772,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         "periodic_saving",
         "periodic_cutoff",
         "periodic_forced",
+        "periodic_late_pause",
     ],
 )
 def test_final_cut_native_receipt_and_managed_close(
@@ -778,6 +837,10 @@ def test_final_cut_native_receipt_and_managed_close(
         assert summary["consumed_seconds"] == usage["elapsed_seconds"]
         assert summary["sessions"][:-1] == result["prior_sessions"]
         assert len(summary["sessions"]) == 2
+        if mode.startswith("periodic_"):
+            count = 3 if mode == "periodic_late_pause" else 2
+            assert result["cut_counts"] == {"verified": count, "published": count}
+            assert len(result["cuts"]) == count
         managed_sessions.recover_close_owned(paths, config)
     else:
         assert receipt["reason"] == "live_checkpoint_deadline_exhausted"
