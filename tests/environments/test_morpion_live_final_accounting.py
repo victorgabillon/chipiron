@@ -20,6 +20,7 @@ from typing import Any
 import psutil
 import pytest
 
+from chipiron.bootstrap.observation import CURRENT
 from chipiron.environments.morpion.bootstrap import continual_operator as operator
 from chipiron.environments.morpion.bootstrap import (
     live_prediction_origins,
@@ -53,7 +54,10 @@ from chipiron.environments.morpion.bootstrap.live_growth import (
     initialize_live_growth,
     run_live_growth,
 )
-from chipiron.environments.morpion.bootstrap.performance_trace import observed_job
+from chipiron.environments.morpion.bootstrap.performance_trace import (
+    PhaseTrace,
+    observed_job,
+)
 from chipiron.environments.morpion.bootstrap.persistent_worker_state import (
     monitored_identity,
     read_process_identity,
@@ -216,6 +220,12 @@ def _overlap_owner() -> None:
 
             def report(stage: str) -> None:
                 value = read_object(live_state.root_path(paths))
+                if stage == "final_done":
+                    # Preserve finished cut phases before native shutdown can interrupt
+                    # observer teardown; this snapshot never certifies process closure.
+                    collector = CURRENT.get()
+                    if isinstance(collector, PhaseTrace):
+                        collector.persist("incomplete")
                 atomic_json(
                     events,
                     {
