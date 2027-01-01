@@ -243,6 +243,7 @@ def test_index_change_refuses_and_next_call_rebuilds(
         with pytest.raises((ValueError, FileNotFoundError)):
             _window(f)
         assert session.live_view is None
+        assert path.exists() == (damage == "replace")
         calls.clear()
         assert _window(f) == expected and len(calls) == len(f.nodes)
         assert session.live_view is not None and session.live_view.index_path != path
@@ -406,7 +407,7 @@ def test_replacement_during_build_or_reopen_cannot_become_trusted(
         with pytest.raises(ValueError, match=r"index (replaced|changed)"):
             _window(f)
         assert replaced and session.live_view is None
-    assert not replaced[0].exists()
+    assert replaced[0].exists()  # Refuse the replacement without deleting evidence.
 
 
 def test_source_failure_survives_cleanup_failure(

@@ -59,7 +59,8 @@ experiment, start with the recorded producer and saved recipe.
   scratch namespace, close on source/scope change or failure, and are discarded
   on session shutdown. Interrupted files are never reopened as validation evidence;
   modified or replaced live indexes refuse, including replacement during construction
-  or reopening. Main and TEMP SQLite page limits fit the available existing scratch,
+  or reopening. Cleanup removes only the created inode and preserves unexpected
+  replacements as evidence. Main and TEMP SQLite page limits fit the available existing scratch,
   workspace and reservation envelope; journals are disabled and window queries use
   the primary-key index without sorting spill. Insufficient capacity or SQLite FULL
   disables this optional index for that session/source and retains the complete scan.

@@ -366,6 +366,7 @@ class _LiveNodeIndex:
         self.path = path
         self.cache_dir = cache_dir
         self.index_path: Path | None = None
+        self._created_identity: tuple[int, int] | None = None
         self._connection: sqlite3.Connection | None = None
         self._stamp: tuple[int, int, int, int, int] | None = None
         self._data_version: tuple[Any, ...] | None = None
@@ -476,6 +477,7 @@ class _LiveNodeIndex:
         )
         self.index_path = Path(name)
         created = os.fstat(descriptor)
+        self._created_identity = (created.st_dev, created.st_ino)
         try:
             connection = sqlite3.connect(self.index_path)
             try:
@@ -599,6 +601,17 @@ class _LiveNodeIndex:
             finished,
         )
 
+    def _discard_owned_index(self) -> None:
+        """Preserve an unexpected replacement when refusing an invalid cache."""
+        if self.index_path is None:
+            return
+        try:
+            current = self.index_path.lstat()
+        except FileNotFoundError:
+            return
+        if (current.st_dev, current.st_ino) == self._created_identity:
+            self.index_path.unlink(missing_ok=True)
+
     def close(self) -> None:
         """Release and discard this lifetime's disposable offsets, even on failure."""
         connection, self._connection = self._connection, None
@@ -607,14 +620,12 @@ class _LiveNodeIndex:
                 connection.close()
         except BaseException as exc:
             try:
-                if self.index_path is not None:
-                    self.index_path.unlink(missing_ok=True)
+                self._discard_owned_index()
             except BaseException as cleanup:
                 exc.add_note(f"Live index file cleanup failed: {cleanup!r}")
             raise
         else:
-            if self.index_path is not None:
-                self.index_path.unlink(missing_ok=True)
+            self._discard_owned_index()
 
 
 def live_node_window(
