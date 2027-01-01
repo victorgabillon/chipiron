@@ -634,13 +634,11 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         )
 
         def encode_state_ref_payload(state: Any) -> object:
-            if not include_state_ref:
-                return None
             return self._state_codec.dump_state_ref(cast("MorpionState", state))
 
         return build_training_node_snapshot(
             node,
-            state_ref_dumper=encode_state_ref_payload,
+            state_ref_dumper=encode_state_ref_payload if include_state_ref else None,
             direct_value_extractor=value_score,
             tree_value_extractor=value_score,
             effective_value_extractor=value_score,
