@@ -406,6 +406,7 @@ class LiveWorker:
                     live_state.fail_owned(self.paths, self.incarnation, reason)
 
 
+@observed("dataset.retirement")
 def _retire_live_inputs(
     paths: MorpionBootstrapPaths, incarnation: str, identity: dict[str, Any]
 ) -> None:
@@ -434,6 +435,7 @@ def _retire_live_inputs(
             return
         job = uuid.uuid4().hex
         live_state.admit_owned(paths, incarnation, "dataset_worker", identity, job)
+        count("dataset.retirement.admitted")
 
     def read_current() -> MorpionBootstrapRunState:
         return live_state.scientific_state(live_state.read_owned(paths, incarnation))
@@ -452,9 +454,18 @@ def _retire_live_inputs(
         )
 
     for key in keys:
-        retire(paths, key, read_current=read_current, publish_owned=publish_owned)
+        count("dataset.retirement.keys_attempted")
+        completed = retire(
+            paths, key, read_current=read_current, publish_owned=publish_owned
+        )
+        count(
+            "dataset.retirement.keys_completed"
+            if completed
+            else "dataset.retirement.keys_deferred"
+        )
     with growth_receipt_ownership(paths, wait=True):
         live_state.finish_job_owned(paths, incarnation, "dataset_worker", identity, job)
+        count("dataset.retirement.finished")
 
 
 @observed_job("dataset")
@@ -508,10 +519,12 @@ def run_live_dataset(
             require(worker["identity"] == identity, "Dataset worker identity changed.")
             require(worker["job"] is None, "Dataset worker already has a live job.")
             if current["phase"] != "RUNNING":
+                count("dataset.returned_false.phase_not_running")
                 return False
             state = live_state.scientific_state(current)
             generation = publication.dispatch_generation(paths, state, training=False)
             if generation is None:
+                count("dataset.returned_false.no_generation")
                 return False
             source = publication.source(paths, state, generation)
             from .live_source import input_reference
@@ -525,6 +538,7 @@ def run_live_dataset(
                     source,
                     "dataset_rows",
                 )
+                count("dataset.returned_false.input_requested")
                 return False
             frame = publication.load_frame(paths, state)
             require(frame.state.dataset_job is None, "Unfinished live Dataset job.")
@@ -555,6 +569,7 @@ def run_live_dataset(
                 proposed=proposed,
                 expected_revision=current["revision"],
             )
+            count("dataset.admitted")
             state = live_state.scientific_state(current)
             job = admitted(paths, state, attempt.admission)
             deadline = min(deadline, reader_deadline(paths, job))
@@ -648,6 +663,7 @@ def run_live_dataset(
                 identity,
                 attempt.admission["attempt_id"],
             )
+            count("dataset.finished")
         return True
     finally:
         if claim is not None and claim_path is not None:
