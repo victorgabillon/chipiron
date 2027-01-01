@@ -209,7 +209,8 @@ def _overlap_owner() -> None:
                 assert run_live_growth(
                     launcher, paths, incarnation, own, prepared_owner
                 )
-                assert 64 < runner.current_tree_size() <= 257
+                # The batch target stops between complete expansions, not inside one.
+                assert runner.current_tree_size() == 319
             native_payload = object_digest(payload(runner))
             nodes = runner.current_tree_size()
 
@@ -871,7 +872,7 @@ def test_final_cut_native_receipt_and_managed_close(
     result = read_object(root / "result.json")
     assert result["preparation_steps"] == preparation_steps
     if preparation_steps:
-        assert 64 < result["nodes"] <= 257
+        assert result["nodes"] == 319
     else:
         assert result["nodes"] == 1
     # Inspection shares the deliberately accelerated clock, after the real owner exited.
