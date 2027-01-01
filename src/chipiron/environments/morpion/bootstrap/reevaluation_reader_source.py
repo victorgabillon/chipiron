@@ -401,17 +401,19 @@ class _LiveNodeIndex:
         """Limit optional offsets within existing scratch, workspace and reservations."""
         import shutil
 
-        from . import continuous_publication
-        from .config import load_bootstrap_config
-        from .continuous_resources import COMMIT_HEADROOM, logical_bytes, outstanding
-        from .learning_policy import policy_from_metadata
-        from .pipeline_memory import managed_temporary_directory, native_scratch_root
+        from .pipeline_memory import managed_temporary_directory
 
         # A compact index never needs an unbounded allocation merely because the
         # library caller has no managed policy. Oversized indexes use the scan.
         maximum = max(64 * 1024, self.path.stat().st_size)
         if managed_temporary_directory() is None:
             return maximum
+        from . import continuous_publication
+        from .config import load_bootstrap_config
+        from .continuous_resources import COMMIT_HEADROOM, logical_bytes, outstanding
+        from .learning_policy import policy_from_metadata
+        from .pipeline_memory import native_scratch_root
+
         policy = policy_from_metadata(
             load_bootstrap_config(self.paths.bootstrap_config_path).metadata
         )
