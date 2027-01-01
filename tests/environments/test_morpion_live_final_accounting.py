@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -118,11 +119,24 @@ def _rendezvous(
     while time.monotonic() < end:
         if path.exists():
             value = read_object(path)
+            if value["stage"] == "failed":
+                message = f"Owner failed before {stage}: {json.dumps(value)}"
+                raise AssertionError(message)
             if value["stage"] == stage:
                 return value
         time.sleep(0.01)
     message = f"Missing bounded fixture rendezvous {stage}: {path}"
     raise AssertionError(message)
+
+
+def test_learning_setup_failure_preserves_primary_diagnostic(tmp_path: Path) -> None:
+    """Fail the existing rendezvous on the owner's explicit primary failure."""
+    path = tmp_path / "cut-events.json"
+    atomic_json(path, {"stage": "failed", "dataset_worker": "AdmissionDeferredError"})
+    with pytest.raises(
+        AssertionError, match="Owner failed before baseline.*AdmissionDeferredError"
+    ):
+        _rendezvous(path, "baseline")
 
 
 def _learned_payload(paths: MorpionBootstrapPaths, state: Any) -> dict[str, Any]:
@@ -195,6 +209,7 @@ def _overlap_owner() -> None:
     )
     role_children = {}
     learned_payload = None
+    baseline_published = False
 
     def stopped(*_: Any) -> None:
         if mode == "periodic_forced":
@@ -456,6 +471,7 @@ def _overlap_owner() -> None:
                 live_state.request_barrier_owned(paths, incarnation, reason="periodic")
             commit()
             report("baseline")
+            baseline_published = True
             _rendezvous(control, "periodic")
             with growth_receipt_ownership(paths):
                 value = live_state.request_barrier_owned(
@@ -488,6 +504,25 @@ def _overlap_owner() -> None:
             report("final_done")
             # Only the actual monitor terminates this registered owner.
             _rendezvous(control, "never-dispatch-again")
+        except BaseException as error:
+            if not baseline_published:
+                try:
+                    diagnostic = {
+                        "stage": "failed",
+                        "owner": "".join(traceback.format_exception(error, limit=8))[
+                            -4096:
+                        ],
+                    }
+                    for role in role_children:
+                        with (root / f"{role}.log").open("rb") as stream:
+                            stream.seek(
+                                max(0, os.fstat(stream.fileno()).st_size - 4096)
+                            )
+                            diagnostic[role] = stream.read().decode(errors="replace")
+                    atomic_json(events, diagnostic)
+                except Exception as diagnostic_error:
+                    error.add_note(f"Setup diagnostic unavailable: {diagnostic_error}")
+            raise
         finally:
             for child in children:
                 if child.poll() is None:
@@ -598,8 +633,9 @@ def _composed_monitor(
             checkpoint_reserve_seconds=1200,
             growth_steps=preparation_steps or 1,
             growth_batch_new_nodes=256 if preparation_steps else None,
-            workspace_mb=64 if learning_rounds else 1024,
-            scratch_mb=16 if learning_rounds else 256,
+            # Keep the existing logical 1024/256 MiB admission envelope. Shared
+            # preparation reserves headroom/chunks, not that many actual bytes;
+            # the qualification wrapper separately bounds retained physical files.
         )
         # Reuse the small accounting fixture solely for prior, already-closed credit.
         # The session under test must produce its own native monitor receipts.

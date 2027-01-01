@@ -519,6 +519,11 @@ preparation and park through their registered workers. The new cases have bounde
 learning setup waits; the earlier cases and all native resource deadlines retain
 their existing bounds. These small cohorts do not represent nine candidates,
 long optimizer history or production-size save capacity.
+The fixture retains the existing 1024 MiB workspace/256 MiB scratch reservation
+settings: Dataset admission includes 512 MiB headroom and 64 MiB preparation chunks.
+These logical reservations are distinct from the engineering wrapper's physical
+retention allowance. A failed setup publishes its bounded owner/role diagnostics
+to the existing rendezvous instead of waiting for an unrelated baseline timeout.
 
 The overlap cases also put a separate, registered Growth process under actual
 checkpoint ownership when the planned final pause arrives. A periodic barrier in
