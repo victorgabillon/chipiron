@@ -47,6 +47,28 @@ experiment, start with the recorded producer and saved recipe.
 - **Queued Reevaluation.** [The queue](../../src/chipiron/environments/morpion/bootstrap/reevaluation_queue.py)
   can hold several chunks. Growth commits progress through the receipt.
   Distinguish pending files from accepted updates.
+  For live compact inputs, the existing persistent Reevaluation reader retains
+  a private offset index after validating the complete inventory. Later windows
+  decode only selected rows, while every call still performs three complete source
+  hashes: input-reference validation plus explicit checks before and after reading.
+  The same reader serves Python and native projections;
+  finite inclusive cursors, Python Unicode ordering and text newline semantics
+  stay unchanged. Growth's independent acceptance without a retained session still
+  performs the full scan and creates no index; only the retained producer session
+  reuses semantic parsing. Offsets live in the existing accounted reader
+  scratch namespace, close on source/scope change or failure, and are discarded
+  on session shutdown. Interrupted files are never reopened as validation evidence;
+  modified or replaced live indexes refuse, including replacement during construction
+  or reopening. Cleanup removes only the created inode and preserves unexpected
+  replacements as evidence. Main and TEMP SQLite page limits fit the available existing scratch,
+  workspace and reservation envelope; journals are disabled and window queries use
+  the primary-key index without sorting spill. Insufficient capacity or SQLite FULL
+  disables this optional index for that session/source and retains the complete scan.
+  Source/schema failures still refuse, including after capacity fallback. The existing
+  native monitor continues to own aggregate concurrent usage. Neither model selection, source pins,
+  deadlines nor recovery authority moves into this cache. Thus warm parsing is
+  O(window), full authentication remains O(source bytes), and independent cold
+  acceptance remains O(inventory). See [live index regressions](../../tests/environments/test_morpion_live_reader_index.py).
 - **Continuation.** Compare [ordinary resume](../morpion_run_lifecycle.md) with
   [explicit recipe changes in a descendant](../research/morpion_quiescent_fork.md).
   See [transition tests](../../tests/environments/test_morpion_recipe_transition.py).
@@ -196,6 +218,41 @@ The `bounded_continuous_v1` policy remains explicit/default-off. Its activation
 default mode is `owned_cold_full`. Fresh genesis may explicitly select
 `owned_cold_model_only_v1`, preserving the same six slots and promotion comparison. Do not describe successful
 isolated pilot results as default-on or production-certified behavior.
+
+## Persistent dispatch and cleanup observations
+
+The opt-in phase collector in
+[`persistent_worker.py`](../../src/chipiron/environments/morpion/bootstrap/persistent_worker.py)
+times the actual dispatch, dispatch identity reads, post-dispatch Growth validation
+and Dataset reader disposal. `worker_cleanup` remains the inclusive operational
+boundary; its nested `worker.cleanup` phase separates split-cache clearing, GC,
+the CUDA initialization check, synchronization, allocator cache release, owned-session
+scan and descendant scan. CUDA operations run only for an initialized context.
+A known session survivor still refuses before the descendant scan; a skipped
+scan is counted explicitly, not assigned a measured zero cost. Cache-clear counts
+mean completed calls; the GC count is the collector's returned object count, not
+bytes reclaimed. No extra cache inspection or scientific read is performed.
+
+[`live_worker.py`](../../src/chipiron/environments/morpion/bootstrap/live_worker.py)
+can retire prepared inputs before Dataset returns `False`. `dataset.retirement`
+therefore records its own admission, attempted/completed/deferred key operations
+and successful job finish. A completed key operation is the existing retirement
+function's `True` result, not a byte-reclamation measurement. Dataset admission and
+finish are separate counters, as are the three false-return reasons: the phase is
+not running, no eligible generation, or an input request was published. A failure
+after admission does not increment finish. The historical `dispatch.no_work_reported`
+counter still denotes only a false Boolean; `dispatch.false_return_work_unknown`+makes its limit explicit. Retirement and input requests can be real work during
+such an invocation. Other uninstrumented work remains unknown.
+
+These observations use the existing bounded detail slots and cumulative summaries.
+Inclusive parent and child timings overlap; use `self_s` only to exclude observed
+direct children, not as exclusive CPU time. A dispatch span's failure count includes
+typed admission contention that the existing loop handles; the dispatch outcome
+counters distinguish that refusal from a fatal failure. Disabled collection,
+interrupted writes and dropped observations cannot establish zero cost. Cleanup,
+identity verification, heartbeat clocks, ownership and supervised deadlines are
+unchanged. See `test_morpion_cleanup_attribution.py` and the existing persistent
+worker/phase-trace regressions.
 
 ## Current Reevaluation: exact producer → consumer sequence
 

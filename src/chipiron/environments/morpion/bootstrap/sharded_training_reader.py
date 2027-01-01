@@ -522,6 +522,41 @@ def _validated_node_id(node_id: str) -> str:
     return node_id
 
 
+def _select_finite_node_window[Key: (str, bytes)](
+    connection: sqlite3.Connection,
+    start_cursor: Key | None,
+    max_nodes: int,
+    *,
+    absent_message: str = "Finite Reevaluation cursor is absent from its inventory",
+) -> tuple[tuple[Key, ...], Key | None, bool]:
+    """Share the inclusive finite selection for text IDs and lossless live keys."""
+    if max_nodes <= 0:
+        raise ValueError("Finite Reevaluation batches require positive capacity")
+    if (
+        start_cursor is not None
+        and not connection.execute(
+            "SELECT 1 FROM updates WHERE node_id=?", (start_cursor,)
+        ).fetchone()
+    ):
+        raise ValueError(absent_message)
+    query = (
+        connection.execute(
+            "SELECT node_id FROM updates ORDER BY node_id LIMIT ?", (max_nodes + 1,)
+        )
+        if start_cursor is None
+        else connection.execute(
+            "SELECT node_id FROM updates WHERE node_id>=? ORDER BY node_id LIMIT ?",
+            (start_cursor, max_nodes + 1),
+        )
+    )
+    rows = tuple(cast("Key", row[0]) for row in query)
+    return (
+        rows[:max_nodes],
+        rows[max_nodes] if len(rows) > max_nodes else None,
+        len(rows) <= max_nodes,
+    )
+
+
 class ShardedTrainingGenerationView:
     """Context-managed indexed view of exactly one published export generation.
 
@@ -1532,31 +1567,13 @@ class ShardedTrainingGenerationView:
         A non-null continuation must name a retained row in this exact source;
         disappearance is corruption, not permission to restart from the beginning.
         """
-        if max_nodes <= 0:
-            raise ValueError("Finite Reevaluation batches require positive capacity")
-        if (
-            start_cursor is not None
-            and not self._connection.execute(
-                "SELECT 1 FROM updates WHERE node_id=?", (start_cursor,)
-            ).fetchone()
-        ):
-            raise ValueError("Finite Reevaluation cursor is absent from its inventory")
-        query = (
-            self._connection.execute(
-                "SELECT node_id FROM updates ORDER BY node_id LIMIT ?",
-                (max_nodes + 1,),
-            )
-            if start_cursor is None
-            else self._connection.execute(
-                "SELECT node_id FROM updates WHERE node_id>=? ORDER BY node_id LIMIT ?",
-                (start_cursor, max_nodes + 1),
-            )
+        rows, continuation, finished = _select_finite_node_window(
+            self._connection, start_cursor, max_nodes
         )
-        rows = tuple(str(row[0]) for row in query)
         return (
-            rows[:max_nodes],
-            rows[max_nodes] if len(rows) > max_nodes else None,
-            len(rows) <= max_nodes,
+            tuple(str(row) for row in rows),
+            None if continuation is None else str(continuation),
+            finished,
         )
 
     def load_nodes(self, node_ids: Sequence[str]) -> tuple[TrainingNodeSnapshot, ...]:

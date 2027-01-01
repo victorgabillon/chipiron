@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING
 
-from chipiron.bootstrap.observation import count, phase
+from chipiron.bootstrap.observation import count, observed, phase
 
 from .bootstrap_paths import MorpionBootstrapPaths
 from .execution_profile import launcher_execution
@@ -77,6 +77,7 @@ def _validate(launcher: MorpionBootstrapLauncherArgs) -> None:
     )
 
 
+@observed("worker.cleanup")
 def _cleanup() -> None:
     """Discard per-invocation split memory and allocator slack, never disk artifacts."""
     import psutil
@@ -89,22 +90,48 @@ def _cleanup() -> None:
         _cached,
     )
 
-    _split.cache_clear()
-    _cached.cache_clear()
-    gc.collect()
+    with phase("worker.cleanup.split_caches"):
+        _split.cache_clear()
+        count("cleanup.split_cache_clears")
+        _cached.cache_clear()
+        count("cleanup.split_cache_clears")
+    with phase("worker.cleanup.gc"):
+        collected = gc.collect()
+        count("cleanup.gc_collected", collected)
     is_initialized: Callable[[], bool] = torch.cuda.is_initialized
-    if is_initialized():
-        torch.cuda.synchronize()
-        torch.cuda.empty_cache()
+    with phase("worker.cleanup.cuda_check"):
+        initialized = is_initialized()
+    count("cleanup.cuda_initialized" if initialized else "cleanup.cuda_uninitialized")
+    if initialized:
+        with phase("worker.cleanup.cuda_synchronize"):
+            torch.cuda.synchronize()
+        with phase("worker.cleanup.cuda_empty_cache"):
+            torch.cuda.empty_cache()
     survivors = []
-    for process in psutil.process_iter():
-        try:
-            if process.pid != os.getpid() and os.getsid(process.pid) == os.getsid(0):
-                survivors.append(process.pid)
-        except ProcessLookupError:
-            continue
+    scanned = 0
+    with phase("worker.cleanup.session_scan"):
+        for process in psutil.process_iter():
+            scanned += 1
+            try:
+                if process.pid != os.getpid() and os.getsid(process.pid) == os.getsid(
+                    0
+                ):
+                    survivors.append(process.pid)
+            except ProcessLookupError:
+                continue
+        count("cleanup.session_processes_scanned", scanned)
+        count("cleanup.session_survivors", len(survivors))
+    # Preserve the original short circuit: a known session survivor refuses before
+    # querying descendants. An unexecuted check is not a measured zero-cost check.
+    children = []
+    if not survivors:
+        with phase("worker.cleanup.children_scan"):
+            children = psutil.Process().children(recursive=True)
+            count("cleanup.children_seen", len(children))
+    else:
+        count("cleanup.children_scan_skipped")
     require(
-        not survivors and not psutil.Process().children(recursive=True),
+        not survivors and not children,
         "Persistent job left child processes; session must stop before retry",
     )
 
@@ -435,30 +462,34 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                             configured.bootstrap_args.training_device == process_device,
                             "Persistent process device changed; restart required",
                         )
-                        state.update(
-                            "running",
-                            dispatch_config_sha256=file_digest(
-                                paths.bootstrap_config_path
-                            ),
-                            dispatch_state_sha256=file_digest(paths.run_state_path),
-                            dispatch_identity_scope="observed at dispatch; existing admission records select permitted source/model",
-                        )
+                        with phase("worker.dispatch_identity"):
+                            state.update(
+                                "running",
+                                dispatch_config_sha256=file_digest(
+                                    paths.bootstrap_config_path
+                                ),
+                                dispatch_state_sha256=file_digest(paths.run_state_path),
+                                dispatch_identity_scope="observed at dispatch; existing admission records select permitted source/model",
+                            )
                         configured = replace(
                             configured,
                             reader_cache_dir=reader.next() if live is None else None,
                         )
                         try:
                             count("dispatch.calls")
-                            if live is None:
-                                _run_launcher_cli(configured, _job_id=job_id)
-                                count("dispatch.returned_outcome_unknown")
-                            else:
-                                progressed = live.dispatch(configured)
-                                count(
-                                    "dispatch.progress_reported"
-                                    if progressed
-                                    else "dispatch.no_work_reported"
-                                )
+                            with phase("worker.dispatch"):
+                                if live is None:
+                                    _run_launcher_cli(configured, _job_id=job_id)
+                                    count("dispatch.returned_outcome_unknown")
+                                else:
+                                    progressed = live.dispatch(configured)
+                                    if progressed:
+                                        count("dispatch.progress_reported")
+                                    else:
+                                        count("dispatch.no_work_reported")
+                                        # Keep the historical return-value counter;
+                                        # Dataset can retire inputs before False.
+                                        count("dispatch.false_return_work_unknown")
                         except GrowthAdmissionContendedError:
                             if live is None and launcher.pipeline_stage != "growth":
                                 raise
@@ -494,11 +525,13 @@ def run_persistent_worker(launcher: MorpionBootstrapLauncherArgs) -> int:
                     ) as cleanup_record,
                 ):
                     if growth_session is not None:
-                        growth_session.evict_if_needed(memory_floor)
+                        with phase("worker.post_dispatch_owner_validation"):
+                            growth_session.evict_if_needed(memory_floor)
                     state.update("cleanup", operation="cleanup")
                     _cleanup()
                     if launcher.pipeline_stage == "dataset_worker":
-                        reader.close()
+                        with phase("worker.reader_job_disposal"):
+                            reader.close()
                 state.update("idle", cleanup=cleanup_record, completed_jobs=job_id)
                 LOGGER.info(
                     "[persistent-worker] job=%s stage=%s idle; all job ownership released",
