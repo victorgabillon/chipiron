@@ -207,6 +207,19 @@ producer-job outputs preserve the original distribution and scope artifact names
 consumers must not substitute the retry's attempt number. No result or artifact is
 renamed, overwritten or represented as a fresh execution.
 
+Qt/OpenGL system packages are installed only in the desktop-capable test lanes
+and static job. The serial Streamlit dashboard lane does not import the desktop
+widgets and skips this unrelated installation. Its explicit `MPLBACKEND=Agg`
+also prevents Matplotlib from choosing a Qt backend. The existing dashboard entrypoint,
+installed-package tests and exact evidence checks remain required.
+System installation has a five-minute step limit, bounded network and package-lock
+waits, and no automatic retry. Failed index updates fail the step. Its streamed
+`system-dependencies.log` is retained in the existing evidence artifact, including
+on failure; a lost runner can still make logs unavailable. Setup failure is not a
+test failure or a passing test result. Diagnose the failed step, then deliberately
+rerun failed jobs only for an unchanged candidate when appropriate. Do not retry
+the entire suite, weaken a test timeout, or bypass the aggregate qualification.
+
 The aggregate resolves one original artifact per latest runtime execution, then
 uses the standard download action with explicit IDs and its existing read-only
 permission. GitHub changes inherited job IDs, attempt fields and sometimes runner
