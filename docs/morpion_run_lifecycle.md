@@ -487,8 +487,15 @@ hard-real-time guarantee; failed exit verification must remain explicit.
 and finalizer, full one-node runtime cuts, and inspection after the monitor exits.
 Its accelerated clock includes previously consumed credit. A normal final cut
 permits a validated pause close; interruption at final verification preserves the
-last positive cut and factual native usage, while managed accounting remains
-blocked/uncertain and existing recovery entrypoints refuse. Inert participants
+last positive cut and factual native usage. After confirmed native shutdown the
+monitor seals an immutable `failed-<session>/record.json` in the existing managed
+object store. It binds the active launch, native decision/session hashes, usage,
+selected root and live-evidence hashes. Status exposes `accounting_status: FAILED`
+and the actual cumulative consumption, including exhausted credit or OS overrun;
+`committed_consumed_seconds` identifies the older root's accounting. The active
+launch and scientific root are unchanged, and scientific status remains
+`blocked/uncertain`. Existing recovery entrypoints still refuse this cutoff.
+Inert participants
 provide real kernel identities and group reaping without scientific dispatch.
 This accelerated regression covers lifecycle composition, not full-size checkpoint
 timing or permission to resume a failed session. Qualify the exact installed
@@ -506,6 +513,28 @@ close merely because the previous graph can be restored. Equal node counts alone
 do not establish that the complete scientific and operational states are equal.
 These one-node, accelerated tests do not establish that two full cuts fit the
 configured reserve at production graph size and accumulated learning history.
+
+Failure accounting uses the existing native evidence and immutable object writer,
+not a scientific checkpoint or a positive close. It independently checks native
+clock linkage, admission closure, shutdown confirmation and absence of the recorded
+process/group identities. Confirmed forced reaping can seal FAILED facts; missing
+or inconsistent evidence cannot. If sealing itself fails, the original exception
+is raised with the accounting failure attached. Repeating the same owned write is
+idempotent. No accounting retry takes over a dead monitor, changes the original
+deadline or authorizes a new run. An interrupted or absent failure record retains
+the existing uncertainty fence. `test_morpion_failed_accounting.py` covers these
+authentication/refusal boundaries with controlled telemetry; the composed live
+suite exercises the native monitor and independent cold reader.
+
+Keeping this record outside `run_state.json` avoids coupling factual termination
+to a final scientific publication. It does not certify that a selected root whose
+publication was interrupted is valid: independent full cold validation remains
+required, followed by the separate recovery authorization. A completed periodic
+cut is not reused as a successful final cut: the current pipeline has no proof that
+all scientific and mutable operational state remained identical after that cut.
+Such a proof, rather than equal graph counts, is required before changing this
+behavior. Large-save capacity under the unchanged one-hour durability and absolute
+closure deadlines remains a separate qualification requirement.
 
 ### Waiting on operational ownership
 

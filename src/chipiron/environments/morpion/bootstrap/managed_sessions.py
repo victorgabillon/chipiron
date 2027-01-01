@@ -150,7 +150,8 @@ def _record_path(paths: MorpionBootstrapPaths, identifier: str) -> Path:
     require(
         bool(
             re.fullmatch(
-                r"(?:grant-[a-f0-9]{64}|(?:launch|close|pause)-[0-9]{1,32})", identifier
+                r"(?:grant-[a-f0-9]{64}|(?:launch|close|pause|failed)-[0-9]{1,32})",
+                identifier,
             )
         ),
         "Invalid managed object identity.",
@@ -229,7 +230,7 @@ def _put(
         return ref
     from .lifecycle_metadata import entries as _entries
 
-    maximum_objects = MAX_GRANTS + 3 * MAX_SESSIONS
+    maximum_objects = MAX_GRANTS + 4 * MAX_SESSIONS
     if path.parent.parent.exists():
         _entries(path.parent.parent, maximum_objects)
         require(
@@ -652,6 +653,7 @@ def _native(
     reader: Metadata,
     *,
     reboot_recovery: bool = False,
+    failed_accounting: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     identifier = close["native_session"]
     require(
@@ -670,7 +672,19 @@ def _native(
     require(
         receipt["decision"] == decision
         and receipt["budget_elapsed_seconds"] == close["consumed_seconds"]
-        and decision["reason"] == close["reason"] == receipt["reason"],
+        and close["reason"] == receipt["reason"]
+        and (
+            decision["reason"] == close["reason"]
+            or (
+                failed_accounting
+                and decision["reason"] == "supervisor_deadline"
+                and close["reason"]
+                in {
+                    "supervisor_failed_during_shutdown",
+                    "supervisor_shutdown_grace_expired",
+                }
+            )
+        ),
         "Managed native decision/cleanup linkage differs.",
     )
     require(
@@ -723,7 +737,7 @@ def _native(
         require(
             decision.get("pause_request") is not None
             and decision["pause_request"] == pending_pause(paths, link)
-            and _clean_shutdown(receipt)
+            and (failed_accounting or _clean_shutdown(receipt))
             and receipt.get("admission_closed") is True,
             "Pause lacks an authenticated request and clean shutdown.",
         )
@@ -843,6 +857,136 @@ def _failed_worker_before_shutdown(
         )
 
 
+def _failed_accounting(
+    paths: MorpionBootstrapPaths,
+    data: dict[str, Any],
+    record: dict[str, Any],
+    reader: Metadata,
+    *,
+    closing: bool = False,
+) -> None:
+    """Authenticate factual failure accounting, never scientific recoverability."""
+    launch = _read(paths, data["active"], reader)
+    require(
+        record["outcome"] == "FAILED"
+        and record["launch"] == data["active"]
+        and record["native_session"] == launch["native_session"]
+        and record["enrollment_id"] == data["enrollment_id"]
+        and record["selected_root_sha256"] == reader.digest(paths.run_state_path),
+        "Failed accounting differs from its launch or selected root.",
+    )
+    receipt, decision = _native(paths, record, reader, failed_accounting=True)
+    usage = reader.read(paths.work_dir / "resource_monitor/usage.json")
+    consumed = _number(record["consumed_seconds"])
+    cleanup = _number(receipt["cleanup_confirmed_monotonic_s"])
+    require(
+        usage == record["usage"]
+        and usage["session"] == launch["native_session"]
+        and usage["reason"] == receipt["reason"]
+        and usage["elapsed_seconds"] == consumed
+        and data["consumed_seconds"] <= consumed
+        and math.isclose(
+            _number(receipt["elapsed_seconds"]),
+            consumed - launch["consumed_seconds"],
+            rel_tol=0,
+            abs_tol=1e-7,
+        )
+        and _number(decision["monotonic_s"])
+        <= cleanup
+        <= launch["started_monotonic_s"] + consumed - launch["consumed_seconds"]
+        <= time.monotonic()
+        and receipt.get("shutdown_confirmed") is True
+        and receipt.get("admission_closed") is True
+        and isinstance(receipt.get("supervisor_exit_code"), int)
+        and not isinstance(receipt["supervisor_exit_code"], bool),
+        "Failed accounting has uncertain shutdown or consumed credit.",
+    )
+    # Forced reaping is a factual FAILED endpoint, never a clean close. Recheck
+    # kernel identities independently; no upper credit bound can hide an overrun.
+    _quiescent(launch, receipt, closing=closing)
+    from .persistent_worker_state import read_process_identity
+
+    identities = receipt.get("environment_owned_processes")
+    require(
+        isinstance(identities, dict), "Missing failed process-disposition evidence."
+    )
+    assert isinstance(identities, dict)
+    for pid, ticks in identities.items():
+        require(
+            isinstance(pid, str)
+            and pid.isdecimal()
+            and int(pid) > 1
+            and isinstance(ticks, str)
+            and ticks.isdecimal(),
+            "Invalid failed process identity.",
+        )
+        actual = read_process_identity(int(pid))
+        require(actual is None or actual[2] != ticks, "A failed native worker remains.")
+    live_path = paths.pipeline_dir / "live_checkpoint_v1/live.json"
+    live_digest = reader.digest(live_path) if live_path.exists() else None
+    require(live_digest == record["live_sha256"], "Failed live evidence changed.")
+    if live_digest is not None:
+        live = reader.read(live_path)
+        for worker in live["workers"].values():
+            identity = worker["identity"]
+            require(
+                identity["monitor_pid"] == launch["owner"]["pid"]
+                and identity["monitor_start_ticks"] == launch["owner"]["start_ticks"],
+                "Failed live worker belongs to another monitor.",
+            )
+            actual = read_process_identity(identity["pid"])
+            require(
+                actual is None or actual[2] != identity["start_ticks"],
+                "A failed live worker remains active.",
+            )
+
+
+def finalize_failed_session_owned(paths: MorpionBootstrapPaths) -> None:
+    """Seal native failure facts without publishing or modifying a scientific root.
+
+    The unresolved launch remains a scientific fence. This deterministic immutable
+    record may finish accounting even when the final cut or positive close failed.
+    """
+    from .config import load_bootstrap_config
+
+    with growth_receipt_ownership(paths, create=False):
+        state = load_bootstrap_run_state(paths.run_state_path)
+        data = validate(
+            paths, load_bootstrap_config(paths.bootstrap_config_path), state
+        )
+        require(
+            data is not None and data["active"] is not None, "No failed active launch."
+        )
+        assert data is not None
+        reader = _reader()
+        launch = _read(paths, data["active"], reader)
+        require(
+            launch["owner"] == _local_identity(),
+            "Failure belongs to another native owner.",
+        )
+        identifier = launch["native_session"]
+        monitor = paths.work_dir / "resource_monitor"
+        receipt = reader.read(monitor / f"session_{identifier}.json")
+        live_path = paths.pipeline_dir / "live_checkpoint_v1/live.json"
+        record = {
+            "outcome": "FAILED",
+            "enrollment_id": data["enrollment_id"],
+            "launch": data["active"],
+            "native_session": identifier,
+            "consumed_seconds": receipt["budget_elapsed_seconds"],
+            "reason": receipt["reason"],
+            "usage": reader.read(monitor / "usage.json"),
+            "native_sha256": {
+                kind: reader.digest(monitor / f"{kind}_{identifier}.json")
+                for kind in ("decision", "session")
+            },
+            "selected_root_sha256": reader.digest(paths.run_state_path),
+            "live_sha256": reader.digest(live_path) if live_path.exists() else None,
+        }
+        _failed_accounting(paths, data, record, reader, closing=True)
+        _put(paths, "failed-" + identifier, record)
+
+
 def failed_live_endpoint(
     paths: MorpionBootstrapPaths,
     config: MorpionBootstrapConfig,
@@ -958,6 +1102,23 @@ def inspect(
     if data["active"] is not None:
         launch = _read(paths, data["active"], reader)
         status = "running" if _owner_running(launch["owner"]) else "blocked/uncertain"
+        failed_path = _record_path(paths, "failed-" + launch["native_session"])
+        if failed_path.exists():
+            failed = reader.read(failed_path)
+            _failed_accounting(paths, data, failed, reader)
+            return {
+                **data,
+                "status": "blocked/uncertain",
+                "accounting_status": "FAILED",
+                "committed_consumed_seconds": data["consumed_seconds"],
+                "consumed_seconds": failed["consumed_seconds"],
+                "failed_endpoint": failed,
+                "last_endpoint": endpoint,
+                "launch": launch,
+                "pending_native_decision": reader.read(
+                    monitor / f"decision_{launch['native_session']}.json"
+                ),
+            }
         close_path = _record_path(paths, "close-" + launch["native_session"])
         if close_path.exists():
             close = reader.read(close_path)
@@ -1602,7 +1763,11 @@ def status_summary(paths: MorpionBootstrapPaths) -> dict[str, Any] | None:
             0.0, summary["authorized_seconds"] - summary["consumed_seconds"]
         )
         summary["accounting"] = (
-            "finalized native usage; live work is not refunded or finalized here"
+            "authenticated FAILED native usage; scientific recovery remains fenced"
+            if summary.get("accounting_status") == "FAILED"
+            else "unfinalized native attempt; prior committed usage only"
+            if summary["active"] is not None
+            else "finalized native usage; live work is not refunded or finalized here"
         )
     except (ValueError, KeyError, TypeError, OSError) as exc:
         return {"status": "blocked/uncertain", "error": str(exc)}

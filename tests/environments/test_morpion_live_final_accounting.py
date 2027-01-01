@@ -112,6 +112,15 @@ def _overlap_owner() -> None:
     cuts = []
 
     def stopped(*_: Any) -> None:
+        if mode == "periodic_forced":
+            # Reap participants, but keep the owner in SAVING until native KILL.
+            # No orphan zombie or duplicate shutdown implementation is hidden.
+            for child in children:
+                child.terminate()
+            for child in children:
+                child.wait(timeout=2)
+            atomic_json(root / "forced-ready.json", {"stage": "reaped"})
+            return
         raise SystemExit(143)
 
     signal.signal(signal.SIGTERM, stopped)
@@ -301,7 +310,7 @@ def _cold_restore(root: Path) -> None:
             seen.append(state.latest_runtime_checkpoint_path)
 
         with growth_tree_ownership(paths), growth_receipt_ownership(paths):
-            if result["mode"] == "periodic_cutoff":
+            if result["mode"] in {"periodic_cutoff", "periodic_forced"}:
                 with pytest.raises(
                     ValueError, match="proven original remaining credit"
                 ):
@@ -367,7 +376,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         )
         script = root / "supervisor.sh"
         overlap = mode.startswith("periodic_")
-        failed = mode in {"verify_interrupted", "periodic_cutoff"}
+        failed = mode in {"verify_interrupted", "periodic_cutoff", "periodic_forced"}
         monkeypatch.setenv("TEST_CLOSURE_MODE", mode)
         script.write_text(
             '#!/bin/bash\nexec "$PYTHON_BIN" -I -B -c '
@@ -471,6 +480,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
                         "periodic_frozen": "FROZEN",
                         "periodic_saving": "SAVING",
                         "periodic_cutoff": "SAVING",
+                        "periodic_forced": "SAVING",
                     }[mode]
                 )
                 cuts = message["cuts"]
@@ -482,6 +492,14 @@ def _composed_monitor(root: Path, mode: str) -> None:
                 if timeout is not None:
                     waits.append(timeout)
                     assert clock[0] + timeout <= origin + 36000 - consumed
+                    if (
+                        mode == "periodic_forced"
+                        and timeout > 5
+                        and handle.poll() is None
+                    ):
+                        _rendezvous(root / "forced-ready.json", "reaped")
+                        clock[0] += timeout
+                        raise subprocess.TimeoutExpired(handle.args, timeout)
                 result = original_wait(
                     timeout=2 if timeout is None else min(2, timeout)
                 )
@@ -555,7 +573,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
                             )
                             is not None
                         )
-                        if mode == "periodic_cutoff":
+                        if mode in {"periodic_cutoff", "periodic_forced"}:
                             final_attempted = interrupted = True
                             clock[0] = origin + 35940 - consumed
                             command("cutoff")
@@ -661,7 +679,11 @@ def _composed_monitor(root: Path, mode: str) -> None:
         if interrupted:
             assert paths.run_state_path.read_bytes() == last_positive
         assert read_object(live_state.root_path(paths))["phase"] == (
-            "FAILED" if interrupted else "PAUSED"
+            "SAVING"
+            if mode == "periodic_forced"
+            else "FAILED"
+            if interrupted
+            else "PAUSED"
         )
         assert all(
             not psutil.pid_exists(identity["pid"]) for identity in workers.values()
@@ -691,6 +713,7 @@ def _composed_monitor(root: Path, mode: str) -> None:
         "periodic_frozen",
         "periodic_saving",
         "periodic_cutoff",
+        "periodic_forced",
     ],
 )
 def test_final_cut_native_receipt_and_managed_close(
@@ -736,7 +759,8 @@ def test_final_cut_native_receipt_and_managed_close(
         usage["elapsed_seconds"]
     )
     assert receipt["shutdown_confirmed"] and receipt["admission_closed"]
-    assert not receipt["forced_group_cleanup"] and not receipt["shutdown_grace_expired"]
+    assert receipt["forced_group_cleanup"] == (mode == "periodic_forced")
+    assert receipt["shutdown_grace_expired"] == (mode == "periodic_forced")
     assert decision["worker_failures"] == [] and decision["control_failure"] is None
     assert receipt["scratch_retained_for_deadline"]
     assert usage["elapsed_seconds"] < 36000
@@ -747,7 +771,7 @@ def test_final_cut_native_receipt_and_managed_close(
         "initial_consumed_seconds": result["consumed"],
     }
     original = paths.run_state_path.read_bytes()
-    if mode not in {"verify_interrupted", "periodic_cutoff"}:
+    if mode not in {"verify_interrupted", "periodic_cutoff", "periodic_forced"}:
         assert receipt["reason"] == "operator_pause"
         assert decision["budget_elapsed_seconds"] == 34741
         assert summary["status"] == "paused" and summary["active"] is None
@@ -761,7 +785,13 @@ def test_final_cut_native_receipt_and_managed_close(
         assert (
             summary["status"] == "blocked/uncertain" and summary["active"] is not None
         )
-        assert summary["consumed_seconds"] == result["consumed"]
+        assert summary["accounting_status"] == "FAILED"
+        assert summary["consumed_seconds"] == usage["elapsed_seconds"]
+        assert summary["committed_consumed_seconds"] == result["consumed"]
+        assert summary["failed_endpoint"]["outcome"] == "FAILED"
+        assert summary["failed_endpoint"]["selected_root_sha256"] == (
+            managed_sessions._reader().digest(paths.run_state_path)
+        )
         assert summary["sessions"] == result["prior_sessions"]
         assert summary["pending_native_decision"] == decision
         with pytest.raises(ValueError, match="no positively validated close"):
@@ -798,5 +828,7 @@ def test_final_cut_native_receipt_and_managed_close(
             identity["pid"] for identity in result["workers"].values()
         }
         assert cold["selected"] == state.latest_runtime_checkpoint_path
-        assert (cold["remaining"] is None) == (mode == "periodic_cutoff")
+        assert (cold["remaining"] is None) == (
+            mode in {"periodic_cutoff", "periodic_forced"}
+        )
         assert paths.run_state_path.read_bytes() == original
