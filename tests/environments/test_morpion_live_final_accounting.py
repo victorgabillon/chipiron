@@ -30,6 +30,7 @@ from chipiron.environments.morpion.bootstrap import (
     live_recovery,
     live_state,
     managed_sessions,
+    reevaluation_queue,
     training_publication,
 )
 from chipiron.environments.morpion.bootstrap.accepted_growth_runtime import (
@@ -189,6 +190,30 @@ def _learned_payload(paths: MorpionBootstrapPaths, state: Any) -> dict[str, Any]
         "continuous_state": frame.state.to_metadata(),
         "reevaluation": state.metadata[TRANSACTION_KEY],
         "active_evaluator": state.active_evaluator_name,
+    }
+
+
+def _pending_ema_payload(paths: MorpionBootstrapPaths, state: Any) -> dict[str, Any]:
+    """Authenticate one real, unconsumed packet without advancing its EMA cursor."""
+    plan = reevaluation_queue.plan(paths, state)
+    assert len(plan.chunks) == 1
+    [chunk] = plan.chunks
+    accepted = state.metadata[TRANSACTION_KEY]["accepted_cursor"]
+    speculative = plan.transaction["accepted_cursor"]
+    assert speculative["last_patch_id"] == chunk.patch.patch_id
+    assert accepted != speculative
+    assert accepted is None or accepted["last_patch_id"] != chunk.patch.patch_id
+    assert len(chunk.patch.rows) == 2
+    return {
+        "id": chunk.patch.patch_id,
+        "path": str(chunk.path.relative_to(paths.work_dir)),
+        "sha256": chunk.sha256,
+        "bytes": chunk.size,
+        "rows": len(chunk.patch.rows),
+        "envelope": chunk.patch.metadata[TRANSACTION_KEY],
+        "accepted_cursor": accepted,
+        "speculative_cursor": speculative,
+        "reason": plan.reason,
     }
 
 
@@ -352,6 +377,12 @@ def _overlap_owner() -> None:
                 runtime = (args, paths, growth, role_children, prepared_owner, advance)
                 for number in range(1, learning_rounds + 1):
                     native_fixture.native_interactions(runtime, round_number=number)
+                if os.environ.get("TEST_CLOSURE_PENDING_EMA") == "1":
+                    # Admit the next source through ordinary Growth, then let the
+                    # actual Reevaluation worker publish its two-row proposal.
+                    # No Growth dispatch consumes this packet before shutdown.
+                    assert advance()
+                    assert native_fixture._run(role_children["reevaluation"])
                 assert prepared_owner.runner is runner
                 assert tracker.live_applications
                 with growth_receipt_ownership(paths):
@@ -359,6 +390,11 @@ def _overlap_owner() -> None:
                         live_state.read_owned(paths, incarnation)
                     )
                     learned_payload = _learned_payload(paths, state)
+                    if os.environ.get("TEST_CLOSURE_PENDING_EMA") == "1":
+                        atomic_json(
+                            root / "pending-ema.json",
+                            _pending_ema_payload(paths, state),
+                        )
                 atomic_json(root / "learned.json", learned_payload)
             elif prepared_owner is not None:
                 assert run_live_growth(
@@ -456,6 +492,13 @@ def _overlap_owner() -> None:
                     assert object_digest(payload(runner)) == native_payload
                     if learned_payload is not None:
                         assert _learned_payload(paths, saved) == learned_payload
+                    if (root / "pending-ema.json").exists():
+                        pending = read_object(root / "pending-ema.json")
+                        assert _pending_ema_payload(paths, saved) == pending
+                        assert all(
+                            item["application"]["patch_id"] != pending["id"]
+                            for item in tracker.live_applications.values()
+                        )
                     if prepared_owner is not None:
                         current = live_state.read_owned(paths, incarnation)
                         if current["phase"] == "PAUSED":
@@ -574,6 +617,16 @@ def _cold_restore(root: Path) -> None:
                 assert _learned_payload(paths, restored) == read_object(
                     root / "learned.json"
                 )
+            if (root / "pending-ema.json").exists():
+                pending = read_object(root / "pending-ema.json")
+                assert _pending_ema_payload(paths, restored) == pending
+                tracker = runner.prediction_origins()
+                assert tracker is not None
+                assert all(
+                    item["application"]["patch_id"] != pending["id"]
+                    for item in tracker.live_applications.values()
+                )
+                atomic_json(root / "pending-cold.json", pending)
             seen.append(state.latest_runtime_checkpoint_path)
 
         with growth_tree_ownership(paths), growth_receipt_ownership(paths):
@@ -868,6 +921,15 @@ def _composed_monitor(
                             )
                             is not None
                         )
+                        if (root / "pending-ema.json").exists():
+                            pending = read_object(root / "pending-ema.json")
+                            assert (
+                                _pending_ema_payload(
+                                    paths, live_state.scientific_state(value)
+                                )
+                                == pending
+                            )
+                            atomic_json(root / "pending-at-pause.json", pending)
                         if mode in {"periodic_cutoff", "periodic_forced"}:
                             final_attempted = interrupted = True
                             clock[0] = origin + 35940 - consumed
@@ -1025,6 +1087,27 @@ def _composed_monitor(
                 "module": operator.__file__,
             })
         )
+
+
+def test_pending_ema_survives_final_pause_and_independent_cold_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Final closure preserves exactly one unconsumed, genuinely inferred packet."""
+    monkeypatch.setenv("TEST_CLOSURE_PENDING_EMA", "1")
+    test_final_cut_native_receipt_and_managed_close(
+        tmp_path, monkeypatch, "periodic_saving", 0, 2
+    )
+    root = tmp_path / "work"
+    pending = read_object(root / "pending-ema.json")
+    assert read_object(root / "pending-at-pause.json") == pending
+    assert read_object(root / "pending-cold.json") == pending
+    state = load_bootstrap_run_state(
+        MorpionBootstrapPaths.from_work_dir(root).run_state_path
+    )
+    assert (
+        _pending_ema_payload(MorpionBootstrapPaths.from_work_dir(root), state)
+        == pending
+    )
 
 
 @pytest.mark.parametrize(

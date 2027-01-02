@@ -525,6 +525,15 @@ These logical reservations are distinct from the engineering wrapper's physical
 retention allowance. A failed setup publishes its bounded owner/role diagnostics
 to the existing rendezvous instead of waiting for an unrelated baseline timeout.
 
+The pending-EMA case adds one ordinary Growth interaction after these two cohorts,
+then the registered Reevaluation service performs real inference and publishes one
+two-row packet. Growth does not consume that proposal. Its exact bytes, identity,
+source/model envelope and speculative cursor remain distinct from the accepted
+cursor at the authenticated final-pause request, final publication and independent
+cold restoration. This proves preservation of one unconsumed packet without a
+duplicate application; it does not prove a running Training job's drain, a full
+queue, or a production-size pending-work workload.
+
 The overlap cases also put a separate, registered Growth process under actual
 checkpoint ownership when the planned final pause arrives. A periodic barrier in
 `DRAINING` or `FROZEN` converts to the final pause without renewing its identity or
