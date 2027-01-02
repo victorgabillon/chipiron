@@ -112,8 +112,15 @@ def test_native_projection_matches_python_values_and_physical_references(
                 _value_contract(node, python, NodeTargetSource.TREE_VALUE),
             )
         assert next(source.selected((source.ids[-1],))).node_id == source.ids[-1]
+        selected_ids = (source.ids[-1], source.ids[0])
+        selective = NativeObservations(peer.transport.search, selective=True)
+        assert selective._ids is None
+        assert selective.project(selected_ids) == source.project(selected_ids)
+        assert selective._ids is None
         with pytest.raises(ValueError, match="exceeds"):
             source.observe(limit=len(source) - 1)
         peer.activate(bundle)
         with pytest.raises(ValueError, match="source changed"):
             source.validate()
+        with pytest.raises(ValueError, match="source changed"):
+            selective.project(selected_ids)

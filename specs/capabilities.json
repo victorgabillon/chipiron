@@ -43,7 +43,8 @@
         "tests/environments/test_search_observations.py",
         "tests/environments/test_native_population_sampling.py",
         "tests/environments/test_python_population_sampling.py",
-        "tests/environments/test_python_population_proofs.py"
+        "tests/environments/test_python_population_proofs.py",
+        "tests/environments/test_morpion_selected_projection.py"
       ]
     },
     {
@@ -603,7 +604,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/native_runner.py": {
-      "surface_sha256": "4fd0cbd432bf737b477ba7910bec1284759421f3fcd203b5f98f6cd1fa8c3b1c",
+      "surface_sha256": "0f2317697c224d26d6c45db760ef6668c26fd05a75a85ba7e19e4d10aa5e4d8b",
       "features": [
         "search-backend",
         "morpion-growth",
@@ -619,11 +620,12 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/observations.py": {
-      "surface_sha256": "807e722d251d230fea36895b314cfa4bd00e206d4a7c30058d24ed4144d8ddc4",
+      "surface_sha256": "f687fefe6eef16c3c4043466a981436702395248b10e968ce753c8165d3a6d44",
       "features": [
         "population-dataset",
         "edge-frame-metadata"
-      ]
+      ],
+      "review": "Opt-in selective scopes defer complete order/proof inventory and use existing Python strict registry/native indexed transport. One immutable bounded response serializer preserves snapshots, value contracts and facts. Python full origin audit remains at scope opening; warm reuse requires exclusive unchanged ownership. Complete population/default calls retain all global validators; no asynchronous scheduling/admission or compiled native scale claim."
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/reevaluation_patching.py": {
       "surface_sha256": "f5d62d99911d11aa17cf0f39ca95343c77e6ff79d7b5bd551c3ca1bfd5c78f98",
@@ -662,7 +664,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/runner.py": {
-      "surface_sha256": "9f64febc712d1ad2b10fc7e4fa6e09430ab6b5f1fd8f074543506f7815313d65",
+      "surface_sha256": "72dc9b78d33e0dccc5bd35349931d4e3f30de95719d2e2bd49df4bce846d97bf",
       "features": [
         "search-backend",
         "morpion-growth",

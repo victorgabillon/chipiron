@@ -283,6 +283,7 @@ jobs:
           .tox/py314/bin/python -m pytest -q -x --no-cov -n 0
           tests/environments/test_native_learning_parity.py
           tests/environments/test_native_rollout_reports.py
+          tests/environments/test_native_morpion_observations.py::test_native_projection_matches_python_values_and_physical_references
           tests/environments/test_morpion_native_backend.py::test_installed_rust_nine_evaluators_two_rounds_and_cold_continuation
           tests/environments/test_morpion_native_backend.py::test_rust_worker_death_fences_and_cold_restore_preserves_credit
           tests/environments/test_morpion_native_backend.py::test_installed_rust_real_operator_pause_and_remaining_credit

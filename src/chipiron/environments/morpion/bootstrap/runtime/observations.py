@@ -6,7 +6,8 @@ application owners. These projections retain no second graph or decoded states.
 
 import json
 import struct
-from dataclasses import dataclass, replace
+import uuid
+from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast
 
@@ -31,6 +32,7 @@ from chipiron.environments.morpion.bootstrap.generation_publication_io import (
     require,
 )
 from chipiron.environments.morpion.bootstrap.sharded_training_v2 import (
+    _snapshot_dict,
     _value_contract,
     observed_value_contract,
 )
@@ -43,7 +45,7 @@ from chipiron.environments.morpion.players.evaluators.morpion_state_evaluator im
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from chipiron.environments.morpion.bootstrap.prediction_origin_tracking import (
         GrowthPredictionOrigins,
@@ -199,6 +201,51 @@ class PopulationFacts:
     canonical_identity: str
     physical_sha256: str
     anchor_sha256: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationBatch:
+    """Immutable selected rows from one owned scope, not an accepted Dataset.
+
+    Each JSON row contains the unchanged snapshot, full value contract and physical
+    facts. Source bytes identify a volatile scope; they grant no recovery authority.
+    """
+
+    source: bytes
+    rows: tuple[bytes, ...]
+
+
+def _project(
+    source: NativeObservations | PythonObservations,
+    ids: tuple[str, ...],
+    max_bytes: int,
+) -> ObservationBatch:
+    require(len(ids) <= 4096, "Selected observation exceeds requested count limit")
+    require(
+        isinstance(max_bytes, int)
+        and not isinstance(max_bytes, bool)
+        and max_bytes > 0,
+        "Invalid selected observation byte limit",
+    )
+    rows = []
+    total = len(source.projection_source)
+    require(total <= max_bytes, "Selected observation exceeds requested byte limit")
+    for item in source.selected(ids):
+        row = json.dumps(
+            {
+                "snapshot": _snapshot_dict(item),
+                "contract": source.contract(item.node_id),
+                "facts": asdict(source.reference_facts(item.node_id)),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+        total += len(row)
+        require(total <= max_bytes, "Selected observation exceeds requested byte limit")
+        rows.append(row)
+    source.validate()
+    return ObservationBatch(source.projection_source, tuple(rows))
 
 
 def _population_state(
@@ -413,7 +460,9 @@ class NativeObservations:
     remains the sole owner of topology, values, evidence and direct-write tokens.
     """
 
-    def __init__(self, search: Any, *, window: int = 128) -> None:
+    def __init__(
+        self, search: Any, *, window: int = 128, selective: bool = False
+    ) -> None:
         """Capture stable export-order IDs under an engine-issued source fence."""
         require(
             isinstance(window, int)
@@ -425,11 +474,26 @@ class NativeObservations:
         self.fence = json.loads(search.source())
         self.root_node_id = str(self.fence["root"])
         self.metadata: dict[str, Any] = {}
+        self.projection_source = json.dumps(self.fence, sort_keys=True).encode()
+        self._ids: tuple[str, ...] | None = None
+        self.nodes = self
+        self._current: tuple[str, dict[str, Any]] | None = None
+        self._current_facts: tuple[str, PopulationFacts] | None = None
+        if not selective:
+            _ = self.ids
+        self.validate()
+
+    @property
+    def ids(self) -> tuple[str, ...]:
+        """Materialize complete export order only for a complete-population caller."""
+        self.validate()
+        if self._ids is not None:
+            return self._ids
         order: list[tuple[int, int]] = []
         # Ordering needs only depth and creation ID, not JSON values/adjacency.
         layout = struct.Struct("<IIdBBQ")
         for start in range(0, self.fence["nodes"], 4096):
-            data = search.direct_page(
+            data = self.search.direct_page(
                 self.fence["epoch"], self.fence["revision"], start, 4096
             )
             require(
@@ -439,14 +503,17 @@ class NativeObservations:
             for expected, row in enumerate(layout.iter_unpack(data), start):
                 require(row[0] == expected, "Invalid native creation order")
                 order.append((row[1], row[0]))
-        self.ids = tuple(str(key) for _, key in sorted(order))
-        require(
-            len(self.ids) == self.fence["nodes"], "Incomplete observation population"
-        )
-        self.nodes = self
-        self._current: tuple[str, dict[str, Any]] | None = None
-        self._current_facts: tuple[str, PopulationFacts] | None = None
+        ids = tuple(str(key) for _, key in sorted(order))
+        require(len(ids) == self.fence["nodes"], "Incomplete observation population")
         self.validate()
+        self._ids = ids
+        return ids
+
+    def project(
+        self, ids: tuple[str, ...], *, max_bytes: int = 1024 * 1024
+    ) -> ObservationBatch:
+        """Detach a bounded selected response with the shared scientific exporter."""
+        return _project(self, ids, max_bytes)
 
     def validate(self) -> None:
         """Refuse mutation, evaluator replacement and restoration of the source."""
@@ -457,7 +524,7 @@ class NativeObservations:
 
     def __len__(self) -> int:
         """Return the complete fenced population count."""
-        return len(self.ids)
+        return int(self.fence["nodes"])
 
     def records(
         self, ids: tuple[str, ...], *, states: bool = True, edges: bool | None = None
@@ -565,10 +632,11 @@ class PythonObservations:
     they do not grant publication authority or replace the origin audit.
     """
 
-    def __init__(self, runner: Any) -> None:
+    def __init__(self, runner: Any, *, selective: bool = False) -> None:
         """Capture the existing export order and its application-owned source fence."""
         self.runner = runner
         self._runtime = runner.scientific_runtime()
+        self._tree = self._runtime.tree
         tracker: GrowthPredictionOrigins | None = runner.prediction_origins()
         require(
             tracker is not None and tracker.valid,
@@ -579,39 +647,92 @@ class PythonObservations:
         self._revision = self._tracker.revision
         self._generation = self._tracker.generation
         self._evaluator_version = self._runtime.evaluator_version
-        self._by_id: dict[str, Any] = {}
-        for node in runner.iter_scientific_nodes():
-            key = str(node.id)
-            require(key not in self._by_id, "Duplicate Python node identity.")
-            self._by_id[key] = node
-        self.ids = tuple(self._by_id)
+        self._count: int = runner.current_tree_size()
+        self._ids: tuple[str, ...] | None = None
+        self._by_id: Mapping[str, Any] = {}
+        if selective and callable(getattr(self._runtime, "_nodes_by_public_id", None)):
+            self._by_id = self._runtime._nodes_by_public_id()
+        else:
+            self._capture_inventory()
+        require(len(self._by_id) == self._count, "Python observation inventory changed")
         self.root_node_id = str(self._runtime.tree.root_node.id)
+        self.projection_source = json.dumps(
+            {
+                "scope": uuid.uuid4().hex,
+                "generation": self._generation,
+                "revision": self._revision,
+                "evaluator_version": self._evaluator_version,
+                "root": self.root_node_id,
+                "nodes": self._count,
+            },
+            sort_keys=True,
+        ).encode()
         self.metadata: dict[str, Any] = {}
         self.nodes = self
         self._current: tuple[str, dict[str, Any]] | None = None
         self._current_facts: tuple[str, PopulationFacts] | None = None
         self.validate()
-        prepare_proofs = getattr(runner, "_population_proofs_for", None)
+        self._population_proofs: _PythonPopulationProofs | None = None
+        if not selective:
+            self._prepare_population_proofs()
+
+    def _capture_inventory(self) -> None:
+        by_id: dict[str, Any] = {}
+        for node in self.runner.iter_scientific_nodes():
+            key = str(node.id)
+            require(key not in by_id, "Duplicate Python node identity.")
+            by_id[key] = node
+        self._by_id = by_id
+        self._ids = tuple(by_id)
+
+    @property
+    def ids(self) -> tuple[str, ...]:
+        """Materialize the historical full order; this is explicitly O(N)."""
+        self.validate()
+        if self._ids is None:
+            self._capture_inventory()
+            self.validate()
+        assert self._ids is not None
+        return self._ids
+
+    def _prepare_population_proofs(self) -> None:
+        prepare = getattr(self.runner, "_population_proofs_for", None)
         self._population_proofs = cast(
             "_PythonPopulationProofs | None",
-            prepare_proofs(self.ids) if callable(prepare_proofs) else None,
+            prepare(self.ids) if callable(prepare) else None,
         )
+
+    def project(
+        self, ids: tuple[str, ...], *, max_bytes: int = 1024 * 1024
+    ) -> ObservationBatch:
+        """Detach selected rows within the already audited, exclusively owned scope.
+
+        Opening the scope retains the complete origin audit. Warm queries reuse
+        it only while Growth performs no intervening writes. This is not a cache
+        across scientific mutations or a complete-population integrity certificate.
+        """
+        return _project(self, ids, max_bytes)
 
     def validate(self) -> None:
         """Reject writes, evaluator changes, generation changes and restored graphs."""
         require(
             self.runner.scientific_runtime() is self._runtime
+            and self._runtime.tree is self._tree
             and self._tracker.valid
             and self._tracker.revision == self._revision
             and self._tracker.generation == self._generation
             and self._runtime.evaluator_version == self._evaluator_version
-            and self.runner.current_tree_size() == len(self),
+            and self.runner.current_tree_size() == self._count,
             "Python observation source changed",
         )
+        descendants = getattr(self._tree, "descendants", None)
+        if descendants is not None and getattr(descendants, "strict_public_ids", False):
+            # The owner's O(1) validity check also refuses interrupted membership.
+            descendants.public_node_lookup()
 
     def __len__(self) -> int:
         """Return the complete captured population size."""
-        return len(self.ids)
+        return self._count
 
     def selected(self, ids: tuple[str, ...]) -> Iterator[TrainingNodeSnapshot]:
         """Reuse the existing export and scientific value contract in caller order."""
@@ -637,6 +758,8 @@ class PythonObservations:
     def population_nodes(self) -> Iterator[TrainingNodeSnapshot]:
         """Validate all nodes but construct replay anchors only for selected rows."""
         self.validate()
+        if self._population_proofs is None:
+            self._prepare_population_proofs()
         for key in self.ids:
             self.validate()
             node = self._by_id[key]

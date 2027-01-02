@@ -183,9 +183,11 @@ class NativeMorpionSearchRunner:
         """Return the stable owner of the actual graph, without granting authority."""
         return self._require_runtime()
 
-    def observations(self) -> NativeObservations:
+    def observations(self, *, selective: bool = False) -> NativeObservations:
         """Capture the existing detached, source-fenced scientific projection."""
-        return NativeObservations(self._require_runtime().transport.search)
+        return NativeObservations(
+            self._require_runtime().transport.search, selective=selective
+        )
 
     def prediction_origins(self) -> GrowthPredictionOrigins | None:
         """Audit actual native revisions before exposing the current observation scope."""
