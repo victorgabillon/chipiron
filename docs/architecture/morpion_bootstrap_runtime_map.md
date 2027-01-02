@@ -1275,3 +1275,79 @@ ACK; account for full cold audit, transport, retained memory and actual Growth
 occupancy. The current projection demonstrates only the safe first part of this
 programme and does not attribute a throughput gain to the rejected full-capture
 transport design.
+
+
+#### Opt-in owner cursor and incremental direct provenance
+
+The Python owner prototype now combines the existing strict registry with
+`GrowthPredictionOrigins.enable_owned_audit(runtime, shadow=True)` and
+`runner.population_reader()`. Enabling ownership remains explicit. Shadow mode
+compares dirty-ID validation against the independent complete origin audit;
+`shadow=False` enables only that qualified direct-origin delta check. Checkpoint
+and publication callers still invoke the complete audit independently. No default,
+Dataset admission protocol, asynchronous worker or scientific scheduling changes.
+
+Anemone observes supported direct-value assignments on the concrete evaluation,
+seals its structural/wrapper bindings and notifies the existing registry observer
+on births/removals. The existing scientific evaluator, direct/EMA patch and backup
+algorithms are unchanged. Origin-map admission detaches escaped aliases; ordinary
+mapping mutations invalidate affected IDs, while container replacement/deletion or
+bounded dirty-set overflow revokes the fast proof and retains complete audits.
+Cold restore/rollback installs new objects and requires independent readmission.
+Reflective private/base-dict mutation is outside this opt-in contract; the shadow
+oracle deliberately demonstrates its detection. Physical state, topology,
+backed-up values and eligibility retain their separate validators and exclusive
+unchanged-scope requirement. This is not a complete mutation journal.
+
+`Descendants.enable_population_cursor(capacity=...)` admits ordered weak slots
+from its existing public-ID map once in O(N). It adds bounded traversal positions,
+not another ID-to-node map or scientific graph. Slots use non-reused ordinals in
+one volatile epoch; removed/replaced objects produce explicit absent positions.
+Registration adds one slot, transposition edges do not. Slots never retain removed
+node objects strongly. A capacity gap disables pages while Growth continues;
+explicit O(N) readmission starts a fresh epoch. Current membership must fit the
+chosen capacity, including room for births during the intended finite pass.
+
+The reader reserves count shares independently for creations, optional hints and
+background. Each pass fixes its high-water; births and hot IDs cannot restart it.
+A response contains immutable source/position bytes plus the existing projected
+row bytes. The one pending response replays exactly until a matching ACK; refused
+or interrupted construction advances no cursor. ACK is traversal bookkeeping,
+not Dataset acceptance authority. Runtime replacement, stale epochs, conflicting
+ACKs and gaps refuse. Cold recovery reconstructs from the accepted graph and starts
+at zero; no volatile cursor from the future is trusted or serialized as authority.
+This may rediscover rows and requires the future derived-view contract to admit
+idempotent observations explicitly.
+
+Cold admission and re-admission remain O(N) and allocate O(N) bounded slots,
+callbacks and detached origin dictionaries. Warm origin validation costs O(D) for
+observed dirty IDs, plus existing EMA-evidence digest bytes; opening a scope after
+many writes can therefore still be global. Paging costs O(K) slots including
+absences; row projection additionally pays selected physical histories, adjacency
+and encoded bytes. Population response bytes are bounded, but a single encoded
+row can still have a larger transient allocation. The slot byte bound measures
+identifier bytes plus position framing, not Python object overhead. Reader lag,
+capacity resets and a fully changing population remain explicit global cases.
+
+[Owner tests](../../tests/environments/test_morpion_incremental_origins.py)
+exercise real births, direct/EMA writes, full row/Dataset parity, excluded changes,
+container mutations, interrupted notification, cold replacement and the actual
+three-lane producer. The prior full-audit path returns identical rows and fails the
+same expected-value-read bound. The Anemone cursor regression separately rejects a
+hidden inventory traversal. Native retains its existing indexed observation and
+direct-revision contracts; this Python ownership extension does not claim a new
+native cursor, compiled scale result or end-to-end throughput gain.
+
+
+A small matched source comparison (131/400 actual nodes, two reversed-order
+observations per mode) retained complete 100-row bytes before and after the real
+100-ID reevaluation. Cold origin/cursor admission retained about 92/254 kB versus
+4/14 kB for default scope setup and cost 2.23/3.51 ms versus 0.29/0.45 ms, including
+the fixture's existing tracker attachment. Three fresh 100-row scopes averaged
+14.45/14.28 ms versus 14.41/14.49 ms; the new complete producer response took about
+14.7/14.6 ms. One ordinary Growth step remained about 31 ms; direct application
+was 14.0/18.1 ms versus 13.7/17.4 ms. This establishes eliminated validation reads,
+not an overall throughput benefit. Peak process RSS was about 336 MB including
+imports and construction. A test-only prior attribute-setter control showed roughly
+0.7–0.9% construction difference; it is not an installed historical-build comparison
+and does not measure all default memory overhead. No default activation follows.

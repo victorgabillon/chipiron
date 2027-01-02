@@ -59,6 +59,70 @@ def _direct(node: Any) -> Value | None:
     )
 
 
+class _OriginAuditMap(dict[str, Any]):
+    """Existing private origin storage with supported-write invalidation.
+
+    Admission detaches old dictionary aliases. Deliberate base-dict/private memory
+    bypass is outside this opt-in contract, as for the strict public-ID owner.
+    """
+
+    def __init__(
+        self, source: Mapping[str, Any], changed: Callable[[str], None]
+    ) -> None:
+        """Detach prior aliases once at cold ownership admission."""
+        super().__init__(source)
+        self._changed = changed
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        """Invalidate before replacing a stored entry."""
+        self._changed(key)
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        """Invalidate before deleting a stored entry."""
+        self._changed(key)
+        super().__delitem__(key)
+
+    def clear(self) -> None:
+        """Invalidate every removed entry before clearing storage."""
+        for key in self:
+            self._changed(key)
+        super().clear()
+
+    def pop(self, key: str, *default: Any) -> Any:
+        """Notify a supported removal, preserving dict refusal semantics."""
+        self._changed(key)
+        return super().pop(key, *default)
+
+    def popitem(self) -> tuple[str, Any]:
+        """Notify the actual last key before removal."""
+        if not self:
+            return super().popitem()
+        key = next(reversed(self))
+        self._changed(key)
+        return super().popitem()
+
+    def setdefault(self, key: str, default: Any = None) -> Any:
+        """Route new defaults through the observed assignment."""
+        if key not in self:
+            self[key] = default
+        return self[key]
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        """Observe each updated key without retaining update history."""
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def __or__(self, other: Any) -> Any:
+        """Keep detached union results compatible with dictionary typing."""
+        return super().__or__(other)
+
+    def __ior__(self, other: Any) -> Any:
+        """Preserve observed mutation for in-place dictionary union."""
+        self.update(other)
+        return self
+
+
 @dataclass
 class GrowthPredictionOrigins:
     """One private runner's last writes and inherited, authenticated current map."""
@@ -94,6 +158,182 @@ class GrowthPredictionOrigins:
     imported_origins: frozenset[str] = frozenset()
     imported_source: dict[str, Any] | None = None
     source_values: dict[str, Any] = field(default_factory=dict)
+
+    _owned_runtime: Any = field(default=None, init=False, repr=False, compare=False)
+    _owned_registry: Any = field(default=None, init=False, repr=False, compare=False)
+    _owned_valid: bool = field(default=False, init=False, repr=False, compare=False)
+    _owned_shadow: bool = field(default=True, init=False, repr=False, compare=False)
+    _owned_dirty: set[str] = field(
+        default_factory=set, init=False, repr=False, compare=False
+    )
+    _owned_dirty_limit: int = field(default=0, init=False, repr=False, compare=False)
+    mutation_revision: int = field(default=0, init=False)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """Revoke incremental authority when an observed container is replaced."""
+        if (
+            name in {"expected_values", "current", "writes"}
+            and getattr(self, "_owned_runtime", None) is not None
+        ):
+            object.__setattr__(self, "_owned_valid", False)
+            self.mutation_revision += 1
+        if (
+            name in {"model_sha256", "inference_sha256", "allowed_evaluator"}
+            and getattr(self, "_owned_runtime", None) is not None
+        ):
+            self.mutation_revision += 1
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        """Revoke proof when supported code removes an observed container."""
+        if (
+            name in {"expected_values", "current", "writes"}
+            and self._owned_runtime is not None
+        ):
+            self._owned_valid = False
+            self.mutation_revision += 1
+        object.__delattr__(self, name)
+
+    def _origin_changed(self, key: str) -> None:
+        self.mutation_revision += 1
+        if len(self._owned_dirty) >= self._owned_dirty_limit:
+            self._owned_valid = False
+            self._owned_dirty.clear()
+        if self._owned_valid:
+            self._owned_dirty.add(key)
+
+    def _observe_owned_node(self, node: Any, present: bool) -> None:
+        key = str(node.id)
+        if present:
+            self._require_owned_evaluation(node)
+            if node.tree_evaluation.direct_value_observer_owner is None:
+                node.tree_evaluation.bind_direct_value_observer(
+                    self, lambda: self._origin_changed(key)
+                )
+        self._origin_changed(key)
+
+    def _require_owned_evaluation(self, node: Any) -> None:
+        from anemone.node_evaluation.tree.adversarial.node_adversarial_evaluation import (
+            NodeAdversarialEvaluation,
+        )
+        from anemone.node_evaluation.tree.adversarial.node_minmax_evaluation import (
+            NodeMinmaxEvaluation,
+        )
+        from anemone.node_evaluation.tree.node_tree_evaluation import NodeTreeEvaluation
+        from anemone.node_evaluation.tree.single_agent.node_max_evaluation import (
+            NodeMaxEvaluation,
+        )
+        from anemone.node_evaluation.tree.single_agent.node_single_agent_evaluation import (
+            NodeSingleAgentEvaluation,
+        )
+        from anemone.nodes.algorithm_node.algorithm_node import AlgorithmNode
+
+        require(
+            type(node) is AlgorithmNode
+            and type(node.tree_evaluation)
+            in (
+                NodeTreeEvaluation,
+                NodeMaxEvaluation,
+                NodeSingleAgentEvaluation,
+                NodeMinmaxEvaluation,
+                NodeAdversarialEvaluation,
+            ),
+            "Incremental origins require concrete owned evaluations.",
+        )
+        require(
+            callable(getattr(node.tree_evaluation, "bind_direct_value_observer", None)),
+            "Anemone direct ownership capability is unavailable.",
+        )
+        observer_owner = getattr(
+            node.tree_evaluation, "direct_value_observer_owner", None
+        )
+        require(
+            observer_owner is None or observer_owner is self,
+            "Direct value observation is already bound.",
+        )
+
+    def enable_owned_audit(
+        self, runtime: Any, *, shadow: bool = True, max_dirty: int = 4096
+    ) -> None:
+        """Opt in after independent full validation; shadow retains the full oracle.
+
+        Only direct provenance is covered. Physical state, topology, backed values
+        and eligibility still require their existing independent validation.
+        """
+        require(self._owned_runtime is None, "Origin ownership is already bound.")
+        require(type(max_dirty) is int and max_dirty > 0, "Invalid dirty-origin bound.")
+        registry = runtime.tree.descendants
+        require(registry.strict_public_ids, "Incremental origins require strict IDs.")
+        self.audit(runtime)
+        nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
+        for node in nodes.values():
+            self._require_owned_evaluation(node)
+        self._owned_dirty_limit = max_dirty
+        try:
+            for node in nodes.values():
+                self._observe_owned_node(node, True)
+            registry.bind_membership_observer(self._observe_owned_node)
+            self.expected_values = _OriginAuditMap(
+                self.expected_values, self._origin_changed
+            )
+            self.current = _OriginAuditMap(self.current, self._origin_changed)
+            self.writes = _OriginAuditMap(self.writes, self._origin_changed)
+        except BaseException:
+            registry.invalidate_public_node_lookup()
+            raise
+        self._owned_registry = registry
+        self._owned_runtime = runtime
+        self._owned_shadow = shadow
+        self._owned_dirty.clear()
+        self._owned_valid = True
+
+    def audit_owned(self, runtime: Any) -> None:
+        """Validate dirty direct origins, with optional independent complete oracle.
+
+        Unsupported/replaced owners, lost bounded hints and map replacement retain
+        complete audits. Dirty observations are never cleared after partial failure.
+        """
+        if (
+            not self._owned_valid
+            or runtime is not self._owned_runtime
+            or runtime.tree.descendants is not self._owned_registry
+        ):
+            self.audit(runtime)
+            return
+        require(self.valid, "Prediction-origin transaction was invalidated.")
+        require(
+            self.blend_evidence is None
+            or object_digest(self.blend_evidence) == self.blend_sha256,
+            "EMA application evidence changed.",
+        )
+        nodes = runtime._nodes_by_public_id()  # pylint: disable=protected-access
+        require(
+            len(self.expected_values) == len(nodes), "Unobserved node birth or removal."
+        )
+        try:
+            for key in self._owned_dirty:
+                node = nodes.get(key)
+                require(
+                    (node is not None) == (key in self.expected_values),
+                    "Unobserved node birth or removal.",
+                )
+                if node is not None:
+                    value = node.tree_evaluation.direct_value
+                    require(
+                        value is self.expected_values[key],
+                        "Direct value changed outside observed Growth writes.",
+                    )
+                    if value is not None and value.certainty == Certainty.ESTIMATE:
+                        require(
+                            key in self.current or key in self.writes,
+                            "Direct estimate has no actual write origin.",
+                        )
+            if self._owned_shadow:
+                self.audit(runtime)
+        except BaseException:
+            self._owned_valid = False
+            raise
+        self._owned_dirty.clear()
 
     def accept_checkpoint(self, generation: int, checkpoint_sha256: str) -> None:
         """Start the next owned observation scope after the sealed state committed.

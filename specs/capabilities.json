@@ -233,6 +233,21 @@
         "tests/environments/test_morpion_cleanup_attribution.py::test_cleanup_primary_failure_stops_later_operations",
         "tests/environments/test_morpion_cleanup_attribution.py::test_live_retirement_admission_precedes_false_return"
       ]
+    },
+    {
+      "id": "owned-population-pull",
+      "python": "explicit strict-owner prototype; complete shadow oracle by default",
+      "rust": "existing indexed observations/direct revisions; new Python cursor and dirty-origin capability not implemented natively",
+      "owner": "Anemone membership/direct-slot owners and Chipiron GrowthPredictionOrigins",
+      "reason": "Existing strict registry supplies bounded ordered weak slots; observed direct assignments and origin-container writes invalidate bounded dirty IDs. One immutable projection algorithm is retained. No default activation or accepted asynchronous Dataset protocol.",
+      "follow_up": "Retain independent full checkpoint/origin validation and qualify scientific freshness/eligibility/recovery before Population adoption; keep fallback for unsupported ownership or retention gaps.",
+      "domain": "Exclusive concrete Python owner, independently admitted cold state, finite background high-water, count/byte limits, idempotent pending reply, exact ACK; private reflection excluded. Physical/topology/eligibility remain separately validated.",
+      "numerical": "No value/EMA/backup/RNG change. Complete fixed-source rows and Dataset bytes remain exact; no throughput claim.",
+      "evidence": [
+        "tests/environments/test_morpion_incremental_origins.py",
+        "tests/environments/test_morpion_selected_projection.py",
+        "docs/architecture/morpion_bootstrap_runtime_map.md"
+      ]
     }
   ],
   "discovery": {
@@ -556,11 +571,13 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/prediction_origin_tracking.py": {
-      "surface_sha256": "61d576b38970c6cdbd297637dc5b07fd828ccf30a990cd2bae9b3a084650754f",
+      "surface_sha256": "2150015b67b31c001850b7fba83d34c707ab89c890170d8c56ad722334813a96",
       "features": [
         "acceptance-ema",
-        "performance-observations"
-      ]
+        "performance-observations",
+        "owned-population-pull"
+      ],
+      "review": "Explicit owner-only Python cursor/dirty-origin prototype; default complete validation remains, shadow is default for explicit admission. Supported writes invalidate; replacement/overflow falls back or refuses. Common immutable selected export and native existing algorithms unchanged. No scientific protocol/default activation or installed scale claim."
     },
     "src/chipiron/environments/morpion/bootstrap/reevaluation_activation.py": {
       "surface_sha256": "8d3b1eb96e9156b57baa1593ced287830b22d6769c42533879d9e2d90ce0dfb8",
@@ -620,12 +637,13 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/observations.py": {
-      "surface_sha256": "f687fefe6eef16c3c4043466a981436702395248b10e968ce753c8165d3a6d44",
+      "surface_sha256": "f1f1ddd36d589419f6414c3a18a040655b94d0d9de02c96e1fea243462e5079a",
       "features": [
         "population-dataset",
-        "edge-frame-metadata"
+        "edge-frame-metadata",
+        "owned-population-pull"
       ],
-      "review": "Opt-in selective scopes defer complete order/proof inventory and use existing Python strict registry/native indexed transport. One immutable bounded response serializer preserves snapshots, value contracts and facts. Python full origin audit remains at scope opening; warm reuse requires exclusive unchanged ownership. Complete population/default calls retain all global validators; no asynchronous scheduling/admission or compiled native scale claim."
+      "review": "Explicit owner-only Python cursor/dirty-origin prototype; default complete validation remains, shadow is default for explicit admission. Supported writes invalidate; replacement/overflow falls back or refuses. Common immutable selected export and native existing algorithms unchanged. No scientific protocol/default activation or installed scale claim."
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/reevaluation_patching.py": {
       "surface_sha256": "f5d62d99911d11aa17cf0f39ca95343c77e6ff79d7b5bd551c3ca1bfd5c78f98",
@@ -664,15 +682,17 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/runner.py": {
-      "surface_sha256": "72dc9b78d33e0dccc5bd35349931d4e3f30de95719d2e2bd49df4bce846d97bf",
+      "surface_sha256": "b1c548f8fd03c2b34ec8c9a022f863f85f55e34445c333afbf9130a7d40744fa",
       "features": [
         "search-backend",
         "morpion-growth",
         "live-workers",
         "same-backend-recovery",
         "performance-observations",
-        "population-dataset"
-      ]
+        "population-dataset",
+        "owned-population-pull"
+      ],
+      "review": "Explicit owner-only Python cursor/dirty-origin prototype; default complete validation remains, shadow is default for explicit admission. Supported writes invalidate; replacement/overflow falls back or refuses. Common immutable selected export and native existing algorithms unchanged. No scientific protocol/default activation or installed scale claim."
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/runtime_control.py": {
       "surface_sha256": "f577f4a2f40cb9249afe5559b07ed9308f1243ea23d75de0068808503947eb43",
