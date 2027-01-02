@@ -80,7 +80,7 @@ record=m._record_path(p,'failed-456')
 if record.exists():
  before=record.read_bytes();m.finalize_failed_session_owned(p)
  assert record.read_bytes()==before and p.run_state_path.read_bytes()==original
-atomic_json(p.work_dir/'failure-test.json',{'notes':notes,'recorded':record.exists(),'consumed':consumed})
+atomic_json(p.work_dir/'failure-test.json',{'notes':notes,'recorded':record.exists(),'consumed':consumed,'inspection_clock':max(time.monotonic(),receipt['cleanup_confirmed_monotonic_s'])})
 """
 
 
@@ -109,11 +109,18 @@ def _failure(paths: Any, mode: str) -> dict[str, Any]:
     ],
 )
 def test_failed_accounting_preserves_credit_and_fences_recovery(
-    fresh: Any, mode: str
+    fresh: Any, mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Even confirmed KILL or exhausted credit can be accounted, never resumed."""
     result = _failure(fresh, mode)
     assert result["recorded"] and result["notes"] == []
+    # The synthetic cleanup may be ahead of this boot's actual uptime. Inspect
+    # the completed fixture timeline, as the real accelerated-clock test does.
+    monkeypatch.setattr(
+        managed,
+        "time",
+        SimpleNamespace(monotonic=lambda: result["inspection_clock"]),
+    )
     config, state = snapshot(fresh)
     original = fresh.run_state_path.read_bytes()
     summary = managed.inspect(fresh, config, state)
