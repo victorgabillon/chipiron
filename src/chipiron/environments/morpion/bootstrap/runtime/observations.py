@@ -624,6 +624,133 @@ class NativeObservations:
         return tuple(self)
 
 
+class PythonPopulationReader:
+    """Opt-in bounded producer requests; no Dataset admission or scheduler authority.
+
+    One immutable pending batch is retried until the caller acknowledges it after
+    its own admission. Independent creation/background cursors reserve progress;
+    optional hints cannot restart or starve a finite background pass.
+    """
+
+    def __init__(self, runner: Any) -> None:
+        """Bind the actual current runtime and an already admitted owner cursor."""
+        from anemone.trees.descendants import PopulationCursor
+
+        self._runner = runner
+        self._runtime = runner.scientific_runtime()
+        self._registry = self._runtime.tree.descendants
+        self._epoch, self._background_high = self._registry.population_high_water()
+        self._new = PopulationCursor(self._registry)
+        self._background = PopulationCursor(self._registry)
+        self._pending: ObservationBatch | None = None
+        self._request: tuple[int, int, tuple[str, ...]] | None = None
+        self._pages: Any = None
+        self._valid = True
+
+    def _validate(self) -> None:
+        require(self._valid, "Population reader interrupted; readmit from zero.")
+        require(
+            self._runner.scientific_runtime() is self._runtime
+            and self._runtime.tree.descendants is self._registry,
+            "Population runtime changed; cold readmission required.",
+        )
+        require(
+            self._registry.population_high_water()[0] == self._epoch,
+            "Population epoch changed; cold readmission required.",
+        )
+
+    def request(
+        self, *, limit: int = 96, max_bytes: int = 1048576, hints: tuple[str, ...] = ()
+    ) -> ObservationBatch:
+        """Return bounded immutable rows plus positions; hints are optional refreshes."""
+        # Exact primitive bounds reject bools and coercing custom request types.
+        # pylint: disable=unidiomatic-typecheck
+        self._validate()
+        require(
+            type(limit) is int
+            and 3 <= limit <= 4096
+            and type(max_bytes) is int
+            and max_bytes > 0,
+            "Invalid Population response bounds.",
+        )
+        share = limit // 3
+        require(
+            len(hints) <= limit - 2 * share and all(type(key) is str for key in hints),
+            "Population hints exceed their bounded share.",
+        )
+        request = (limit, max_bytes, hints)
+        if self._pending is not None:
+            require(
+                request == self._request,
+                "Pending Population request parameters differ.",
+            )
+            return self._pending
+        try:
+            new = self._new.page(limit=share, max_bytes=65536)
+            background = self._background.page(
+                limit=share, max_bytes=65536, high_water=self._background_high
+            )
+            lookup = self._registry.public_node_lookup()
+            keys = tuple(
+                dict.fromkeys(
+                    [
+                        key
+                        for page in (new, background)
+                        for _, key in page.entries
+                        if key is not None
+                    ]
+                    + [key for key in hints if key in lookup]
+                )
+            )
+            source = self._runner.observations(selective=True)
+            metadata = json.dumps(
+                {
+                    "observation": json.loads(source.projection_source),
+                    "creations": asdict(new),
+                    "background": asdict(background),
+                    "absent_hints": [key for key in hints if key not in lookup],
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+            require(
+                len(metadata) < max_bytes, "Population response exceeds byte limit."
+            )
+            projected = source.project(keys, max_bytes=max_bytes - len(metadata))
+            self._validate()
+            self._pending = ObservationBatch(metadata, projected.rows)
+            self._request = request
+            self._pages = new, background
+        except BaseException:
+            self._new.cancel()
+            self._background.cancel()
+            raise
+        return self._pending
+
+    def acknowledge(self, response: ObservationBatch) -> None:
+        """Advance only the exact pending immutable response after caller admission."""
+        from anemone.trees.descendants import PopulationCursor
+
+        self._validate()
+        require(
+            self._pending is not None and response == self._pending,
+            "Missing, conflicting or stale Population acknowledgement.",
+        )
+        new, background = self._pages
+        try:
+            self._new.acknowledge(new)
+            self._background.acknowledge(background)
+        except BaseException:
+            self._valid = False
+            raise
+        if background.stop == self._background_high:
+            self._background = PopulationCursor(self._registry)
+            self._background_high = self._registry.population_high_water()[1]
+        self._pending = None
+        self._request = None
+        self._pages = None
+
+
 class PythonObservations:
     """Project Python's existing inventory with one retained node-ID index.
 
@@ -644,6 +771,7 @@ class PythonObservations:
         )
         assert tracker is not None
         self._tracker = tracker
+        self._mutation_revision = getattr(self._tracker, "mutation_revision", 0)
         self._revision = self._tracker.revision
         self._generation = self._tracker.generation
         self._evaluator_version = self._runtime.evaluator_version
@@ -719,7 +847,11 @@ class PythonObservations:
             self.runner.scientific_runtime() is self._runtime
             and self._runtime.tree is self._tree
             and self._tracker.valid
+            and getattr(self.runner, "_prediction_origins", self._tracker)
+            is self._tracker
             and self._tracker.revision == self._revision
+            and getattr(self._tracker, "mutation_revision", 0)
+            == self._mutation_revision
             and self._tracker.generation == self._generation
             and self._runtime.evaluator_version == self._evaluator_version
             and self.runner.current_tree_size() == self._count,

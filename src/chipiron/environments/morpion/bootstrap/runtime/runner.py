@@ -206,7 +206,11 @@ if TYPE_CHECKING:
     )
     from chipiron.environments.morpion.bootstrap.rollout_outcomes import RolloutOutcomes
 
-    from .observations import PythonObservations, _PythonPopulationProofs
+    from .observations import (
+        PythonObservations,
+        PythonPopulationReader,
+        _PythonPopulationProofs,
+    )
     from .rollout_resources import RolloutResources
 
 LOGGER = logging.getLogger(__name__)
@@ -606,7 +610,7 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
     def prediction_origins(self) -> GrowthPredictionOrigins | None:
         """Return private observed transaction state to the existing publication owner."""
         if self._prediction_origins is not None:
-            self._prediction_origins.audit(self._require_runtime())
+            self._prediction_origins.audit_owned(self._require_runtime())
         return self._prediction_origins
 
     def scientific_runtime(self) -> Any:
@@ -622,6 +626,12 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         from .observations import PythonObservations
 
         return PythonObservations(self, selective=selective)
+
+    def population_reader(self) -> PythonPopulationReader:
+        """Open an opt-in bounded reader over explicitly admitted owner capabilities."""
+        from .observations import PythonPopulationReader
+
+        return PythonPopulationReader(self)
 
     def iter_scientific_nodes(self) -> Iterator[Any]:
         """Use exactly the existing closed-export inventory, without state copies."""

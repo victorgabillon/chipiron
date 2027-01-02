@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,15 @@ def test_two_round_learning_and_cold_choice_parity(
         check=True,
         timeout=160,
     )
+    from chipiron.environments.morpion.bootstrap.prediction_origin_tracking import (
+        GrowthPredictionOrigins,
+    )
+
+    volatile = {f.name for f in fields(GrowthPredictionOrigins) if not f.init}
+    python_cut = json.loads((output / "python/cut/python/shadow.json").read_text())
+    native_cut = json.loads((output / "native/cut/learning.json").read_text())
+    assert volatile.isdisjoint(python_cut["observer"])
+    assert volatile.isdisjoint(native_cut["data"]["observer"])
     result = json.loads((output / "comparison.json").read_text())
     assert (
         result["equivalent"]

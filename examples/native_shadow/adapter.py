@@ -455,7 +455,7 @@ class Shadow:
         state = {
             f.name: getattr(tracker, f.name)
             for f in fields(tracker)
-            if f.name not in omitted
+            if f.init and f.name not in omitted
         }
         state["current"] = {
             key: asdict(value) for key, value in tracker.current.items()
