@@ -18,6 +18,9 @@ from chipiron.environments.morpion.bootstrap.streaming_dataset import (
     IndexedDatasetSource,
     disk_dataset_context,
 )
+from chipiron.environments.morpion.learning import (
+    save_morpion_supervised_rows_streaming,
+)
 from tests.environments.test_morpion_closed_scientific_snapshot import closed, view
 from tests.environments.test_morpion_mixed_dataset_training import mixed_source
 from tests.environments.test_morpion_representative_sampling import graph, policy
@@ -255,6 +258,7 @@ def test_compact_source_change_rejected_at_each_boundary(
         "contract",
         "origin",
         "duplicate",
+        "alien",
         "missing",
     ],
 )
@@ -289,6 +293,8 @@ def test_compact_rejects_selected_substitution(tmp_path: Path, damage: str) -> N
             )
         elif damage == "duplicate":
             rows.append(rows[0])
+        elif damage == "alien":
+            rows[0] = replace(rows[0], node_id="not-requested")
         else:
             rows.pop()
         return rows
@@ -304,6 +310,88 @@ def test_compact_rejects_selected_substitution(tmp_path: Path, damage: str) -> N
                 mixed_source=mixed,
             ).rows
         )
+
+
+@pytest.mark.parametrize("mode", ["ordered", "reordered", "duplicate_request"])
+def test_compact_selected_membership_does_not_scan_ordered_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Membership is bounded without changing requests, output order or receipts."""
+    path = closed(tmp_path / "source", graph(2))
+    source = load_closed_scientific_snapshot(path)
+    args = _args(tmp_path, max_rows=12)
+    expected = _compact(source, args)
+    expected_rows, expected_metadata = tuple(expected.rows), expected.metadata
+    assert (expected_rows, expected_metadata) == _old_disk(path, args)
+    by_id = {node.node_id: node for node in source.snapshot.nodes}
+    requests = []
+    scans = []
+    original = compact_dataset.sample_dataset
+
+    class CountedIds(tuple):
+        def __contains__(self, value: object) -> bool:
+            scans.append(value)
+            return super().__contains__(value)
+
+    def sample(rows: Any, metadata: Any, **kwargs: Any) -> Any:
+        selected = kwargs["selected_rows"]
+
+        def materialize(ids: tuple[str, ...]) -> Any:
+            request = CountedIds(ids + ids[:1] if mode == "duplicate_request" else ids)
+            requests.append(request)
+            return selected(request)
+
+        return original(rows, metadata, **dict(kwargs, selected_rows=materialize))
+
+    def load_selected(ids: tuple[str, ...]) -> Any:
+        assert ids is requests[-1]  # The ordered request reaches the loader intact.
+        keys = tuple(dict.fromkeys(ids))
+        if mode == "reordered":
+            keys = keys[::-1]
+        return tuple(by_id[key] for key in keys)
+
+    monkeypatch.setattr(compact_dataset, "sample_dataset", sample)
+    actual = _compact(source, args, load_selected=load_selected)
+    actual_rows = tuple(actual.rows)
+    assert (actual_rows, actual.metadata) == (expected_rows, expected_metadata)
+    expected_file, actual_file = tmp_path / "expected.jsonl", tmp_path / "actual.jsonl"
+    save_morpion_supervised_rows_streaming(
+        rows=expected_rows, metadata=expected_metadata, path=expected_file
+    )
+    save_morpion_supervised_rows_streaming(
+        rows=actual_rows, metadata=actual.metadata, path=actual_file
+    )
+    assert actual_file.read_bytes() == expected_file.read_bytes()
+    assert len(requests) == 1 and len(expected_rows) == 12
+    assert scans == []  # The previous tuple membership performs one scan per row.
+
+
+def test_compact_empty_selected_inventory_keeps_source_fences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty selection still validates the unchanged complete source."""
+    source = load_closed_scientific_snapshot(closed(tmp_path / "source"))
+    requests = []
+    validations = []
+
+    def sample(rows: Any, metadata: Any, **kwargs: Any) -> Any:
+        # Exercise the actual selected-row validator, including its empty boundary.
+        return tuple(kwargs["selected_rows"](())), metadata
+
+    def load_selected(ids: tuple[str, ...]) -> Any:
+        requests.append(ids)
+        return ()
+
+    monkeypatch.setattr(compact_dataset, "sample_dataset", sample)
+    stream = _compact(
+        source,
+        _args(tmp_path),
+        load_selected=load_selected,
+        validate_source=lambda: validations.append("validated"),
+    )
+    assert tuple(stream.rows) == ()
+    assert requests == [()]
+    assert len(validations) == 4
 
 
 def test_compact_population_does_not_retain_arbitrary_metadata(

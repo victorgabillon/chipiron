@@ -274,10 +274,13 @@ def compact_dataset_stream(
     finalize_confidence_metadata(metadata)
 
     def selected(ids: tuple[str, ...]) -> Iterable[MorpionSupervisedRow]:
+        # Preserve the loader's ordered request while checking membership once
+        # per returned row, without scanning that request for every row.
+        requested = set(ids)
         loaded: set[str] = set()
         for node in load_selected(ids):
             require(
-                node.node_id in ids and node.node_id not in loaded,
+                node.node_id in requested and node.node_id not in loaded,
                 "Invalid selected inventory",
             )
             loaded.add(node.node_id)
@@ -321,7 +324,7 @@ def compact_dataset_stream(
             )
             assert row is not None
             yield adjusted(row)
-        require(loaded == set(ids), "Incomplete selected inventory")
+        require(loaded == requested, "Incomplete selected inventory")
         validate_source()
 
     assert args.max_rows is not None and args.dataset_sampling_policy is not None
