@@ -145,7 +145,7 @@
         "anemone/node_evaluation/tree/debug_printing.py": "e6fd9c839268e6f1a00f308645fc421cbabc09d79b6c56a2a446afc3616366dc",
         "anemone/node_evaluation/tree/decision_ordering.py": "6c85dd59d3438bc3b99d3abc73da0941a31e7c058b95fa6c3b886686bef14453",
         "anemone/node_evaluation/tree/factory.py": "cefd76648a9bd54787102f08c2805564ccaa505d2b786dd5d65873548d4cbda8",
-        "anemone/node_evaluation/tree/node_tree_evaluation.py": "a90b40886d47e5e37ffd9472371731d39735d4c8eaa6cf4e36ebe0220ea3deb8",
+        "anemone/node_evaluation/tree/node_tree_evaluation.py": "2101520fbbc02fd251eb98eae5a86f32f3d1f66f54f9f6e35deabc30c9a16806",
         "anemone/node_evaluation/tree/principal_variation_runtime.py": "692af2967282ee31060561567d17dbbfe7b3f66a1f63a420b591806879443649",
         "anemone/node_evaluation/tree/single_agent/__init__.py": "646b09898f3d75c197f59a1cef8b0cb1f1583a5ec2fbc57b3b985409b3c32109",
         "anemone/node_evaluation/tree/single_agent/factory.py": "b6f40b097eaa379ef839dc2b8cda75585905eb79b5da0e6d1ff07bc8e2301a4d",
@@ -193,7 +193,7 @@
         "anemone/node_selector/uniform/uniform.py": "70ec104ad8c18603938cbbca48b577c08fa59f2c9a72cd4b4152b08e77c2893e",
         "anemone/nodes/__init__.py": "249c1d6c2643c3d340780aa690f44123f1f4acf36cf07b0820592d350cf5ce89",
         "anemone/nodes/algorithm_node/__init__.py": "8d62ff916162489f5e50a46fb4e67ce2ceece3d749ebf10ab597c90b81c4e2f6",
-        "anemone/nodes/algorithm_node/algorithm_node.py": "a97ddd3cf10797ec5967033f397e061b10ecdc795f048d9d3a92ccfa0410e225",
+        "anemone/nodes/algorithm_node/algorithm_node.py": "8fb7e9930ec33092510bff6eaac8b52a13096aa4076c92232e559bc78e161a00",
         "anemone/nodes/itree_node.py": "2bdbdf58302451f6ab8d73e3d19f5d6119d332418bb44c2457439bb9eebe1939",
         "anemone/nodes/opening_status.py": "8aa6632febec4afa339d2d9b5beaf1b4c5b9a63b09024ef7bd9deadd34b43ecf",
         "anemone/nodes/state_handles.py": "c6cd89e6398d1df6cc471d05d7c67deca13ab9f8cbc0669fd1ba0ef4a4cda31f",
@@ -290,7 +290,7 @@
         "anemone/tree_manager/tree_expander.py": "14542a8732ce952fa29cc5cb582c602f968241eee6d568664529d01a10a9b95a",
         "anemone/tree_manager/tree_manager.py": "0fdb3f1fe104ba04ddd412e2d886538ee9d4103738fd4a80e6ef9ab190e932ae",
         "anemone/trees/__init__.py": "dee8c2b2faef7940815161ed9250ff8dc533561632701a6164268870325c5db1",
-        "anemone/trees/descendants.py": "58edb855c3e2074e987232ed386389f98d091f084fcdfc8a59b532a9f155db38",
+        "anemone/trees/descendants.py": "c523dc556af2bbb9c3bcff7bacec299f233110174eb9d5cf863833a399ddb31b",
         "anemone/trees/factory.py": "c8fef232b12faf4df9faed9ffc61b4618be8f4bb0ce08af00e51de24962c4235",
         "anemone/trees/tree.py": "00dece12f5f9b2953420a2cd5c035a99abc5a95fc0687d1a17e1e9ed545717af",
         "anemone/trees/tree_visualization.py": "d3d72be8de0dcc2f672e20c14555c05a0e53b70efca0c6c37f4c5924dc2999ff",
@@ -836,7 +836,7 @@
       "setuptools==84.2.1",
       "wheel==0.48.0"
     ],
-    "commit": "b5b3cda47325504c3e5d034f6ba4dfc3ad43b8d0",
+    "commit": "b8f844d8cc7603f43a6f778fa2cac01bc192ae82",
     "files": {
       "CHANGELOG.md": "437b262d213528efc9892dabccdd73a417e7d7af06228b455401aa28dd5280b9",
       "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
@@ -995,7 +995,7 @@
       "src/anemone/node_evaluation/tree/debug_printing.py": "e6fd9c839268e6f1a00f308645fc421cbabc09d79b6c56a2a446afc3616366dc",
       "src/anemone/node_evaluation/tree/decision_ordering.py": "6c85dd59d3438bc3b99d3abc73da0941a31e7c058b95fa6c3b886686bef14453",
       "src/anemone/node_evaluation/tree/factory.py": "cefd76648a9bd54787102f08c2805564ccaa505d2b786dd5d65873548d4cbda8",
-      "src/anemone/node_evaluation/tree/node_tree_evaluation.py": "a90b40886d47e5e37ffd9472371731d39735d4c8eaa6cf4e36ebe0220ea3deb8",
+      "src/anemone/node_evaluation/tree/node_tree_evaluation.py": "2101520fbbc02fd251eb98eae5a86f32f3d1f66f54f9f6e35deabc30c9a16806",
       "src/anemone/node_evaluation/tree/principal_variation_runtime.py": "692af2967282ee31060561567d17dbbfe7b3f66a1f63a420b591806879443649",
       "src/anemone/node_evaluation/tree/single_agent/__init__.py": "646b09898f3d75c197f59a1cef8b0cb1f1583a5ec2fbc57b3b985409b3c32109",
       "src/anemone/node_evaluation/tree/single_agent/factory.py": "b6f40b097eaa379ef839dc2b8cda75585905eb79b5da0e6d1ff07bc8e2301a4d",
@@ -1050,7 +1050,7 @@
       "src/anemone/nodes/__init__.py": "249c1d6c2643c3d340780aa690f44123f1f4acf36cf07b0820592d350cf5ce89",
       "src/anemone/nodes/algorithm_node/README.md": "49d10ee12e3491379f265c777dd5313052d09bc7a89d4c97b8c74c54edb4e203",
       "src/anemone/nodes/algorithm_node/__init__.py": "8d62ff916162489f5e50a46fb4e67ce2ceece3d749ebf10ab597c90b81c4e2f6",
-      "src/anemone/nodes/algorithm_node/algorithm_node.py": "a97ddd3cf10797ec5967033f397e061b10ecdc795f048d9d3a92ccfa0410e225",
+      "src/anemone/nodes/algorithm_node/algorithm_node.py": "8fb7e9930ec33092510bff6eaac8b52a13096aa4076c92232e559bc78e161a00",
       "src/anemone/nodes/itree_node.py": "2bdbdf58302451f6ab8d73e3d19f5d6119d332418bb44c2457439bb9eebe1939",
       "src/anemone/nodes/opening_status.py": "8aa6632febec4afa339d2d9b5beaf1b4c5b9a63b09024ef7bd9deadd34b43ecf",
       "src/anemone/nodes/state_handles.py": "c6cd89e6398d1df6cc471d05d7c67deca13ab9f8cbc0669fd1ba0ef4a4cda31f",
@@ -1152,7 +1152,7 @@
       "src/anemone/tree_manager/tree_manager.py": "0fdb3f1fe104ba04ddd412e2d886538ee9d4103738fd4a80e6ef9ab190e932ae",
       "src/anemone/trees/README.md": "1acc854faa2d85842d9f8464f7a4b3f27e121a6f515cc3fdeaf7ab342b96497e",
       "src/anemone/trees/__init__.py": "dee8c2b2faef7940815161ed9250ff8dc533561632701a6164268870325c5db1",
-      "src/anemone/trees/descendants.py": "58edb855c3e2074e987232ed386389f98d091f084fcdfc8a59b532a9f155db38",
+      "src/anemone/trees/descendants.py": "c523dc556af2bbb9c3bcff7bacec299f233110174eb9d5cf863833a399ddb31b",
       "src/anemone/trees/factory.py": "c8fef232b12faf4df9faed9ffc61b4618be8f4bb0ce08af00e51de24962c4235",
       "src/anemone/trees/tree.py": "00dece12f5f9b2953420a2cd5c035a99abc5a95fc0687d1a17e1e9ed545717af",
       "src/anemone/trees/tree_visualization.py": "d3d72be8de0dcc2f672e20c14555c05a0e53b70efca0c6c37f4c5924dc2999ff",
@@ -1172,6 +1172,6 @@
       "src/anemone/values/__init__.py": "208cc814c3f279c740358046de5fe3ddb3e5682eaeed9ba7f027038eac2ea960",
       "src/anemone/values/evaluation_ordering.py": "6a82ef1e33c6a751112b8e3aa0faab8ea8ab8103322db65915537491e1c29ca3"
     },
-    "url": "https://github.com/victorgabillon/anemone/archive/b5b3cda47325504c3e5d034f6ba4dfc3ad43b8d0.tar.gz"
+    "url": "https://github.com/victorgabillon/anemone/archive/b8f844d8cc7603f43a6f778fa2cac01bc192ae82.tar.gz"
   }
 }
