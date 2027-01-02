@@ -2,6 +2,7 @@
 
 import json
 import os
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,19 @@ def test_learning_cut_preserves_origins_and_refuses_changed_inputs(
         evidence = tmp_path / "evidence.json"
         evidence.write_text('{"round": 0}')
         cut = save(owner, tmp_path / "cut", {"evidence": str(evidence)}, {"round": 0})
+        # Volatile owner bindings/cursors must be reconstructed, never serialized.
+        volatile = {f.name for f in fields(owner.tracker) if not f.init}
+        if "shadow_sha256" in json.loads(cut.read_text())["data"]:
+            observer = json.loads((cut.parent / "python/shadow.json").read_text())[
+                "observer"
+            ]
+        else:
+            observer = json.loads(cut.read_text())["data"]["observer"]
+        assert volatile.isdisjoint(observer)
         cold, artifacts, state = restore(cut, Path(extension))
+        assert cold.tracker._owned_runtime is None
+        assert not cold.tracker._owned_valid
+        assert cold.tracker.mutation_revision == 0
         assert state == {"round": 0} and artifacts == {"evidence": str(evidence)}
         assert owner.source.fence["epoch"] != cold.source.fence["epoch"]
         assert owner.tracker.current == cold.tracker.current
@@ -98,7 +111,19 @@ def test_python_comparison_cut_preserves_actual_observer_and_rejects_artifact_ch
         evidence = tmp_path / "evidence.json"
         evidence.write_text('{"round": 0}')
         cut = save(owner, tmp_path / "cut", {"evidence": str(evidence)}, {"round": 0})
+        # Volatile owner bindings/cursors must be reconstructed, never serialized.
+        volatile = {f.name for f in fields(owner.tracker) if not f.init}
+        if "shadow_sha256" in json.loads(cut.read_text())["data"]:
+            observer = json.loads((cut.parent / "python/shadow.json").read_text())[
+                "observer"
+            ]
+        else:
+            observer = json.loads(cut.read_text())["data"]["observer"]
+        assert volatile.isdisjoint(observer)
         cold, artifacts, state = restore(cut, Path(extension))
+        assert cold.tracker._owned_runtime is None
+        assert not cold.tracker._owned_valid
+        assert cold.tracker.mutation_revision == 0
         assert state == {"round": 0} and artifacts == {"evidence": str(evidence)}
         assert owner.tracker.current == cold.tracker.current
         assert owner.tracker.evidence == cold.tracker.evidence

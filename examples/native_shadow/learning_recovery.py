@@ -60,7 +60,7 @@ def save(
     observer = {
         f.name: getattr(tracker, f.name)
         for f in fields(tracker)
-        if f.name not in {"allowed_evaluator", "saved"}
+        if f.init and f.name not in {"allowed_evaluator", "saved"}
     }
     observer["current"] = {key: asdict(value) for key, value in tracker.current.items()}
     observer["expected_values"] = {
