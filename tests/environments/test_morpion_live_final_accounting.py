@@ -140,7 +140,9 @@ def test_learning_setup_failure_preserves_primary_diagnostic(tmp_path: Path) -> 
         _rendezvous(path, "baseline")
 
 
-def _learned_payload(paths: MorpionBootstrapPaths, state: Any) -> dict[str, Any]:
+def _learned_payload(
+    paths: MorpionBootstrapPaths, state: Any, *, expected_rounds: int = 2
+) -> dict[str, Any]:
     """Bind every accepted candidate, including losers and continued Adam state."""
     rounds = []
     previous = None
@@ -179,7 +181,7 @@ def _learned_payload(paths: MorpionBootstrapPaths, state: Any) -> dict[str, Any]
         })
         previous = accepted
     frame = continuous_publication.load_frame(paths, state)
-    assert len(rounds) == frame.state.last_accepted_round == 2
+    assert len(rounds) == frame.state.last_accepted_round == expected_rounds
     assert frame.state.incumbent_epoch >= 1
     assert state.metadata[TRANSACTION_KEY]["accepted_cursor"] is not None
     return {
@@ -217,6 +219,80 @@ def _pending_ema_payload(paths: MorpionBootstrapPaths, state: Any) -> dict[str, 
     }
 
 
+def _active_training_child() -> None:
+    """Hold one real continued Adam update; reuse the native worker unchanged."""
+    paths = MorpionBootstrapPaths.from_work_dir(Path(sys.argv[1]))
+    root = paths.work_dir
+    original = torch.optim.Adam.step
+
+    def step(optimizer: Any, *args: Any, **kwargs: Any) -> Any:
+        armed = (root / "training-gate.json").exists() and not (
+            root / "training-held.json"
+        ).exists()
+        if armed:
+            before_steps = max(int(v["step"]) for v in optimizer.state.values())
+            parameters = [
+                p for group in optimizer.param_groups for p in group["params"]
+            ]
+            before_weights = [p.detach().clone() for p in parameters]
+        result = original(optimizer, *args, **kwargs)
+        if armed:
+            after_steps = max(int(v["step"]) for v in optimizer.state.values())
+            assert before_steps > 0 and after_steps == before_steps + 1
+            assert any(
+                not torch.equal(before, after)
+                for before, after in zip(before_weights, parameters, strict=True)
+            )
+            with growth_receipt_ownership(paths, wait=True):
+                value = read_object(live_state.root_path(paths))
+                value = live_state.read_owned(paths, value["incarnation"])
+                worker = value["workers"]["training_worker"]
+                assert worker["identity"] == monitored_identity()
+                assert worker["job"] is not None and worker["parked"] is None
+                state = live_state.scientific_state(value)
+                frame = continuous_publication.load_frame(paths, state)
+                assert frame.state.cohort is not None
+                job = continuous_publication.read_record(
+                    paths, frame.state.cohort, frame.context
+                )
+                continuous_publication.authenticate_job(paths, state, job)
+                assert job.payload.stage == "TRAIN" and job.payload.round_number == 3
+                ready = continuous_publication.read_record(
+                    paths, job.payload.ready, frame.context
+                )
+                attempt = training_publication._directory(
+                    paths, worker["job"], private=True
+                )
+                admission = read_object(attempt / "admission.json")
+                assert (
+                    admission["continuous_admission"]
+                    == frame.state.cohort.to_metadata()
+                )
+                claim = paths.pipeline_training_claim_path_for_generation(
+                    job.payload.source.generation
+                )
+                held = {
+                    "stage": "optimizer-step",
+                    "worker": worker,
+                    "cohort": frame.state.cohort.to_metadata(),
+                    "job": job.to_metadata(),
+                    "ready": ready.to_metadata(),
+                    "claim": str(claim.relative_to(root)),
+                    "claim_sha256": object_digest(read_object(claim)),
+                    "attempt": str(attempt.relative_to(root)),
+                    "admission_sha256": object_digest(admission),
+                    "before_steps": before_steps,
+                    "after_steps": after_steps,
+                }
+            atomic_json(root / "training-held.json", held)
+            _rendezvous(root / "training-release.json", "continue")
+        return result
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(torch.optim.Adam, "step", step)
+        exec(native_fixture._CHILD, {"__name__": "__main__"})
+
+
 @observed_job("closure_fixture_growth")
 def _overlap_owner() -> None:
     """Be the actual registered Growth process and hold its real cut ownership."""
@@ -229,6 +305,7 @@ def _overlap_owner() -> None:
     counts = {"verified": 0, "published": 0}
     preparation_steps = int(os.environ["TEST_CLOSURE_PREPARATION_STEPS"])
     learning_rounds = int(os.environ["TEST_CLOSURE_LEARNING_ROUNDS"])
+    active_training = os.environ.get("TEST_CLOSURE_ACTIVE_TRAINING") == "1"
     prepared_owner = (
         AcceptedGrowthRuntime() if preparation_steps or learning_rounds else None
     )
@@ -280,7 +357,12 @@ def _overlap_owner() -> None:
                             sys.executable,
                             "-B",
                             "-c",
-                            native_fixture._CHILD,
+                            (
+                                "from tests.environments.test_morpion_live_final_accounting "
+                                "import _active_training_child;_active_training_child()"
+                                if active_training and role == "training_worker"
+                                else native_fixture._CHILD
+                            ),
                             str(root),
                             role,
                             "live",
@@ -491,7 +573,14 @@ def _overlap_owner() -> None:
                     )
                     assert object_digest(payload(runner)) == native_payload
                     if learned_payload is not None:
-                        assert _learned_payload(paths, saved) == learned_payload
+                        assert (
+                            _learned_payload(
+                                paths,
+                                saved,
+                                expected_rounds=len(learned_payload["rounds"]),
+                            )
+                            == learned_payload
+                        )
                     if (root / "pending-ema.json").exists():
                         pending = read_object(root / "pending-ema.json")
                         assert _pending_ema_payload(paths, saved) == pending
@@ -516,6 +605,14 @@ def _overlap_owner() -> None:
             report("baseline")
             baseline_published = True
             _rendezvous(control, "periodic")
+            if active_training:
+                assert native_fixture._run(role_children["dataset_worker"])
+                atomic_json(root / "training-gate.json", {"stage": "armed"})
+                training_child = role_children["training_worker"]
+                assert training_child.stdin is not None
+                training_child.stdin.write("run\n")
+                training_child.stdin.flush()
+                _rendezvous(root / "training-held.json", "optimizer-step")
             with growth_receipt_ownership(paths):
                 value = live_state.request_barrier_owned(
                     paths, incarnation, reason="periodic"
@@ -528,9 +625,29 @@ def _overlap_owner() -> None:
                     live_state.park_owned(
                         paths, incarnation, role, identity, value["barrier"]["id"]
                     )
-            if mode in {"periodic_draining", "periodic_frozen"}:
+            if active_training or mode in {"periodic_draining", "periodic_frozen"}:
                 report("convertible")
                 _rendezvous(control, "final")
+                if active_training:
+                    assert native_fixture._reply(training_child)["result"]
+                    held = read_object(root / "training-held.json")
+                    with growth_receipt_ownership(paths):
+                        current = live_state.read_owned(paths, incarnation)
+                        assert current["workers"]["training_worker"]["job"] is None
+                        state = live_state.scientific_state(current)
+                        learned_payload = _learned_payload(
+                            paths, state, expected_rounds=3
+                        )
+                        assert learned_payload["continuous_state"]["cohort"] is None
+                        assert (
+                            sum(
+                                row["accepted"]["attempt_id"] == held["worker"]["job"]
+                                for row in learned_payload["rounds"]
+                            )
+                            == 1
+                        )
+                        assert not (root / held["claim"]).exists()
+                    atomic_json(root / "learned.json", learned_payload)
                 commit()
             else:
                 commit(held=True)
@@ -614,8 +731,9 @@ def _cold_restore(root: Path) -> None:
             assert restored == state
             assert object_digest(payload(runner)) == result["native_payload"]
             if result["learning_rounds"]:
-                assert _learned_payload(paths, restored) == read_object(
-                    root / "learned.json"
+                learned = read_object(root / "learned.json")
+                assert learned == _learned_payload(
+                    paths, restored, expected_rounds=len(learned["rounds"])
                 )
             if (root / "pending-ema.json").exists():
                 pending = read_object(root / "pending-ema.json")
@@ -708,6 +826,7 @@ def _composed_monitor(
         )
         script = root / "supervisor.sh"
         overlap = mode.startswith("periodic_")
+        active_training = os.environ.get("TEST_CLOSURE_ACTIVE_TRAINING") == "1"
         failed = mode in {"verify_interrupted", "periodic_cutoff", "periodic_forced"}
         monkeypatch.setenv("TEST_CLOSURE_MODE", mode)
         monkeypatch.setenv("TEST_CLOSURE_PREPARATION_STEPS", str(preparation_steps))
@@ -778,7 +897,7 @@ def _composed_monitor(
 
         def launch(*arguments: Any, **kwargs: Any) -> Any:
             nonlocal runner, tracker, workers, incarnation, last_positive
-            nonlocal cuts, overlap_barrier, native_payload
+            nonlocal cuts, overlap_barrier, native_payload, cut_counts
             nonlocal nodes
             environment = kwargs["env"]
             assert float(environment["MORPION_LIVE_DEADLINE"]) == (
@@ -801,6 +920,7 @@ def _composed_monitor(
                 workers = baseline["workers"]
                 incarnation = baseline["incarnation"]
                 cuts = baseline["cuts"]
+                cut_counts = baseline["cut_counts"]
                 native_payload = baseline["native_payload"]
                 nodes = baseline["nodes"]
                 assert baseline["module"] == operator.__file__
@@ -811,13 +931,15 @@ def _composed_monitor(
                 message = _rendezvous(
                     root / "cut-events.json",
                     "convertible"
-                    if mode in {"periodic_draining", "periodic_frozen"}
+                    if active_training
+                    or mode in {"periodic_draining", "periodic_frozen"}
                     else "saving",
                 )
                 overlap_barrier = message["barrier"]
-                assert (
-                    message["phase"]
-                    == {
+                assert message["phase"] == (
+                    "DRAINING"
+                    if active_training
+                    else {
                         "periodic_draining": "DRAINING",
                         "periodic_frozen": "FROZEN",
                         "periodic_saving": "SAVING",
@@ -974,6 +1096,41 @@ def _composed_monitor(
                                 assert value["barrier"][key] == overlap_barrier[key]
                         else:
                             assert value["barrier"]["id"] != overlap_barrier["id"]
+                        if active_training:
+                            assert value["phase"] == "DRAINING"
+                            held = read_object(root / "training-held.json")
+                            worker = value["workers"]["training_worker"]
+                            assert worker == held["worker"]
+                            assert worker["identity"] == workers["training_worker"]
+                            state = live_state.scientific_state(value)
+                            frame = continuous_publication.load_frame(paths, state)
+                            assert frame.state.cohort.to_metadata() == held["cohort"]
+                            assert frame.state.last_accepted_round == 2
+                            assert paths.run_state_path.read_bytes() == last_positive
+                            assert (
+                                object_digest(read_object(root / held["claim"]))
+                                == held["claim_sha256"]
+                            )
+                            assert (
+                                object_digest(
+                                    read_object(
+                                        root / held["attempt"] / "admission.json"
+                                    )
+                                )
+                                == held["admission_sha256"]
+                            )
+                            pending = read_object(root / "pending-ema.json")
+                            assert _pending_ema_payload(paths, state) == pending
+                            atomic_json(root / "pending-at-pause.json", pending)
+                            atomic_json(root / "training-at-pause.json", held)
+                            if mode == "periodic_cutoff":
+                                final_attempted = interrupted = True
+                                clock[0] = origin + 35940 - consumed
+                                command("cutoff")
+                                return
+                            atomic_json(
+                                root / "training-release.json", {"stage": "continue"}
+                            )
                         command("final")
                         message = _rendezvous(root / "cut-events.json", "final_done")
                         cuts, cut_counts = message["cuts"], message["cut_counts"]
@@ -1050,7 +1207,14 @@ def _composed_monitor(
                     handle.wait(timeout=2)
         assert (
             final_attempted
-            and len(cuts) == (3 if mode == "periodic_late_pause" else 2)
+            and len(cuts)
+            == (
+                1
+                if active_training and interrupted
+                else 3
+                if mode == "periodic_late_pause"
+                else 2
+            )
             and waits
         )
         assert len(cuts) == len(set(cuts))
@@ -1082,6 +1246,7 @@ def _composed_monitor(
                 "nodes": nodes,
                 "preparation_steps": preparation_steps,
                 "learning_rounds": learning_rounds,
+                "active_training": active_training,
                 "cut_counts": cut_counts,
                 "monitor_pid": os.getpid(),
                 "module": operator.__file__,
@@ -1108,6 +1273,47 @@ def test_pending_ema_survives_final_pause_and_independent_cold_restore(
         _pending_ema_payload(MorpionBootstrapPaths.from_work_dir(root), state)
         == pending
     )
+
+
+@pytest.mark.parametrize(
+    "finish", [True, False], ids=["finish-before-deadline", "held-to-cutoff"]
+)
+def test_final_pause_with_admitted_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finish: bool
+) -> None:
+    """Drain a genuinely computing cohort or fence it at the original cutoff."""
+    monkeypatch.setenv("TEST_CLOSURE_PENDING_EMA", "1")
+    monkeypatch.setenv("TEST_CLOSURE_ACTIVE_TRAINING", "1")
+    test_final_cut_native_receipt_and_managed_close(
+        tmp_path,
+        monkeypatch,
+        "periodic_draining" if finish else "periodic_cutoff",
+        0,
+        2,
+    )
+    root = tmp_path / "work"
+    held = read_object(root / "training-held.json")
+    assert read_object(root / "training-at-pause.json") == held
+    assert read_object(root / "pending-at-pause.json") == read_object(
+        root / "pending-cold.json"
+    )
+    learned = read_object(root / "learned.json")
+    accepted = [row["accepted"]["attempt_id"] for row in learned["rounds"]]
+    assert len(accepted) == len(set(accepted)) == (3 if finish else 2)
+    assert accepted.count(held["worker"]["job"]) == int(finish)
+    assert learned["continuous_state"]["incumbent_epoch"] == 2
+    if not finish:
+        assert not (root / "training-release.json").exists()
+        assert (
+            object_digest(read_object(root / held["attempt"] / "admission.json"))
+            == held["admission_sha256"]
+        )
+        assert not training_publication._directory(
+            MorpionBootstrapPaths.from_work_dir(root), held["worker"]["job"]
+        ).exists()
+        result = read_object(root / "result.json")
+        assert result["cut_counts"] == {"verified": 1, "published": 1}
+        assert len(result["cuts"]) == 1
 
 
 @pytest.mark.parametrize(
@@ -1167,7 +1373,12 @@ def test_final_cut_native_receipt_and_managed_close(
     assert result["learning_rounds"] == learning_rounds
     if learning_rounds:
         assert result["nodes"] > 1
-        assert len(read_object(root / "learned.json")["rounds"]) == learning_rounds
+        accepted_during_drain = (
+            result["active_training"] and mode == "periodic_draining"
+        )
+        assert len(
+            read_object(root / "learned.json")["rounds"]
+        ) == learning_rounds + int(accepted_during_drain)
     elif preparation_steps:
         assert result["nodes"] == 319
     else:
