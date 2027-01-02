@@ -1101,6 +1101,35 @@ acceptance authority. `prepared_dataset_roots` identifies active readers; accept
 history does not itself retain operational slots. The PR199 retirement service
 continues to preserve independently pinned recovery-cut bytes.
 
+### Bounded v1 selection after complete population validation
+
+The shared [v1 selector](../../src/chipiron/utils/position_sampling.py) counts depth
+capacities, reuses capped round-robin quota arithmetic, and retains only each
+group's best winners in bounded heaps. It replaces the full priority/rank sorts;
+it does not activate the held indexed-v2 sampler or change draws. Both Python
+and native observations still enter the same Dataset consumer after independent
+complete validation and canonical/split classification.
+
+For N eligible positions, K selected occurrences and D depth groups, selection
+uses two population passes, O(N log(K + 2) + D log(D + 1) + K log(K + 1)) work and
+O(K + D) extra memory. Existing input inventories, canonical deduplication and
+population-wide receipt statistics remain O(N). This is not a Growth throughput
+claim. Historical negative slice counts remain supported by the helper; their
+realized output size, rather than the negative request, defines K.
+The tradeoff favors bounded temporary memory: heap maintenance can cost more CPU
+than a full sort, especially without depth balancing or when K approaches N.
+
+Stable ties are part of the v1 contract: within a depth the original encounter
+order wins; across depths the retained round-robin rank, seeded depth priority and
+depth win; terminal quota output precedes other strata before the final stable
+priority sort. A global encounter tie breaker would change public helper results.
+[The bounded-sampling regression](../../tests/environments/test_morpion_bounded_sampling.py)
+compares the independent original algorithm, forces priority collisions and mixed
+terminal/depth aliases, protects retained-winner/hash/sort bounds, and rejects the
+old full-sort path through the real ordered-JSONL consumer. Complete capture,
+excluded-node refusal, canonical identity, provenance, admission and cold readers
+remain independent obligations. There is no new capability or backend surface.
+
 ### Owned public-ID lookup and the next Population boundary
 
 The direct and EMA reevaluation callers already ask Anemone for the same public-ID
