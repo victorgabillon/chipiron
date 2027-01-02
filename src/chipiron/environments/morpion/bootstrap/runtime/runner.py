@@ -206,7 +206,7 @@ if TYPE_CHECKING:
     )
     from chipiron.environments.morpion.bootstrap.rollout_outcomes import RolloutOutcomes
 
-    from .observations import _PythonPopulationProofs
+    from .observations import PythonObservations, _PythonPopulationProofs
     from .rollout_resources import RolloutResources
 
 LOGGER = logging.getLogger(__name__)
@@ -616,6 +616,12 @@ class AnemoneMorpionSearchRunner(MorpionSearchRunner):
         checkpoint construction operate on this same graph, never a copy.
         """
         return self._require_runtime()
+
+    def observations(self, *, selective: bool = False) -> PythonObservations:
+        """Open an audited projection scope under the caller's exclusive ownership."""
+        from .observations import PythonObservations
+
+        return PythonObservations(self, selective=selective)
 
     def iter_scientific_nodes(self) -> Iterator[Any]:
         """Use exactly the existing closed-export inventory, without state copies."""
