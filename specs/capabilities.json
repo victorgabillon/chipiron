@@ -93,13 +93,14 @@
       "python": "supported",
       "rust": "supported",
       "owner": "chipiron",
-      "reason": "Application owns provenance/EMA/acceptance; native engine applies accepted updates and all-parent backup.",
+      "reason": "Application owns provenance/EMA/acceptance; native engine applies accepted updates and all-parent backup. Python direct/EMA consumers borrow the Anemone-owned public-ID Mapping; mutable/custom owners retain complete audits. Explicit upstream strict ownership permits bounded queries, with no Chipiron default activation. Native keeps its existing indexed owner.",
       "follow_up": "Retain paired success and refusal witnesses when extending this capability.",
       "domain": "Model-only activation, alpha0.1 and existing policies, stale/repeated refusal, exact protection, decreases.",
       "numerical": "Existing strict_math scalar/batch profiles; exact decisions, ordering and evidence. No new tolerance.",
       "evidence": [
         "tests/environments/test_native_morpion_shadow.py",
-        "tests/environments/test_native_search_owner.py"
+        "tests/environments/test_native_search_owner.py",
+        "tests/environments/test_morpion_public_node_lookup.py"
       ]
     },
     {
@@ -625,7 +626,7 @@
       ]
     },
     "src/chipiron/environments/morpion/bootstrap/runtime/reevaluation_patching.py": {
-      "surface_sha256": "644eba3e91a9f62f2e874b0a95cc4a88576e8ecd5d9fb7ef7c89b7e6555f8c51",
+      "surface_sha256": "f5d62d99911d11aa17cf0f39ca95343c77e6ff79d7b5bd551c3ca1bfd5c78f98",
       "features": [
         "search-backend",
         "morpion-growth",
