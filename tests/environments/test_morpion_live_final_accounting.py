@@ -766,7 +766,7 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
                 if failed:
                     with pytest.raises(
                         ValueError, match="Persistent worker group failed"
-                    ):
+                    ) as failure:
                         operator._run_monitored(
                             paths,
                             script,
@@ -776,6 +776,9 @@ def _composed_monitor(root: Path, mode: str, preparation_steps: int = 0) -> None
                             resources,
                             managed_ceiling=36000,
                         )
+                    assert not getattr(failure.value, "__notes__", ()), str(
+                        failure.value.__notes__
+                    )
                 else:
                     operator._run_monitored(
                         paths,

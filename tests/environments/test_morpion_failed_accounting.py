@@ -25,6 +25,7 @@ from tests.environments.test_morpion_managed_sessions import fresh as fresh
 _FAILED = """import json,sys,time
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from chipiron.environments.morpion.bootstrap import managed_sessions as m
 from chipiron.environments.morpion.bootstrap import continual_operator as o
 from chipiron.environments.morpion.bootstrap.bootstrap_paths import MorpionBootstrapPaths
@@ -34,12 +35,29 @@ from chipiron.environments.morpion.bootstrap.run_state import load_bootstrap_run
 p=MorpionBootstrapPaths.from_work_dir(Path(sys.argv[1]));mode=sys.argv[2]
 config=load_bootstrap_config(p.bootstrap_config_path);monitor=p.work_dir/'resource_monitor'
 started=time.monotonic()-3;data=load_bootstrap_run_state(p.run_state_path).metadata[m.KEY]
+if mode.startswith('rounded_'):started=47.82153549485156 if mode=='rounded_down' else 15.940511831617187
 link=m.begin_owned(p,config,'456',started,2)
 base=data['consumed_seconds'];consumed={'exhausted':2.,'overrun':2.75}.get(mode,1.75)
 reason='supervisor_deadline' if mode=='changed_reason' else 'live_checkpoint_deadline_exhausted';decisive=base+.25
 decision={'reason':reason,'monotonic_s':started+decisive-base,'budget_elapsed_seconds':decisive,'worker_failures':[],'control_failure':None,'managed_session':link}
 usage={'session':'456','elapsed_seconds':consumed,'reason':reason,'managed_session':link}
 receipt={'reason':reason,'decision':decision,'budget_elapsed_seconds':consumed,'elapsed_seconds':consumed-base,'shutdown_confirmed':mode!='unconfirmed','admission_closed':True,'forced_group_cleanup':mode=='forced','shutdown_grace_expired':mode=='forced','supervisor_exit_code':-9 if mode=='forced' else 1,'managed_owned_groups':[],'environment_owned_processes':{},'cleanup_confirmed_monotonic_s':started+consumed-base,'managed_session':link}
+if mode.startswith('rounded_'):
+ cleanup=started+35940-base+.1
+ consumed=base+cleanup-started
+ assert (started+consumed-base<cleanup) if mode=='rounded_down' else (started+consumed-base>cleanup)
+ usage['elapsed_seconds']=receipt['budget_elapsed_seconds']=consumed
+ receipt['elapsed_seconds']=consumed-base
+ receipt['cleanup_confirmed_monotonic_s']=cleanup
+if mode=='late_cleanup':receipt['cleanup_confirmed_monotonic_s']+=.001
+if mode.startswith('rounded_') or mode=='future_consumption':
+ now=cleanup if mode.startswith('rounded_') else started+consumed-base-.001
+ check=m._failed_accounting
+ def controlled_clock(*args,**kwargs):
+  original=m.time;m.time=SimpleNamespace(monotonic=lambda:now)
+  try:return check(*args,**kwargs)
+  finally:m.time=original
+ m._failed_accounting=controlled_clock
 if mode=='changed_reason':receipt['reason']=usage['reason']='supervisor_failed_during_shutdown'
 if mode=='forged':receipt['budget_elapsed_seconds']+=.5
 if mode=='living':receipt['environment_owned_processes']={str(m._local_identity()['pid']):m._local_identity()['start_ticks']}
@@ -79,7 +97,16 @@ def _failure(paths: Any, mode: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "mode", ["ordinary", "forced", "exhausted", "overrun", "changed_reason"]
+    "mode",
+    [
+        "ordinary",
+        "forced",
+        "exhausted",
+        "overrun",
+        "changed_reason",
+        "rounded_down",
+        "rounded_up",
+    ],
 )
 def test_failed_accounting_preserves_credit_and_fences_recovery(
     fresh: Any, mode: str
@@ -112,7 +139,16 @@ def test_failed_accounting_preserves_credit_and_fences_recovery(
 
 
 @pytest.mark.parametrize(
-    "mode", ["missing", "forged", "unconfirmed", "living", "interrupted"]
+    "mode",
+    [
+        "missing",
+        "forged",
+        "unconfirmed",
+        "living",
+        "interrupted",
+        "late_cleanup",
+        "future_consumption",
+    ],
 )
 def test_failed_accounting_uncertainty_keeps_primary_failure(
     fresh: Any, mode: str
