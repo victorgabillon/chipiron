@@ -534,6 +534,20 @@ cold restoration. This proves preservation of one unconsumed packet without a
 duplicate application; it does not prove a running Training job's drain, a full
 queue, or a production-size pending-work workload.
 
+The active-Training cases extend that same learned fixture with a third admitted
+cohort. A test-only rendezvous holds its registered Training worker immediately
+after a genuine continued Adam update, while the original claim, consumed Ready,
+candidate parents and live job remain bound. The final pause arrives in `DRAINING`:
+an active job cannot be parked or included in a `SAVING` cut. Releasing it before
+the original deadline must accept the complete cohort exactly once, release its
+claim, park normally and preserve the accepted models, optimizer/RNG history and
+pending EMA packet through independent cold validation. Holding it to the native
+cutoff must preserve the previous authoritative cut and unaccepted attempt evidence,
+seal FAILED accounting after confirmed shutdown and refuse continuation credit.
+An in-memory optimizer step is not a published candidate and is not recoverable
+merely because its admission remains on disk. Neither case applies the pending
+packet after a cold resume or establishes capacity for a full retained history.
+
 The overlap cases also put a separate, registered Growth process under actual
 checkpoint ownership when the planned final pause arrives. A periodic barrier in
 `DRAINING` or `FROZEN` converts to the final pause without renewing its identity or
