@@ -1100,3 +1100,74 @@ before the existing owner saves the accepted state. It grants no admission or
 acceptance authority. `prepared_dataset_roots` identifies active readers; accepted
 history does not itself retain operational slots. The PR199 retirement service
 continues to preserve independently pinned recovery-cut bytes.
+
+### Owned public-ID lookup and the next Population boundary
+
+The direct and EMA reevaluation callers already ask Anemone for the same public-ID
+lookup. Anemone now retains that mapping at the existing `Descendants` owner;
+Chipiron consumes its `Mapping` interface. Mutable/custom owners still audit the
+complete population, including unrequested corrupt IDs. Explicit upstream
+`enable_strict_public_ids()` admission independently validates the tree, detaches
+escaped registry aliases and seals supported identities and bindings. Controlled
+birth/removal maintains membership; interruption refuses strict reuse. Cold restore
+validates independently and starts without the strict capability. Chipiron does
+not enable it by default, serialize a trusted flag or remove scientific guards.
+
+The [actual consumer regression](../../tests/environments/test_morpion_public_node_lookup.py)
+protects direct/EMA values, complete Dataset bytes, exactly-once origins, corruption
+refusal and cold runtime replacement. Two independent test-only controls preserve
+outputs while restoring dictionary reconstruction or complete ID audits; the
+corresponding work guards must reject them. Native already owns indexed nodes and
+selected observation handles. There is one scientific update/backup algorithm;
+Python ownership does not imply a new native feature or native scale evidence.
+The ordinary CI dependency build pins and authenticates the reviewed Anemone
+source through `.github/ci-source-contracts.json`; frozen replay identities and
+published package versions remain separate from this candidate qualification.
+
+Bounded installed comparisons measured concrete registry fixtures up to 500,000
+nodes and a legal 10,018-node consumer fixture with 100 real CPU-model predictions.
+Two observations per mode retain complete checkpoint, values/origins and selected
+Dataset bytes. Strict application removes 20,036 ID visits; mean apply CPU is
+about 78 ms versus 85 ms, while full-process CPU remains about 50.6–51.2 s and peak
+RSS about 734 MB. This is no total-throughput gain. The fixture includes producer,
+independent reader, neural evaluation and tracked apply, but excludes managed queue
+admission/ACK. Default construction still pays identity guards and an extra slot.
+See [Anemone's cost boundaries](https://github.com/victorgabillon/anemone/blob/main/docs/native_interop.md#strict-registry-cost-boundaries).
+No 100,000/500,000-node application, default activation or scientific launch follows.
+
+The next research recommendation is a **Dataset-owned derived view using bounded
+pull plus optional hints**. Placement (Growth, Dataset, dedicated worker) and
+communication (exhaustive push, bounded pull, hybrid) remain independent choices.
+Growth remains the sole mutable-tree owner. No fifth process, new scheduler or
+persistence protocol is adopted here.
+
+```text
+Growth owner -> coherent immutable response -> Population derived view -> Dataset
+                 requested IDs / finite pass    per-row observation identity
+```
+
+Strict ID queries remove only their registry audit. `PythonObservations` still
+constructs a complete inventory; the live producer still sorts and exports N rows.
+A selected-response prototype must reuse selected-node projection directly under
+Growth ownership, without hiding those N scans in a constructor. Physical decoding
+and adjacency/canonical closure can exceed K and remain global in the worst case.
+
+For the smallest reviewable fairness proof, freeze an ID tuple and incarnation once
+per finite background pass, then page it without restarting on births or hot-ID
+requests. This deliberately costs O(N) Growth occupancy and references once per
+pass, followed by O(K) ID access per page; it is not a fully bounded capture claim.
+Deletions become explicit absent observations and still advance the cursor. An
+existing strict registry does not promise durable birth ordinals, dense IDs or
+creation order, so an O(1) high-water cursor needs an additional reviewed owner
+contract. Do not invent a second index merely to disguise the tuple's cold cost.
+
+The prototype must demonstrate completed passes during continuing Growth, bounded
+count/bytes/backlog, hot-query fairness, missing/duplicate/reordered batch refusal
+and independent reconstruction after interruption. Lost hints must not impair
+background completeness. Compare complete recomputation for synchronous views;
+a mixed-age view instead needs its own declared freshness, eligibility/sampling
+bias, deterministic admission/source identity and recovery contract. All scientific
+updates still apply; only derived observations may coalesce. Accepted Dataset
+bytes and evidence remain immutable and pinned. Adoption requires that scientific
+contract and measured cold/update/communication/memory costs; current lookup work
+savings and the earlier whole-capture transport result do not establish it.

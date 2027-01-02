@@ -887,6 +887,10 @@ def _failed_accounting(
     usage = reader.read(paths.work_dir / "resource_monitor/usage.json")
     consumed = _number(record["consumed_seconds"])
     cleanup = _number(receipt["cleanup_confirmed_monotonic_s"])
+    # Compare in the monitor's cumulative-budget domain with its exact operation
+    # order. Reconstructing an absolute clock can round beyond either endpoint.
+    started = launch["started_monotonic_s"]
+    previous = launch["consumed_seconds"]
     require(
         usage == record["usage"]
         and usage["session"] == launch["native_session"]
@@ -898,14 +902,9 @@ def _failed_accounting(
             rel_tol=0,
             abs_tol=1e-7,
         )
-        and _number(decision["monotonic_s"])
-        <= cleanup
-        <= launch["started_monotonic_s"] + consumed - launch["consumed_seconds"]
-        and (
-            not same_boot
-            or launch["started_monotonic_s"] + consumed - launch["consumed_seconds"]
-            <= time.monotonic()
-        )
+        and _number(decision["monotonic_s"]) <= cleanup
+        and previous + cleanup - started <= consumed
+        and (not same_boot or consumed <= previous + time.monotonic() - started)
         and receipt.get("shutdown_confirmed") is True
         and receipt.get("admission_closed") is True
         and isinstance(receipt.get("supervisor_exit_code"), int)
