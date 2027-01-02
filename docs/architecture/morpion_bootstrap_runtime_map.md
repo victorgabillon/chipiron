@@ -1146,11 +1146,49 @@ Growth owner -> coherent immutable response -> Population derived view -> Datase
                  requested IDs / finite pass    per-row observation identity
 ```
 
-Strict ID queries remove only their registry audit. `PythonObservations` still
-constructs a complete inventory; the live producer still sorts and exports N rows.
-A selected-response prototype must reuse selected-node projection directly under
-Growth ownership, without hiding those N scans in a constructor. Physical decoding
-and adjacency/canonical closure can exceed K and remain global in the worst case.
+Strict ID queries remove only their registry audit. The opt-in
+`runner.observations(selective=True)` scope borrows that registry without constructing
+the complete ID dictionary, order tuple or population proofs. Native uses its
+existing `observation_nodes` transport without reading the full order pages. Both
+use the existing selected exporter and one `project(ids, max_bytes=...)` consumer:
+immutable source bytes plus JSON row bytes containing the unchanged snapshot, full
+value contract and physical facts. No mutable graph, contract or nested payload
+escapes. Partial, oversized or interrupted responses return no batch. The source
+identifies an observation scope, **not an accepted generation or recovery root**.
+
+Opening a Python scope still performs the complete prediction-origin audit. This
+O(N) work cannot safely disappear while direct values permit unobserved writes;
+strict IDs do not own those values. Warm queries reuse one scope only during the
+caller's uninterrupted exclusive ownership, without intervening scientific writes.
+The existing runtime/tracker/generation/model/count fences and interrupted strict
+registry refusal remain active. New scopes detect unrequested direct corruption;
+selected rows retain the existing legal codec/value checks. Full-population calls
+still validate excluded nodes, topology, canonical representatives and provenance.
+There is no claim of detecting arbitrary private mutation in O(K).
+
+The ordinary constructors/defaults and live producer still capture, sort and export
+N rows. Requesting `scope.ids` explicitly materializes the historical O(N) order.
+The response path costs O(K + selected physical histories + adjacency + encoded
+bytes), not simply O(K): one high-degree node can exceed the response byte cap
+after its row is encoded. The cap bounds retained responses, not a hard per-row
+allocation or wall-time guarantee. Physical decoding and adjacency/canonical
+closure can exceed K and remain global in the worst case. The real Python
+[consumer guard](../../tests/environments/test_morpion_selected_projection.py)
+requests 100 IDs at distinct graph sizes, counts inventory/state/anchor/DTO work,
+compares complete row bytes and rejects a test-only old inventory path. Native
+transport fixtures exercise the same serializer; they are not compiled-native
+scale qualification. No worker scheduling or scientific default changes here.
+
+A small source comparison used actual 131- and 400-node graphs, two reversed-order
+observations per mode and three warm 100-ID requests per observation. Complete
+row bytes match. Mean scope-opening CPU fell from 0.220/0.396 ms to 0.145/0.207 ms;
+traced retained scope allocation fell from 12,505/36,165 bytes to 2,215/2,151 bytes.
+The full origin audit still gives cold transient allocation an N-dependent peak.
+Warm response CPU remained about 14 ms in both modes (the selective means were
+slightly higher), so this is an inventory/allocation benefit, not a demonstrated
+consumer-throughput gain. Process peak RSS was about 329 MB including imports and
+fixture construction. These source measurements are neither installed qualification,
+large-graph application evidence nor a claim about asynchronous Growth occupancy.
 
 For the smallest reviewable fairness proof, freeze an ID tuple and incarnation once
 per finite background pass, then page it without restarting on births or hot-ID
@@ -1171,3 +1209,69 @@ updates still apply; only derived observations may coalesce. Accepted Dataset
 bytes and evidence remain immutable and pinned. Adoption requires that scientific
 contract and measured cold/update/communication/memory costs; current lookup work
 savings and the earlier whole-capture transport result do not establish it.
+
+#### Three independent pull duties
+
+The next Dataset request needs three explicit lanes, with count and byte shares
+reserved for each so repeated hot IDs cannot starve either discovery or background:
+
+```text
+accepted cursor -> new creations since cursor ----+
+optional hints  -> known changed IDs -------------+-> Growth-owned projection
+finite pass     -> next older IDs before high-water+      -> immutable batch
+                                                             |
+Dataset durable admission <- source/cursor/row identities <----+
+            | ACK only after admission
+            +-> advance creation cursor and background position independently
+```
+
+`runner.observe_node_creation` wraps the actual `register_descendant` boundary.
+Anemone's `record_tree_expansion` calls it only when `creation_child_node` is true;
+connections between existing transposition nodes are separate expansions. The
+callback runs after membership changes and may precede later rollback. Existing
+[creation regressions](../../tests/environments/test_morpion_node_creation_observer.py)
+prove that observed discoveries can outnumber surviving nodes and that a callback
+failure stops immediately. Thus notifications are not committed membership or a
+durable cursor. `GrowthPredictionOrigins.creation`, passed by `live_inputs` into
+Dataset provenance, records scientific creation generations; it supplies neither
+a total birth order nor range lookup. Value writes, edge endpoints, opening and
+eligibility changes require refreshes even without a new node.
+
+| Cursor option | Cold / maintenance / Growth occupancy | Guarantee and limitation |
+| --- | --- | --- |
+| Frozen ID tuple per finite pass | O(N) capture and references; O(K) pages | Simple finite-pass oracle; explicit startup/pause cost. Births join the next pass; removals consume positions as absent. |
+| Existing dict iterator or generation filter | O(N) filtering, or iterator invalidation on mutation | Not a bounded cursor. Restarting on each birth can starve old nodes. Public IDs are not promised dense, monotone or never reused after rollback. |
+| Owner cursor in the existing registry | O(N) independent cold admission; additional ordered-slot/ordinal storage and O(1) birth/removal maintenance must be measured | Recommended next owner extension: incarnation-scoped non-reused ordinals, tombstones and finite high-water pages. It must replace traversal bookkeeping at that owner, not create another scientific inventory or unbounded event history. Not implemented/adopted by the projection slice. |
+
+A registry cursor must identify `(owner incarnation, admitted source, high-water,
+position)`, preserve an unacknowledged immutable reply for idempotent retry, and
+reject duplicate/reordered/conflicting ACKs. A successful scientific batch may
+expose surviving births; rollback, interrupted registration, replacement and cold
+restore invalidate volatile cursor authority. Cold reconstruction performs the
+independent full validation and starts a new epoch: a cursor from its future cannot
+be reused. Tombstones advance pages, with explicit gap/reset on retention overflow.
+No persistent per-update event queue is needed. A bounded hint set can drop entries;
+the creation lane and finite background pass must remain complete without it.
+Background high-water is fixed until completion despite continuous births; a new
+pass begins separately. Deletion and hot-ID adversaries must not reset that pass.
+
+Placement and communication remain separate decisions. A Growth-owned view avoids
+transfer but occupies the writer; a Dataset-owned view moves derivation off Growth
+while paying immutable transport and lag; a dedicated worker adds coordination and
+is not proposed. Each can use exhaustive push, pull or hybrid. Exhaustive push needs
+complete mutation notifications and bounded backpressure; pull tolerates lost hints
+but requires fair traversal and a freshness policy. The preferred Dataset-owned
+hybrid coalesces only derived observations: every scientific update still applies.
+
+Mixed-age sampling must declare row observation identities, maximum lag or explicit
+unknown freshness, eligibility/quota/canonical-winner treatment and measurable bias.
+It cannot label a mixed view as the current synchronous graph. Pin a declared
+immutable admitted view and sampling recipe for reproducibility; checkpoint its
+accepted identity/cursors or reconstruct and declare a new view on cold recovery.
+Compare synchronous mode to full recomputation, and asynchronous mode to its own
+declared contract. Before adoption, exercise omitted/duplicated/reordered replies,
+lost hints, continuous births, transpositions, removals, overflow and crash-before-
+ACK; account for full cold audit, transport, retained memory and actual Growth
+occupancy. The current projection demonstrates only the safe first part of this
+programme and does not attribute a throughput gain to the rejected full-capture
+transport design.
