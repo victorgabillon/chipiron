@@ -2,10 +2,12 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -14,6 +16,76 @@ import pytest
 
 if TYPE_CHECKING:
     from types import ModuleType
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_source_preparation_preserves_current_constraints_and_checks_inputs(
+    identity: tuple[ModuleType, Path, Path, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    corrupt: bool,
+) -> None:
+    """The actual preparer must use current pins and refuse before any build."""
+    module, root, _, _ = identity
+    constraints = "torch==2.16.0+cpu\nalgorhino-anemone==0.9.0\n"
+    (root / ".github/ci-cpu-constraints.txt").write_text(constraints)
+    source = b"[build-system]\nrequires = []\n"
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as bundle:
+        member = tarfile.TarInfo("candidate/pyproject.toml")
+        member.size = len(source)
+        bundle.addfile(member, io.BytesIO(source))
+    payload = archive.getvalue()
+    monkeypatch.setattr(
+        module.urllib.request, "urlopen", lambda *_args, **_kwargs: io.BytesIO(payload)
+    )
+    temporary = tmp_path / "runner"
+    temporary.mkdir()
+    environment = tmp_path / "github-env"
+    monkeypatch.setenv("RUNNER_TEMP", str(temporary))
+    monkeypatch.setenv("GITHUB_ENV", str(environment))
+    calls = []
+
+    def build(command: list[str], *, check: bool) -> None:
+        assert check
+        calls.append(command)
+        if "--wheel-dir" in command:
+            wheels = Path(command[command.index("--wheel-dir") + 1])
+            wheels.mkdir()
+            (wheels / "algorhino_anemone-0.9.0-py3-none-any.whl").write_bytes(
+                b"isolated wheel fixture"
+            )
+
+    monkeypatch.setattr(module.subprocess, "run", build)
+    contract = {
+        "source_build": {
+            "commit": "a" * 40,
+            "url": "https://example.invalid/immutable-source.tar.gz",
+            "files": {
+                "pyproject.toml": "0" * 64
+                if corrupt
+                else hashlib.sha256(source).hexdigest()
+            },
+            "build_deps": ["setuptools==84.2.1"],
+        }
+    }
+    if corrupt:
+        with pytest.raises(RuntimeError, match="Scientific source mismatch"):
+            module.prepare(contract)
+        assert not calls and not environment.exists()
+        return
+    module.prepare(contract)
+    assert len(calls) == 2
+    prepared = temporary / "chipiron-scientific-dependency"
+    frozen = (prepared / "constraints.txt").read_text()
+    assert frozen.startswith(constraints + "\nalgorhino-anemone @ ")
+    assert frozen.endswith(
+        "#sha256=" + hashlib.sha256(b"isolated wheel fixture").hexdigest() + "\n"
+    )
+    assert environment.read_text() == (
+        f"PIP_CONSTRAINT={prepared / 'constraints.txt'}\n"
+    )
 
 
 def git(root: Path, *args: str) -> str:

@@ -7,6 +7,8 @@ from anemone.value_updates import NodeValueUpdate, NodeValueUpdateResult
 from valanga.evaluations import Certainty
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from valanga.evaluations import Value
 
     from chipiron.environments.morpion.bootstrap.pipeline_artifacts import (
@@ -54,7 +56,7 @@ def protect_exact_values_from_model_predictions(
     *,
     runtime: Any,
     patch: MorpionReevaluationPatch,
-    nodes_by_id: dict[str, Any] | None = None,
+    nodes_by_id: Mapping[str, Any] | None = None,
 ) -> tuple[MorpionReevaluationPatch, tuple[str, ...]]:
     """Skip unproved model writes that would replace an existing exact value.
 
@@ -73,7 +75,7 @@ def protect_exact_values_from_model_predictions(
         return patch, ()
     if nodes_by_id is None:
         nodes_by_id = cast(
-            "dict[str, Any]",
+            "Mapping[str, Any]",
             runtime._nodes_by_public_id(),  # pylint: disable=protected-access
         )
     skipped: set[int] = set()
@@ -110,12 +112,12 @@ def apply_blended_reevaluation_patch(
     patch: MorpionReevaluationPatch,
     blend_alpha: float,
     blend_metrics: ReevaluationBlendMetrics,
-    nodes_by_id: dict[str, Any] | None = None,
+    nodes_by_id: Mapping[str, Any] | None = None,
 ) -> tuple[NodeValueUpdateResult, bool]:
     """Blend operands using the shared lookup, then delegate the mutation to Anemone."""
     if nodes_by_id is None:
         nodes_by_id = cast(
-            "dict[str, Any]",
+            "Mapping[str, Any]",
             runtime._nodes_by_public_id(),  # pylint: disable=protected-access
         )
     # Compute operands locally, then share ALL native update/backup/cache semantics

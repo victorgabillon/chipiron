@@ -33,10 +33,11 @@ def check_files(root: Path, expected: dict) -> None:
 
 
 def prepare(contract: dict) -> None:
-    """Build the immutable historical dependency outside the source checkout."""
+    """Build the exact candidate dependency outside the source checkout."""
     source = contract.get("source_build")
     if source is None:
         return
+    constraints = (ROOT / ".github/ci-cpu-constraints.txt").read_text()
     temporary = Path(os.environ["RUNNER_TEMP"]) / "chipiron-scientific-dependency"
     temporary.mkdir()
     archive = temporary / "source.tar.gz"
@@ -67,8 +68,7 @@ def prepare(contract: dict) -> None:
     wheel = next(wheels.glob("*.whl"))
     constraint = temporary / "constraints.txt"
     constraint.write_text(
-        (ROOT / ".github/ci-historical-constraints.txt").read_text()
-        + f"\nalgorhino-anemone @ {wheel.as_uri()}#sha256={digest(wheel)}\n"
+        constraints + f"\nalgorhino-anemone @ {wheel.as_uri()}#sha256={digest(wheel)}\n"
     )
     with Path(os.environ["GITHUB_ENV"]).open("a") as output:
         output.write(f"PIP_CONSTRAINT={constraint}\n")
